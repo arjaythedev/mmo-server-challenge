@@ -1499,7 +1499,15 @@ function drawAngler(e, isMe, t) {
   if (x < -80 || x > CW + 80 || y < -80 || y > CH + 80) return;
   const L = lookFor(e.id, isMe);
   const st = e.state ?? 0;
-  const vessel = st & 3, act = (st >> 2) & 7;
+  let vessel = st & 3;
+  const act = (st >> 2) & 7;
+  // Another player in open water without a boat (e.g. a core-only client such as the load-test bots,
+  // which never buy one) is drawn in a boat (the zone's, at least the bay boat), so nobody appears to wade or swim.
+  // Display only: the server and the core rules don't change.
+  if (!isMe && vessel === 0 && T.isOpenWater(e.rx, e.ry)) {
+    const z = T.zoneAt(e.rx, e.ry);
+    vessel = Math.max(1, Math.min(2, G.zones[z].boat_level)); // shore water too: nobody wades in the sea
+  }
   const k = zoom * (isMe ? 1.6 : 1.5);
   // where the line goes
   let bob = null;
