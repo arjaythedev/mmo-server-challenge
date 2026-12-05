@@ -1,4 +1,4 @@
-# The core contract (draft v0.5)
+# The core contract (v1)
 
 **Build any MMO you like. It just has to speak this core, because the core is what our bots load-test and referee.**
 
@@ -108,19 +108,16 @@ Run `tide-bot --mode check` to check your server against all of this on your own
 - **Normal kernel networking:** any socket API (epoll, io_uring, `sendmmsg`, UDP GSO). No kernel bypass (AF_XDP, DPDK, raw sockets, packet-building eBPF, custom kernels or modules).
 - **No special-casing bots.** Bots are players. Whatever your game sends a human player (extension messages included), it sends a bot too, from the same code path and the same build.
 - **Fork freely.** You can build on Tidepool or `crates/common` (the core rules and UDP transport), or start from scratch.
-- **Open source.** We build and run every official benchmark from your repo, with a fresh `HOTSPOT_SEED` and bot seed drawn at run time.
+- **Open source.** Submit via Pull Request into `submissions/<game-name>-<github-username>/` (see the README). We build and run every official benchmark directly from your submission, with a fresh `HOTSPOT_SEED` and bot seed drawn at run time.
 - **Your game, your client.** Ship a client people can play in the fun round (browser clients can use our WebSocket bridge, which speaks the core plus any extension opcodes).
 
 ## The fun round
 
-The top 5 servers by score go live, and everyone votes on the most fun game. Two prizes: **Most Players** and **Best MMO**.
+The top 5 servers by score go live, and the community plays them and votes on the most fun game. Two categories: **Most Players** (benchmark score) and **Best MMO** (community vote).
 
-## Open decisions (draft)
+## Design notes
 
-1. **No walls for movement.** Keeping core movement exact on an open plane is what lets the bots check every step. Allowing walls means publishing a collision map every game must share.
-2. **A lighter game scores higher.** A server that sends nothing beyond the core will beat one with a rich game, all else equal. The fun round is the counterweight. Alternatives: require a minimum extension payload, or score the fun round first.
-3. **USE is the only checked game action.** We could add a second (say, player-to-player trade) to cover economy bugs between players.
-
-4. **Spotting bots.** All bots connect from the load generator's addresses, so a server could tell them apart from humans. The no-special-casing rule is enforced by reading the code, which is why entries must be open source.
-
-**Decided: spawn points are each game's choice.** Where new players appear is game design (a beach, a town, a random spot), so the core doesn't fix it. It does change the load: players who stay near where they spawned form crowds there, so spreading spawns out makes crowds thinner and the score higher. That's a legitimate design lever, like everything else outside the core, and the fun round judges whether the game still makes sense.
+- **No walls for core movement.** Keeping core movement exact on an open 10,000 × 10,000 plane is what lets the bots check every step without a shared collision map. Games can still express terrain or hazards through their own rules (zones, damage, slowdowns, water vs. land), as long as core movement matches the contract.
+- **Spawn points are each game's choice.** Where new players appear (a beach, towns, random coordinates) is game design, so the core does not restrict it. Spreading spawns out thins crowds and can raise your score; the fun round judges whether the game still feels great to play.
+- **Lighter vs. richer games.** A server that sends minimal data outside the core can score higher than a heavier game; the top-5 fun round is the counterweight so winning takes both speed and a real game.
+- **No special-casing bots.** All bots connect from the load generator's addresses, so the no-special-casing rule is enforced by auditing the open-source code of top entries.

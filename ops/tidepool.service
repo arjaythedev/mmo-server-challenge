@@ -6,7 +6,7 @@ After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/entry
-Environment=FRENZY_SEED=0
+Environment=HOTSPOT_SEED=0
 ExecStart=/opt/entry/run.sh
 Restart=no
 LimitNOFILE=1000000:1000000

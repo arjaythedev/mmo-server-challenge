@@ -1,4 +1,4 @@
-# MMO Server Challenge — PRD (draft v0.5)
+# MMO Server Challenge: PRD (v1)
 
 ## 1. What this is
 
@@ -271,20 +271,15 @@ The two tests are completely separate. The load test is bots only (no humans dur
 - **Same build and config** for the load test and the fun round. No "benchmark mode".
 - **No special-casing bot traffic.** Bots are players: whatever your game sends a human (extension messages included), it sends a bot too, from the same code path. A server that sends rich game data to humans and bare positions to bots is out.
 - **Your game, your client.** Ship a client people can play in the fun round. Browser clients can use our WebSocket bridge, which passes the core plus any extension opcodes through.
-- **Open source.** Official runs are done by us, from the submitted repo.
-- **Submission:** a repo with `setup.sh` (optional sysctl settings), `build.sh`, and `run.sh`. `run.sh` receives `HOTSPOT_SEED` and must accept players on UDP ports 7000–7015 within 30 s.
+- **Open source.** Official runs are done by us directly from your submission folder in the Pull Request.
+- **Submission:** a Pull Request adding `submissions/<game-name>-<github-username>/` with `install.sh`, `build.sh`, `run.sh`, optional `setup.sh` (sysctl settings), `README.md`, server source, and your playable client. `run.sh` receives `HOTSPOT_SEED` and must accept players on UDP ports 7000–7015 within 30 s.
 - **One box only:** no other machines or services.
 - **Normal kernel networking only:** no kernel bypass (see §3).
 - **Disqualification:** breaking any rule disqualifies the entry. Rule gaps get fixed in the next version, not exploited in this one.
 
-## 10. Open questions
+## 10. Design notes
 
-1. Name: "Tidepool" is our entry's name; the challenge needs one too.
-2. Official box capacity: on-demand vs. a capacity reservation (AWS ran out of `c6in.8xlarge` in two us-east-2 zones during our testing), and whether to publish a one-command launch script for entrants.
-3. **Lighter games score higher.** A server that sends nothing beyond the core will beat a rich game on player count, all else equal. The fun round is the counterweight today. Alternatives: a minimum extension payload per player, or a combined ranking.
-4. **No walls.** Core movement is exact on an open plane so the bots can check every step. Games that want walls can only express them through their own rules (slow zones, damage), never by blocking movement. Allowing walls would mean one published collision map every game shares.
-5. **USE is the only checked action.** A second checked action (say, player-to-player trades) would also cover economy bugs between players.
-
-**Decided:** spawn points are each game's choice. Spawning players spread out thins the crowds and raises the score; that's a design lever like any other, and the fun round judges the game.
-6. Should the fun vote only crown "Best MMO", or blend into one overall ranking? How long is each game live, and who pays for hosting 10 boxes?
-7. **Cross-thread and multi-machine verification:** bots are cross-checked only against bots on the same load-generator thread. A shared truth table across threads (and later a central verifier across machines) would close the grouping loophole for good instead of relying on the fair-play rule.
+- **Spawn points are each game's choice.** Spreading spawns out thins crowds and raises the score; that's a legitimate design lever, and the fun round judges whether the game still makes sense.
+- **No walls for core movement.** Core movement stays exact on an open plane so the bots can check every step across completely different games.
+- **Lighter games vs. richer games.** The performance benchmark measures capacity, and the top-5 community fun round ensures winners are real games people enjoy playing.
+- **Cross-thread verification.** Cross-checks currently pair bots handled by the same load-generator thread. Inferring that grouping and treating pairs differently violates the no-special-casing rule and disqualifies the entry (verified by auditing top entries' source code).

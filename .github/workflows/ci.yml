@@ -1,0 +1,161 @@
+name: Conformance Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  core-and-reference:
+    name: Core tests & Tidepool conformance
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --release
+
+      - name: Build Tidepool and tide-bot
+        run: |
+          bash entry/build.sh
+          cargo build --release -p tide-bot
+
+      - name: Run Tidepool conformance check
+        run: |
+          set -euo pipefail
+          HOTSPOT_SEED=42 PORT=7000 bash entry/run.sh > /tmp/tidepool.log 2>&1 &
+          SRV_PID=$!
+          trap 'kill $SRV_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if ss -uln | grep -q ':7000 '; then
+              break
+            fi
+            sleep 1
+          done
+
+          if ! ./target/release/tide-bot --port 7000 --seed 42 --transport udp --mode check --count 200 --secs 120; then
+            echo "--- server log ---"
+            tail -n 100 /tmp/tidepool.log || true
+            exit 1
+          fi
+
+  submission:
+    name: Submission conformance check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect submission folder
+        id: detect
+        run: |
+          set -euo pipefail
+          git fetch origin "${GITHUB_BASE_REF}" --depth=1
+          CHANGED=$(git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD")
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          SUB_FILES=$(echo "$CHANGED" | grep '^submissions/[^/]\+/' || true)
+          if [ -z "$SUB_FILES" ]; then
+            echo "has_submission=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Ensure PR only touches one submission directory and nothing outside it
+          OUTSIDE=$(echo "$CHANGED" | grep -v '^submissions/[^/]\+/' || true)
+          if [ -n "$OUTSIDE" ]; then
+            echo "ERROR: Submission PRs must only modify files inside submissions/<game-name>-<github-username>/."
+            echo "Disallowed files:"
+            echo "$OUTSIDE"
+            exit 1
+          fi
+
+          ENTRIES=$(echo "$SUB_FILES" | cut -d/ -f1-2 | sort -u)
+          COUNT=$(echo "$ENTRIES" | wc -l | tr -d ' ')
+          if [ "$COUNT" -ne 1 ]; then
+            echo "ERROR: One submission folder per PR. Found:"
+            echo "$ENTRIES"
+            exit 1
+          fi
+
+          ENTRY="$ENTRIES"
+          echo "Detected submission: $ENTRY"
+          for req in install.sh build.sh run.sh README.md; do
+            if [ ! -f "$ENTRY/$req" ]; then
+              echo "ERROR: Missing required file: $ENTRY/$req"
+              exit 1
+            fi
+          done
+
+          echo "has_submission=true" >> "$GITHUB_OUTPUT"
+          echo "entry=$ENTRY" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain (for tide-bot)
+        if: steps.detect.outputs.has_submission == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        if: steps.detect.outputs.has_submission == 'true'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build tide-bot
+        if: steps.detect.outputs.has_submission == 'true'
+        run: cargo build --release -p tide-bot
+
+      - name: Install & build submission
+        if: steps.detect.outputs.has_submission == 'true'
+        env:
+          ENTRY: ${{ steps.detect.outputs.entry }}
+        run: |
+          set -euo pipefail
+          (cd "$ENTRY" && sudo -E bash ./install.sh)
+          (cd "$ENTRY" && bash ./build.sh)
+
+      - name: Run conformance check against submission
+        if: steps.detect.outputs.has_submission == 'true'
+        env:
+          ENTRY: ${{ steps.detect.outputs.entry }}
+        run: |
+          set -euo pipefail
+          (cd "$ENTRY" && exec env HOTSPOT_SEED=42 PORT=7000 bash ./run.sh) > /tmp/submission.log 2>&1 &
+          SRV_PID=$!
+          trap 'kill $SRV_PID 2>/dev/null || true' EXIT
+
+          READY=0
+          for i in $(seq 1 30); do
+            if ! kill -0 "$SRV_PID" 2>/dev/null; then
+              echo "ERROR: Server exited prematurely."
+              tail -n 100 /tmp/submission.log || true
+              exit 1
+            fi
+            if ss -uln | grep -q ':7000 '; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" -ne 1 ]; then
+            echo "ERROR: Server did not bind UDP port 7000 within 30 seconds."
+            tail -n 100 /tmp/submission.log || true
+            exit 1
+          fi
+
+          if ! ./target/release/tide-bot --port 7000 --seed 42 --transport udp --mode check --count 200 --secs 120; then
+            echo "--- submission server log ---"
+            tail -n 100 /tmp/submission.log || true
+            exit 1
+          fi

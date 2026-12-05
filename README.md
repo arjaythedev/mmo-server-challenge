@@ -4,26 +4,54 @@
 
 As the title says, you can literally build any MMO you want (within the rules outlined below).
 
-I will score your entry based on how many bots your server holds for 5 minutes, then the top 5 entries will be ranked by my community in a "fun" round.
+I will score your entry based on how many bots your server holds for 5 minutes on a single AWS `c6in.2xlarge`, then the **top 5 most performant entries** will go live for the community to play and rank in a **"fun" round**.
 
-Please don't build something mega-performant that isn't fun, that's not the spirit of this challenge. Make it fast, but make it fun!!
+Please don't build something mega-performant that isn't fun, that's not the spirit of this challenge. Make it fast, and make it fun!!
+
+> **Submission deadline: December 26, 2026.** Open a Pull Request adding your entry under `submissions/<game-name>-<github-username>/` (see [How to Submit](#how-to-submit)).
 
 | Read this | For |
 |---|---|
-| [docs/CORE.md](docs/CORE.md) | **The rules.** The core contract, what the bots check, scoring, open decisions |
-| [docs/PROTOCOL.md](docs/PROTOCOL.md) | The UDP transport (handshake, two lanes, datagram layout) and Tidepool's extension messages |
+| [docs/CORE.md](docs/CORE.md) | **The rules.** The core contract, what the bots check, scoring, and design notes |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | The UDP transport (handshake, two lanes, exact datagram layout), core frames, and Tidepool's extension messages |
 | [PRD.md](PRD.md) | The full challenge design and the reasoning behind it |
 
 ## Challenge Rules
 
 - **The world:** one shared 10,000 × 10,000 map, 20 ticks a second. No shards or instances: players next to each other always see each other. Splitting the work across threads or processes on the one box is fine. Movement is exact (5 units a tick, no walls) so the bots can check every step.
-- **Visibility:** everyone within 150 units, nobody beyond 155. Players within 50 update every tick; farther ones at least 5 times a second.
+- **Visibility:** everyone within 150 units, nobody beyond 155. Players within 50 update every tick (20 Hz); farther ones (50–155) at least 5 times a second (5 Hz).
 - **USE:** the generic server-decided action (a loot drop, a catch, a crit), rolled from the published odds in [data/core.json](data/core.json).
 - **The hotspot:** a seeded point that jumps 3,000 units every minute. Bots crowd it, which is what makes this hard.
-- **The wire format is fixed; how you send it is not.** Pack, batch, thread and tune however you like, short of kernel bypass.
-- **Scoring:** ramp up 1,000 bots a minute until a step fails, then confirm with a 5-minute hold, stepping down 1,000 until one passes. Your score is the highest count that holds. I will probably need to do some custom tiebreaking here at some point, but this is the initial plan. 
-- **The machine:** AWS `c6in.2xlarge` (8 vCPU, 16 GB), Ubuntu 24.04, normal kernel networking. Entries must be open source.
-- **Prizes:** **Most Players** (the score) and **Best MMO** (voted in the fun round).
+- **The wire format is fixed; how you send it is not.** Pack, batch, thread, and tune however you like (`epoll`, `io_uring`, `sendmmsg`, UDP GSO), short of kernel bypass (no AF_XDP, DPDK, raw sockets, packet-building eBPF, or custom kernels).
+- **No special-casing bots:** bots are players. Whatever your server sends a human (including extension messages) must go through the same code path and build as bots.
+- **Scoring:** ramp up 1,000 bots a minute until a step fails (plus a 500-bot half-step check), then confirm with a 5-minute hold, stepping down 1,000 until one passes. Your score is the highest count that passes the 5-minute hold. Ties break by lower tick-jitter p99 during the hold, then fewer bytes per player per second.
+- **The machine:** AWS `c6in.2xlarge` (8 vCPU, 16 GB RAM, 12.5 Gbps sustained NIC), Ubuntu 24.04, everything in memory, normal kernel networking. Any language or runtime is allowed.
+- **Categories:** **Most Players** (official 5-minute hold leaderboard) and **Best MMO** (community vote on the top 5 most performant entries in the fun round). Entries must be open source and include a playable client.
+
+## How to Submit
+
+**Deadline: December 26, 2026.**
+
+Open a Pull Request that adds **one folder**, `submissions/<game-name>-<github-username>/`, containing:
+
+| File | Required? | What it does |
+|---|---|---|
+| `install.sh` | Required | Runs once as `root` on a clean Ubuntu 24.04 box to install your language toolchain and build dependencies (apt, official tarballs, etc.) |
+| `build.sh` | Required | Builds your server from source as a normal user (pin dependency versions; do not commit prebuilt binaries) |
+| `run.sh` | Required | Starts your server **in the foreground**. Receives `HOTSPOT_SEED` and optional `PORT` (default `7000`), and must accept UDP players on ports `PORT..PORT+15` within 30 seconds |
+| `setup.sh` | Optional | Extra `sysctl` settings applied on top of [ops/tune-linux.sh](ops/tune-linux.sh) |
+| `README.md` | Required | Your game overview, how to play it, language/stack, and the server optimizations you made |
+| `web/` (or client) | Required | Your playable client for the fun round. Browser clients can connect through `crates/bridge` (which proxies the core plus any `0xA0–0xFF` extension opcodes over WebSocket); if you ship a non-browser client, include build/run steps in your `README.md` |
+| your source code | Required | Source only. Add a `.gitignore` and do not commit build output (`target/`, `node_modules/`, binaries) |
+
+See [entry/](entry/) for Tidepool's working `install.sh`, `build.sh`, `run.sh`, and `setup.sh`.
+
+### PR Guidelines
+
+1. **Only touch files inside your `submissions/<game-name>-<github-username>/` folder.** Don't modify shared repo files, bot code, or other people's submissions.
+2. **Pass the conformance check locally first** (see [Check your server conforms](#check-your-server-conforms)). GitHub Actions CI automatically runs `install.sh`, `build.sh`, `run.sh`, and `tide-bot --mode check` on every PR, and your PR must be green to be benchmarked.
+3. **One entry per PR.** You can keep pushing improvements to your PR until the **December 26, 2026** deadline.
+4. **Open source:** by opening a PR, you license your submission under this repo's [MIT License](LICENSE).
 
 ## What's in this repo
 
@@ -36,11 +64,12 @@ Please don't build something mega-performant that isn't fun, that's not the spir
 | Tidepool's browser client | [web/](web) |
 | WebSocket bridge, so browser clients can speak the core | [crates/bridge](crates/bridge/src) |
 | Box tuning (fd limits, sysctl, network queues) | [ops/tune-linux.sh](ops/tune-linux.sh) |
-| Submission scripts for an entry | [entry/](entry) |
+| Reference submission scripts | [entry/](entry) |
+| Community submissions | [submissions/](submissions) |
 
 ### Tidepool, the reference entry
 
-Tidepool is a top-down fishing MMO built on the core: USE is casting a line, the hotspot is a feeding frenzy, and the fishing, shop, boats and chat ride on extension messages (opcodes 0xA0–0xFF, which the bots ignore). It's here to prove the core can carry a real game, and to set the baseline. **You're welcome to fork it** and build your game on top, or start from scratch.
+Tidepool is a top-down fishing MMO built on the core: USE is a crab trap (`T`), the hotspot is a feeding frenzy, and the fishing, shop, boats, and chat ride on extension messages (opcodes `0xA0–0xFF`, which the bots ignore). It's here to prove the core can carry a real game, and to set the baseline. **You're welcome to fork it** and build your game on top, or start from scratch in any language.
 
 **Tidepool's score: 13,000 players.** Its 5-minute hold passed with tick jitter of 31 ms (p95) and 35 ms (p99), and 100% of 62.9 million visibility checks. 14,000 and 15,000 pass the ramp but fail the hold. There's plenty of room to beat it, with better server code and with game design choices (spawn points, for one, are each game's call).
 
@@ -56,13 +85,19 @@ Then open http://127.0.0.1:8090. This builds everything and starts the server on
 
 ## Check your server conforms
 
-Before renting AWS, check that your server speaks the core correctly. Start your server with a `HOTSPOT_SEED`, then:
+Before renting AWS or opening a PR, check that your server speaks the core correctly. First build `tide-bot`:
+
+```bash
+cargo build --release -p tide-bot
+```
+
+Start your server with `HOTSPOT_SEED=42` on UDP ports 7100–7115 (or 7000–7015 on Linux), then run:
 
 ```bash
 ./target/release/tide-bot --port 7100 --seed 42 --transport udp --mode check
 ```
 
-It runs 200 bots for 2 minutes on your own machine and prints every core check with PASS, FAIL or NOT RUN (a check your server never gave the bots a chance to make, which also fails). It ends with CONFORMANT or NOT CONFORMANT, and exits 0 or 1, so it works in CI too. `--count` and `--secs` change the size and length.
+It runs 200 bots for 2 minutes on your own machine and prints every core check with `PASS`, `FAIL`, or `NOT RUN` (a check your server never gave the bots a chance to make, which also fails). It ends with `CONFORMANT` or `NOT CONFORMANT`, and exits `0` or `1`, so it works in CI too. `--count` and `--secs` change the size and length.
 
 ## Run the benchmark
 
@@ -79,7 +114,7 @@ HOTSPOT_SEED=42 ./target/release/tide-server --port 7100 --transport udp
 - **`--mode ramp`** adds `--step` bots every `--step-secs`. A step passes if every check holds during its last `--window` seconds (default 45). At the first failing step it drops `--half` bots (default 500), judges once more, and prints the best count.
 - **`--mode hold --count N --secs 300`** is the 5-minute confirmation. It ramps up to N at the ramp's pace first, so it sees the same crowd the ramp did. `--warmup instant` connects everyone at once instead (much harsher).
 - **Void steps:** if the bot's own loop falls behind, the step is VOID (the load generator's fault) and gets rerun. The exception: a server sending more than 100 KB or 100 datagrams per player per second overloaded it on purpose or not, and the step fails.
-- **Exit codes:** 0 valid run, 2 invalid (odds or protocol), 3 void.
+- **Exit codes:** `0` valid run, `2` invalid (odds or protocol), `3` void.
 - **One bot process per run,** because bots only cross-check bots in the same process. Give the load generator a machine at least as big as the server, in the same network.
 - **Tests:** `cargo test --release`.
 

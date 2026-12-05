@@ -1,6 +1,6 @@
-# Tidepool wire protocol (v1)
+# Wire protocol (v1)
 
-Little-endian. The game messages below are the same over both transports: **TCP** (a byte stream of packets) and **UDP** (see [UDP transport](#udp-transport) at the end). Every packet in both directions is
+Little-endian everywhere. Every game message ("frame") in both directions is:
 
 ```
 u16 len      bytes after this field (opcode + payload), 1..=65535
@@ -8,72 +8,124 @@ u8  opcode
 ...payload
 ```
 
-Types: `u8 i8 u16 u32 u64` integers, `f32 f64` IEEE-754, `str` = `u8 n` + `n` bytes of UTF-8.
-A server must drop a client that sends a malformed packet (unknown opcode below 0xA0, short payload, trailing bytes, zero length). Our reference server also drops clients that send more than 256 packets or 256 KB per tick (extension packets included), that never send HELLO within 5 s, or whose unsent output passes 512 KB.
+Primitive types: `u8 i8 u16 u32 u64` integers, `f32 f64` IEEE-754 floats, `str` = `u8 n` + `n` bytes of UTF-8.
 
-Opcodes **0xA0–0xFF** in either direction are reserved for extensions. The core game and the load-test bot ignore them.
+- **Opcodes `< 0xA0`** are the **core contract** ([CORE.md](CORE.md)) that every entry must speak and that `tide-bot` load-tests and referees.
+- **Opcodes `0xA0–0xFF`** in both directions are **game extensions**. `tide-bot` ignores them; your client and server can use them for anything your game adds.
 
-Game data (species, boats, boxes, odds, stats, world constants) lives in [`data/game_data.json`](../data/game_data.json) and is part of the rules. Every formula is in [`crates/common/src/rules.rs`](../crates/common/src/rules.rs); the map is [`terrain.rs`](../crates/common/src/terrain.rs); the fight minigame is [`sim.rs`](../crates/common/src/sim.rs) (JS port: [`web/sim.js`](../web/sim.js), kept bit-identical by a test).
+A server must drop a client that sends a malformed core frame (unknown opcode below `0xA0`, short payload, trailing bytes, zero length). Our reference server also drops clients that send more than 256 packets or 256 KB per tick (extensions included), never send `HELLO` within 5 s, or whose unsent reliable backlog exceeds 512 KB.
 
-## Client → server
+---
+
+## UDP transport
+
+All official benchmark runs use **UDP** on ports **7000–7015** (each client picks one port and stays on it). The reference implementation is [`crates/common/src/udp.rs`](../crates/common/src/udp.rs) (wire format + client side) and [`crates/server/src/udp.rs`](../crates/server/src/udp.rs) (server side).
+
+### Two lanes
+
+- **Unreliable lane:** `STATE` (`0x82`) and `TICK_END` (`0x87`). Sent once, never resent; the next tick replaces a lost one.
+- **Reliable lane:** every other frame (`HELLO`, `MOVE`, `USE`, `WELCOME`, `LEAVE`, `INFO`, `RESULT`, `HOTSPOT`, `REJECT`, and extension messages). Grouped into numbered messages of whole frames (at most `REL_MAX = 1,300` bytes each), resent until acknowledged, and delivered in order.
+
+Within a tick, a client reassembles frames in order: **reliable frames, then `STATE`, then `TICK_END`**.
+
+### Datagram layout
+
+All datagrams are little-endian, at most **`DGRAM_MAX = 1,400` bytes**, and begin with a 1-byte `kind`:
+
+| kind | Name | Body | Notes |
+|---|---|---|---|
+| `1` | `HELLO` | `u64 nonce`, zero-padded to ≥ **32 bytes** (`HELLO_MIN`) | Client → server. Server must answer with fewer bytes than `HELLO` and allocate no session state yet. |
+| `2` | `CHALLENGE` | `u64 nonce, u64 cookie` (17 bytes total) | Server → client. Stateless address-verification cookie bound to client IP/port. |
+| `3` | `CONNECT` | `u64 nonce, u64 cookie` (17 bytes total) | Client → server. Server validates cookie and creates session. |
+| `4` | `ACCEPT` | `u64 nonce, u32 session` (13 bytes total) | Server → client. Assigns `session` id for subsequent `DATA`/`BYE` datagrams. |
+| `5` | `DATA` | `u32 session, u32 ack, u32 tick, u32 rel_next, u8 seg, u8 nseg, u16 nrel`, then `nrel` × (`u32 seq, u16 len, bytes`), then unreliable frames to end | Bidirectional. Fixed header is **21 bytes** (`DATA_HDR`). Sequence numbers start at `1`. |
+| `6` | `BYE` | `u32 session` (5 bytes total) | Graceful disconnect. |
+
+### `DATA` field semantics
+
+- **`ack`**: the next reliable sequence number the sender expects from its peer (everything `< ack` has arrived).
+- **`rel_next`**: the sender's own next reliable sequence number (everything `< rel_next` has been sent at least once), so the receiver can detect missing reliable messages even if the datagram carrying them was lost.
+- **`tick`**: server tick number (`0` from client).
+- **`seg`, `nseg`**: a server's datagrams for one tick are numbered `seg = 0..nseg` (with `nseg` at byte offset `18`). Because the network may reorder datagrams, clients buffer a tick's snapshot until all `nseg` parts arrive (or a newer tick arrives), then release them in order.
+- **Zero padding**: a `DATA` datagram's unreliable tail may end in zero bytes (a frame `len == 0` terminates parsing), allowing equal-size segments for UDP GSO.
+- **Keepalive & timeouts**: clients ack at least every **100 ms** when needed, resend unacked reliable messages after **250 ms**, and send at least one datagram per **1 s** (an empty `DATA` is valid). Sessions time out after **5 s** of silence.
+- **Packet loss is real**: on the official AWS box, roughly 2 datagrams in a million vanish silently. Servers must resend unacked reliable messages cleanly without failing bot checks.
+
+---
+
+## Core frames (`< 0xA0`)
+
+See [CORE.md](CORE.md) for the exact game semantics and bot verification rules.
+
+### Client → server (core)
+
+| Op | Name | Payload | Rules |
+|---|---|---|---|
+| `0x01` | `HELLO` | `str name` | First message. Characters outside ASCII letters, digits, space, `_ - .` are stripped; if empty or > 16 bytes, server picks a name. |
+| `0x02` | `MOVE` | `u32 seq, f32 dx, f32 dy` | Direction vector (normalized by server; `0,0` = stop). Stays in effect until next `MOVE`. |
+| `0x03` | `USE` | `u32 seq` | Generic server-decided action rolled from [`data/core.json`](../data/core.json). At most once per second (20 ticks); earlier → `REJECT(0x03, 15)`. |
+
+### Server → client (core)
 
 | Op | Name | Payload | Notes |
 |---|---|---|---|
-| 0x01 | HELLO | `str name` | First packet. Anything else first = disconnect. Names: characters other than letters, digits, space, `_ - .` are stripped; if the result is empty or over 16 bytes the server picks `angler<id>`. |
-| 0x02 | MOVE | `u32 seq, f32 dx, f32 dy` | Direction (normalized by the server; 0,0 = stop). Stays in effect until the next MOVE. A non-zero MOVE while fishing reels in (ESCAPED reason 2). |
-| 0x03 | CAST | `f32 x, f32 y` | Must be stopped, idle, cooler not full, target within 80 units, open water, zone ≤ current vessel. |
-| 0x04 | HOOK | — | During WAITING = spooked. During BITING within the window = fight starts. Late = MISSED. |
-| 0x05 | FIGHT_END | `u16 n, n × u16 toggleTick` | Strictly increasing 60 Hz sim ticks where the button changed. n ≤ 7200. |
-| 0x06 | SELL | — | On foot, within 60 units of a town building (same for BUY_BOAT and OPEN_BOX); otherwise REJECT 6. |
-| 0x07 | BUY_BOAT | `u8 level` | Next level only (1 then 2). At a town building. |
-| 0x08 | OPEN_BOX | `u8 tier` | 0 Tackle, 1 Bay, 2 Offshore. At a town building. No unpicked box pending. |
-| 0x09 | PICK | `u8 index` | Keep card 0, 1 or 2 from the pending box. |
-| 0x0A | CHAT | `str text` | 1–120 bytes, no control chars, at most one per 2 s (40 ticks). |
+| `0x81` | `WELCOME` | `u32 playerId, u32 tick, f32 x, f32 y, str name` | First reliable frame to a new player. |
+| `0x82` | `STATE` | `u32 tick, u16 n, n × (u32 id, f32 x, f32 y, u8 flags)` | **13-byte records** (`STATE_RECORD = 13`). Must split to fit inside 1,400-byte UDP datagrams. `flags` byte is game-defined. |
+| `0x83` | `LEAVE` | `u32 tick, u16 n, n × u32 id` | Players leaving view (> 155 units). Must split to fit inside 1,400-byte UDP datagrams. |
+| `0x84` | `INFO` | `u32 id, str name` | Sent when a player enters view, before their first `STATE` record. |
+| `0x85` | `RESULT` | `u32 seq, u16 outcome, u64 balance` | Answer to `USE` within 2 ticks (`outcome` index into `data/core.json`, cumulative `balance`). |
+| `0x86` | `HOTSPOT` | `u32 tick, f32 x, f32 y, f32 radius` | Sent on join and whenever the hotspot moves (every 1,200 ticks / 60 s). |
+| `0x87` | `TICK_END` | `u32 tick, u32 lastMoveSeq, f32 x, f32 y, u8 flags` | Sent to every player, every tick, as the last frame of the tick. |
+| `0x88` | `REJECT` | `u8 opcode, u8 reason` | Sent when a client message breaks a rule (`reason = 15` for `USE` before cooldown). |
 
-## Server → client
+---
+
+## Tidepool extension frames (`0xA0–0xFF`, reference game only)
+
+Everything below is specific to **Tidepool** (our reference fishing MMO) and is **not** required for other entries. Game data lives in [`data/game_data.json`](../data/game_data.json), formulas in [`crates/common/src/rules.rs`](../crates/common/src/rules.rs), terrain in [`crates/common/src/terrain.rs`](../crates/common/src/terrain.rs), and the deterministic 60 Hz fight sim in [`crates/common/src/sim.rs`](../crates/common/src/sim.rs) (JS port: [`web/sim.js`](../web/sim.js)).
+
+### Client → server (Tidepool extensions)
+
+| Op | Name | Payload | Notes |
+|---|---|---|---|
+| `0xA1` | `CAST` | `f32 x, f32 y` | Must be stopped, idle, cooler not full, target within 80 units, open water, zone ≤ vessel. |
+| `0xA2` | `HOOK` | *(empty)* | During `WAITING` = spooked. During `BITING` within window = fight starts. Late = `MISSED`. |
+| `0xA3` | `FIGHT_END` | `u16 n, n × u16 toggleTick` | Strictly increasing 60 Hz sim ticks where button changed (`n ≤ 7200`). |
+| `0xA4` | `SELL` | *(empty)* | Within 60 units of a town fish house (same for `BUY_BOAT` and `OPEN_BOX`). |
+| `0xA5` | `BUY_BOAT` | `u8 level` | Next level only (`1` bay boat, then `2` offshore boat). |
+| `0xA6` | `OPEN_BOX` | `u8 tier` | `0` Tackle, `1` Bay, `2` Offshore. No unpicked box pending. |
+| `0xA7` | `PICK` | `u8 index` | Keep card `0`, `1`, or `2` from pending box. |
+| `0xA8` | `CHAT` | `str text` | 1–120 bytes, no control chars, at most 1 per 2 s (40 ticks). |
+
+### Server → client (Tidepool extensions)
 
 | Op | Name | Payload |
 |---|---|---|
-| 0x81 | WELCOME | `u32 playerId, u32 tick, f32 x, f32 y, str name` |
-| 0x82 | STATE | `u32 tick, u16 n, n × record` — record = `u32 id, f32 x, f32 y, u8 state, i8 bobDx, i8 bobDy` (15 bytes) |
-| 0x83 | LEAVE | `u32 tick, u16 n, n × u32 id` |
-| 0x84 | INFO | `u32 id, str name, u8 boatLevel` — sent when a player enters your view, before its first STATE record. boatLevel is as of that moment; refreshing it later is optional. |
-| 0x85 | FISH | `u8 type` + see below (only to you) |
-| 0x86 | WALLET | see below (only to you) |
-| 0x87 | CHAT | `u32 fromId, str text` — to everyone within 150 units of the speaker, including the speaker |
-| 0x88 | FEED | `u8 type, u32 playerId, str name, u16 species, u32 weightHundredths, u8 band, u8 extra` — to everyone online |
-| 0x89 | WORLD | `u32 tick, u8 n, n × [u8 zone, f32 x, f32 y, f32 radius, u32 endTick], 1024 × u8 density` |
-| 0x8A | TICK_END | `u32 tick, u32 lastMoveSeq, f32 x, f32 y, u8 state` — every player, every tick, last packet of the tick |
-| 0x8B | REJECT | `u8 opcode, u8 reason` |
+| `0xA1` | `FISH` | `u8 type` + subtype payload below (only to you) |
+| `0xA2` | `WALLET` | wallet state + kind payload below (only to you) |
+| `0xA3` | `CHAT` | `u32 fromId, str text` (to everyone within 150 units of speaker, including speaker) |
+| `0xA4` | `FEED` | `u8 type, u32 playerId, str name, u16 species, u32 weightHundredths, u8 band, u8 extra` (global) |
+| `0xA5` | `WORLD` | `u32 tick, u8 n, n × [u8 zone, f32 x, f32 y, f32 radius, u32 endTick], 1024 × u8 density` |
+| `0xA6` | `BOBBERS` | `u32 tick, u16 n, n × (u32 id, i8 dx, i8 dy)` (bobber offsets for visible casting/fighting players) |
 
-**state byte:** bits 0–1 vessel (0 on foot, 1 bay boat, 2 offshore boat), bits 2–4 activity (0 idle, 1 waiting, 2 biting, 3 fighting). **bobDx/bobDy:** bobber offset from the player in whole units (0,0 when idle).
+**Tidepool `flags` byte (in `STATE` and `TICK_END`):** bits `0–1` vessel (`0` on foot, `1` bay boat, `2` offshore boat), bits `2–4` activity (`0` idle, `1` waiting, `2` biting, `3` fighting).
 
-**Tick structure:** for each tick a client receives, in order: its own FISH/WALLET/REJECT/WELCOME events, global FEED/WORLD, INFO for players entering view, one or more STATE packets (split at 64 KB), LEAVE, CHAT, then TICK_END. A player not mentioned in a tick keeps its last state.
+### `FISH` subtypes (`0xA1`)
 
-### Visibility rules
-
-- Every other player within **150** units is visible; nobody farther than **155** (5-unit hysteresis: once visible, kept until 155).
-- Within **50** units: a STATE record every tick. 50–155: at least every 4th tick (5 Hz). A visible player whose state byte changed must be sent that tick.
-- **Entering view:** INFO, then a record. Within 50 units that happens immediately; in the 50–150 ring it may take up to **4 ticks** (the ring runs at 5 Hz).
-- **Leaving view:** its id in LEAVE, within **4 ticks** of passing 155. A STATE record for a player farther than 155 is never allowed.
-- What the bot enforces: a player within 49 units of you for 5 ticks must appear in this tick's STATE; one within 148 for 5 ticks must appear at least once in the last 4 ticks; no record may describe a player more than 155.5 units from you.
-
-### FISH types
-
-| type | name | payload |
+| type | Name | Payload |
 |---|---|---|
-| 1 | CAST_OK | `f32 bx, f32 by, u8 zone, u8 inFrenzy` |
-| 2 | NIBBLE | — (0–2 fake-outs before the bite) |
-| 3 | BITE | `u16 windowMs` |
-| 4 | FIGHT | `u32 seed, u8 style, f64 h, f64 fill, f64 drain, f64 sc, f64 rs, u16 maxTicks` |
-| 5 | CAUGHT | `u16 species, u32 weightHundredths, u8 band, u64 valueCents, u64 bountyCents, u64 dexRewardCents, u8 flags` |
-| 6 | ESCAPED | `u8 reason, u16 species, u8 band` — reasons: 0 lost the fight, 1 spat the hook, 2 reeled in (moved), 3 fight timed out, 4 replay faster than real time, 5 replay much slower than real time. Species and band are revealed only if the fish had already bitten; otherwise `0xFFFF` / `0xFF` (revealing a pre-bite roll would let players re-roll for free). |
-| 7 | SPOOKED | — hooked a nibble |
-| 8 | MISSED | — hooked after the window |
+| `1` | `CAST_OK` | `f32 bx, f32 by, u8 zone, u8 inFrenzy` |
+| `2` | `NIBBLE` | *(empty)* (0–2 fake-outs before the bite) |
+| `3` | `BITE` | `u16 windowMs` |
+| `4` | `FIGHT` | `u32 seed, u8 style, f64 h, f64 fill, f64 drain, f64 sc, f64 rs, u16 maxTicks` |
+| `5` | `CAUGHT` | `u16 species, u32 weightHundredths, u8 band, u64 valueCents, u64 bountyCents, u64 dexRewardCents, u8 flags` |
+| `6` | `ESCAPED` | `u8 reason, u16 species, u8 band` (`reason`: `0` lost fight, `1` spat hook, `2` moved, `3` timeout, `4` replay too fast, `5` replay too slow) |
+| `7` | `SPOOKED` | *(empty)* (hooked a nibble) |
+| `8` | `MISSED` | *(empty)* (hooked after window) |
 
-`band`: 0 normal, 1 trophy, 2 record-class. CAUGHT `flags`: 1 first of species, 2 frenzy, 4 release-only, 8 inhuman input (kept off feeds), 16 personal best.
+`band`: `0` normal, `1` trophy, `2` record-class. `CAUGHT` `flags`: `1` first of species, `2` frenzy, `4` release-only, `8` flagged inhuman input, `16` personal best.
 
-### WALLET
+### `WALLET` (`0xA2`)
 
 ```
 u64 cents, u8 cooler, u8 coolerCap, u8 boatLevel, u8 vessel,
@@ -83,47 +135,12 @@ u8 hasPendingBox [, u8 tier, 3 × (u8 stat, u8 rarity, f64 boost)],
 u8 kind, kind payload
 ```
 
-| kind | meaning | payload |
-|---|---|---|
-| 0 | update | — |
-| 1 | sold | `u16 fish, u64 cents` |
-| 2 | bought a boat | `u8 level` |
-| 3 | opened a box | `u8 tier, u64 priceCents` |
-| 4 | picked a card | `u8 stat, f64 boost` |
+`kind`: `0` update (no payload), `1` sold (`u16 fish, u64 cents`), `2` bought boat (`u8 level`), `3` opened box (`u8 tier, u64 priceCents`), `4` picked card (`u8 stat, f64 boost`).
 
-### FEED types
+### `FEED` types (`0xA4`)
 
-1 notable catch (trophy, record-class, or Epic/Legendary species) · 2 new server-best for a species (trophy+ only) · 3 boat bought (`extra` = level) · 4 Legendary box card (`extra` = tier) · 5 zone Fishdex completed (`extra` = zone) · 6 frenzy started/moved (`extra` = zone; id 0)
+`1` notable catch · `2` new server-best for species · `3` boat bought (`extra` = level) · `4` Legendary box card (`extra` = tier) · `5` zone Fishdex completed (`extra` = zone) · `6` frenzy started/moved (`extra` = zone; `playerId` = 0).
 
-### REJECT reasons
+### `REJECT` reasons (`0x88`)
 
-1 not allowed right now · 2 out of range · 3 not water · 4 zone locked · 5 cooler full · 6 not at a town · 7 not enough money · 8 already owned · 9 need the previous boat · 10 sold out · 11 cooler empty · 12 rate limited · 13 bad input · 14 pick your pending box first
-
-## Boarding and docking
-
-On foot, standing on a dock, owning a boat: a move that would take you into open water puts you in your best boat. In a boat: a move onto a dock steps you out and auto-sells your cooler (WALLET kind 1).
-
-## Structure
-
-`game_data.json` lists fixed `structures` (rigs, wrecks, reefs). A cast whose target is within `r` of a structure's center (`rules::on_structure`) has its bite delay multiplied by `world.structure_bite_factor`, on top of the frenzy factor. Nothing tells the player; the bot checks bite timing against it.
-
-## Big Frenzy path
-
-`FRENZY_SEED` (u64) seeds splitmix64. Period *k* covers ticks `[1200k, 1200(k+1))`. A cast processed on the first tick of a period may be judged against either the old or the new position (the bot ignores ±3 ticks around the boundary). Draw `u` then `v` per period:
-period 0: `y = 500 + 9000u`; later: `y = clamp(prev + (2u − 1)·3000, 500, 9500)`; always `x = coast_x(y) + 60 + 120v`. Radius 200. The first WORLD entry (zone 0) is always the Big Frenzy.
-
-## UDP transport
-
-Same packets ("frames"), carried in datagrams instead of a stream. The reference implementation is [`crates/common/src/udp.rs`](../crates/common/src/udp.rs) (wire format and the client side) and [`crates/server/src/udp.rs`](../crates/server/src/udp.rs).
-
-- **Two lanes.** STATE and TICK_END are *unreliable*: sent once, never resent; the next tick replaces a lost one. Everything else (client input, FISH/WALLET/REJECT/WELCOME, FEED/WORLD, INFO, LEAVE, CHAT) is *reliable*: grouped into numbered messages of whole frames, resent until acked, delivered in order.
-- **Order within a tick**, as a client reassembles it: reliable frames, then STATE, then TICK_END.
-- **Datagrams are at most 1,400 bytes**, so they survive an ordinary internet path. The bot fails a server that sends a bigger one. A STATE or LEAVE frame must therefore be split so that it fits.
-- **Handshake** (blocks spoofed addresses): HELLO (padded to ≥ 32 bytes) → CHALLENGE (cookie) → CONNECT (cookie) → ACCEPT (session id). A server must not answer HELLO with more bytes than it received, and must not create state before a valid CONNECT.
-- **DATA header:** `u8 5, u32 session, u32 ack, u32 tick, u32 rel_next, u16 nrel`, then nrel × `u32 seq, u16 len, bytes`, then unreliable frames. `ack` = the next reliable sequence number the sender expects. `rel_next` = the sender's own next sequence number, so a receiver knows when it's missing a message even if the datagram that carried it was lost. A datagram may end in zero padding (lets a sender use equal-size UDP GSO segments).
-- **Clients** ack at least every 100 ms when there's something to ack, drop snapshots for a tick older than one already shown, and drop snapshots until WELCOME (the first reliable message) has arrived. After that they show snapshots even while a reliable message is being resent, and simply don't draw a player whose INFO hasn't arrived yet.
-- **Sessions** end with BYE, or after 5 s without a datagram from the client. Clients send at least one datagram a second (an empty DATA is fine), even when they have nothing to say.
-- **Loss is real.** On the reference box, about 2 datagrams in a million vanish inside the cloud network without any counter noticing. A UDP server must recover without letting that show up in the bot's checks.
-
-Run it with `tide-server --transport udp`, `tide-bot --transport udp` and `tide-bridge --transport udp` (the browser still talks WebSocket to the bridge; the bridge is the UDP client).
-
+`1` bad state · `2` out of range · `3` not water · `4` zone locked · `5` cooler full · `6` not at a town · `7` not enough money · `8` already owned · `9` need previous boat · `10` sold out · `11` cooler empty · `12` rate limited · `13` bad input · `14` pick pending box first · `15` `USE` before cooldown (core).
