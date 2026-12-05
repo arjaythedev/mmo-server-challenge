@@ -1,0 +1,17 @@
+# systemd unit for an entry's run.sh. Copy to /etc/systemd/system/tidepool.service.
+[Unit]
+Description=Tidepool MMO challenge entry
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/entry
+Environment=FRENZY_SEED=0
+ExecStart=/opt/entry/run.sh
+Restart=no
+LimitNOFILE=1000000:1000000
+LimitMEMLOCK=infinity
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target
