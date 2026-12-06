@@ -209,43 +209,34 @@ Official runs use **one bot process**. Cross-checks currently pair bots handled 
 
 We build it as if we were competing.
 
-**Language: Rust.** No GC pauses, full control over memory layout and syscalls. Toolchain is already installed.
+**Language: Rust.** No GC pauses, full control over memory layout and syscalls.
 
 **Architecture:**
 
-- **IO threads (one per core):**
-  - Each runs its own `epoll` loop with `SO_REUSEPORT` on all 16 ports.
-  - Sockets are non-blocking with `TCP_NODELAY`.
-  - Incoming packets are parsed into compact input structs and pushed onto a lock-free queue per thread.
-- **One simulation step per tick:**
-  - Drain the queues.
-  - Move players with terrain checks.
-  - Advance fishing timers. These are timer wheels, not per-player polling, so idle anglers cost nothing.
-  - Replay finished fights. This is about 3,600 cheap float steps per fight, roughly 170 fights/s at 10k players, so it's negligible.
-  - Data lives in struct-of-arrays layout so the hot loops stay cache-friendly.
+- **UDP IO threads (one per port, 16 ports 7000–7015):**
+  - Each IO thread owns one non-blocking UDP socket's receive side: cookie handshakes, acks, reliable reordering, incoming client frames, and 5-second idle timeouts.
+  - Incoming frames are parsed into compact input structs and pushed onto queues drained by the game tick.
+- **One simulation step per tick (20 Hz / 50 ms budget):**
+  - Drain incoming network events and apply player actions.
+  - Move players exactly 5 units per tick along their last direction, advance fishing timers, update the Big Frenzy hotspot, and regrow fish stock.
+  - Replay finished fishing fights (deterministic 60 Hz float steps, taking only microseconds per fight).
+  - Hot per-player fields live in flat struct-of-arrays layout so fan-out stays cache-friendly.
 - **Spatial grid, rebuilt every tick:**
-  - 50-unit cells, built with a counting sort into flat arrays. No hash maps, no allocation.
-  - The 50-unit cell size matches the near tier, so the 7×7 block of cells around a player covers the full 150-unit radius.
-- **Encode once, fan out in parallel:**
-  - Every player's 15-byte STATE record is encoded once per tick.
-  - Each core then builds packets for its own clients. It scans neighbouring cells, applies an exact distance check only on edge cells, and applies the tier rule.
-  - The 5 Hz far tier is **staggered by player id** (`tick % 4 == id % 4`), so load is spread evenly across ticks instead of spiking every 4th tick.
+  - 25-unit cells (`400 × 400`), built with a counting sort into flat arrays. No hash maps, no per-tick allocations.
+  - Each row of cells is scanned only across the width of the 155-unit AOI circle at that row's nearest edge.
+- **Encode once, fan out in parallel (`rayon` across 8 cores):**
+  - Every player's 13-byte core `STATE` record is encoded once per tick.
+  - Each worker builds updates for its slice of viewers, applying distance-tiered rates: within 50 units every tick (20 Hz), and 50–155 units at 5 Hz **staggered by player id** (`(tick + id) % 4 == 0`) so load stays even across ticks.
   - Enter/leave diffs come from a sorted visible-id list per client (a merge diff, no hashing).
-- **One write per client per tick:**
-  - All of a tick's packets go into the client's reusable buffer and are flushed with one `write`.
-  - If we hit a syscall ceiling, the next step is to try `io_uring` batching.
-  - Slow clients whose backlog passes a cap get dropped instead of stalling everyone.
-- **Global fan-out:** feed and minimap events are serialized once and the same bytes are appended to every client buffer.
-- **Measure, then optimize:**
-  - Tools: the bot, `perf`, and a per-phase tick-time histogram.
-  - The video arc: a naive version first, then each optimization with its measured gain.
+- **Two-lane UDP sending (`sendmmsg` batching):**
+  - Reliable messages (joins, chat, results, enters/leaves, extensions) are packed first and resent after 5 ticks if unacked; unreliable `STATE` and `TICK_END` frames follow in datagrams of at most 1,400 bytes, flushed in batches via `sendmmsg`.
+  - Slow clients whose reliable backlog exceeds 512 KB get dropped instead of stalling everyone.
+- **Global fan-out:** feed and minimap events are serialized once into shared buffers and queued across all connected clients.
 
-**Bandwidth estimate:**
+**Bandwidth & measured official result:**
 
-- A swarmer sees ~400 players. About 44 of them are inside 50 units, for **~130 records per tick**.
-- That's ~2 KB per tick, or **~40 KB/s per swarm player**. 3,000 swarmers send roughly 1 Gbps.
-- That's why the official box needs a fast NIC. It also makes bytes-per-player a real thing to optimize.
-- **Measured on the official box:** our server sent about 850 MB/s (~6.8 Gbps, ~50 KB/player/s) at 17,000 players, with 0.045% TCP retransmits and zero ENA allowance drops. On a 2.5 Gbps single-queue VM, the same server topped out at 5,000 because of packet loss, so the NIC really does decide whether the benchmark measures the code or the network.
+- A swarmer sees ~400 players. About 44 of them are inside 50 units, for **~130 records per tick** (~2 KB/tick, or ~40–50 KB/s per swarm player). 3,000 swarmers already send roughly 1 Gbps.
+- **Measured on the official `c6in.2xlarge`:** Tidepool passed the ramp up to **15,000 players** and confirmed **13,000 players** on the full 5-minute hold (p95 tick jitter 31 ms, p99 35 ms, 100% of 62.9 million visibility checks, ~680 MB/s / ~5.4 Gbps outbound, zero UDP drops and zero ENA allowance drops). At 14,000–15,000 players on the 5-minute hold, fan-out hit 49 ms out of 50 ms (~780–817 MB/s). On an earlier 2.5 Gbps single-queue VM, the same server topped out at 5,000 players from packet loss, which is why the official box uses a 12.5 Gbps `c6in` NIC.
 
 **Also in Phase 1:**
 
@@ -270,12 +261,12 @@ The two tests are completely separate. The load test is bots only (no humans dur
 
 - **Same build and config** for the load test and the fun round. No "benchmark mode".
 - **No special-casing bot traffic.** Bots are players: whatever your game sends a human (extension messages included), it sends a bot too, from the same code path. A server that sends rich game data to humans and bare positions to bots is out.
-- **Your game, your client.** Ship a client people can play in the fun round. Browser clients can use our WebSocket bridge, which passes the core plus any extension opcodes through.
-- **Open source.** Official runs are done by us directly from your submission folder in the Pull Request.
-- **Submission:** a Pull Request adding `submissions/<game-name>-<github-username>/` with `install.sh`, `build.sh`, `run.sh`, optional `setup.sh` (sysctl settings), `README.md`, server source, and your playable client. `run.sh` receives `HOTSPOT_SEED` and must accept players on UDP ports 7000–7015 within 30 s.
+- **Browser client required.** Ship a playable browser client in `web/index.html` (committed directly or built into `web/` by `build.sh`). We host the top 5 live in the browser via our WebSocket bridge (`crates/bridge`), which passes the core plus any `0xA0–0xFF` extension opcodes through.
+- **One entry per person, open source (MIT).** Official runs are done by us directly from your submission folder in the Pull Request.
+- **Submission:** a Pull Request adding `submissions/<game-name>-<github-username>/` before December 26, 2026, with `install.sh`, `build.sh`, `run.sh`, optional `setup.sh` (sysctl settings, runs as root after `ops/tune-linux.sh`), `web/index.html`, `README.md`, and server source. `run.sh` runs non-root with `HOTSPOT_SEED` and `PORT` (default `7000`) and must accept UDP players on ports `PORT..PORT+15` within 30 s.
 - **One box only:** no other machines or services.
 - **Normal kernel networking only:** no kernel bypass (see §3).
-- **Disqualification:** breaking any rule disqualifies the entry. Rule gaps get fixed in the next version, not exploited in this one.
+- **Rule freeze & disqualification:** v1 rules are frozen for this challenge. Breaking any rule disqualifies the entry.
 
 ## 10. Design notes
 

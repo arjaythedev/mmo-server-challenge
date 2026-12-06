@@ -4,44 +4,48 @@
 
 As the title says, you can literally build any MMO you want (within the rules outlined below).
 
-I will score your entry based on how many bots your server holds for 5 minutes on a single AWS `c6in.2xlarge`, then the **top 5 most performant entries** will go live for the community to play and rank in a **"fun" round**.
+I will score your entry based on how many bots your server holds for 5 minutes on a single AWS `c6in.2xlarge`, then the **top 5 most performant entries** will go live in the browser for the community to play and rank in a **"fun" round**.
 
 Please don't build something mega-performant that isn't fun, that's not the spirit of this challenge. Make it fast, and make it fun!!
 
-> **Submission deadline: December 26, 2026.** Open a Pull Request adding your entry under `submissions/<game-name>-<github-username>/` (see [How to Submit](#how-to-submit)).
+> **Submission deadline: December 26, 2026.** One entry per person. Open a Pull Request adding your entry under `submissions/<game-name>-<github-username>/` (see [How to Submit](#how-to-submit)). Questions? Open a [GitHub Issue](https://github.com/arjaythedev/mmo-server-challenge/issues).
 
 | Read this | For |
 |---|---|
-| [docs/CORE.md](docs/CORE.md) | **The rules.** The core contract, what the bots check, scoring, and design notes |
+| [docs/CORE.md](docs/CORE.md) | **The rules (v1, frozen).** The core contract, what the bots check, scoring, and design notes |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | The UDP transport (handshake, two lanes, exact datagram layout), core frames, and Tidepool's extension messages |
 | [PRD.md](PRD.md) | The full challenge design and the reasoning behind it |
 
 ## Challenge Rules
 
+- **Rule freeze:** The v1 rules in [docs/CORE.md](docs/CORE.md) are frozen for this challenge. Any future protocol changes will only apply to a future season and will not break existing v1 submissions.
 - **The world:** one shared 10,000 × 10,000 map, 20 ticks a second. No shards or instances: players next to each other always see each other. Splitting the work across threads or processes on the one box is fine. Movement is exact (5 units a tick, no walls) so the bots can check every step.
 - **Visibility:** everyone within 150 units, nobody beyond 155. Players within 50 update every tick (20 Hz); farther ones (50–155) at least 5 times a second (5 Hz).
 - **USE:** the generic server-decided action (a loot drop, a catch, a crit), rolled from the published odds in [data/core.json](data/core.json).
 - **The hotspot:** a seeded point that jumps 3,000 units every minute. Bots crowd it, which is what makes this hard.
 - **The wire format is fixed; how you send it is not.** Pack, batch, thread, and tune however you like (`epoll`, `io_uring`, `sendmmsg`, UDP GSO), short of kernel bypass (no AF_XDP, DPDK, raw sockets, packet-building eBPF, or custom kernels).
 - **No special-casing bots:** bots are players. Whatever your server sends a human (including extension messages) must go through the same code path and build as bots.
-- **Scoring:** ramp up 1,000 bots a minute until a step fails (plus a 500-bot half-step check), then confirm with a 5-minute hold, stepping down 1,000 until one passes. Your score is the highest count that passes the 5-minute hold. Ties break by lower tick-jitter p99 during the hold, then fewer bytes per player per second.
-- **The machine:** AWS `c6in.2xlarge` (8 vCPU, 16 GB RAM, 12.5 Gbps sustained NIC), Ubuntu 24.04, everything in memory, normal kernel networking. Any language or runtime is allowed.
-- **Categories:** **Most Players** (official 5-minute hold leaderboard) and **Best MMO** (community vote on the top 5 most performant entries in the fun round). Entries must be open source and include a playable client.
+- **Scoring:** each valid entry gets one official benchmark run: ramp up 1,000 bots a minute until a step fails (plus a 500-bot half-step check), then confirm with a 5-minute hold, stepping down 1,000 until one passes. Your score is the highest count that passes the 5-minute hold. Ties break by lower tick-jitter p99 during the hold, then fewer bytes per player per second. If a step is void due to load-generator lag, it is rerun automatically (and if a void repeats, we add load-generator capacity).
+- **The machine:** clean AWS `c6in.2xlarge` (8 vCPU, 16 GB RAM, 12.5 Gbps sustained NIC), Ubuntu 24.04, everything in memory, normal kernel networking. Any language or runtime is allowed.
+- **Categories & Fun Round:** **Most Players** (official 5-minute hold leaderboard) and **Best MMO** (community vote). We host the top 5 most performant entries live in the browser (using `crates/bridge` with ~1,000 background bots so the worlds feel alive) for a public community play and voting window. All scores, leaderboard results, and open-source entries are published publicly and featured in the results video.
 
 ## How to Submit
 
 **Deadline: December 26, 2026.**
 
+- **One entry per person.** You can keep pushing updates to your PR as many times as you like until the deadline.
+- **Browser client required.** Ship a playable browser client in `web/` (with an `index.html`, either committed directly or built into `web/` by `build.sh`). We serve `web/` through `crates/bridge`, which proxies WebSocket ↔ UDP for the core plus your `0xA0–0xFF` extension opcodes.
+
 Open a Pull Request that adds **one folder**, `submissions/<game-name>-<github-username>/`, containing:
 
 | File | Required? | What it does |
 |---|---|---|
-| `install.sh` | Required | Runs once as `root` on a clean Ubuntu 24.04 box to install your language toolchain and build dependencies (apt, official tarballs, etc.) |
-| `build.sh` | Required | Builds your server from source as a normal user (pin dependency versions; do not commit prebuilt binaries) |
-| `run.sh` | Required | Starts your server **in the foreground**. Receives `HOTSPOT_SEED` and optional `PORT` (default `7000`), and must accept UDP players on ports `PORT..PORT+15` within 30 seconds |
-| `setup.sh` | Optional | Extra `sysctl` settings applied on top of [ops/tune-linux.sh](ops/tune-linux.sh) |
+| `install.sh` | Required | Runs once as `root` on a clean Ubuntu 24.04 box (no language runtimes preinstalled beyond standard OS packages) to install your toolchain and build dependencies (apt, official tarballs, etc.) |
+| `build.sh` | Required | Runs on the scoring box as a normal user (non-root) with internet access and a 10-minute timeout. Builds your server (and browser bundle, if applicable) from source; pin dependency versions and do not commit prebuilt binaries |
+| `run.sh` | Required | Runs as a normal user (non-root) **in the foreground**. Receives `HOTSPOT_SEED` and `PORT` (default `7000`), and must bind UDP ports `PORT..PORT+15` and answer UDP `HELLO` handshakes within 30 seconds. Restarted fresh for the ramp and for each 5-minute hold or step-down |
+| `setup.sh` | Optional | Runs as `root` **after** [ops/tune-linux.sh](ops/tune-linux.sh) for extra `sysctl` tuning only (put package installs in `install.sh`) |
+| `web/index.html` | Required | Your playable browser client for the fun round (either committed in `web/` or generated into `web/` by `build.sh`) |
 | `README.md` | Required | Your game overview, how to play it, language/stack, and the server optimizations you made |
-| `web/` (or client) | Required | Your playable client for the fun round. Browser clients can connect through `crates/bridge` (which proxies the core plus any `0xA0–0xFF` extension opcodes over WebSocket); if you ship a non-browser client, include build/run steps in your `README.md` |
 | your source code | Required | Source only. Add a `.gitignore` and do not commit build output (`target/`, `node_modules/`, binaries) |
 
 See [entry/](entry/) for Tidepool's working `install.sh`, `build.sh`, `run.sh`, and `setup.sh`.
@@ -49,9 +53,10 @@ See [entry/](entry/) for Tidepool's working `install.sh`, `build.sh`, `run.sh`, 
 ### PR Guidelines
 
 1. **Only touch files inside your `submissions/<game-name>-<github-username>/` folder.** Don't modify shared repo files, bot code, or other people's submissions.
-2. **Pass the conformance check locally first** (see [Check your server conforms](#check-your-server-conforms)). GitHub Actions CI automatically runs `install.sh`, `build.sh`, `run.sh`, and `tide-bot --mode check` on every PR, and your PR must be green to be benchmarked.
-3. **One entry per PR.** You can keep pushing improvements to your PR until the **December 26, 2026** deadline.
+2. **Pass the conformance check locally first** (see [Check your server conforms](#check-your-server-conforms)). GitHub Actions CI automatically runs `install.sh`, `build.sh`, checks `web/index.html`, starts `run.sh`, and runs `tide-bot --mode check` on every PR, and your PR must be green to be benchmarked.
+3. **One entry per person (one folder per PR).** You can update your PR until **December 26, 2026**.
 4. **Open source:** by opening a PR, you license your submission under this repo's [MIT License](LICENSE).
+5. **Questions?** Open a [GitHub Issue](https://github.com/arjaythedev/mmo-server-challenge/issues) on this repo.
 
 ## What's in this repo
 
@@ -91,23 +96,27 @@ Before renting AWS or opening a PR, check that your server speaks the core corre
 cargo build --release -p tide-bot
 ```
 
-Start your server with `HOTSPOT_SEED=42` on UDP ports 7100–7115 (or 7000–7015 on Linux), then run:
+Official Linux runs use **UDP ports 7000–7015** (on macOS, use `--port 7100` instead because macOS AirPlay binds port 7000). Start your server with `HOTSPOT_SEED=42`, then run:
 
 ```bash
-./target/release/tide-bot --port 7100 --seed 42 --transport udp --mode check
+./target/release/tide-bot --port 7000 --seed 42 --transport udp --mode check
 ```
 
-It runs 200 bots for 2 minutes on your own machine and prints every core check with `PASS`, `FAIL`, or `NOT RUN` (a check your server never gave the bots a chance to make, which also fails). It ends with `CONFORMANT` or `NOT CONFORMANT`, and exits `0` or `1`, so it works in CI too. `--count` and `--secs` change the size and length.
+It runs **200 bots for 120 seconds** on your own machine and prints every core check with `PASS`, `FAIL`, or `NOT RUN` (a check your server never gave the bots a chance to make, which also fails). It ends with `CONFORMANT` or `NOT CONFORMANT`, and exits `0` or `1`, so it works in CI too.
+
+- `--count` and `--secs` change the size and length, **but `--secs` must be at least 65** (otherwise the 60-second hotspot jump never happens and `hotspot announced` reports `NOT RUN`). Keep the default `--count 200 --secs 120` so enough `USE` actions happen (at least 1,000 samples) for the 5σ odds check to run.
 
 ## Run the benchmark
 
+Official runs use ports **7000–7015** (pass `--port 7100` on macOS):
+
 ```bash
 cargo build --release
-HOTSPOT_SEED=42 ./target/release/tide-server --port 7100 --transport udp
+HOTSPOT_SEED=42 ./target/release/tide-server --port 7000 --transport udp
 ```
 
 ```bash
-./target/release/tide-bot --port 7100 --seed 42 --transport udp --mode ramp --start 1000 --step 1000 --step-secs 60 --out results/ramp.json
+./target/release/tide-bot --port 7000 --seed 42 --transport udp --mode ramp --start 1000 --step 1000 --step-secs 60 --out results/ramp.json
 ```
 
 - `--seed` must match the server's `HOTSPOT_SEED`, since the bots check the hotspot's position. Official runs draw a fresh one.
@@ -128,7 +137,7 @@ They play the core (40% wander, 40% chase the hotspot, 20% stand and USE), know 
 - **USE:** answered within 2 ticks, too-early ones rejected, balances exact, odds within 5σ over the run.
 - **The hotspot:** at the seeded position.
 - **The transport:** valid frames, datagrams ≤ 1,400 bytes.
-- **Rule-breaking:** every few minutes each bot deliberately breaks a rule, and the server must reject it.
+- **Rule-breaking:** every few minutes each bot deliberately sends `USE` before its 1-second cooldown and checks that the server answers with `REJECT(0x03, 15)`. Malformed core frames (`< 0xA0`) should drop the client.
 
 ## Official box setup
 

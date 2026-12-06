@@ -80,7 +80,7 @@ The jump is fixed on purpose: how tightly the crowd packs depends on how far it 
 
 ## What the bots do
 
-Our bots really play the core: they walk, crowd the hotspot, USE, disconnect and come back. About 40% wander between random points, 40% chase the hotspot (and all run when it moves), and 20% stand around and USE. Every few minutes each bot deliberately breaks a rule (USE too soon, a malformed message) to check that you reject it.
+Our bots really play the core: they walk, crowd the hotspot, USE, disconnect and come back. About 40% wander between random points, 40% chase the hotspot (and all run when it moves), and 20% stand around and USE. Every few minutes each bot deliberately sends `USE` before its 1-second cooldown to check that you answer with `REJECT(0x03, 15)`. In general, valid core frames that break a game rule get `REJECT`, while malformed or unknown `< 0xA0` frames disconnect the client.
 
 They know every bot's true position and inputs, so they check:
 
@@ -101,15 +101,18 @@ Run `tide-bot --mode check` to check your server against all of this on your own
 2. The ramp's best count is where confirmation starts.
 3. Confirm it: a fresh run ramps up to that count, then holds it for 5 minutes. If the hold fails, step down 1,000 and hold again until one passes. **Your score is the highest count that passes the hold.**
 4. Ties: steadier timing (tick jitter p99 during the hold), then fewer bytes per player.
+5. Attempts and voids: each valid entry gets one official ramp and 5-minute confirmation hold (restarting the server fresh for the ramp and for each hold or step-down). If a step is void because the load generator fell behind, it is rerun automatically, and if a void repeats we scale up the load generator.
 
 ## Rules
 
-- **One fixed machine:** AWS `c6in.2xlarge` (8 vCPU, 16 GB), Ubuntu 24.04. Everything in memory, no other machines.
+- **v1 rules are frozen** for this challenge. Any protocol changes will only apply to a future season.
+- **One entry per person.** Submit via Pull Request into `submissions/<game-name>-<github-username>/` before December 26, 2026 (you may update your PR until the deadline).
+- **One fixed machine:** clean AWS `c6in.2xlarge` (8 vCPU, 16 GB), Ubuntu 24.04, with no preinstalled language runtimes beyond standard OS packages. Everything in memory, no other machines. `install.sh` runs once as root; `build.sh` runs on the scoring box as a normal user with network access (10-minute timeout); optional `setup.sh` runs as root after `ops/tune-linux.sh` for extra `sysctl` settings only; `run.sh` runs as a normal user with `HOTSPOT_SEED` and `PORT` (default `7000`) and must answer UDP `HELLO` on `PORT..PORT+15` within 30 s.
 - **Normal kernel networking:** any socket API (epoll, io_uring, `sendmmsg`, UDP GSO). No kernel bypass (AF_XDP, DPDK, raw sockets, packet-building eBPF, custom kernels or modules).
 - **No special-casing bots.** Bots are players. Whatever your game sends a human player (extension messages included), it sends a bot too, from the same code path and the same build.
-- **Fork freely.** You can build on Tidepool or `crates/common` (the core rules and UDP transport), or start from scratch.
-- **Open source.** Submit via Pull Request into `submissions/<game-name>-<github-username>/` (see the README). We build and run every official benchmark directly from your submission, with a fresh `HOTSPOT_SEED` and bot seed drawn at run time.
-- **Your game, your client.** Ship a client people can play in the fun round (browser clients can use our WebSocket bridge, which speaks the core plus any extension opcodes).
+- **Fork freely.** You can build on Tidepool or `crates/common` (the core rules and UDP transport), or start from scratch in any language.
+- **Open source (MIT).** We build and run every official benchmark directly from your submission, with a fresh `HOTSPOT_SEED` and bot seed drawn at run time. All scores and entries are published publicly.
+- **Browser client required.** Ship a playable browser client in `web/index.html` (committed directly or built into `web/` by `build.sh`). We host the top 5 entries live in the browser via `crates/bridge`, which proxies the core plus any `0xA0–0xFF` extension opcodes over WebSocket.
 
 ## The fun round
 

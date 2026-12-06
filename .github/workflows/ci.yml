@@ -123,6 +123,10 @@ jobs:
           set -euo pipefail
           (cd "$ENTRY" && sudo -E bash ./install.sh)
           (cd "$ENTRY" && bash ./build.sh)
+          if [ ! -f "$ENTRY/web/index.html" ]; then
+            echo "ERROR: Missing required browser client at $ENTRY/web/index.html (commit web/index.html or generate it in build.sh)."
+            exit 1
+          fi
 
       - name: Run conformance check against submission
         if: steps.detect.outputs.has_submission == 'true'
