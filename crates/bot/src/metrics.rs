@@ -66,6 +66,8 @@ counters!(
     probes, probe_fail, unexpected_rejects, bytes_in, dgrams_in,
     proto_violations, tick_slots, stalls, loop_iters, loop_slow,
     udp_stale, udp_gap, udp_dup_rel, udp_partial,
+    layer_checks, layer_fail, terrain_checks, terrain_fail, layer_probes, layer_probe_fail,
+    chase_n, chase_in, chase_near,
 );
 pub const NC: usize = C::_N as usize;
 

@@ -11,6 +11,7 @@ submissions/<game-name>-<github-username>/
 ├── run.sh           # starts server in foreground (non-root) on UDP ports PORT..PORT+15 (default 7000-7015)
 ├── setup.sh         # optional: extra sysctl tuning only (runs as root after ops/tune-linux.sh)
 ├── web/index.html   # required: playable browser client (committed or built into web/ by build.sh)
+├── terrain.txt      # optional: core terrain map (docs/CORE.md -> Terrain); CI and official runs pass it to tide-bot --terrain
 ├── README.md        # game overview, how to play, stack, and server optimizations
 └── ...              # your source code (no build artifacts or prebuilt binaries)
 ```

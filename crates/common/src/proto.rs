@@ -12,6 +12,8 @@ pub const MAX_PACKET: usize = 65535;
 pub const C_HELLO: u8 = 0x01;
 pub const C_MOVE: u8 = 0x02;
 pub const C_USE: u8 = 0x03;
+/// `u32 seq, u8 layer`: switch to a terrain layer the current cell allows.
+pub const C_LAYER: u8 = 0x04;
 
 // Core, server -> client
 pub const S_WELCOME: u8 = 0x81;
@@ -91,8 +93,9 @@ pub const FEED_LEGENDARY_BOX: u8 = 4;
 pub const FEED_DEX: u8 = 5;
 pub const FEED_FRENZY: u8 = 6;
 
-// REJECT reasons (1..=15 core, the rest Tidepool's)
+// REJECT reasons (15 and 16 are core, 1..=14 Tidepool's)
 pub const R_TOO_SOON: u8 = 15; // core: USE before its cooldown
+pub const R_LAYER: u8 = 16; // core: LAYER not allowed in the current cell (or >= 4)
 pub const R_BAD_STATE: u8 = 1; // not allowed right now (e.g. line already out)
 pub const R_OUT_OF_RANGE: u8 = 2;
 pub const R_NOT_WATER: u8 = 3;
@@ -290,6 +293,7 @@ pub enum CMsg {
     Hello { name: String },
     Move { seq: u32, dx: f32, dy: f32 },
     Use { seq: u32 },
+    Layer { seq: u32, layer: u8 },
     Cast { x: f32, y: f32 },
     Hook,
     FightEnd { toggles: Vec<u16> },
@@ -325,6 +329,7 @@ pub fn parse_client(op: u8, p: &[u8]) -> Option<CMsg> {
             CMsg::Cast { x, y }
         }
         C_USE => CMsg::Use { seq: r.u32()? },
+        C_LAYER => CMsg::Layer { seq: r.u32()?, layer: r.u8()? },
         C_HOOK => CMsg::Hook,
         C_FIGHT_END => {
             let n = r.u16()? as usize;
@@ -366,6 +371,11 @@ pub fn put_client(buf: &mut Vec<u8>, m: &CMsg) {
         CMsg::Use { seq } => {
             let a = begin(buf, C_USE);
             buf.u32(*seq);
+            end(buf, a);
+        }
+        CMsg::Layer { seq, layer } => {
+            let a = begin(buf, C_LAYER);
+            buf.u32(*seq).u8(*layer);
             end(buf, a);
         }
         CMsg::Cast { x, y } => {

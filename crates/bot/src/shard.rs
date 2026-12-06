@@ -2,14 +2,15 @@
 //! shard share a clock and know each other's true positions and inputs, so
 //! they cross-check what the server tells them about each other.
 //!
-//! The bots speak only the core contract (docs/CORE.md): HELLO, MOVE, USE in;
-//! WELCOME, STATE, LEAVE, INFO, RESULT, HOTSPOT, TICK_END, REJECT out.
+//! The bots speak only the core contract (docs/CORE.md): HELLO, MOVE, USE,
+//! LAYER in; WELCOME, STATE, LEAVE, INFO, RESULT, HOTSPOT, TICK_END, REJECT out.
 //! Extension opcodes (0xA0..=0xFF) are ignored.
 //!
 //! Everything a server sends is treated as untrusted: out-of-range values are
 //! protocol violations (counted, fail the run) and never crash the bot.
 
 use crate::metrics::{C, M};
+use crate::nav::{Nav, Step};
 use mio::net::{TcpStream, UdpSocket};
 use mio::{Events, Interest, Poll, Token};
 use std::collections::{HashMap, VecDeque};
@@ -19,7 +20,8 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tide::core::{core, step_pos, unit_dir, HotspotPath};
+use tide::core::{core, step_terrain, unit_dir, HotspotPath};
+use tide::map::{Field, TerrainMap, FAR, MAX_LAYERS};
 use tide::proto::*;
 use tide::rng::SplitMix64;
 use tide::udp::ClientConn;
@@ -60,6 +62,8 @@ pub struct ShardCfg {
     pub churn_per_min: f64,
     pub connect_per_sec: usize,
     pub udp: bool,
+    /// the terrain map and the shared flow fields
+    pub nav: Arc<Nav>,
 }
 
 /// A bot's connection: a TCP stream, or a UDP socket plus the client side of
@@ -87,6 +91,17 @@ enum Role {
 struct Seen {
     base: u32,
     mask: u64,
+}
+
+/// A LAYER we sent and are waiting on.
+#[derive(Clone, Copy)]
+struct LayerReq {
+    layer: u8,
+    /// last tick we (re)sent it
+    tick: u32,
+    at: Instant,
+    /// deliberately illegal: must be rejected
+    probe: bool,
 }
 
 /// A USE we sent and are waiting on.
@@ -133,6 +148,20 @@ struct Bot {
     move_pend: VecDeque<(u32, Instant)>,
     target: Option<(f32, f32)>,
     pause_until: Instant,
+    /// last tick our position changed (or we set off): for stuck detection
+    moved_tick: u32,
+    // terrain
+    layer: u8,
+    layer_pend: Option<LayerReq>,
+    layer_seq: u32,
+    layer_probe_at: Instant,
+    /// next point on the current flow-field leg
+    goal: Option<(f32, f32)>,
+    /// wanderer: waypoint index (usize::MAX = pick one), arrival slack in cells
+    wp: usize,
+    slack: u16,
+    /// chaser: hotspot period being chased
+    hot_k: u64,
     // USE
     use_seq: u32,
     use_pend: VecDeque<PendingUse>,
@@ -146,14 +175,65 @@ impl Bot {
     fn send(&mut self, m: &CMsg) {
         put_client(&mut self.wbuf, m);
     }
+    /// Stopped, and the server has acknowledged it: our position is final.
+    fn stopped(&self) -> bool {
+        self.have_tick && self.dir == (0.0, 0.0) && self.prev_ack == self.move_seq
+    }
+    /// Heading somewhere for 10+ ticks without moving.
+    fn stuck(&self) -> bool {
+        self.dir != (0.0, 0.0) && self.prev_ack == self.move_seq && self.last_tick >= self.moved_tick + 10
+    }
+    fn send_layer(&mut self, layer: u8, probe: bool, now: Instant) {
+        self.layer_seq += 1;
+        let seq = self.layer_seq;
+        self.layer_pend = Some(LayerReq { layer, tick: self.last_tick, at: now, probe });
+        self.send(&CMsg::Layer { seq, layer });
+    }
+    /// Follow flow field `f` one think. Returns true on arrival (within `slack` cells).
+    fn follow(&mut self, nav: &Nav, f: &Field, slack: u16, now: Instant) -> bool {
+        if let Some(p) = self.layer_pend {
+            if !p.probe {
+                // waiting for our layer switch; resend if it hasn't happened in 10 ticks
+                self.set_dir(0.0, 0.0);
+                if self.last_tick > p.tick + 10 && self.stopped() {
+                    self.send_layer(p.layer, false, now);
+                }
+                return false;
+            }
+        }
+        let replan = match self.goal {
+            None => true,
+            Some((gx, gy)) => (gx - self.x).powi(2) + (gy - self.y).powi(2) < 36.0 || self.stuck(),
+        };
+        if replan {
+            self.goal = None;
+            match nav.plan(f, self.x, self.y, self.layer, slack) {
+                Step::Arrived | Step::Lost => return true,
+                Step::Switch(l) => {
+                    self.set_dir(0.0, 0.0);
+                    if self.stopped() && self.layer_pend.is_none() {
+                        self.send_layer(l, false, now);
+                    }
+                    return false;
+                }
+                Step::Goto(gx, gy) => self.goal = Some((gx, gy)),
+            }
+        }
+        if let Some((gx, gy)) = self.goal {
+            self.set_dir(gx - self.x, gy - self.y);
+        }
+        false
+    }
     /// Head in direction (dx, dy); only sends a MOVE when it really changes.
     fn set_dir(&mut self, dx: f32, dy: f32) {
         let d = unit_dir(dx, dy);
         let changed = (d.0 - self.dir.0).abs() > 0.03 || (d.1 - self.dir.1).abs() > 0.03 || (d == (0.0, 0.0)) != (self.dir == (0.0, 0.0));
         if changed {
-            self.dir = d;
+            // predict with exactly what the server will use: its own normalization of what we send
+            self.dir = unit_dir(d.0, d.1);
             self.move_seq += 1;
             self.move_sent_tick = self.last_tick;
+            self.moved_tick = self.last_tick;
             if self.move_pend.len() >= 8 {
                 self.move_pend.pop_front();
             }
@@ -189,6 +269,8 @@ struct Shard {
     rec_counter: u32,
     connect_queue: VecDeque<Instant>,
     last_pop: Instant,
+    /// hotspot period whose crowd we last sampled
+    chase_sampled: u64,
 }
 
 pub fn run(cfg: ShardCfg) {
@@ -211,6 +293,7 @@ pub fn run(cfg: ShardCfg) {
         rec_counter: 0,
         connect_queue: VecDeque::new(),
         last_pop: Instant::now(),
+        chase_sampled: u64::MAX,
         cfg,
     };
     sh.main_loop();
@@ -409,6 +492,7 @@ impl Shard {
         let name = random_name(&mut rng);
         let first_use = now + Duration::from_secs_f64(2.0 + 10.0 * rng.f64());
         let probe_at = now + Duration::from_secs_f64(20.0 + 60.0 * rng.f64());
+        let layer_probe_at = now + Duration::from_secs_f64(10.0 + 50.0 * rng.f64());
         let mut b = Bot {
             net,
             connected: self.cfg.udp,
@@ -441,6 +525,15 @@ impl Shard {
             move_pend: VecDeque::new(),
             target: None,
             pause_until: now,
+            moved_tick: 0,
+            layer: 0,
+            layer_pend: None,
+            layer_seq: 0,
+            layer_probe_at,
+            goal: None,
+            wp: usize::MAX,
+            slack: 0,
+            hot_k: u64::MAX,
             use_seq: 0,
             use_pend: VecDeque::new(),
             next_use: first_use,
@@ -621,6 +714,13 @@ impl Shard {
                 b.last_rx = now;
                 b.x = x;
                 b.y = y;
+                b.layer = 0;
+                // everyone starts on layer 0, on a cell that allows it
+                self.m.inc(C::terrain_checks);
+                if !self.cfg.nav.map.allowed_at(x, y, 0) {
+                    self.m.inc(C::terrain_fail);
+                }
+                let b = self.bots[slot].as_mut().unwrap();
                 if !b.login_counted {
                     b.login_counted = true;
                     self.m.inc(C::logins);
@@ -728,6 +828,15 @@ impl Shard {
             S_REJECT => {
                 let (Some(rop), Some(_reason)) = (r.u8(), r.u8()) else { return self.violation(line!()) };
                 let b = self.bots[slot].as_mut().unwrap();
+                if rop == C_LAYER {
+                    match b.layer_pend.take() {
+                        Some(p) if p.probe => return true, // the illegal LAYER was rejected: good
+                        _ => {
+                            self.m.inc(C::unexpected_rejects);
+                            return true;
+                        }
+                    }
+                }
                 if rop == C_USE {
                     if let Some(i) = b.use_pend.iter().position(|u| u.probe) {
                         b.use_pend.remove(i);
@@ -747,7 +856,7 @@ impl Shard {
     }
 
     fn on_tick_end(&mut self, slot: usize, r: &mut Rd, now: Instant) -> bool {
-        let (Some(tick), Some(seq), Some(x), Some(y), Some(_flags)) = (r.u32(), r.u32(), r.f32(), r.f32(), r.u8()) else {
+        let (Some(tick), Some(seq), Some(x), Some(y), Some(_flags), Some(layer)) = (r.u32(), r.u32(), r.f32(), r.f32(), r.u8(), r.u8()) else {
             return self.violation(line!());
         };
         let size = core().world.size as f32;
@@ -779,12 +888,42 @@ impl Shard {
         if b.have_tick && tick != b.last_tick + 1 {
             self.m.add(C::missed_ticks, (tick - b.last_tick - 1) as u64);
         }
-        // movement is exact: 5 units a tick in the acknowledged direction, clamped to the world
-        if b.have_tick && tick == b.last_tick + 1 {
+        let map = &*self.cfg.nav.map;
+        let consecutive = b.have_tick && tick == b.last_tick + 1;
+        // layers: unchanged unless we asked (LAYER), and the switch was legal where we stood
+        self.m.inc(C::layer_checks);
+        if layer != b.layer {
+            match b.layer_pend {
+                Some(p) if p.layer == layer => {
+                    b.layer_pend = None;
+                    let legal = layer < MAX_LAYERS && (!consecutive || map.allowed_at(b.x, b.y, layer));
+                    if p.probe {
+                        self.m.inc(C::layer_probe_fail); // an illegal LAYER was applied
+                        self.m.inc(C::layer_fail);
+                    } else if !legal {
+                        self.m.inc(C::layer_fail);
+                    }
+                }
+                _ => self.m.inc(C::layer_fail), // a layer we never asked for
+            }
+        }
+        b.layer = layer;
+        // terrain: you can only ever stand on a cell that allows your layer
+        self.m.inc(C::terrain_checks);
+        if !map.allowed_at(x, y, layer) {
+            self.m.inc(C::terrain_fail);
+        }
+        if (x, y) != (b.x, b.y) {
+            b.moved_tick = tick;
+        }
+        // movement is exact: 5 units a tick in the acknowledged direction, clamped to the
+        // world, sliding along or stopping at cells the map doesn't allow on this layer
+        // (a LAYER is applied before that tick's movement, so this tick's layer counts)
+        if consecutive {
             let (px, py) = (b.x, b.y);
             self.m.inc(C::move_checks);
             let bad = if seq == b.move_seq && b.prev_ack == b.move_seq {
-                let (ex, ey) = step_pos(px, py, b.dir.0, b.dir.1);
+                let (ex, ey) = step_terrain(map, px, py, b.dir.0, b.dir.1, layer);
                 (x - ex).abs() > 0.01 || (y - ey).abs() > 0.01
             } else {
                 // the direction changed this tick: just the speed limit
@@ -875,28 +1014,95 @@ impl Shard {
             }
         }
 
+        // a LAYER probe nobody answered, or a legal one that's taking too long
+        if let Some(p) = b.layer_pend {
+            if p.probe && now - p.at > REPLY {
+                b.layer_pend = None;
+                self.m.inc(C::layer_probe_fail);
+            }
+        }
+        // now and then a deliberately illegal LAYER (a layer this cell doesn't allow)
+        if now >= b.layer_probe_at && b.layer_pend.is_none() && b.stopped() {
+            b.layer_probe_at = now + Duration::from_secs_f64(30.0 + 60.0 * b.rng.f64());
+            let map = &*self.cfg.nav.map;
+            let cell = TerrainMap::cell_of(b.x, b.y);
+            let bad: Vec<u8> = (0..MAX_LAYERS).filter(|&l| !map.allowed(cell, l)).collect();
+            let l = if bad.is_empty() { MAX_LAYERS + b.rng.below(4) as u8 } else { bad[b.rng.below(bad.len() as u32) as usize] };
+            b.send_layer(l, true, now);
+            self.m.inc(C::layer_probes);
+        }
+
         // where to go
         if now < b.pause_until {
             b.set_dir(0.0, 0.0);
             return;
         }
+        let nav = self.cfg.nav.clone();
         let size = core().world.size as f32;
         match b.role {
             Role::Wanderer => {
-                if b.target.is_none() {
-                    let a = b.rng.f64() as f32 * std::f32::consts::TAU;
-                    let d = 200.0 + b.rng.f64() as f32 * 1300.0;
-                    b.target = Some(((b.x + a.cos() * d).clamp(50.0, size - 50.0), (b.y + a.sin() * d).clamp(50.0, size - 50.0)));
+                // follow one of the shared waypoint fields; pick the nearest of 4 random ones
+                if b.wp == usize::MAX {
+                    let cell = TerrainMap::cell_of(b.x, b.y);
+                    let mut best = (FAR, usize::MAX);
+                    for _ in 0..4 {
+                        let i = b.rng.below(nav.waypoints.len() as u32) as usize;
+                        let d = nav.waypoints[i].1.get(cell, b.layer);
+                        if d > 8 && d < best.0 {
+                            best = (d, i);
+                        }
+                    }
+                    if best.1 == usize::MAX {
+                        b.pause_until = now + Duration::from_secs_f64(b.rng.f64() * 2.0);
+                        return;
+                    }
+                    b.wp = best.1;
+                    b.slack = b.rng.below(8) as u16;
+                    b.goal = None;
+                }
+                let wp = b.wp;
+                if b.follow(&nav, &nav.waypoints[wp].1, b.slack, now) {
+                    b.set_dir(0.0, 0.0);
+                    b.wp = usize::MAX;
+                    b.goal = None;
+                    b.pause_until = now + Duration::from_secs_f64(b.rng.f64() * 5.0);
                 }
             }
             Role::Swarmer => {
-                // a spot near the hotspot; pick a new one when it moves
-                let r = core().hotspot.radius as f32;
-                let stale = b.target.is_none_or(|(tx, ty)| ((tx - spot.0).powi(2) + (ty - spot.1).powi(2)).sqrt() > 1.6 * r);
-                if stale {
-                    let a = b.rng.f64() as f32 * std::f32::consts::TAU;
-                    let d = b.rng.f64().sqrt() as f32 * 1.5 * r;
-                    b.target = Some((spot.0 + a.cos() * d, spot.1 + a.sin() * d));
+                // crowd the hotspot: follow this period's field into the circle, then
+                // head for a personal spot within 1.5 radii (where bots stood before terrain)
+                if b.hot_k != k {
+                    b.hot_k = k;
+                    b.goal = None;
+                    b.target = None;
+                }
+                let Some(f) = nav.hotspot_field(k) else {
+                    b.set_dir(0.0, 0.0); // its field is being made (a few ms)
+                    return;
+                };
+                if let Some((tx, ty)) = b.target {
+                    if (tx - b.x).powi(2) + (ty - b.y).powi(2) < 36.0 {
+                        b.set_dir(0.0, 0.0);
+                    } else if b.stuck() {
+                        b.target = None;
+                        b.set_dir(0.0, 0.0);
+                    } else {
+                        b.set_dir(tx - b.x, ty - b.y);
+                    }
+                } else if b.follow(&nav, &f, 0, now) {
+                    let r = core().hotspot.radius as f32;
+                    let mut pick = (b.x, b.y);
+                    for _ in 0..8 {
+                        let a = b.rng.f64() as f32 * std::f32::consts::TAU;
+                        let d = b.rng.f64().sqrt() as f32 * 1.5 * r;
+                        let (tx, ty) = ((spot.0 + a.cos() * d).clamp(0.0, size), (spot.1 + a.sin() * d).clamp(0.0, size));
+                        if nav.map.line_clear(b.x, b.y, tx, ty, b.layer) {
+                            pick = (tx, ty);
+                            break;
+                        }
+                    }
+                    b.target = Some(pick);
+                    b.goal = None;
                 }
             }
             Role::User => {
@@ -905,28 +1111,49 @@ impl Shard {
                     let d = 30.0 + b.rng.f64() as f32 * 120.0;
                     b.target = Some(((b.x + a.cos() * d).clamp(50.0, size - 50.0), (b.y + a.sin() * d).clamp(50.0, size - 50.0)));
                 }
-            }
-        }
-        match b.target {
-            Some((tx, ty)) => {
-                let (dx, dy) = (tx - b.x, ty - b.y);
-                if dx * dx + dy * dy < 36.0 {
-                    b.set_dir(0.0, 0.0);
-                    if b.role != Role::Swarmer {
-                        b.target = None;
-                        b.pause_until = now + Duration::from_secs_f64(b.rng.f64() * 5.0);
+                match b.target {
+                    Some((tx, ty)) => {
+                        let (dx, dy) = (tx - b.x, ty - b.y);
+                        // arrived, or walked into terrain this layer can't cross
+                        if dx * dx + dy * dy < 36.0 || b.stuck() {
+                            b.set_dir(0.0, 0.0);
+                            b.target = None;
+                            b.pause_until = now + Duration::from_secs_f64(b.rng.f64() * 5.0);
+                        } else {
+                            b.set_dir(dx, dy);
+                        }
                     }
-                } else {
-                    b.set_dir(dx, dy);
+                    None => b.set_dir(0.0, 0.0),
                 }
             }
-            None => b.set_dir(0.0, 0.0),
         }
     }
 
     // ------------------------------------------------------------ cross-checks
 
     fn checks(&mut self) {
+        // 0. how many hotspot chasers made it, sampled 1 s before each jump
+        let every = core().hotspot.every_ticks;
+        let k = (self.max_tick / every) as u64;
+        if self.max_tick % every >= every - 20 && self.chase_sampled != k {
+            self.chase_sampled = k;
+            if let Some((hx, hy)) = self.spot(k) {
+                let r = core().hotspot.radius as f32;
+                for b in self.bots.iter().flatten() {
+                    if b.welcomed && b.role == Role::Swarmer {
+                        self.m.inc(C::chase_n);
+                        let d2 = (b.x - hx).powi(2) + (b.y - hy).powi(2);
+                        if d2 <= r * r {
+                            self.m.inc(C::chase_in);
+                        }
+                        // chasers aim at spots spread over 1.5 radii (only 44% of that disc is inside r)
+                        if d2 <= (1.5 * r + 6.0).powi(2) {
+                            self.m.inc(C::chase_near);
+                        }
+                    }
+                }
+            }
+        }
         // 1. positions and over-sharing on sampled STATE records
         let mut keep = Vec::new();
         let checks = std::mem::take(&mut self.pchecks);

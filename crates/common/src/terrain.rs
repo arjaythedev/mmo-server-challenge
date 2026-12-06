@@ -6,6 +6,11 @@
 //! ```
 //! Piers stick out of the coast every 500 units; each of the 10 towns has a
 //! building (fish house + shop) on land and a dock where you board your boat.
+//!
+//! This geometry is for drawing and for Tidepool's own rules (casting, zones,
+//! towns). Where a player can *stand* is the core terrain map
+//! (`data/tidepool_terrain.txt`, see `tidepool_map` below and crate::map),
+//! generated from this geometry so the two always line up.
 
 pub const WORLD: f32 = 10000.0;
 pub const SHORE_WIDTH: f64 = 500.0;
@@ -115,30 +120,6 @@ pub fn is_open_water(x: f64, y: f64) -> bool {
     !is_land(x, y) && !on_pier(x, y) && !on_dock(x, y)
 }
 
-/// Can a vessel stand at (x, y)? On foot: land, piers, docks. Boats: open
-/// water in a zone their level allows.
-#[inline]
-pub fn walkable(vessel: u8, x: f64, y: f64) -> bool {
-    if !in_bounds(x, y) {
-        return false;
-    }
-    if vessel == VESSEL_FOOT {
-        is_land(x, y) || on_pier(x, y) || on_dock(x, y)
-    } else {
-        is_open_water(x, y) && zone_at(x, y) <= vessel
-    }
-}
-
-/// Same as `walkable` but forgiving within `eps` of a boundary, for the bot,
-/// so tiny float differences between implementations never count as cheating.
-pub fn walkable_eps(vessel: u8, x: f64, y: f64, eps: f64) -> bool {
-    walkable(vessel, x, y)
-        || walkable(vessel, x + eps, y)
-        || walkable(vessel, x - eps, y)
-        || walkable(vessel, x, y + eps)
-        || walkable(vessel, x, y - eps)
-}
-
 /// Distance to the nearest town building.
 pub fn near_building(x: f64, y: f64, radius: f64) -> Option<usize> {
     let i = nearest_town(y);
@@ -151,26 +132,130 @@ pub fn near_building(x: f64, y: f64, radius: f64) -> Option<usize> {
     }
 }
 
+/// Tidepool's layers (core terrain): 0 = on foot, 1 = in a boat.
+pub const LAYER_FOOT: u8 = 0;
+pub const LAYER_BOAT: u8 = 1;
+
+/// Tidepool's core terrain map, from the geometry above. Per 25 x 25 cell:
+/// - any overlap with a town dock -> `3` (foot + boat: where you launch and land),
+/// - the centre line of a pier runs through it -> `1` (foot; piers are thin, so
+///   they take one row of cells instead of two),
+/// - the cell centre is land -> `1` (foot),
+/// - otherwise open water -> `2` (boat).
+///
+/// `cargo run -p tide --example gen_terrain > data/tidepool_terrain.txt`
+/// writes it; a test keeps the committed file equal to this.
+pub fn tidepool_map() -> crate::map::TerrainMap {
+    let t = &crate::core::core().terrain;
+    let (g, cs) = (t.grid, t.cell);
+    let mut cells = vec![0u8; g * g];
+    for r in 0..g {
+        let (y0, y1) = (r as f64 * cs, (r + 1) as f64 * cs);
+        for c in 0..g {
+            let (x0, x1) = (c as f64 * cs, (c + 1) as f64 * cs);
+            let (cx, cy) = (x0 + cs / 2.0, y0 + cs / 2.0);
+            let dock = (0..TOWN_COUNT).any(|i| {
+                let (dx0, dx1, dy0, dy1) = dock_rect(i);
+                dx0 < x1 && dx1 > x0 && dy0 < y1 && dy1 > y0
+            });
+            let pier = {
+                let mut hit = false;
+                let mut py = PIER_FIRST_Y;
+                while py <= WORLD as f64 {
+                    if py >= y0 && py < y1 {
+                        let px = coast_x(py);
+                        hit |= px - 5.0 < x1 && px + PIER_LENGTH > x0;
+                    }
+                    py += PIER_SPACING;
+                }
+                hit
+            };
+            cells[r * g + c] = if dock {
+                3
+            } else if pier || is_land(cx, cy) {
+                1
+            } else {
+                2
+            };
+        }
+    }
+    crate::map::TerrainMap::from_cells(cells)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map::{Field, TerrainMap, FAR};
+
     #[test]
     fn layout_is_sane() {
+        let m = tidepool_map();
         for i in 0..TOWN_COUNT {
             let (bx, by) = building_pos(i);
-            assert!(walkable(VESSEL_FOOT, bx, by));
+            assert!(m.allowed_at(bx as f32, by as f32, LAYER_FOOT));
             let (x0, x1, y0, y1) = dock_rect(i);
             let my = (y0 + y1) / 2.0;
-            assert!(walkable(VESSEL_FOOT, x1 - 1.0, my));
-            assert!(on_dock(x1 - 1.0, my));
-            // water just past the dock end is reachable by boat
-            assert!(walkable(VESSEL_BAY, x1 + 2.0, my));
-            let _ = x0;
+            // the whole dock is foot + boat
+            for x in [x0 + 1.0, (x0 + x1) / 2.0, x1 - 1.0] {
+                assert!(on_dock(x, my));
+                assert!(m.allowed_at(x as f32, my as f32, LAYER_FOOT) && m.allowed_at(x as f32, my as f32, LAYER_BOAT));
+            }
+            // open water past the dock end is boat only
+            assert!(m.allowed_at(x1 as f32 + 30.0, my as f32, LAYER_BOAT));
+            assert!(!m.allowed_at(x1 as f32 + 30.0, my as f32, LAYER_FOOT));
         }
         assert_eq!(zone_at(2000.0, 100.0), ZONE_NEARSHORE);
         assert_eq!(zone_at(5000.0, 100.0), ZONE_OFFSHORE);
-        assert!(!walkable(VESSEL_BAY, 5000.0, 100.0));
-        assert!(walkable(VESSEL_OFFSHORE, 5000.0, 100.0));
-        assert!(walkable(VESSEL_FOOT, 700.0, 5000.0));
+        assert!(m.allowed_at(5000.0, 100.0, LAYER_BOAT) && !m.allowed_at(5000.0, 100.0, LAYER_FOOT));
+        assert!(m.allowed_at(700.0, 5000.0, LAYER_FOOT) && !m.allowed_at(700.0, 5000.0, LAYER_BOAT));
+        // piers are walkable out to (almost) their end
+        let py = PIER_FIRST_Y as f32 + 1.0;
+        assert!(m.allowed_at(coast_x(py as f64) as f32 + 190.0, py, LAYER_FOOT));
+    }
+
+    #[test]
+    fn tidepool_map_is_valid_and_committed() {
+        let m = tidepool_map();
+        let s = m.validate().unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!((s.layers, s.blocked), (2, 0));
+        // only the 10 docks join foot and boat
+        assert!(m.cells.iter().filter(|&&c| c == 3).count() >= TOWN_COUNT);
+        let file = include_str!("../../../data/tidepool_terrain.txt");
+        assert!(TerrainMap::parse(file).unwrap() == m, "data/tidepool_terrain.txt is stale: cargo run -p tide --example gen_terrain > data/tidepool_terrain.txt");
+    }
+
+    #[test]
+    fn field_reaches_an_offshore_hotspot_from_the_beach_through_a_dock() {
+        let m = tidepool_map();
+        // a hotspot far out at sea
+        let (hx, hy) = (6000.0f32, 5200.0f32);
+        let f = Field::build(&m, Field::circle_seeds(&m, hx, hy, 200.0));
+        // a player on the beach by Destin (town 5), on foot
+        let (bx, by) = building_pos(5);
+        let mut cell = TerrainMap::cell_of(bx as f32 + 20.0, by as f32);
+        let mut layer = LAYER_FOOT;
+        assert!(m.allowed(cell, layer));
+        let start = f.get(cell, layer);
+        assert!(start != FAR && start > 0);
+        // follow the field down to the hotspot, noting where we switch layers
+        let mut switched_at = None;
+        let mut steps = 0;
+        while f.get(cell, layer) > 0 {
+            let d = f.get(cell, layer);
+            if layer == LAYER_FOOT && m.allowed(cell, LAYER_BOAT) && f.get(cell, LAYER_BOAT) < d {
+                layer = LAYER_BOAT;
+                switched_at = Some(cell);
+            } else {
+                cell = m.neighbours(cell).into_iter().flatten().find(|&n| m.allowed(n, layer) && f.get(n, layer) == d - 1).expect("downhill");
+            }
+            steps += 1;
+            assert!(steps < 2000);
+        }
+        let at = switched_at.expect("took a boat");
+        let (x, y) = m.centre(at);
+        assert!(on_dock(x as f64, y as f64) || m.mask(at) == 3);
+        assert_eq!(m.mask(at), 3);
+        let (cx, cy) = m.centre(cell);
+        assert!(((cx - hx).powi(2) + (cy - hy).powi(2)).sqrt() <= 200.0);
     }
 }

@@ -38,9 +38,25 @@ pub struct Use {
     pub outcomes: Vec<Outcome>,
 }
 
+/// The terrain map's shape and the anti-gaming limits (docs/CORE.md -> Terrain).
+#[derive(Deserialize, Debug, Clone)]
+pub struct Terrain {
+    /// side of a map cell, in world units
+    pub cell: f64,
+    /// cells per side (grid * cell = world size)
+    pub grid: usize,
+    /// layers a cell's hex digit can allow (bit k = layer k)
+    pub layers: u8,
+    /// at most this share of cells may be blocked for everyone ('0')
+    pub max_blocked: f64,
+    /// every aligned window x window block of cells needs a non-blocked cell
+    pub window: usize,
+}
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct Core {
     pub world: World,
+    pub terrain: Terrain,
     pub hotspot: Hotspot,
     #[serde(rename = "use")]
     pub use_: Use,
@@ -83,6 +99,37 @@ pub fn step_pos(x: f32, y: f32, dx: f32, dy: f32) -> (f32, f32) {
     let s = c.step() as f32;
     let size = c.world.size as f32;
     ((x + dx * s).clamp(0.0, size), (y + dy * s).clamp(0.0, size))
+}
+
+/// Exact core movement with terrain, for a player on `layer`. One tick:
+/// (tx, ty) = step_pos(...). If the map allows `layer` in the cell of
+/// (tx, ty), move there. Otherwise slide: x only if dx != 0 and the cell of
+/// (x + dx*5 clamped, y) allows it, else y only if dy != 0 and the cell of
+/// (x, y + dy*5 clamped) allows it, else stay put. All in f32, so the server,
+/// the bots and any client prediction agree bit for bit. With the open map
+/// (no map file: every cell '1', everyone on layer 0) this is `step_pos`.
+#[inline]
+pub fn step_terrain(map: &crate::map::TerrainMap, x: f32, y: f32, dx: f32, dy: f32, layer: u8) -> (f32, f32) {
+    let (tx, ty) = step_pos(x, y, dx, dy);
+    if map.allowed_at(tx, ty, layer) {
+        return (tx, ty);
+    }
+    let c = core();
+    let s = c.step() as f32;
+    let size = c.world.size as f32;
+    if dx != 0.0 {
+        let sx = (x + dx * s).clamp(0.0, size);
+        if map.allowed_at(sx, y, layer) {
+            return (sx, y);
+        }
+    }
+    if dy != 0.0 {
+        let sy = (y + dy * s).clamp(0.0, size);
+        if map.allowed_at(x, sy, layer) {
+            return (x, sy);
+        }
+    }
+    (x, y)
 }
 
 /// Normalize a MOVE direction the way the server must.
@@ -163,5 +210,67 @@ mod tests {
             assert!(p.x >= 500.0 && p.x <= 9500.0 && p.y >= 500.0 && p.y <= 9500.0);
         }
         assert_eq!(step_pos(9998.0, 0.0, 1.0, 0.0), (10000.0, 0.0));
+        assert_eq!(c.terrain.grid as f64 * c.terrain.cell, c.world.size);
+    }
+
+    use crate::map::TerrainMap;
+
+    /// A map that is all '1' except the given (col, row) -> digit cells.
+    fn map_with(cells: &[(usize, usize, u8)]) -> TerrainMap {
+        let mut m = TerrainMap::open();
+        for &(c, r, d) in cells {
+            m.set(c, r, d);
+        }
+        m
+    }
+
+    #[test]
+    fn step_terrain_open_map_is_step_pos() {
+        let m = TerrainMap::open();
+        let (dx, dy) = unit_dir(3.0, -4.0);
+        let mut p = (5000.0f32, 5000.0f32);
+        for _ in 0..1000 {
+            let q = step_terrain(&m, p.0, p.1, dx, dy, 0);
+            assert_eq!(q, step_pos(p.0, p.1, dx, dy));
+            p = q;
+        }
+        // world edge: clamped exactly like step_pos, x = 10000 is cell 399
+        assert_eq!(step_terrain(&m, 9998.0, 0.0, 1.0, 0.0, 0), (10000.0, 0.0));
+        assert_eq!(TerrainMap::cell_of(10000.0, 10000.0), 399 * 400 + 399);
+        assert_eq!(step_terrain(&m, 9998.0, 9999.0, 1.0, 0.0, 0), (10000.0, 9999.0));
+        // layer 1 is not allowed anywhere on the open map: stay put
+        assert_eq!(step_terrain(&m, 100.0, 100.0, 1.0, 0.0, 1), (100.0, 100.0));
+    }
+
+    #[test]
+    fn step_terrain_blocked_and_slides() {
+        // cell (4, 4) = x,y in [100, 125) is water ('2'): blocked on foot
+        let m = map_with(&[(4, 4, 2)]);
+        // walking east into it from (97, 110): stopped at the edge
+        assert_eq!(step_terrain(&m, 97.0, 110.0, 1.0, 0.0, 0), (97.0, 110.0));
+        // ...but a boat (layer 1) on the water cell can't leave it onto land
+        assert_eq!(step_terrain(&m, 110.0, 110.0, 1.0, 0.0, 1), (115.0, 110.0));
+        assert_eq!(step_terrain(&m, 122.0, 110.0, 1.0, 0.0, 1), (122.0, 110.0));
+        assert_eq!(step_terrain(&m, 110.0, 110.0, 0.6, 0.8, 1), (113.0, 114.0));
+        // diagonal into the blocked cell from the west: slides along y
+        let (dx, dy) = unit_dir(1.0, 1.0);
+        let (tx, ty) = step_pos(98.0, 98.0, dx, dy);
+        assert!(!m.allowed_at(tx, ty, 0));
+        // x-only target (101.5, 98) is in cell (4, 3) which is open: slide along x
+        assert_eq!(step_terrain(&m, 98.0, 98.0, dx, dy, 0), (98.0 + dx * 5.0, 98.0));
+        // slide y: x-only target blocked, y-only target open
+        let m = map_with(&[(4, 4, 2), (4, 3, 2)]);
+        assert_eq!(step_terrain(&m, 98.0, 98.0, dx, dy, 0), (98.0, 98.0 + dy * 5.0));
+        // corner: everything ahead blocked -> stay
+        let m = map_with(&[(4, 4, 2), (4, 3, 2), (3, 4, 2)]);
+        assert_eq!(step_terrain(&m, 98.0, 98.0, dx, dy, 0), (98.0, 98.0));
+        // a '3' (dock) cell is open to both layers
+        let m = map_with(&[(4, 4, 3)]);
+        assert_eq!(step_terrain(&m, 97.0, 110.0, 1.0, 0.0, 0), (102.0, 110.0));
+        assert!(m.allowed_at(102.0, 110.0, 1) && !m.allowed_at(97.0, 110.0, 1));
+        // world edge with a blocked edge cell: clamp first, then the map decides
+        let m = map_with(&[(399, 0, 0)]);
+        assert_eq!(step_terrain(&m, 9973.0, 10.0, 1.0, 0.0, 0), (9973.0, 10.0));
+        assert_eq!(step_terrain(&m, 9960.0, 10.0, 1.0, 0.0, 0), (9965.0, 10.0));
     }
 }

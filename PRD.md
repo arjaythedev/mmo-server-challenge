@@ -15,7 +15,7 @@ A public challenge: **build any MMO you like, and make its server hold as many p
 
 ## 2. The reference game: Tidepool (our entry, not a rule)
 
-Everything in this section is Tidepool's own design, sent as extension messages on top of the core. Other entries make their own games. Two things here come from the core: movement is open (no walls; you can walk into the sea, and you're in your boat if you own one), and Tidepool's Big Frenzy is the core hotspot, so it can land anywhere on the map. Its USE is a crab trap (press T).
+Everything in this section is Tidepool's own design, sent as extension messages on top of the core. Other entries make their own games. Two things here come from the core: movement follows Tidepool's terrain map (land is on foot, water is by boat, and the 10 docks are where you launch a free skiff or go ashore; bought boats unlock deeper fishing zones), and Tidepool's Big Frenzy is the core hotspot, so it can land anywhere on the map. Its USE is a crab trap (press T).
 
 ### 2.1 The map
 
@@ -126,7 +126,7 @@ The full contract is [docs/CORE.md](docs/CORE.md); byte layouts of the transport
 - **Client → server (core):** HELLO, MOVE (a direction, never a position), USE.
 - **Server → client (core):** WELCOME, STATE (13-byte records: id, x, y, flags), LEAVE, INFO (name), RESULT (USE outcome and balance), HOTSPOT, TICK_END (every player, every tick), REJECT.
 - **Opcodes 0xA0–0xFF in both directions are yours** for everything your game adds. The bots ignore them, but whatever your game sends a human it also sends a bot.
-- Movement is exact: 100 units/s in the last MOVE's direction, clamped to the 10,000 × 10,000 world, no walls.
+- Movement is exact: 100 units/s in the last MOVE's direction, clamped to the 10,000 × 10,000 world and to the game's terrain map (players slide along walls and stop in corners; a LAYER message switches layer where the map allows it). No map means an open world.
 - USE rolls one outcome from the published table in `data/core.json`; the bots check the odds and every balance.
 - The reference server, bot and bridge also speak the same core over TCP (`--transport tcp`) for local development and comparison.
 
@@ -271,6 +271,6 @@ The two tests are completely separate. The load test is bots only (no humans dur
 ## 10. Design notes
 
 - **Spawn points are each game's choice.** Spreading spawns out thins crowds and raises the score; that's a legitimate design lever, and the fun round judges whether the game still makes sense.
-- **No walls for core movement.** Core movement stays exact on an open plane so the bots can check every step across completely different games.
+- **Terrain through one shared map.** Games can have walls, water and layers, but only as a terrain map the bots also load, so every step stays checkable across completely different games. Validity rules (at most 20% blocked, one connected map, open ground under every hotspot) stop terrain being used to thin crowds.
 - **Lighter games vs. richer games.** The performance benchmark measures capacity, and the top-5 community fun round ensures winners are real games people enjoy playing.
 - **Cross-thread verification.** Cross-checks currently pair bots handled by the same load-generator thread. Inferring that grouping and treating pairs differently violates the no-special-casing rule and disqualifies the entry (verified by auditing top entries' source code).

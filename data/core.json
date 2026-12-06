@@ -9,6 +9,14 @@
     "near": 50,
     "far_every": 4
   },
+  "terrain": {
+    "_comment": "Optional per-game map (docs/CORE.md -> Terrain): grid x grid cells of cell x cell units, each a hex digit = bitmask of the layers allowed there. No map = every cell '1' (layer 0 only, open world).",
+    "cell": 25,
+    "grid": 400,
+    "layers": 4,
+    "max_blocked": 0.20,
+    "window": 10
+  },
   "hotspot": {
     "every_ticks": 1200,
     "radius": 200,

@@ -44,7 +44,7 @@ jobs:
             sleep 1
           done
 
-          if ! ./target/release/tide-bot --port 7000 --seed 42 --transport udp --mode check --count 200 --secs 120; then
+          if ! ./target/release/tide-bot --port 7000 --seed 42 --transport udp --terrain data/tidepool_terrain.txt --mode check --count 200 --secs 120; then
             echo "--- server log ---"
             tail -n 100 /tmp/tidepool.log || true
             exit 1
@@ -158,7 +158,12 @@ jobs:
             exit 1
           fi
 
-          if ! ./target/release/tide-bot --port 7000 --seed 42 --transport udp --mode check --count 200 --secs 120; then
+          # an entry with terrain ships its map as terrain.txt in its folder (docs/CORE.md -> Terrain)
+          TERRAIN=()
+          if [ -f "$ENTRY/terrain.txt" ]; then
+            TERRAIN=(--terrain "$ENTRY/terrain.txt")
+          fi
+          if ! ./target/release/tide-bot --port 7000 --seed 42 --transport udp "${TERRAIN[@]}" --mode check --count 200 --secs 120; then
             echo "--- submission server log ---"
             tail -n 100 /tmp/submission.log || true
             exit 1

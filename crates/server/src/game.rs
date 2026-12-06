@@ -18,7 +18,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tide::data::{game, NUM_STATS, STAT_BITE, STAT_LINE, STAT_LUCK, STAT_MARKET, STAT_REEL, STAT_ROD};
 use tide::proto::*;
-use tide::core::{core, HotspotPath};
+use tide::core::{core, step_terrain, HotspotPath};
+use tide::map::TerrainMap;
 use tide::rng::SplitMix64;
 use tide::rules;
 use tide::sim::{replay, FightParams, Outcome};
@@ -145,6 +146,8 @@ pub struct World {
     move_seq: Vec<u32>,
     names: Vec<String>,
     boat_lv: Vec<u8>,
+    /// core terrain layer (Tidepool: 0 on foot, 1 in a boat)
+    layers: Vec<u8>,
     dirs: Vec<(f32, f32)>, // movement direction (hot copy of Player::dir)
     chat_idx: Vec<u32>,
     recs: Vec<[u8; STATE_RECORD]>,
@@ -157,6 +160,8 @@ pub struct World {
     conn_slot: HashMap<u32, usize>,
     pending: HashMap<u32, (Peer, u32)>,
     // world
+    /// core terrain: which layers may stand in each cell (data/tidepool_terrain.txt)
+    map: TerrainMap,
     grid: Grid,
     stock: Vec<f32>,
     big: HotspotPath, // the core hotspot; Tidepool's Big Frenzy
@@ -199,6 +204,7 @@ struct FanCtx<'a> {
     xs: &'a [f32],
     ys: &'a [f32],
     states: &'a [u8],
+    layers: &'a [u8],
     move_seq: &'a [u32],
     names: &'a [String],
     chat_idx: &'a [u32],
@@ -211,7 +217,7 @@ struct FanCtx<'a> {
 }
 
 impl World {
-    pub fn new(frenzy_seed: u64) -> Self {
+    pub fn new(frenzy_seed: u64, map: TerrainMap) -> Self {
         let g = game();
         let mut rng = SplitMix64(frenzy_seed ^ 0xA5A5_5A5A_DEAD_BEEF ^ now_nanos());
         let zf = |rng: &mut SplitMix64| ZoneFrenzy { active: None, next_start: 600 + rng.below(1200) };
@@ -230,6 +236,7 @@ impl World {
             move_seq: Vec::new(),
             names: Vec::new(),
             boat_lv: Vec::new(),
+            layers: Vec::new(),
             dirs: Vec::new(),
             chat_idx: Vec::new(),
             recs: Vec::new(),
@@ -240,6 +247,7 @@ impl World {
             next_id: 1,
             conn_slot: HashMap::new(),
             pending: HashMap::new(),
+            map,
             grid: Grid::new(),
             stock: vec![1.0; STOCK_GRID * STOCK_GRID],
             big: HotspotPath::new(frenzy_seed),
@@ -270,6 +278,7 @@ impl World {
             self.move_seq.push(0);
             self.names.push(String::new());
             self.boat_lv.push(0);
+            self.layers.push(0);
             self.dirs.push((0.0, 0.0));
             self.chat_idx.push(NONE);
             self.recs.push([0; STATE_RECORD]);
@@ -281,9 +290,20 @@ impl World {
         let id = self.next_id;
         self.next_id += 1;
         let name = clean_name(name, id);
-        // spawn somewhere random on the beach
-        let y = 200.0 + self.rng.f64() * 9600.0;
-        let x = terrain::coast_x(y) - 10.0 - self.rng.f64() * 60.0;
+        // spawn somewhere random on the beach, on a cell that allows layer 0
+        // (the core rule: everyone starts on foot)
+        let (mut x, mut y) = (0.0, 0.0);
+        for _ in 0..64 {
+            y = 200.0 + self.rng.f64() * 9600.0;
+            x = terrain::coast_x(y) - 10.0 - self.rng.f64() * 60.0;
+            if self.map.allowed_at(x as f32, y as f32, terrain::LAYER_FOOT) {
+                break;
+            }
+            if self.map.allowed_at(x as f32 - 25.0, y as f32, terrain::LAYER_FOOT) {
+                x -= 25.0; // a cell inland
+                break;
+            }
+        }
         self.alive[slot] = true;
         self.ids[slot] = id;
         self.xs[slot] = x as f32;
@@ -295,6 +315,7 @@ impl World {
         self.move_seq[slot] = 0;
         self.names[slot] = name;
         self.boat_lv[slot] = 0;
+        self.layers[slot] = terrain::LAYER_FOOT;
         self.dirs[slot] = (0.0, 0.0);
         self.chat_idx[slot] = NONE;
         let v = &mut self.views[slot];
@@ -499,6 +520,7 @@ impl World {
             CMsg::Hello { .. } => self.reject(slot, C_HELLO, R_BAD_STATE),
             CMsg::Move { seq, dx, dy } => self.on_move(slot, seq, dx, dy),
             CMsg::Use { seq } => self.on_use(slot, seq),
+            CMsg::Layer { layer, .. } => self.on_layer(slot, layer),
             CMsg::Cast { x, y } => self.on_cast(slot, x, y),
             CMsg::Hook => self.on_hook(slot),
             CMsg::FightEnd { toggles } => self.on_fight_end(slot, &toggles),
@@ -531,6 +553,52 @@ impl World {
         self.send_wallet(slot, W_UPDATE, |_| {});
     }
 
+    /// Core LAYER: switch to a layer the current cell allows. Applied as it
+    /// is drained, so before this tick's movement. In Tidepool, layer 1 is
+    /// your boat: everyone has a free skiff to launch from a dock (the core
+    /// doesn't let a game gate layer switches); bought boats unlock deeper
+    /// fishing zones. Coming ashore at a dock sells your catch.
+    fn on_layer(&mut self, slot: usize, layer: u8) {
+        if !self.map.allowed_at(self.xs[slot], self.ys[slot], layer) {
+            return self.reject(slot, C_LAYER, R_LAYER);
+        }
+        let old = self.layers[slot];
+        if layer == old {
+            return;
+        }
+        self.layers[slot] = layer;
+        if self.players[slot].as_ref().unwrap().cast.is_some() {
+            self.escape(slot, ESC_MOVED);
+        }
+        self.update_vessel(slot);
+        if old == terrain::LAYER_BOAT && layer == terrain::LAYER_FOOT {
+            if let Some((n, total)) = self.sell_all(slot) {
+                return self.send_wallet(slot, W_SOLD, |e| {
+                    e.u16(n).u64(total);
+                });
+            }
+        }
+        self.send_wallet(slot, W_UPDATE, |_| {});
+    }
+
+    /// Tidepool's vessel bits (drawing): your best boat while on layer 1
+    /// (at least the free skiff, drawn as the bay boat), on foot otherwise.
+    fn update_vessel(&mut self, slot: usize) {
+        let vessel = if self.layers[slot] == terrain::LAYER_BOAT { self.boat_lv[slot].max(terrain::VESSEL_BAY) } else { terrain::VESSEL_FOOT };
+        let act = state_act(self.states[slot]);
+        self.states[slot] = pack_state(vessel, act);
+    }
+
+    /// Deepest fishing zone you may cast into: your boat's level while
+    /// you're in it (the skiff is level 0: shore water), shore water on foot.
+    fn fishing_level(&self, slot: usize) -> u8 {
+        if self.layers[slot] == terrain::LAYER_BOAT {
+            self.boat_lv[slot]
+        } else {
+            0
+        }
+    }
+
     fn on_move(&mut self, slot: usize, seq: u32, dx: f32, dy: f32) {
         let dir = tide::core::unit_dir(dx, dy);
         self.move_seq[slot] = seq;
@@ -546,7 +614,7 @@ impl World {
         let g = game();
         let tick = self.tick;
         let (px, py) = (self.xs[slot], self.ys[slot]);
-        let vessel = state_vessel(self.states[slot]);
+        let level = self.fishing_level(slot);
         let p = self.players[slot].as_ref().unwrap();
         let err = if p.cast.is_some() || p.dir != (0.0, 0.0) {
             Some(R_BAD_STATE)
@@ -556,7 +624,7 @@ impl World {
             Some(R_OUT_OF_RANGE)
         } else if !terrain::in_bounds(x as f64, y as f64) || !terrain::is_open_water(x as f64, y as f64) {
             Some(R_NOT_WATER)
-        } else if terrain::zone_at(x as f64, y as f64) > vessel {
+        } else if terrain::zone_at(x as f64, y as f64) > level {
             Some(R_ZONE_LOCKED)
         } else {
             None
@@ -836,6 +904,7 @@ impl World {
         p.cents -= g.boats[level as usize].price * 100;
         p.boat_level = level;
         self.boat_lv[slot] = level;
+        self.update_vessel(slot);
         self.send_wallet(slot, W_BOAT, |e| {
             e.u8(level);
         });
@@ -968,31 +1037,12 @@ impl World {
             if dx == 0.0 && dy == 0.0 {
                 continue;
             }
-            // Core movement is exact and open: everyone moves 5 units a
-            // tick wherever they go. Tidepool only decides what you're in:
-            // on foot on land, in your boat (if you own one) on water.
-            let boat_level = self.boat_lv[slot];
-            let vessel = state_vessel(self.states[slot]);
-            let (nx, ny) = tide::core::step_pos(self.xs[slot], self.ys[slot], dx, dy);
+            // Core movement: 5 units a tick, except into a cell the map
+            // doesn't allow on your layer (Tidepool: water on foot, land in
+            // a boat), where you slide along the edge or stop.
+            let (nx, ny) = step_terrain(&self.map, self.xs[slot], self.ys[slot], dx, dy, self.layers[slot]);
             self.xs[slot] = nx;
             self.ys[slot] = ny;
-            let on_land = terrain::walkable(terrain::VESSEL_FOOT, nx as f64, ny as f64);
-            let new_vessel = if on_land { terrain::VESSEL_FOOT } else { boat_level };
-            if new_vessel != vessel {
-                let act = state_act(self.states[slot]);
-                self.states[slot] = pack_state(new_vessel, act);
-                if new_vessel == terrain::VESSEL_FOOT && terrain::on_dock(nx as f64, ny as f64) {
-                    if let Some((n, total)) = self.sell_all(slot) {
-                        self.send_wallet(slot, W_SOLD, |e| {
-                            e.u16(n).u64(total);
-                        });
-                    } else {
-                        self.send_wallet(slot, W_UPDATE, |_| {});
-                    }
-                } else {
-                    self.send_wallet(slot, W_UPDATE, |_| {});
-                }
-            }
         }
 
         // fishing timers
@@ -1188,6 +1238,7 @@ impl World {
             xs: &self.xs,
             ys: &self.ys,
             states: &self.states,
+            layers: &self.layers,
             move_seq: &self.move_seq,
             names: &self.names,
             chat_idx: &self.chat_idx,
@@ -1402,7 +1453,7 @@ fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
     }
     let te = if c.udp { &mut view.unrel } else { &mut *out };
     let a = begin(te, S_TICK_END);
-    te.u32(tick).u32(c.move_seq[v]).f32(vx).f32(vy).u8(c.states[v]);
+    te.u32(tick).u32(c.move_seq[v]).f32(vx).f32(vy).u8(c.states[v]).u8(c.layers[v]);
     end(te, a);
     std::mem::swap(&mut view.vis, &mut view.vis_new);
 }

@@ -10,6 +10,8 @@
 //!   --workers N   fan-out threads, default = cores
 //!   --transport T tcp (default) or udp (see tide::udp); UDP uses one IO thread per port
 //!   --senders N   UDP only: N threads do the sendmmsg calls (0 = fan-out workers send inline)
+//!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default data/tidepool_terrain.txt;
+//!                 `none` = the open map. Pass the same file to tide-bot --terrain.
 
 mod game;
 mod net;
@@ -53,7 +55,26 @@ fn main() {
         if udp { "udp" } else { "tcp" },
         if udp { nports as usize } else { io }
     );
-    let mut world = game::World::new(seed);
+    let terrain = arg("--terrain").unwrap_or_else(|| "data/tidepool_terrain.txt".into());
+    let map = if terrain == "none" {
+        tide::map::TerrainMap::open()
+    } else {
+        match tide::map::TerrainMap::load(&terrain) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("terrain map: {e}");
+                std::process::exit(1);
+            }
+        }
+    };
+    match map.validate() {
+        Ok(s) => eprintln!("terrain: {terrain} ({} layers, {:.2}% blocked, valid)", s.layers, 100.0 * s.blocked_share()),
+        Err(e) => {
+            eprintln!("terrain map {terrain} breaks the core map rules: {}", e.join("; "));
+            std::process::exit(1);
+        }
+    }
+    let mut world = game::World::new(seed, map);
     world.udp = udp;
     game::run(world, ios, stats);
 }

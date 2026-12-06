@@ -15,9 +15,37 @@ The bots are the judges. They can only judge a server if they know what "correct
 - One shared **2D world, 10,000 × 10,000 units.** Every player is in it at the same time.
 - **No splitting players up.** No shards, instances, layers, or copies of the world: two players standing next to each other must always see each other, wherever they connected and whenever they joined. (The bots check this, so a split world fails visibility on its own.)
 - **Splitting the work is fine.** Inside your server, divide the map however you like: regions per thread, several processes on the one box, cores owning slices of the world. Players must not be able to tell.
-- **Movement is exact and open.** A player moves at **100 units/s (5 units per tick)** in the direction of their last MOVE, clamped to the world edges. No walls or terrain block core movement. Your game can draw anything it likes on the map and add any mechanics, but it can't change where a player is.
+- **Movement is exact.** A player moves at **100 units/s (5 units per tick)** in the direction of their last MOVE, clamped to the world edges, except where your game's **terrain map** says they can't stand (see [Terrain](#terrain)). Your game can draw anything it likes and add any mechanics, but only the map and the movement rule below decide where a player is.
 - **20 ticks a second.** Every player gets a TICK_END every tick.
 - **The hotspot.** A point that jumps to a new seeded position every 60 s (see below). Your game decides what it means (a feeding frenzy, a boss, a sale, a meteor shower). Bots crowd it, which is what makes this hard.
+
+## Terrain
+
+A game may ship a **terrain map**: which **layers** may stand in each 25 × 25 cell of the world. A layer is whatever your game wants it to be (Tidepool: layer 0 is on foot, layer 1 is in a boat; it could be ground and air, or surface and dungeon). Every player is on exactly one layer, starting on **layer 0** when they join.
+
+**The map file** is text: **400 lines of 400 characters**. Line *r* covers y in `[25r, 25r + 25)`, character *c* covers x in `[25c, 25c + 25)`. Each character is a hex digit: a bitmask of the layers allowed in that cell (bit 0 = layer 0 … bit 3 = layer 3; `1` = layer 0 only, `3` = layers 0 and 1, `0` = blocked for everyone). The cell of a position is `c = clamp(floor(x / 25), 0, 399)`, `r` likewise, computed in f32 (so x = 10,000 is in cell 399). The shape and limits are in [`data/core.json`](../data/core.json) (`terrain`).
+
+**No map file means every cell is `1`**: layer 0 everywhere, the open world, so a game with no terrain needs nothing.
+
+**The movement rule** (every tick, on the server; the bots compute the same thing in f32): let `(tx, ty)` be the usual clamped 5-unit step.
+
+1. If `(tx, ty)`'s cell allows your layer, move there.
+2. Otherwise, if `dx ≠ 0` and the cell of `(clamp(x + 5·dx), y)` allows it, move along x only.
+3. Otherwise, if `dy ≠ 0` and the cell of `(x, clamp(y + 5·dy))` allows it, move along y only.
+4. Otherwise, stay put.
+
+So players slide along walls and stop in corners. The reference code is `core::step_terrain` in [`crates/common/src/core.rs`](../crates/common/src/core.rs).
+
+**Switching layers** is the core message `LAYER` (below): it is valid when the layer is below 4 and **the player's current cell allows it** (asking for the layer you're already on is a harmless no-op), and it takes effect when the server reads it, before that tick's movement. Anything else gets `REJECT(0x04, 16)`. A game may not add its own conditions to a core layer switch (Tidepool gives everyone a free skiff rather than charging for the boat layer); what being on a layer *means* for your game's own mechanics is up to you.
+
+**Valid maps.** Terrain decides where crowds can stand, so it's a lever on crowd density, and the bots check every map before a run (an official run refuses an invalid one):
+
+1. At most **20%** of cells are blocked (`0`).
+2. **Everything is connected:** take the (cell, layer) pairs the map allows; you can step between 4-neighbour cells that both allow your layer, or switch layer in a cell that allows both. Every pair must reach every other.
+3. **No dead zones:** every aligned 10 × 10-cell window (250 × 250 units) has at least one non-blocked cell, so the hotspot always has open ground near it.
+4. **Spawns** are your call, but every player must appear on a cell that allows layer 0 (the bots check every WELCOME).
+
+**Shipping a map.** Put the file in your submission (for example `submissions/<game>-<you>/terrain.txt`) and have your server load it. Official runs (and the CI conformance check) pass the same file to the bots with `tide-bot --terrain <file>`; with no file the bots assume the open map. Tidepool's is [`data/tidepool_terrain.txt`](../data/tidepool_terrain.txt), generated from its coastline by `cargo run -p tide --example gen_terrain`.
 
 ## What every player sees
 
@@ -54,6 +82,7 @@ A client must keep working when datagrams are lost, duplicated or reordered (the
 | 0x01 | HELLO | `str name` | First message. Name ≤ 16 bytes of letters, digits, space, `_ - .`; otherwise the server picks one. |
 | 0x02 | MOVE | `u32 seq, f32 dx, f32 dy` | A direction (the server normalizes it; 0,0 = stop). Stays in effect until the next MOVE. |
 | 0x03 | USE | `u32 seq` | The generic action. At most once per second per player; earlier → REJECT. |
+| 0x04 | LAYER | `u32 seq, u8 layer` | Switch terrain layer. Valid if `layer < 4` and your current cell allows it; otherwise `REJECT(0x04, 16)`. Applied before that tick's movement. |
 
 ### Server → client
 
@@ -65,8 +94,8 @@ A client must keep working when datagrams are lost, duplicated or reordered (the
 | 0x84 | INFO | `u32 id, str name` | Before a player's first STATE record. |
 | 0x85 | RESULT | `u32 seq, u16 outcome, u64 balance` | Answer to USE, within 2 ticks. |
 | 0x86 | HOTSPOT | `u32 tick, f32 x, f32 y, f32 radius` | On join and whenever the hotspot moves. |
-| 0x87 | TICK_END | `u32 tick, u32 lastMoveSeq, f32 x, f32 y, u8 flags` | Every player, every tick, after everything else for that tick. Your own position and flags. |
-| 0x88 | REJECT | `u8 opcode, u8 reason` | A message that broke a rule. |
+| 0x87 | TICK_END | `u32 tick, u32 lastMoveSeq, f32 x, f32 y, u8 flags, u8 layer` | Every player, every tick, after everything else for that tick. Your own position, flags and terrain layer (after this tick). |
+| 0x88 | REJECT | `u8 opcode, u8 reason` | A message that broke a rule (core reasons: `15` USE too soon, `16` LAYER not allowed here). |
 
 ### USE: the server-decided action
 
@@ -80,12 +109,12 @@ The jump is fixed on purpose: how tightly the crowd packs depends on how far it 
 
 ## What the bots do
 
-Our bots really play the core: they walk, crowd the hotspot, USE, disconnect and come back. About 40% wander between random points, 40% chase the hotspot (and all run when it moves), and 20% stand around and USE. Every few minutes each bot deliberately sends `USE` before its 1-second cooldown to check that you answer with `REJECT(0x03, 15)`. In general, valid core frames that break a game rule get `REJECT`, while malformed or unknown `< 0xA0` frames disconnect the client.
+Our bots really play the core: they walk, crowd the hotspot, USE, switch layers, disconnect and come back. About 40% wander between random waypoints, 40% chase the hotspot (and all run when it moves), and 20% stand around and USE. With a terrain map they find their way with flow fields over (cell, layer), switching layer where the map allows it (in Tidepool: launching from a dock to reach a frenzy at sea). Every few minutes each bot deliberately sends `USE` before its 1-second cooldown to check that you answer with `REJECT(0x03, 15)`, and `LAYER` to a layer its cell doesn't allow to check for `REJECT(0x04, 16)`. In general, valid core frames that break a game rule get `REJECT`, while malformed or unknown `< 0xA0` frames disconnect the client.
 
 They know every bot's true position and inputs, so they check:
 
 - **Timing:** tick arrival jitter (p95 under 50 ms, p99 under 100 ms), input-to-response latency, missed ticks, dropped players.
-- **Movement:** every TICK_END position is exactly where the inputs say.
+- **Movement:** every TICK_END position is exactly where the inputs and the terrain map say, every player always stands on a cell that allows their layer, and the layer only changes when they asked for a layer their cell allows.
 - **Visibility:** near players every tick, far players at least every 4 ticks, nobody beyond 155.5 units, positions exact.
 - **USE:** answered within 2 ticks, too-early ones rejected, balances exact, odds within 5σ.
 - **Hotspot:** at the seeded position.
@@ -120,7 +149,7 @@ The top 5 servers by score go live, and the community plays them and votes on th
 
 ## Design notes
 
-- **No walls for core movement.** Keeping core movement exact on an open 10,000 × 10,000 plane is what lets the bots check every step without a shared collision map. Games can still express terrain or hazards through their own rules (zones, damage, slowdowns, water vs. land), as long as core movement matches the contract.
+- **Terrain is part of the core, through one shared map.** Walls, water and cliffs are part of what makes a world feel like a place, so a game can have them, but they have to come as a map file the bots also load: that's what keeps every step checkable. The map also decides where crowds can form, which is why the validity rules exist: no walling off most of the world, no unreachable pockets, no dead zones around the hotspot. Terrain that isn't in the map (slowdowns, damage, zones) is still fine as your own game rules, as long as core movement matches the contract.
 - **Spawn points are each game's choice.** Where new players appear (a beach, towns, random coordinates) is game design, so the core does not restrict it. Spreading spawns out thins crowds and can raise your score; the fun round judges whether the game still feels great to play.
 - **Lighter vs. richer games.** A server that sends minimal data outside the core can score higher than a heavier game; the top-5 fun round is the counterweight so winning takes both speed and a real game.
 - **No special-casing bots.** All bots connect from the load generator's addresses, so the no-special-casing rule is enforced by auditing the open-source code of top entries.

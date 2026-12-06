@@ -24,7 +24,7 @@ All official benchmark runs use **UDP** on ports **7000–7015** (each client pi
 ### Two lanes
 
 - **Unreliable lane:** `STATE` (`0x82`) and `TICK_END` (`0x87`). Sent once, never resent; the next tick replaces a lost one.
-- **Reliable lane:** every other frame (`HELLO`, `MOVE`, `USE`, `WELCOME`, `LEAVE`, `INFO`, `RESULT`, `HOTSPOT`, `REJECT`, and extension messages). Grouped into numbered messages of whole frames (at most `REL_MAX = 1,300` bytes each), resent until acknowledged, and delivered in order.
+- **Reliable lane:** every other frame (`HELLO`, `MOVE`, `USE`, `LAYER`, `WELCOME`, `LEAVE`, `INFO`, `RESULT`, `HOTSPOT`, `REJECT`, and extension messages). Grouped into numbered messages of whole frames (at most `REL_MAX = 1,300` bytes each), resent until acknowledged, and delivered in order.
 
 Within a tick, a client reassembles frames in order: **reliable frames, then `STATE`, then `TICK_END`**.
 
@@ -64,6 +64,7 @@ See [CORE.md](CORE.md) for the exact game semantics and bot verification rules.
 | `0x01` | `HELLO` | `str name` | First message. Characters outside ASCII letters, digits, space, `_ - .` are stripped; if empty or > 16 bytes, server picks a name. |
 | `0x02` | `MOVE` | `u32 seq, f32 dx, f32 dy` | Direction vector (normalized by server; `0,0` = stop). Stays in effect until next `MOVE`. |
 | `0x03` | `USE` | `u32 seq` | Generic server-decided action rolled from [`data/core.json`](../data/core.json). At most once per second (20 ticks); earlier → `REJECT(0x03, 15)`. |
+| `0x04` | `LAYER` | `u32 seq, u8 layer` | Switch to terrain layer `layer` ([CORE.md → Terrain](CORE.md#terrain)). Valid if `layer < 4` and the player's current cell allows it (the current layer again is a no-op); applied when read, before that tick's movement. Otherwise → `REJECT(0x04, 16)`. |
 
 ### Server → client (core)
 
@@ -75,20 +76,20 @@ See [CORE.md](CORE.md) for the exact game semantics and bot verification rules.
 | `0x84` | `INFO` | `u32 id, str name` | Sent when a player enters view, before their first `STATE` record. |
 | `0x85` | `RESULT` | `u32 seq, u16 outcome, u64 balance` | Answer to `USE` within 2 ticks (`outcome` index into `data/core.json`, cumulative `balance`). |
 | `0x86` | `HOTSPOT` | `u32 tick, f32 x, f32 y, f32 radius` | Sent on join and whenever the hotspot moves (every 1,200 ticks / 60 s). |
-| `0x87` | `TICK_END` | `u32 tick, u32 lastMoveSeq, f32 x, f32 y, u8 flags` | Sent to every player, every tick, as the last frame of the tick. |
-| `0x88` | `REJECT` | `u8 opcode, u8 reason` | Sent when a client message breaks a rule (`reason = 15` for `USE` before cooldown). |
+| `0x87` | `TICK_END` | `u32 tick, u32 lastMoveSeq, f32 x, f32 y, u8 flags, u8 layer` | Sent to every player, every tick, as the last frame of the tick. `layer` = the player's terrain layer after this tick (always `0` with no terrain map). |
+| `0x88` | `REJECT` | `u8 opcode, u8 reason` | Sent when a client message breaks a rule (core reasons: `15` for `USE` before cooldown, `16` for a `LAYER` the current cell doesn't allow). |
 
 ---
 
 ## Tidepool extension frames (`0xA0–0xFF`, reference game only)
 
-Everything below is specific to **Tidepool** (our reference fishing MMO) and is **not** required for other entries. Game data lives in [`data/game_data.json`](../data/game_data.json), formulas in [`crates/common/src/rules.rs`](../crates/common/src/rules.rs), terrain in [`crates/common/src/terrain.rs`](../crates/common/src/terrain.rs), and the deterministic 60 Hz fight sim in [`crates/common/src/sim.rs`](../crates/common/src/sim.rs) (JS port: [`web/sim.js`](../web/sim.js)).
+Everything below is specific to **Tidepool** (our reference fishing MMO) and is **not** required for other entries. Game data lives in [`data/game_data.json`](../data/game_data.json), formulas in [`crates/common/src/rules.rs`](../crates/common/src/rules.rs), terrain geometry in [`crates/common/src/terrain.rs`](../crates/common/src/terrain.rs) (its core terrain map is [`data/tidepool_terrain.txt`](../data/tidepool_terrain.txt): `1` land and piers, `2` open water, `3` docks; layer `0` on foot, `1` in a boat), and the deterministic 60 Hz fight sim in [`crates/common/src/sim.rs`](../crates/common/src/sim.rs) (JS port: [`web/sim.js`](../web/sim.js)).
 
 ### Client → server (Tidepool extensions)
 
 | Op | Name | Payload | Notes |
 |---|---|---|---|
-| `0xA1` | `CAST` | `f32 x, f32 y` | Must be stopped, idle, cooler not full, target within 80 units, open water, zone ≤ vessel. |
+| `0xA1` | `CAST` | `f32 x, f32 y` | Must be stopped, idle, cooler not full, target within 80 units, open water, zone ≤ your boat's level while you're in it (shore water on foot or in the free skiff). |
 | `0xA2` | `HOOK` | *(empty)* | During `WAITING` = spooked. During `BITING` within window = fight starts. Late = `MISSED`. |
 | `0xA3` | `FIGHT_END` | `u16 n, n × u16 toggleTick` | Strictly increasing 60 Hz sim ticks where button changed (`n ≤ 7200`). |
 | `0xA4` | `SELL` | *(empty)* | Within 60 units of a town fish house (same for `BUY_BOAT` and `OPEN_BOX`). |
@@ -108,7 +109,9 @@ Everything below is specific to **Tidepool** (our reference fishing MMO) and is 
 | `0xA5` | `WORLD` | `u32 tick, u8 n, n × [u8 zone, f32 x, f32 y, f32 radius, u32 endTick], 1024 × u8 density` |
 | `0xA6` | `BOBBERS` | `u32 tick, u16 n, n × (u32 id, i8 dx, i8 dy)` (bobber offsets for visible casting/fighting players) |
 
-**Tidepool `flags` byte (in `STATE` and `TICK_END`):** bits `0–1` vessel (`0` on foot, `1` bay boat, `2` offshore boat), bits `2–4` activity (`0` idle, `1` waiting, `2` biting, `3` fighting).
+**Tidepool `flags` byte (in `STATE` and `TICK_END`):** bits `0–1` vessel (`0` on foot, `1` bay boat or the free skiff, `2` offshore boat; a player on layer 1 shows their best boat), bits `2–4` activity (`0` idle, `1` waiting, `2` biting, `3` fighting).
+
+**Boats in Tidepool** are core layer 1: walk onto a fish house dock and send `LAYER 1` to launch (everyone has a free skiff), `LAYER 0` on a dock to go ashore, which also sells your catch (`WALLET` kind `1`). Water is a wall on foot and the beach is a wall in a boat.
 
 ### `FISH` subtypes (`0xA1`)
 
@@ -143,4 +146,4 @@ u8 kind, kind payload
 
 ### `REJECT` reasons (`0x88`)
 
-`1` bad state · `2` out of range · `3` not water · `4` zone locked · `5` cooler full · `6` not at a town · `7` not enough money · `8` already owned · `9` need previous boat · `10` sold out · `11` cooler empty · `12` rate limited · `13` bad input · `14` pick pending box first · `15` `USE` before cooldown (core).
+`1` bad state · `2` out of range · `3` not water · `4` zone locked · `5` cooler full · `6` not at a town · `7` not enough money · `8` already owned · `9` need previous boat · `10` sold out · `11` cooler empty · `12` rate limited · `13` bad input · `14` pick pending box first · `15` `USE` before cooldown (core) · `16` `LAYER` not allowed in this cell (core).

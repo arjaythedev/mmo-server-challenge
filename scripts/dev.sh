@@ -18,7 +18,7 @@ DEV_CHEATS=1 HOTSPOT_SEED=$SEED ./target/release/tide-server --port "$PORT" --tr
 sleep 0.5
 TIDE_SERVER=127.0.0.1:$PORT ./target/release/tide-bridge --listen 127.0.0.1:${WEB_PORT:-8090} --transport "$T" &
 if [ "$BOTS" -gt 0 ]; then
-  ./target/release/tide-bot --port "$PORT" --seed "$SEED" --threads 2 --transport "$T" --mode hold --warmup instant --count "$BOTS" --secs 86400 > results/bots.log 2>&1 &
+  ./target/release/tide-bot --port "$PORT" --seed "$SEED" --terrain data/tidepool_terrain.txt --threads 2 --transport "$T" --mode hold --warmup instant --count "$BOTS" --secs 86400 > results/bots.log 2>&1 &
 fi
 echo "open http://127.0.0.1:${WEB_PORT:-8090}  (server log: results/server.log)"
 wait

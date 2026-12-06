@@ -7,6 +7,8 @@
 //!   tide-bot ... --mode hold --count 5000 --secs 300 [--warmup ramp|instant]
 //!   tide-bot ... --mode check [--count 200 --secs 120]   (quick conformance checklist)
 //!   add --transport udp to talk to a server started with --transport udp
+//!   add --terrain <map file> when the game has a terrain map (docs/CORE.md -> Terrain);
+//!   official runs pass the entry's own map file to both the server and the bots
 //!
 //! A hold first ramps up to `--count` at the ramp's pace (`--start`, `--step`,
 //! `--step-secs`; steps aren't judged), then judges `--secs` at that count. So
@@ -20,6 +22,7 @@
 //! (odds or protocol), 3 load generator stalled (void).
 
 mod metrics;
+mod nav;
 mod shard;
 
 use metrics::{C, M};
@@ -143,6 +146,9 @@ fn evaluate(w: &M, players: usize, window_secs: f64) -> (Verdict, Vec<String>, S
         ("USE answered late", C::use_late, C::uses),
         ("USE unanswered", C::use_noreply, C::uses),
         ("too-early USE accepted", C::probe_fail, C::probes),
+        ("layer switches", C::layer_fail, C::layer_checks),
+        ("terrain", C::terrain_fail, C::terrain_checks),
+        ("illegal LAYER accepted", C::layer_probe_fail, C::layer_probes),
     ];
     for (name, f, n) in exact {
         let r = ratio(g(*f), g(*n).max(1));
@@ -242,6 +248,36 @@ fn main() {
     let out: String = arg("--out", String::new());
     let udp = arg("--transport", "tcp".to_string()) == "udp";
     let bot_seed: u64 = arg("--bot-seed", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64);
+    let terrain: String = arg("--terrain", String::new());
+
+    // The terrain map: the bots check it against the core map rules before
+    // anything else, since a map decides where crowds can stand.
+    let map = if terrain.is_empty() || terrain == "none" {
+        Ok(tide::map::TerrainMap::open())
+    } else {
+        tide::map::TerrainMap::load(&terrain).map_err(|e| vec![e])
+    };
+    let (map, map_note) = match map.and_then(|m| m.validate().map(|s| (m, s))) {
+        Ok((m, s)) => {
+            let what = if terrain.is_empty() || terrain == "none" { "no map: open world".to_string() } else { terrain.clone() };
+            let note = format!("{what} ({} layer{}, {:.1}% blocked, connected)", s.layers, if s.layers == 1 { "" } else { "s" }, 100.0 * s.blocked_share());
+            (m, note)
+        }
+        Err(errs) => {
+            eprintln!("terrain map invalid: {}", errs.join("; "));
+            if check {
+                eprintln!();
+                eprintln!("CONFORMANCE CHECK");
+                eprintln!("  {:<8} {:<26} {}", "FAIL", "terrain map valid", errs.join("; "));
+                eprintln!("NOT CONFORMANT: the terrain map breaks the core map rules (docs/CORE.md -> Terrain).");
+                std::process::exit(1);
+            }
+            eprintln!("RUN INVALID: the terrain map breaks the core map rules");
+            std::process::exit(2);
+        }
+    };
+    eprintln!("terrain: {map_note}");
+    let nav = nav::Nav::new(map, seed, bot_seed);
 
     let mut addrs: Vec<SocketAddr> = Vec::new();
     for p in port..port + nports {
@@ -279,6 +315,7 @@ fn main() {
             churn_per_min: churn,
             connect_per_sec: rate,
             udp,
+            nav: nav.clone(),
         };
         joins.push(std::thread::Builder::new().name(format!("shard-{i}")).spawn(move || shard::run(cfg)).unwrap());
     }
@@ -349,8 +386,23 @@ fn main() {
         let t_a = Instant::now();
         let mut next_print = Instant::now() + Duration::from_secs(30);
         let end = Instant::now() + Duration::from_secs(secs);
+        // per hotspot period: how much of the chasing crowd reached it (sampled 1 s before the jump)
+        let mut chase_seen = (a.get(C::chase_n), a.get(C::chase_in), a.get(C::chase_near));
+        let mut chase_prev = chase_seen;
         while Instant::now() < end {
             std::thread::sleep(Duration::from_secs(1));
+            let now_m = snapshot();
+            let cur = (now_m.get(C::chase_n), now_m.get(C::chase_in), now_m.get(C::chase_near));
+            if cur != chase_seen && cur == chase_prev {
+                let (n, i, near) = (cur.0 - chase_seen.0, cur.1 - chase_seen.1, cur.2 - chase_seen.2);
+                eprintln!(
+                    "  hotspot period: {i} of {n} chasers inside the radius ({:.0}%), {near} within 1.5 radii where they aim ({:.0}%)",
+                    100.0 * ratio(i, n),
+                    100.0 * ratio(near, n)
+                );
+                chase_seen = cur;
+            }
+            chase_prev = cur;
             if Instant::now() >= next_print {
                 next_print += Duration::from_secs(30);
                 let w = snapshot().minus(&a);
@@ -423,7 +475,7 @@ fn main() {
     let valid = odds_ok && (conclusive || mode != "hold");
     if check {
         let conformant = match &hold_window {
-            Some((w, secs)) => checklist(w, count, *secs, odds_ok, conclusive, &odds_notes),
+            Some((w, secs)) => checklist(w, count, *secs, odds_ok, conclusive, &odds_notes, &map_note),
             None => false,
         };
         stop.store(true, Ordering::Relaxed);
@@ -462,12 +514,14 @@ fn main() {
 /// The conformance checklist: every core check, its sample count, and pass /
 /// fail. A check that never ran counts as a failure, so a silent server can't
 /// pass. Returns true when everything passed.
-fn checklist(w: &M, players: usize, secs: f64, odds_ok: bool, odds_conclusive: bool, odds_notes: &[String]) -> bool {
+fn checklist(w: &M, players: usize, secs: f64, odds_ok: bool, odds_conclusive: bool, odds_notes: &[String], map_note: &str) -> bool {
     let g = |c: C| w.get(c);
     let slots = g(C::tick_slots);
     let mut rows: Vec<(Option<bool>, String, String)> = Vec::new();
     let mut row = |ok: Option<bool>, name: &str, detail: String| rows.push((ok, name.to_string(), detail));
     let need = |n: u64, ok: bool| if n == 0 { None } else { Some(ok) };
+    // the map was checked at startup (an invalid one never gets this far)
+    row(Some(true), "terrain map valid", map_note.to_string());
     // rate-style checks (same limits as a scored run)
     row(Some(w.welcomed as f64 >= Limits::POPULATION * players as f64), "players connected", format!("{} of {players}", w.welcomed));
     let (p95, p99) = (w.tick_lat.pct(0.95), w.tick_lat.pct(0.99));
@@ -494,6 +548,9 @@ fn checklist(w: &M, players: usize, secs: f64, odds_ok: bool, odds_conclusive: b
         ("USE answered in 2 ticks", C::use_late, C::uses),
         ("USE always answered", C::use_noreply, C::uses),
         ("too-early USE rejected", C::probe_fail, C::probes),
+        ("layer switches exact", C::layer_fail, C::layer_checks),
+        ("terrain respected", C::terrain_fail, C::terrain_checks),
+        ("illegal LAYER rejected", C::layer_probe_fail, C::layer_probes),
     ];
     for (name, f, n) in exact {
         let ok = ratio(g(*f), g(*n).max(1)) <= Limits::EXACT || g(*f) <= 1;
@@ -539,7 +596,7 @@ fn print_line(n: usize, w: &M, v: &Verdict, fails: &[String]) {
     let vis_n = w.get(C::vis_near) + w.get(C::vis_far);
     let vis_f = w.get(C::vis_near_fail) + w.get(C::vis_far_fail);
     eprintln!(
-        "{:>7} players | {} | tick jitter p50 {:.0} p95 {:.0} p99 {:.0} ms | input p95 {:.0} ms | vis {:.3}% ({} checks) | moves {} uses {} | {}",
+        "{:>7} players | {} | tick jitter p50 {:.0} p95 {:.0} p99 {:.0} ms | input p95 {:.0} ms | vis {:.3}% ({} checks) | moves {} uses {} | chasers at the hotspot {:.0}% | {}",
         n,
         label(v),
         w.tick_lat.pct(0.5),
@@ -550,6 +607,7 @@ fn print_line(n: usize, w: &M, v: &Verdict, fails: &[String]) {
         vis_n,
         w.get(C::move_checks),
         w.get(C::uses),
+        100.0 * ratio(w.get(C::chase_in), w.get(C::chase_n)),
         fails.join("; ")
     );
 }

@@ -5,16 +5,16 @@
 // tier colors for loot, and the same flat-vector fish art.
 import { FightSim } from './sim.js?v=4';
 import { fishSvg } from './fish.js?v=4';
-import * as T from './terrain.js?v=4';
+import * as T from './terrain.js?v=5';
 
 // ------------------------------------------------------------ protocol
-// core: HELLO, MOVE, USE; 0xA0+ are Tidepool's extensions
-const C = { HELLO: 1, MOVE: 2, USE: 3, CAST: 0xa1, HOOK: 0xa2, FIGHT_END: 0xa3, SELL: 0xa4, BUY_BOAT: 0xa5, OPEN_BOX: 0xa6, PICK: 0xa7, CHAT: 0xa8 };
+// core: HELLO, MOVE, USE, LAYER; 0xA0+ are Tidepool's extensions
+const C = { HELLO: 1, MOVE: 2, USE: 3, LAYER: 4, CAST: 0xa1, HOOK: 0xa2, FIGHT_END: 0xa3, SELL: 0xa4, BUY_BOAT: 0xa5, OPEN_BOX: 0xa6, PICK: 0xa7, CHAT: 0xa8 };
 const S = { WELCOME: 0x81, STATE: 0x82, LEAVE: 0x83, INFO: 0x84, RESULT: 0x85, HOTSPOT: 0x86, TICK_END: 0x87, REJECT: 0x88, FISH: 0xa1, WALLET: 0xa2, CHAT: 0xa3, FEED: 0xa4, WORLD: 0xa5, BOBBERS: 0xa6 };
 // USE outcomes (data/core.json): what a crab trap turns up
 const TRAP = ['a hermit crab', 'a blue crab', 'a stone crab', 'a lobster', 'a sunken coin purse', 'a pirate’s doubloon'];
 const F = { CAST_OK: 1, NIBBLE: 2, BITE: 3, FIGHT: 4, CAUGHT: 5, ESCAPED: 6, SPOOKED: 7, MISSED: 8 };
-const REJECT = { 1: 'Not right now', 2: 'Too far. Cast closer.', 3: 'That’s not open water', 4: 'You need a bigger boat for that water', 5: 'Cooler is full. Sell at a fish house.', 6: 'Walk up to a fish house first', 7: 'Not enough money', 8: 'You already own that', 9: 'Buy the previous boat first', 10: 'Sold out. Time for a better box.', 11: 'Your cooler is empty', 12: 'Slow down a little', 13: 'Invalid input', 14: 'Pick an upgrade from your box first', 15: 'The trap needs a second to reset' };
+const REJECT = { 1: 'Not right now', 2: 'Too far. Cast closer.', 3: 'That’s not open water', 4: 'You need a bigger boat for that water', 5: 'Cooler is full. Sell at a fish house.', 6: 'Walk up to a fish house first', 7: 'Not enough money', 8: 'You already own that', 9: 'Buy the previous boat first', 10: 'Sold out. Time for a better box.', 11: 'Your cooler is empty', 12: 'Slow down a little', 13: 'Invalid input', 14: 'Pick an upgrade from your box first', 15: 'The trap needs a second to reset', 16: 'You can only launch or land at a fish house dock' };
 const TOWNS = ['Gulf Shores', 'Orange Beach', 'Perdido Key', 'Pensacola', 'Navarre', 'Destin', 'Panama City', 'Port St. Joe', 'Apalachicola', 'Cedar Key'];
 const STYLE_TITLE = ['Fish on! A steady puller', 'Fish on! It darts around', 'Fish on! A bulldog that dives hard', 'Fish on! A runner, watch the long runs', 'Fish on! A jumper, watch for leaps'];
 const enc = new TextEncoder();
@@ -45,7 +45,7 @@ class R {
 let G = null; // game_data.json
 let ws = null;
 let rx = new Uint8Array(0);
-const me = { id: 0, x: 0, y: 0, rx: 0, ry: 0, hx: 1, hy: 0, spd: 0, state: 0, name: '', tick: 0 };
+const me = { id: 0, x: 0, y: 0, rx: 0, ry: 0, hx: 1, hy: 0, spd: 0, state: 0, layer: 0, name: '', tick: 0 };
 const ents = new Map();
 const wallet = { cents: 0, cooler: 0, cap: 6, boat: 0, vessel: 0, bought: [0, 0, 0], sinceEpic: [0, 0, 0], sinceLeg: [0, 0, 0], stats: [0, 0, 0, 0, 0, 0], dex: 0, box: null, seen: false };
 let frenzies = [];
@@ -54,7 +54,7 @@ let online = 0;
 let fishing = null;
 let fight = null;
 let moveSeq = 0, dir = [0, 0];
-let useSeq = 0;
+let useSeq = 0, layerSeq = 0;
 const keys = new Set();
 let zoom = 3.2;
 let mouse = null; // stage px
@@ -180,6 +180,8 @@ function lookFor(id, isMe) {
 }
 
 // ------------------------------------------------------------ boot
+// the core terrain map: where you can walk (layer 0) and sail (layer 1)
+fetch('data/tidepool_terrain.txt').then((r) => (r.ok ? r.text() : '')).then((t) => { if (t) T.loadMap(t); }).catch(() => {});
 fetch('data/game_data.json').then((r) => r.json()).then((g) => {
   G = g;
   buildMinimapBase();
@@ -275,6 +277,7 @@ function handle(op, r) {
       const dx = x - me.x, dy = y - me.y;
       if (dx * dx + dy * dy > 0.01) { const l = Math.hypot(dx, dy); me.hx = dx / l; me.hy = dy / l; }
       me.x = x; me.y = y; me.state = r.u8();
+      me.layer = r.p < r.end ? r.u8() : 0; // core terrain layer (0 on foot, 1 in your boat)
       break;
     }
     case S.FISH: onFish(r); break;
@@ -714,6 +717,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') { if (!picking && modalOpen()) hideModal(); return; }
   if (k === 't' && !e.repeat && !modalOpen()) { send(new W(C.USE).u32(++useSeq)); return; }
+  if (k === 'e' && !e.repeat && T.canLaunch(me.x, me.y)) { toggleBoat(); return; }
   if (k === 'e') { showTab('shop'); if (!townInfo().here) toast(`Walk up to a fish house to shop. ${TOWNS[townInfo().i]} is closest.`); return; }
   if (e.code === 'Space') {
     e.preventDefault();
@@ -775,6 +779,23 @@ function updateDir() {
   st.addEventListener('pointerup', end); st.addEventListener('pointercancel', end);
 }
 
+// Launch your boat / go ashore (core LAYER). Only on a dock cell; the server
+// checks too. Everyone has a free skiff; bought boats reach deeper water.
+function toggleBoat() {
+  if (!T.canLaunch(me.x, me.y)) return;
+  if (dir[0] || dir[1]) { keys.clear(); stickDir = null; updateDir(); }
+  send(new W(C.LAYER).u32(++layerSeq).u8(me.layer === T.LAYER_BOAT ? T.LAYER_FOOT : T.LAYER_BOAT));
+}
+$('#hint').addEventListener('click', () => { if ($('#hint').dataset.act === 'boat') toggleBoat(); });
+// The next step would be refused by the terrain (the same rule the server uses).
+function blockedAhead() {
+  if (!dir[0] && !dir[1]) return false;
+  const l = Math.hypot(dir[0], dir[1]);
+  const [nx, ny] = T.stepTerrain(me.x, me.y, Math.fround(dir[0] / l), Math.fround(dir[1] / l), me.layer);
+  return Math.hypot(nx - me.x, ny - me.y) < 0.5;
+}
+function boatName() { return wallet.boat > 0 ? G.boats[wallet.boat].model : 'skiff'; }
+
 // Space or click: hook while a line is out, otherwise cast where the mouse points.
 function primary(px, py) {
   if (fight) return;
@@ -801,7 +822,13 @@ function aimAt(px, py) {
   if (dir[0] || dir[1]) return { x, y, d, ok: false, why: 'Stop moving to cast' };
   if (wallet.cooler >= wallet.cap) return { x, y, d, ok: false, why: 'Your cooler is full. Sell at a fish house.' };
   const z = T.zoneAt(x, y);
-  if (G.zones[z].boat_level > wallet.vessel) return { x, y, d, ok: false, why: `${G.zones[z].name} water needs the ${G.boats[G.zones[z].boat_level].model}` };
+  // fishing reach: your boat's level while you're in it (the free skiff: shore water), shore water on foot
+  const reach = me.layer === T.LAYER_BOAT ? wallet.boat : 0;
+  if (G.zones[z].boat_level > reach) {
+    const need = G.boats[G.zones[z].boat_level].model;
+    if (wallet.boat >= G.zones[z].boat_level) return { x, y, d, ok: false, why: `Launch your ${need} at a fish house dock to fish ${G.zones[z].name.toLowerCase()} water` };
+    return { x, y, d, ok: false, why: `${G.zones[z].name} water needs the ${need}` };
+  }
   return { x, y, d, ok: true };
 }
 
@@ -1143,23 +1170,29 @@ function drawRigs(t, y0, y1) {
     drawRig(st, i, t);
   });
 }
-// Launch marker at the end of nearby docks once you own a boat.
+// Launch / landing marker on the nearest dock: everyone has a free skiff.
 function drawLaunch(t) {
-  if (!me.id || wallet.boat === 0 || (me.state & 3) !== 0) return;
-  const i = T.nearestTown(me.y);
-  const [, x1, dy0, dy1] = T.dockRect(i);
+  if (!me.id || fishing) return;
+  const i = T.nearestTown(me.y - T.DOCK_DY);
+  const [x0, x1, dy0, dy1] = T.dockRect(i);
   const yc = (dy0 + dy1) / 2;
-  if (Math.hypot(x1 - me.x, yc - me.y) > 260) return;
+  const inBoat = me.layer === T.LAYER_BOAT;
+  const tx = inBoat ? x1 : (x0 + x1) / 2;
+  if (Math.hypot(tx - me.x, yc - me.y) > 260) return;
   const px = sx(x1), py = sy(yc), b = Math.sin(t / 260) * 2;
   ctx.fillStyle = 'rgba(255,181,71,.9)';
   for (let k = 0; k < 3; k++) {
     const a = 0.35 + 0.65 * Math.max(0, Math.sin(t / 220 - k * 0.9));
     ctx.globalAlpha = a;
-    const cx = px + (6 + k * 5) * zoom + b;
-    ctx.beginPath(); ctx.moveTo(cx, py - 2.2 * zoom); ctx.lineTo(cx + 2.4 * zoom, py); ctx.lineTo(cx, py + 2.2 * zoom); ctx.lineTo(cx - 0.8 * zoom, py); ctx.closePath(); ctx.fill();
+    // arrows point out to sea on foot, back to the dock from a boat
+    const cx = inBoat ? px + (18 - k * 5) * zoom - b : px + (6 + k * 5) * zoom + b;
+    const s = inBoat ? -1 : 1;
+    ctx.beginPath(); ctx.moveTo(cx, py - 2.2 * zoom); ctx.lineTo(cx + s * 2.4 * zoom, py); ctx.lineTo(cx, py + 2.2 * zoom); ctx.lineTo(cx - s * 0.8 * zoom, py); ctx.closePath(); ctx.fill();
   }
   ctx.globalAlpha = 1;
-  pill('Launch your boat', px + 10 * zoom, py - 6 * zoom, '#FFB547', '#0A1C2B', 800, 12);
+  const here = T.canLaunch(me.x, me.y);
+  const label = inBoat ? (here ? `${TOUCH ? 'Tap' : 'E'} · go ashore` : 'Land here') : (here ? `${TOUCH ? 'Tap' : 'E'} · launch your ${boatName()}` : 'Launch your boat');
+  pill(label, px + 10 * zoom, py - 6 * zoom, '#FFB547', '#0A1C2B', 800, 12);
 }
 
 // ------------------------------------------------------------ world: land
@@ -1731,9 +1764,10 @@ function drawMinimap(t) {
 }
 
 // ------------------------------------------------------------ hints, banners
-function setHint(html, cls = '') {
+function setHint(html, cls = '', act = '') {
   const h = $('#hint');
   if (h.dataset.v !== html + cls) { h.innerHTML = html; h.dataset.v = html + cls; h.className = cls; }
+  if (h.dataset.act !== act) { h.dataset.act = act; h.style.pointerEvents = act ? 'auto' : ''; h.style.cursor = act ? 'pointer' : ''; }
 }
 function updateHint(t) {
   if (!me.id) return setHint('');
@@ -1743,13 +1777,21 @@ function updateHint(t) {
   if (fishing && fishing.phase === 'hooking') return setHint('Setting the hook…');
   if (fishing) return setHint('');
   const ti = townInfo();
-  if (wallet.boat > 0 && !launched && (me.state & 3) === 0 && !T.onDock(me.x, me.y)) return setHint(`Your ${esc(G.boats[wallet.boat].model)} is ready. Walk out the fish house dock and off the end to launch it.`, 'good');
+  const inBoat = me.layer === T.LAYER_BOAT;
+  if (T.canLaunch(me.x, me.y)) {
+    const key = TOUCH ? 'Tap here' : `Press ${kb('E')}`;
+    return setHint(inBoat ? `${key} to go ashore${wallet.cooler ? ' and sell your catch' : ''}` : `${key} to launch your ${esc(boatName())}`, 'good', 'boat');
+  }
+  if (blockedAhead()) {
+    if (inBoat) return setHint(`Boats can’t run aground. Land at a fish house dock (${esc(TOWNS[T.nearestTown(me.y - T.DOCK_DY)])}) and press ${kb('E')}.`);
+    if (!T.isLand(me.x, me.y) || T.isOpenWater(me.x + 30, me.y) || T.isOpenWater(me.x - 30, me.y)) return setHint(`Too deep to wade. Walk onto a fish house dock and press ${kb('E')} to launch your ${esc(boatName())}.`, 'good');
+  }
+  if (wallet.boat > 0 && !launched && !inBoat) return setHint(`Your ${esc(G.boats[wallet.boat].model)} is ready. Walk onto a fish house dock and press ${kb('E')} to launch it.`, 'good');
   if (ti.here && (me.state & 3) === 0) {
     if (wallet.cooler) return setHint(`${esc(TOWNS[ti.i])} Fish House · ${kb('Sell catch')} up top, boats &amp; boxes in the shop`, 'good');
     return setHint(`${esc(TOWNS[ti.i])} Fish House · boats and loot boxes are in the Shop tab`, 'good');
   }
   if (wallet.cooler >= wallet.cap) return setHint(`Cooler full. Head to a fish house (${esc(TOWNS[ti.i])}, ${Math.round(ti.d)} m ${ti.north ? 'north' : 'south'})`);
-  if (T.onDock(me.x, me.y) && wallet.boat > 0 && (me.state & 3) === 0) return setHint('Keep walking off the end of the dock to launch your boat');
   if ((me.state & 3) === 0 && wallet.boat === 0 && wallet.cents >= G.boats[1].price * 100) return setHint(`You can afford the ${esc(G.boats[1].model)}. Buy it at any fish house.`, 'good');
   if (dir[0] || dir[1]) return setHint('');
   return setHint(TOUCH ? 'Tap the water to cast' : `Point at the water and click or press ${kb('Space')} to cast`);

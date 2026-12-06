@@ -19,7 +19,8 @@ Please don't build something mega-performant that isn't fun, that's not the spir
 ## Challenge Rules
 
 - **Rule freeze:** The v1 rules in [docs/CORE.md](docs/CORE.md) are frozen for this challenge. Any future protocol changes will only apply to a future season and will not break existing v1 submissions.
-- **The world:** one shared 10,000 × 10,000 map, 20 ticks a second. No shards or instances: players next to each other always see each other. Splitting the work across threads or processes on the one box is fine. Movement is exact (5 units a tick, no walls) so the bots can check every step.
+- **The world:** one shared 10,000 × 10,000 map, 20 ticks a second. No shards or instances: players next to each other always see each other. Splitting the work across threads or processes on the one box is fine. Movement is exact (5 units a tick) so the bots can check every step.
+- **Terrain:** optional. Ship a 400 × 400 map of which layers (on foot, in a boat, …) may stand in each 25-unit cell, and the bots load it with `--terrain` and check every step against it; no map means an open world. Maps must stay connected and mostly open (see [docs/CORE.md → Terrain](docs/CORE.md#terrain)).
 - **Visibility:** everyone within 150 units, nobody beyond 155. Players within 50 update every tick (20 Hz); farther ones (50–155) at least 5 times a second (5 Hz).
 - **USE:** the generic server-decided action (a loot drop, a catch, a crit), rolled from the published odds in [data/core.json](data/core.json).
 - **The hotspot:** a seeded point that jumps 3,000 units every minute. Bots crowd it, which is what makes this hard.
@@ -45,6 +46,7 @@ Open a Pull Request that adds **one folder**, `submissions/<game-name>-<github-u
 | `run.sh` | Required | Runs as a normal user (non-root) **in the foreground**. Receives `HOTSPOT_SEED` and `PORT` (default `7000`), and must bind UDP ports `PORT..PORT+15` and answer UDP `HELLO` handshakes within 30 seconds. Restarted fresh for the ramp and for each 5-minute hold or step-down |
 | `setup.sh` | Optional | Runs as `root` **after** [ops/tune-linux.sh](ops/tune-linux.sh) for extra `sysctl` tuning only (put package installs in `install.sh`) |
 | `web/index.html` | Required | Your playable browser client for the fun round (either committed in `web/` or generated into `web/` by `build.sh`) |
+| `terrain.txt` | Optional | Your terrain map, if your game has walls or layers ([docs/CORE.md → Terrain](docs/CORE.md#terrain)). Your server loads it; CI and official runs pass it to the bots with `--terrain` |
 | `README.md` | Required | Your game overview, how to play it, language/stack, and the server optimizations you made |
 | your source code | Required | Source only. Add a `.gitignore` and do not commit build output (`target/`, `node_modules/`, binaries) |
 
@@ -102,6 +104,8 @@ Official Linux runs use **UDP ports 7000–7015** (on macOS, use `--port 7100` i
 ./target/release/tide-bot --port 7000 --seed 42 --transport udp --mode check
 ```
 
+If your game ships a terrain map, add `--terrain <your map file>` (Tidepool: `--terrain data/tidepool_terrain.txt`); the bots check the map first, then every step against it.
+
 It runs **200 bots for 120 seconds** on your own machine and prints every core check with `PASS`, `FAIL`, or `NOT RUN` (a check your server never gave the bots a chance to make, which also fails). It ends with `CONFORMANT` or `NOT CONFORMANT`, and exits `0` or `1`, so it works in CI too.
 
 - `--count` and `--secs` change the size and length, **but `--secs` must be at least 65** (otherwise the 60-second hotspot jump never happens and `hotspot announced` reports `NOT RUN`). Keep the default `--count 200 --secs 120` so enough `USE` actions happen (at least 1,000 samples) for the 5σ odds check to run.
@@ -116,7 +120,7 @@ HOTSPOT_SEED=42 ./target/release/tide-server --port 7000 --transport udp
 ```
 
 ```bash
-./target/release/tide-bot --port 7000 --seed 42 --transport udp --mode ramp --start 1000 --step 1000 --step-secs 60 --out results/ramp.json
+./target/release/tide-bot --port 7000 --seed 42 --transport udp --terrain data/tidepool_terrain.txt --mode ramp --start 1000 --step 1000 --step-secs 60 --out results/ramp.json
 ```
 
 - `--seed` must match the server's `HOTSPOT_SEED`, since the bots check the hotspot's position. Official runs draw a fresh one.
@@ -132,12 +136,12 @@ HOTSPOT_SEED=42 ./target/release/tide-server --port 7000 --transport udp
 They play the core (40% wander, 40% chase the hotspot, 20% stand and USE), know every bot's true position and inputs, and check:
 
 - **Timing:** tick jitter (p95 under 50 ms, p99 under 100 ms), input-to-response latency, missed ticks, dropped players.
-- **Movement:** every reported position is exactly where the inputs say.
+- **Movement:** every reported position is exactly where the inputs and the terrain map say, and layers only change when a player asks where the map allows it.
 - **Visibility:** near players every tick, far players at least every 4th tick, nobody beyond 155 units, positions exact.
 - **USE:** answered within 2 ticks, too-early ones rejected, balances exact, odds within 5σ over the run.
 - **The hotspot:** at the seeded position.
 - **The transport:** valid frames, datagrams ≤ 1,400 bytes.
-- **Rule-breaking:** every few minutes each bot deliberately sends `USE` before its 1-second cooldown and checks that the server answers with `REJECT(0x03, 15)`. Malformed core frames (`< 0xA0`) should drop the client.
+- **Rule-breaking:** every few minutes each bot deliberately sends `USE` before its 1-second cooldown and checks that the server answers with `REJECT(0x03, 15)`, and `LAYER` to a layer its cell doesn't allow, expecting `REJECT(0x04, 16)`. Malformed core frames (`< 0xA0`) should drop the client.
 
 ## Official box setup
 
