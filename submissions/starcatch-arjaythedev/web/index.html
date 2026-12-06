@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starcatch</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #070b1a; color: #e8ecff; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; top: 12px; left: 12px; background: #0d1430cc; padding: 10px 14px; border-radius: 8px; min-width: 190px; }
+  #hud b { color: #ffd76a; }
+  #board { position: fixed; top: 12px; right: 12px; background: #0d1430cc; padding: 10px 14px; border-radius: 8px; min-width: 170px; }
+  #board h3, #hud h3 { margin: 0 0 6px; font-size: 13px; letter-spacing: .04em; color: #9fb0ff; }
+  #log { position: fixed; left: 12px; bottom: 54px; width: min(420px, 90vw); max-height: 30vh; overflow: hidden; display: flex; flex-direction: column-reverse; gap: 2px; pointer-events: none; }
+  #log div { background: #0d1430aa; padding: 2px 8px; border-radius: 4px; }
+  #chat { position: fixed; left: 12px; bottom: 12px; width: min(420px, 90vw); display: none; padding: 8px; border-radius: 6px; border: 1px solid #3a4a90; background: #0d1430; color: #fff; }
+  #join { position: fixed; inset: 0; display: grid; place-items: center; background: #070b1aee; }
+  #join form { background: #111a3d; padding: 24px; border-radius: 12px; text-align: center; max-width: 360px; }
+  #join input, #join button { font: inherit; padding: 8px 12px; border-radius: 6px; border: 1px solid #3a4a90; background: #070b1a; color: #fff; }
+  #join button { background: #ffd76a; color: #1a1a1a; border: 0; cursor: pointer; margin-left: 6px; }
+  .help { color: #9fb0ff; font-size: 12px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><h3>STARCATCH</h3>Stardust: <b id="dust">0</b><br>Shards: <b id="shards">0</b><br><span id="pos"></span><br><span id="status">connecting...</span></div>
+<div id="board"><h3>SHARD LEADERS</h3><div id="lb">-</div></div>
+<div id="log"></div>
+<input id="chat" maxlength="120" placeholder="Say something (Enter to send, Esc to cancel)">
+<div id="join"><form id="jf">
+  <h2 style="margin-top:0">Starcatch</h2>
+  <p>Stars are falling all over the sky. Wander, catch them, and chase the meteor shower: catches inside it also give star shards.</p>
+  <input id="name" maxlength="16" placeholder="your name" autofocus><button>Fly</button>
+  <div class="help">WASD / arrows to fly, Space to catch a star (once a second), Enter to chat, 1-4 to emote, mouse wheel to zoom. Touch: drag to fly, tap to catch.</div>
+</form></div>
+<script>
+'use strict';
+const RAR = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
+const RCOL = ['#cfd8ff', '#7dffb0', '#6ab8ff', '#c77dff', '#ffb347', '#ff5e7a'];
+const REW = [1, 5, 25, 100, 1000, 10000];
+const EMO = ['', '✨', '\u{1F44B}', '\u{1F604}', '❤️', '\u{1F31F}', '\u{1F52D}', '\u{1F320}'];
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+let W = 0, H = 0, zoom = 2;
+function resize() { W = cv.width = innerWidth * devicePixelRatio; H = cv.height = innerHeight * devicePixelRatio; }
+addEventListener('resize', resize); resize();
+
+let ws, me = 0, myX = 5000, myY = 5000, myFlags = 0, hot = null, useSeq = 0, moveSeq = 0;
+const names = new Map(), others = new Map(); // id -> {x,y,flags,t}
+let rx = new Uint8Array(0);
+let lastTick = 0, sparks = [];
+
+function frame(op, body) { const b = new Uint8Array(3 + body.length); new DataView(b.buffer).setUint16(0, 1 + body.length, true); b[2] = op; b.set(body, 3); return b; }
+function send(b) { if (ws && ws.readyState === 1) ws.send(b); }
+function strBytes(s) { const e = new TextEncoder().encode(s).slice(0, 255); const b = new Uint8Array(1 + e.length); b[0] = e.length; b.set(e, 1); return b; }
+
+function log(html) { const d = document.createElement('div'); d.innerHTML = html; const l = document.getElementById('log'); l.prepend(d); while (l.children.length > 12) l.lastChild.remove(); }
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function connect(name) {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { document.getElementById('status').textContent = 'connected'; send(frame(1, strBytes(name))); };
+  ws.onclose = () => { document.getElementById('status').textContent = 'disconnected - reload to rejoin'; };
+  ws.onmessage = (ev) => {
+    const add = new Uint8Array(ev.data), nb = new Uint8Array(rx.length + add.length);
+    nb.set(rx); nb.set(add, rx.length); rx = nb;
+    let p = 0;
+    const dv = new DataView(rx.buffer);
+    while (p + 2 <= rx.length) {
+      const len = dv.getUint16(p, true);
+      if (p + 2 + len > rx.length) break;
+      handle(rx[p + 2], new DataView(rx.buffer, p + 3, len - 1));
+      p += 2 + len;
+    }
+    rx = rx.slice(p);
+  };
+}
+
+function rdStr(dv, o) { const n = dv.getUint8(o); return [new TextDecoder().decode(new Uint8Array(dv.buffer, dv.byteOffset + o + 1, n)), o + 1 + n]; }
+
+function handle(op, d) {
+  switch (op) {
+    case 0x81: me = d.getUint32(0, true); myX = d.getFloat32(8, true); myY = d.getFloat32(12, true); names.set(me, rdStr(d, 16)[0]); log('Welcome to the sky, <b>' + esc(names.get(me)) + '</b>!'); break;
+    case 0x82: { const t = d.getUint32(0, true), n = d.getUint16(4, true); for (let i = 0; i < n; i++) { const o = 6 + 13 * i; others.set(d.getUint32(o, true), { x: d.getFloat32(o + 4, true), y: d.getFloat32(o + 8, true), flags: d.getUint8(o + 12), t }); } break; }
+    case 0x83: { const n = d.getUint16(4, true); for (let i = 0; i < n; i++) others.delete(d.getUint32(6 + 4 * i, true)); break; }
+    case 0x84: { const id = d.getUint32(0, true); names.set(id, rdStr(d, 4)[0]); break; }
+    case 0x85: { const o = d.getUint16(4, true); const bal = d.getBigUint64(6, true); document.getElementById('dust').textContent = bal.toString();
+      sparks.push({ x: myX, y: myY, c: RCOL[o], life: 30 + 10 * o, r: 6 + 4 * o });
+      log(`Caught a <span style="color:${RCOL[o]}">${RAR[o]}</span> star (+${REW[o]} stardust)`); break; }
+    case 0x86: { const was = hot; hot = { x: d.getFloat32(4, true), y: d.getFloat32(8, true), r: d.getFloat32(12, true) }; if (was) log('☄️ The meteor shower moved! Look for the glow.'); break; }
+    case 0x87: { lastTick = d.getUint32(0, true); myX = d.getFloat32(8, true); myY = d.getFloat32(12, true); myFlags = d.getUint8(16);
+      for (const [id, o] of others) if (lastTick - o.t > 8) others.delete(id);
+      document.getElementById('pos').textContent = `(${myX.toFixed(0)}, ${myY.toFixed(0)})` + (myFlags & 0x80 ? ' ☄️ in the shower' : ''); break; }
+    case 0x88: if (d.getUint8(0) === 3) log('Your net is still recharging...'); break;
+    case 0xa0: { const id = d.getUint32(0, true); const [t] = rdStr(d, 4); log(`<b>${esc(names.get(id) || '?')}</b>: ${esc(t)}`); break; }
+    case 0xa1: document.getElementById('shards').textContent = d.getUint32(0, true); break;
+    case 0xa2: { const n = d.getUint8(0); let o = 1, h = ''; for (let i = 0; i < n; i++) { const id = d.getUint32(o, true), s = d.getUint32(o + 4, true); const [nm, no] = rdStr(d, o + 8); o = no; h += `${i + 1}. ${esc(nm)} <b>${s}</b>${id === me ? ' (you)' : ''}<br>`; } document.getElementById('lb').innerHTML = h || '-'; break; }
+    case 0xa3: { const id = d.getUint32(0, true); const [nm, o] = rdStr(d, 4); const r = d.getUint8(o); log(`\u{1F320} <b>${esc(nm)}</b> caught a <span style="color:${RCOL[r]}">${RAR[r]}</span> star!`); break; }
+  }
+}
+
+// input
+const keys = new Set();
+let dir = [0, 0];
+function updateDir() {
+  let x = 0, y = 0;
+  if (keys.has('a') || keys.has('arrowleft')) x -= 1; if (keys.has('d') || keys.has('arrowright')) x += 1;
+  if (keys.has('w') || keys.has('arrowup')) y -= 1; if (keys.has('s') || keys.has('arrowdown')) y += 1;
+  setDir(x, y);
+}
+function setDir(x, y) {
+  if (Math.abs(x - dir[0]) < 0.02 && Math.abs(y - dir[1]) < 0.02) return;
+  dir = [x, y];
+  const b = new Uint8Array(12), v = new DataView(b.buffer);
+  v.setUint32(0, ++moveSeq, true); v.setFloat32(4, x, true); v.setFloat32(8, y, true);
+  send(frame(2, b));
+}
+function use() { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, ++useSeq, true); send(frame(3, b)); }
+const chat = document.getElementById('chat');
+addEventListener('keydown', (e) => {
+  if (document.activeElement === chat || document.activeElement.id === 'name') return;
+  const k = e.key.toLowerCase();
+  if (k === 'enter') { chat.style.display = 'block'; chat.focus(); e.preventDefault(); return; }
+  if (k === ' ') { use(); e.preventDefault(); return; }
+  if (k >= '1' && k <= '4') { send(frame(0xa1, new Uint8Array([+k]))); return; }
+  keys.add(k); updateDir();
+});
+addEventListener('keyup', (e) => { keys.delete(e.key.toLowerCase()); updateDir(); });
+addEventListener('blur', () => { keys.clear(); updateDir(); });
+chat.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { const t = chat.value.trim(); if (t) send(frame(0xa0, strBytes(t))); chat.value = ''; chat.style.display = 'none'; chat.blur(); }
+  if (e.key === 'Escape') { chat.value = ''; chat.style.display = 'none'; chat.blur(); }
+  e.stopPropagation();
+});
+addEventListener('wheel', (e) => { zoom = Math.min(6, Math.max(0.6, zoom * (e.deltaY > 0 ? 0.9 : 1.1))); });
+let touch0 = null;
+cv.addEventListener('pointerdown', (e) => { touch0 = [e.clientX, e.clientY, performance.now()]; });
+cv.addEventListener('pointermove', (e) => { if (!touch0) return; const dx = e.clientX - touch0[0], dy = e.clientY - touch0[1]; if (dx * dx + dy * dy > 400) setDir(dx, dy); });
+cv.addEventListener('pointerup', () => { if (touch0 && dir[0] === 0 && dir[1] === 0) use(); touch0 = null; setDir(0, 0); });
+
+document.getElementById('jf').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const n = document.getElementById('name').value.replace(/[^A-Za-z0-9 _.\-]/g, '').slice(0, 16) || 'stargazer';
+  document.getElementById('join').remove();
+  connect(n);
+});
+
+// rendering
+const bgStars = Array.from({ length: 400 }, () => [Math.random(), Math.random(), Math.random()]);
+function draw(now) {
+  requestAnimationFrame(draw);
+  const s = zoom * devicePixelRatio;
+  g.fillStyle = '#070b1a'; g.fillRect(0, 0, W, H);
+  // parallax background
+  for (const [u, v, z] of bgStars) {
+    const x = ((u * 4000 - myX * 0.2 * z) % W + W) % W, y = ((v * 4000 - myY * 0.2 * z) % H + H) % H;
+    g.fillStyle = `rgba(200,210,255,${0.2 + 0.5 * z})`; g.fillRect(x, y, 1 + z * 1.5, 1 + z * 1.5);
+  }
+  const sx = (x) => W / 2 + (x - myX) * s, sy = (y) => H / 2 + (y - myY) * s;
+  // world edge
+  g.strokeStyle = '#3a4a90'; g.lineWidth = 2; g.strokeRect(sx(0), sy(0), 10000 * s, 10000 * s);
+  // meteor shower
+  if (hot) {
+    const gr = g.createRadialGradient(sx(hot.x), sy(hot.y), 0, sx(hot.x), sy(hot.y), hot.r * s);
+    gr.addColorStop(0, 'rgba(255,120,80,0.35)'); gr.addColorStop(1, 'rgba(255,120,80,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(sx(hot.x), sy(hot.y), hot.r * s, 0, 7); g.fill();
+    for (let i = 0; i < 6; i++) { const a = (now / 600 + i * 1.7) % 1; const ox = Math.sin(i * 12.9) * hot.r, oy = Math.cos(i * 7.3) * hot.r;
+      g.strokeStyle = `rgba(255,200,140,${1 - a})`; g.beginPath(); g.moveTo(sx(hot.x + ox - 60 + a * 60), sy(hot.y + oy - 60 + a * 60)); g.lineTo(sx(hot.x + ox + a * 60), sy(hot.y + oy + a * 60)); g.stroke(); }
+    // arrow toward the shower when it's off screen
+    const dx = hot.x - myX, dy = hot.y - myY, d = Math.hypot(dx, dy);
+    if (d > hot.r) { g.fillStyle = '#ff9a6a'; g.font = `${12 * devicePixelRatio}px system-ui`; const ax = W / 2 + dx / d * 80 * devicePixelRatio, ay = H / 2 + dy / d * 80 * devicePixelRatio; g.fillText(`☄ ${d.toFixed(0)}`, ax, ay); }
+  }
+  // players
+  g.font = `${11 * devicePixelRatio}px system-ui`; g.textAlign = 'center';
+  const drawP = (x, y, flags, name, mine) => {
+    g.fillStyle = mine ? '#ffd76a' : (flags & 0x80 ? '#ff9a6a' : '#9fb0ff');
+    g.beginPath(); g.arc(sx(x), sy(y), (mine ? 5 : 4) * s, 0, 7); g.fill();
+    g.fillStyle = '#e8ecff'; g.fillText(name || '', sx(x), sy(y) - 8 * s);
+    if (flags & 0x7) g.fillText(EMO[flags & 0x7], sx(x), sy(y) - 16 * s);
+  };
+  for (const [id, o] of others) drawP(o.x, o.y, o.flags, names.get(id), false);
+  if (me) drawP(myX, myY, myFlags, names.get(me), true);
+  // catch sparks
+  sparks = sparks.filter((p) => p.life-- > 0);
+  for (const p of sparks) { g.strokeStyle = p.c; g.globalAlpha = Math.min(1, p.life / 20); g.beginPath(); g.arc(sx(p.x), sy(p.y), (p.r + (40 - p.life) * 0.6) * s, 0, 7); g.stroke(); g.globalAlpha = 1; }
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
