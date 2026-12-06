@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Starfall Arena</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="boot" class="panel boot">
+  <div class="mark">✦</div>
+  <h1>Starfall Arena</h1>
+  <p>Chase the migrating starstorm. Harvest shards. Pulse rivals before they pulse you.</p>
+  <input id="name" maxlength="16" placeholder="runner name" autocomplete="off">
+  <button id="join">Enter the storm</button>
+  <div class="keys">WASD move · T harvest · Space/click pulse · 1–4 upgrade · Enter chat</div>
+</div>
+<div id="hud">
+  <div class="brand">STARFALL</div>
+  <div class="stat"><span>shards</span><b id="shards">0</b></div>
+  <div class="stat"><span>score</span><b id="score">0</b></div>
+  <div class="stat"><span>pulse</span><b id="pulse">ready</b></div>
+</div>
+<div id="upgrades"></div>
+<canvas id="map" width="160" height="160"></canvas>
+<div id="leaders"></div>
+<div id="chat"></div>
+<input id="chatbox" maxlength="120" placeholder="say something…">
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

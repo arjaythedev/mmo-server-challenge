@@ -1,0 +1,10 @@
+[package]
+name = "tide-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tide = { path = "../common" }
+mio = { version = "1", features = ["os-poll", "net"] }
+rayon = "1"
+libc = "0.2"
