@@ -6,7 +6,7 @@
 //!            --mode ramp --start 1000 --step 1000 --step-secs 60 --window 45 [--max 100000] [--half 500]
 //!   tide-bot ... --mode hold --count 5000 --secs 300 [--warmup ramp|instant]
 //!   tide-bot ... --mode check [--count 200 --secs 120]   (quick conformance checklist)
-//!   add --transport udp to talk to a server started with --transport udp
+//!   UDP is the default (official runs are UDP); --transport tcp talks to a server started with --transport tcp
 //!   add --terrain <map file> when the game has a terrain map (docs/CORE.md -> Terrain);
 //!   official runs pass the entry's own map file to both the server and the bots
 //!
@@ -246,7 +246,7 @@ fn main() {
     let warmup: String = arg("--warmup", if check { "instant" } else { "ramp" }.to_string());
     let instant = mode == "hold" && warmup == "instant";
     let out: String = arg("--out", String::new());
-    let udp = arg("--transport", "tcp".to_string()) == "udp";
+    let udp = arg("--transport", "udp".to_string()) == "udp";
     let bot_seed: u64 = arg("--bot-seed", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64);
     let terrain: String = arg("--terrain", String::new());
 
@@ -290,6 +290,7 @@ fn main() {
     assert!(!addrs.is_empty(), "no server address");
 
     let stop = Arc::new(AtomicBool::new(false));
+    let ids = Arc::new(Mutex::new(std::collections::HashSet::new()));
     let mut targets = Vec::new();
     let mut outs = Vec::new();
     let mut beats = Vec::new();
@@ -316,6 +317,7 @@ fn main() {
             connect_per_sec: rate,
             udp,
             nav: nav.clone(),
+            ids: ids.clone(),
         };
         joins.push(std::thread::Builder::new().name(format!("shard-{i}")).spawn(move || shard::run(cfg)).unwrap());
     }
@@ -374,10 +376,38 @@ fn main() {
             }
         }
         set_total(count);
+        let t_join = Instant::now();
+        let mut next_note = Duration::from_secs(10);
         loop {
             std::thread::sleep(Duration::from_secs(1));
             let m = snapshot();
-            if m.welcomed as usize >= count * 99 / 100 || t_start.elapsed() > Duration::from_secs(600 + (count / step.max(1)) as u64 * step_secs) {
+            if m.welcomed as usize >= count * 99 / 100 {
+                break;
+            }
+            let waited = t_join.elapsed();
+            if waited >= next_note {
+                next_note += Duration::from_secs(10);
+                eprintln!(
+                    "  waiting for players: {} of {count} welcomed after {}s ({} protocol violations so far)",
+                    m.welcomed,
+                    waited.as_secs(),
+                    m.get(C::proto_violations)
+                );
+            }
+            if check && m.welcomed == 0 && waited > Duration::from_secs(30) {
+                eprintln!();
+                eprintln!("CONFORMANCE CHECK");
+                eprintln!("  {:<8} {:<26} no bot got a WELCOME within 30 s", "FAIL", "join");
+                eprintln!(
+                    "NOT CONFORMANT: nothing answered HELLO on {transport} {host}:{port}..{}. Is the server running with HOTSPOT_SEED and PORT={port}, on {transport}, and answering HELLO with WELCOME? (any protocol violations are printed above)",
+                    port + nports - 1,
+                    transport = if udp { "UDP" } else { "TCP" }
+                );
+                std::process::exit(1);
+            }
+            // a check always goes on to judge after 60 s (the population check then reports who never joined)
+            if (check && waited > Duration::from_secs(60)) || t_start.elapsed() > Duration::from_secs(600 + (count / step.max(1)) as u64 * step_secs) {
+                eprintln!("  only {} of {count} players welcomed; judging anyway", m.welcomed);
                 break;
             }
         }
@@ -499,8 +529,13 @@ fn main() {
             odds_notes.iter().map(|f| format!("{f:?}")).collect::<Vec<_>>().join(","),
             steps_json.join(",")
         );
-        let _ = std::fs::write(&out, json);
-        eprintln!("report written to {out}");
+        if let Some(dir) = std::path::Path::new(&out).parent().filter(|d| !d.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        match std::fs::write(&out, json) {
+            Ok(()) => eprintln!("report written to {out}"),
+            Err(e) => eprintln!("could not write the report to {out}: {e}"),
+        }
     }
     stop.store(true, Ordering::Relaxed);
     for j in joins {

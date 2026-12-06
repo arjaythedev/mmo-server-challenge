@@ -64,6 +64,8 @@ pub struct ShardCfg {
     pub udp: bool,
     /// the terrain map and the shared flow fields
     pub nav: Arc<Nav>,
+    /// every player id currently held by a bot, across all shards (ids must be unique server-wide)
+    pub ids: Arc<Mutex<std::collections::HashSet<u32>>>,
 }
 
 /// A bot's connection: a TCP stream, or a UDP socket plus the client side of
@@ -316,11 +318,15 @@ impl Shard {
         Some(self.spots[k as usize])
     }
 
-    /// The server broke the protocol. `line` says which check (printed for the first few).
-    fn violation(&mut self, line: u32) -> bool {
+    /// The server broke the protocol: count it, print what was wrong (for the
+    /// first few), and drop this bot's connection.
+    fn violation(&mut self, why: String) -> bool {
         self.m.inc(C::proto_violations);
-        if self.m.get(C::proto_violations) <= 5 {
-            eprintln!("protocol violation (bot check at shard.rs:{line})");
+        let n = self.m.get(C::proto_violations);
+        if n <= 10 {
+            eprintln!("protocol violation (bot shard {}): {why}", self.cfg.id);
+        } else if n == 11 {
+            eprintln!("(more protocol violations in this shard; only the first 10 are printed)");
         }
         false
     }
@@ -560,6 +566,7 @@ impl Shard {
             }
             if b.id != 0 && self.by_id.get(&b.id) == Some(&slot) {
                 self.by_id.remove(&b.id);
+                self.cfg.ids.lock().unwrap().remove(&b.id);
             }
             if unexpected {
                 self.m.inc(C::drops);
@@ -624,7 +631,7 @@ impl Shard {
                     Ok(n) => {
                         if n > tide::udp::DGRAM_MAX {
                             // bigger datagrams wouldn't survive a normal internet path
-                            return self.violation(line!());
+                            return self.violation(format!("a {n}-byte datagram (UDP datagrams are at most {} bytes, docs/PROTOCOL.md)", tide::udp::DGRAM_MAX));
                         }
                         let before = (conn.dropped_stale, conn.dropped_gap, conn.dup_rel, conn.partial_ticks);
                         if !conn.on_datagram(&scratch[..n], &mut b.rbuf) {
@@ -675,7 +682,13 @@ impl Shard {
             Ok(used) => {
                 b.rbuf.drain(..used);
             }
-            Err(()) => return false,
+            Err(()) => {
+                if ok {
+                    // for_each_frame only fails by itself on a zero-length frame
+                    return self.violation("a frame with length 0 (every frame has at least an opcode)".to_string());
+                }
+                return false;
+            }
         }
         b.rbuf.len() <= 1 << 20
     }
@@ -686,25 +699,34 @@ impl Shard {
         let mut r = Rd::new(p);
         let welcomed = self.bots[slot].as_ref().unwrap().welcomed;
         if !welcomed && op != S_WELCOME && op < EXT_FIRST {
-            return self.violation(line!());
+            return self.violation(format!("{} before WELCOME (WELCOME must be the first core frame to a new player)", op_name(op)));
         }
         let size = core().world.size as f32;
         match op {
             S_WELCOME => {
                 let (Some(id), Some(tick), Some(x), Some(y), Some(_name)) = (r.u32(), r.u32(), r.f32(), r.f32(), r.str()) else {
-                    return self.violation(line!());
+                    return self.violation(short(p, "WELCOME", "u32 playerId, u32 tick, f32 x, f32 y, str name"));
                 };
                 let max_tick = self.max_tick;
-                if welcomed
-                    || id == 0
-                    || self.by_id.contains_key(&id)
-                    || tick >= 1 << 31
-                    || (max_tick > 0 && (tick as i64 - max_tick as i64).abs() > 40)
-                    || !(0.0..=size).contains(&x)
-                    || !(0.0..=size).contains(&y)
-                {
-                    return self.violation(line!());
+                let why = if welcomed {
+                    Some("a second WELCOME on the same connection".to_string())
+                } else if id == 0 {
+                    Some("WELCOME playerId 0 (ids must be non-zero)".to_string())
+                } else if self.by_id.contains_key(&id) || self.cfg.ids.lock().unwrap().contains(&id) {
+                    Some(format!("WELCOME playerId {id} is already the id of another connected player (ids must be unique across all ports)"))
+                } else if tick >= 1 << 31 {
+                    Some(format!("WELCOME tick {tick} is not a plausible tick number (ticks count from 0 at server start)"))
+                } else if max_tick > 0 && (tick as i64 - max_tick as i64).abs() > 40 {
+                    Some(format!("WELCOME tick {tick} is more than 40 ticks from the newest tick other players see ({max_tick}); every port must share one tick counter"))
+                } else if !(0.0..=size).contains(&x) || !(0.0..=size).contains(&y) {
+                    Some(format!("WELCOME position ({x}, {y}) is outside the world 0..{size}"))
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    return self.violation(why);
                 }
+                self.cfg.ids.lock().unwrap().insert(id);
                 let b = self.bots[slot].as_mut().unwrap();
                 let lat = (now - b.hello_at).as_secs_f64() * 1000.0;
                 b.id = id;
@@ -729,10 +751,14 @@ impl Shard {
                 self.by_id.insert(id, slot);
             }
             S_STATE => {
-                let (Some(tick), Some(n)) = (r.u32(), r.u16()) else { return self.violation(line!()) };
+                let (Some(tick), Some(n)) = (r.u32(), r.u16()) else { return self.violation(short(p, "STATE", "u32 tick, u16 n, ...")) };
                 let rest = r.rest();
                 if rest.len() != n as usize * STATE_RECORD {
-                    return self.violation(line!());
+                    return self.violation(format!(
+                        "STATE tick {tick} says n = {n} records ({} bytes) but has {} bytes after the 6-byte header (each record is {STATE_RECORD} bytes: u32 id, f32 x, f32 y, u8 flags)",
+                        n as usize * STATE_RECORD,
+                        rest.len()
+                    ));
                 }
                 let b = self.bots[slot].as_ref().unwrap();
                 // a record only counts if it arrives before its tick is closed
@@ -764,27 +790,28 @@ impl Shard {
                 }
             }
             S_LEAVE => {
-                let (Some(_tick), Some(n)) = (r.u32(), r.u16()) else { return self.violation(line!()) };
-                if r.rest().len() != n as usize * 4 {
-                    return self.violation(line!());
+                let (Some(tick), Some(n)) = (r.u32(), r.u16()) else { return self.violation(short(p, "LEAVE", "u32 tick, u16 n, ...")) };
+                let got = r.rest().len();
+                if got != n as usize * 4 {
+                    return self.violation(format!("LEAVE tick {tick} says n = {n} ids ({} bytes) but has {got} bytes after the 6-byte header", n as usize * 4));
                 }
             }
             S_INFO => {
-                let (Some(_id), Some(_name)) = (r.u32(), r.str()) else { return self.violation(line!()) };
+                let (Some(_id), Some(_name)) = (r.u32(), r.str()) else { return self.violation(short(p, "INFO", "u32 id, str name")) };
             }
-            S_TICK_END => return self.on_tick_end(slot, &mut r, now),
+            S_TICK_END => return self.on_tick_end(slot, p, &mut r, now),
             S_RESULT => {
                 let (Some(seq), Some(outcome), Some(balance)) = (r.u32(), r.u16(), r.u64()) else {
-                    return self.violation(line!());
+                    return self.violation(short(p, "RESULT", "u32 seq, u16 outcome, u64 balance"));
                 };
                 let c = core();
                 let b = self.bots[slot].as_mut().unwrap();
                 let Some(i) = b.use_pend.iter().position(|u| u.seq == seq) else {
-                    return self.violation(line!()); // a RESULT for a USE we never sent
+                    return self.violation(format!("RESULT for seq {seq}, which is not a USE this bot sent and is still waiting on"));
                 };
                 let u = b.use_pend.remove(i).unwrap();
                 if outcome as usize >= c.use_.outcomes.len() {
-                    return self.violation(line!());
+                    return self.violation(format!("RESULT outcome {outcome} is out of range (data/core.json has {} outcomes)", c.use_.outcomes.len()));
                 }
                 self.m.inc(C::uses);
                 self.m.input_lat.add((now - u.at).as_secs_f64() * 1000.0);
@@ -809,11 +836,13 @@ impl Shard {
             }
             S_HOTSPOT => {
                 let (Some(tick), Some(x), Some(y), Some(rad)) = (r.u32(), r.f32(), r.f32(), r.f32()) else {
-                    return self.violation(line!());
+                    return self.violation(short(p, "HOTSPOT", "u32 tick, f32 x, f32 y, f32 radius"));
                 };
                 let every = core().hotspot.every_ticks;
                 let k = (tick / every) as u64;
-                let Some((hx, hy)) = self.spot(k) else { return self.violation(line!()) };
+                let Some((hx, hy)) = self.spot(k) else {
+                    return self.violation(format!("HOTSPOT tick {tick} (period {k}) is far beyond any plausible tick (ticks count from 0 at server start)"));
+                };
                 self.m.inc(C::hotspot_checks);
                 // a message right at a period boundary may describe either period
                 let near_edge = tick % every < 3 || tick % every > every - 3;
@@ -826,7 +855,7 @@ impl Shard {
                 b.hotspot_k = Some(b.hotspot_k.map_or(k, |h| h.max(k)));
             }
             S_REJECT => {
-                let (Some(rop), Some(_reason)) = (r.u8(), r.u8()) else { return self.violation(line!()) };
+                let (Some(rop), Some(_reason)) = (r.u8(), r.u8()) else { return self.violation(short(p, "REJECT", "u8 opcode, u8 reason")) };
                 let b = self.bots[slot].as_mut().unwrap();
                 if rop == C_LAYER {
                     match b.layer_pend.take() {
@@ -850,22 +879,36 @@ impl Shard {
                 self.m.inc(C::unexpected_rejects);
             }
             op if op >= EXT_FIRST => {}
-            _ => return self.violation(line!()),
+            _ => return self.violation(format!("unknown core opcode 0x{op:02x} (server core frames are 0x81-0x88; extensions are 0xA0-0xFF)")),
         }
         true
     }
 
-    fn on_tick_end(&mut self, slot: usize, r: &mut Rd, now: Instant) -> bool {
+    fn on_tick_end(&mut self, slot: usize, p: &[u8], r: &mut Rd, now: Instant) -> bool {
         let (Some(tick), Some(seq), Some(x), Some(y), Some(_flags), Some(layer)) = (r.u32(), r.u32(), r.f32(), r.f32(), r.u8(), r.u8()) else {
-            return self.violation(line!());
+            return self.violation(short(p, "TICK_END", "u32 tick, u32 lastMoveSeq, f32 x, f32 y, u8 flags, u8 layer = 18 bytes"));
         };
         let size = core().world.size as f32;
-        {
+        let why = {
             let b = self.bots[slot].as_ref().unwrap();
-            let bad_tick = if b.have_tick { tick <= b.last_tick || tick > b.last_tick + 200 } else { tick < b.welcome_tick || tick > b.welcome_tick + 200 };
-            if bad_tick || seq > b.move_seq || !(0.0..=size).contains(&x) || !(0.0..=size).contains(&y) {
-                return self.violation(line!());
+            if b.have_tick && tick <= b.last_tick {
+                Some(format!("TICK_END tick {tick} is not after the previous TICK_END's tick {}", b.last_tick))
+            } else if b.have_tick && tick > b.last_tick + 200 {
+                Some(format!("TICK_END tick {tick} jumps more than 200 ticks past the previous one ({})", b.last_tick))
+            } else if !b.have_tick && tick < b.welcome_tick {
+                Some(format!("first TICK_END tick {tick} is before the WELCOME tick {}", b.welcome_tick))
+            } else if !b.have_tick && tick > b.welcome_tick + 200 {
+                Some(format!("first TICK_END tick {tick} is more than 200 ticks after the WELCOME tick {}", b.welcome_tick))
+            } else if seq > b.move_seq {
+                Some(format!("TICK_END lastMoveSeq {seq} is higher than any MOVE seq this bot has sent ({})", b.move_seq))
+            } else if !(0.0..=size).contains(&x) || !(0.0..=size).contains(&y) {
+                Some(format!("TICK_END position ({x}, {y}) is outside the world 0..{size}"))
+            } else {
+                None
             }
+        };
+        if let Some(why) = why {
+            return self.violation(why);
         }
         let nm = self.now_ms(now);
         let b = self.bots[slot].as_mut().unwrap();
@@ -1275,4 +1318,25 @@ fn random_name(rng: &mut SplitMix64) -> String {
         1 => format!("{a}_{b}{n}"),
         _ => format!("{b}{n}"),
     }
+}
+
+/// A short or garbled core frame: name it and say what layout was expected.
+fn short(p: &[u8], what: &str, layout: &str) -> String {
+    let head: Vec<String> = p.iter().take(24).map(|b| format!("{b:02x}")).collect();
+    format!("{what} payload is {} bytes and doesn't parse as {layout} (payload starts {})", p.len(), head.join(" "))
+}
+
+fn op_name(op: u8) -> String {
+    let n = match op {
+        S_WELCOME => "WELCOME",
+        S_STATE => "STATE",
+        S_LEAVE => "LEAVE",
+        S_INFO => "INFO",
+        S_RESULT => "RESULT",
+        S_HOTSPOT => "HOTSPOT",
+        S_TICK_END => "TICK_END",
+        S_REJECT => "REJECT",
+        _ => "an unknown core frame",
+    };
+    format!("{n} (0x{op:02x})")
 }

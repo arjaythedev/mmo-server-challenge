@@ -52,10 +52,14 @@ Open a Pull Request that adds **one folder**, `submissions/<game-name>-<github-u
 
 See [entry/](entry/) for Tidepool's working `install.sh`, `build.sh`, `run.sh`, and `setup.sh`.
 
+**Where your scripts run.** CI and the scoring box check out this repo and run every script from inside your folder (`install.sh` as root, the rest as a normal user in a fresh shell, so a toolchain must land on a path like `/usr/local/bin`, not in `~/.bashrc`). Keep the entry **self-contained**: everything it builds and runs lives in your folder. Don't point at the shared `crates/` or `data/` outside it; copy what you fork.
+
+**Forking Tidepool** takes one copy: put `crates/`, `Cargo.toml`, `Cargo.lock`, `data/` and `web/` in your folder, copy `entry/install.sh`, `entry/build.sh` and `entry/run.sh` next to them (they find the workspace in your folder), and copy `data/tidepool_terrain.txt` to `terrain.txt` so CI gives the bots the same map your server loads. Then make it your game.
+
 ### PR Guidelines
 
 1. **Only touch files inside your `submissions/<game-name>-<github-username>/` folder.** Don't modify shared repo files, bot code, or other people's submissions.
-2. **Pass the conformance check locally first** (see [Check your server conforms](#check-your-server-conforms)). GitHub Actions CI automatically runs `install.sh`, `build.sh`, checks `web/index.html`, starts `run.sh`, and runs `tide-bot --mode check` on every PR, and your PR must be green to be benchmarked.
+2. **Pass the conformance check locally first** (see [Check your server conforms](#check-your-server-conforms)). GitHub Actions CI runs your entry in a clean `ubuntu:24.04` container (stock Ubuntu Server packages such as `curl`, `git` and `python3`, no language runtimes): `install.sh` as root, `build.sh` as a normal user with a 10-minute limit, checks `web/index.html`, starts `run.sh`, and runs `tide-bot --mode check` against it. Your PR must be green to be benchmarked. If this is your first PR to this repo, GitHub holds the CI run until a maintainer approves it, so expect a short wait before the checks start.
 3. **One entry per person (one folder per PR).** You can update your PR until **December 26, 2026**.
 4. **Open source:** by opening a PR, you license your submission under this repo's [MIT License](LICENSE).
 5. **Questions?** Open a [GitHub Issue](https://github.com/arjaythedev/mmo-server-challenge/issues) on this repo.
@@ -104,11 +108,22 @@ Official Linux runs use **UDP ports 7000–7015** (on macOS, use `--port 7100` i
 ./target/release/tide-bot --port 7000 --seed 42 --transport udp --mode check
 ```
 
-If your game ships a terrain map, add `--terrain <your map file>` (Tidepool: `--terrain data/tidepool_terrain.txt`); the bots check the map first, then every step against it.
+UDP is the default transport for the server, the bots and the bridge (`--transport tcp` switches any of them to TCP). If your game ships a terrain map, add `--terrain <your map file>` (Tidepool: `--terrain data/tidepool_terrain.txt`); the bots check the map first, then every step against it.
 
 It runs **200 bots for 120 seconds** on your own machine and prints every core check with `PASS`, `FAIL`, or `NOT RUN` (a check your server never gave the bots a chance to make, which also fails). It ends with `CONFORMANT` or `NOT CONFORMANT`, and exits `0` or `1`, so it works in CI too.
 
 - `--count` and `--secs` change the size and length, **but `--secs` must be at least 65** (otherwise the 60-second hotspot jump never happens and `hotspot announced` reports `NOT RUN`). Keep the default `--count 200 --secs 120` so enough `USE` actions happen (at least 1,000 samples) for the 5σ odds check to run.
+- If nothing answers within 30 s it stops with `NOT CONFORMANT` and says what it tried. Protocol violations print what was wrong (which frame, which field, the values), so you don't have to read the bot's source.
+- To run your submission's own scripts locally on macOS, start it with `PORT=7100 HOTSPOT_SEED=42 ./run.sh` from your folder (and stop `scripts/dev.sh` first, which also uses 7100–7115).
+
+**Try your browser client** the way the fun round serves it: with your server on 7100,
+
+```bash
+cargo build --release -p tide-bridge
+TIDE_SERVER=127.0.0.1:7100 ./target/release/tide-bridge --listen 127.0.0.1:8090 --web submissions/<your-folder>/web --data submissions/<your-folder>/data
+```
+
+and open http://127.0.0.1:8090. The bridge serves `web/` at `/`, your `data/` (if any) at `/data/`, and the game as a WebSocket at `/ws` (see [docs/CORE.md → Rules](docs/CORE.md#rules)).
 
 ## Run the benchmark
 

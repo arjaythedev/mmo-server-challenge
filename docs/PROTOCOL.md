@@ -53,6 +53,16 @@ All datagrams are little-endian, at most **`DGRAM_MAX = 1,400` bytes**, and begi
 
 ---
 
+## Ticks
+
+- **One counter for the whole server.** It starts at `0` when the server starts and goes up by 1 every tick (50 ms, 20 Hz). Every port and every player sees the same counter.
+- **It must start at 0.** The hotspot path is indexed by it (period *k* covers ticks `[1200k, 1200(k+1))`, [CORE.md](CORE.md#the-hotspot-path)), so a counter that starts anywhere else puts the hotspot in the wrong place for the bots.
+- **Everything a tick sends carries that tick's number:** `STATE`, `LEAVE`, `HOTSPOT`, `TICK_END`, and the `tick` field of the UDP `DATA` header. `WELCOME.tick` is the tick the player joined on.
+- **Per player, per tick T:** that tick's reliable frames, then the `STATE` records for T, then `TICK_END(T)`. Positions in both are after tick T's movement. `TICK_END` ticks only go up (a tick lost on the unreliable lane is simply skipped).
+- **The bots only count a `STATE` record for the tick its `TICK_END` closes.** A record labelled with another tick (for example T−1 because it was built before the tick counter moved), or arriving after `TICK_END(T)`, isn't an error, but it counts as a visibility miss.
+
+---
+
 ## Core frames (`< 0xA0`)
 
 See [CORE.md](CORE.md) for the exact game semantics and bot verification rules.

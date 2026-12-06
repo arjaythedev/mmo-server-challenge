@@ -8,7 +8,7 @@
 //!   --io N        IO threads, default = 2 x cores (more threads sending in
 //!                 parallel shortens the time to reach the last client)
 //!   --workers N   fan-out threads, default = cores
-//!   --transport T tcp (default) or udp (see tide::udp); UDP uses one IO thread per port
+//!   --transport T udp (default, as in official runs; see tide::udp) or tcp; UDP uses one IO thread per port
 //!   --senders N   UDP only: N threads do the sendmmsg calls (0 = fan-out workers send inline)
 //!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default data/tidepool_terrain.txt;
 //!                 `none` = the open map. Pass the same file to tide-bot --terrain.
@@ -33,7 +33,7 @@ fn main() {
     let nports: u16 = arg("--ports").and_then(|s| s.parse().ok()).unwrap_or(16);
     let io: usize = arg("--io").and_then(|s| s.parse().ok()).unwrap_or(cores * 2);
     let workers: usize = arg("--workers").and_then(|s| s.parse().ok()).unwrap_or(cores);
-    let udp = arg("--transport").as_deref() == Some("udp");
+    let udp = arg("--transport").as_deref() != Some("tcp");
     let senders: usize = arg("--senders").and_then(|s| s.parse().ok()).unwrap_or(0);
 
     raise_fd_limit();

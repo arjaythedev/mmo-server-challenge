@@ -4,10 +4,13 @@
 //! the plain frame stream over a WebSocket:
 //!
 //! - TCP server: bytes are forwarded as they are.
-//! - UDP server (`--transport udp`): the bridge is the UDP client
+//! - UDP server (the default; `--transport tcp` for a TCP server): the bridge is the UDP client
 //!   (`tide::udp::ClientConn`) and turns datagrams back into the frame stream.
 //!
-//!   TIDE_SERVER=127.0.0.1:7100 tide-bridge --listen 0.0.0.0:8080 --web web --data data [--transport udp]
+//!   TIDE_SERVER=127.0.0.1:7100 tide-bridge --listen 0.0.0.0:8080 --web web --data data [--transport tcp]
+//!
+//! `--web` is served at `/` (your client's index.html and assets), `--data` at
+//! `/data/`, and the game connection is the WebSocket at `/ws` on the same host.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
@@ -46,7 +49,7 @@ async fn main() {
 }
 
 async fn ws(up: WebSocketUpgrade, State(server): State<Arc<String>>) -> impl IntoResponse {
-    if arg("--transport", "tcp") == "udp" {
+    if arg("--transport", "udp") == "udp" {
         up.on_upgrade(move |sock| pipe_udp(sock, server))
     } else {
         up.on_upgrade(move |sock| pipe(sock, server))

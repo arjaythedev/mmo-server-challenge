@@ -5,6 +5,7 @@ After=network-online.target
 
 [Service]
 Type=simple
+# the entry folder inside a checkout of the repo (scripts run from inside it)
 WorkingDirectory=/opt/entry
 Environment=HOTSPOT_SEED=0
 ExecStart=/opt/entry/run.sh
