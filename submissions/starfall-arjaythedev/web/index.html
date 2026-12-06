@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16110f">
+<title>Starfall Prospectors</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="hud">
+  <div class="card wallet">
+    <label>Stardust</label>
+    <b id="balance">0</b>
+    <span id="mode">On foot</span>
+  </div>
+  <div class="card board">
+    <label>Richest prospectors <span id="online"></span></label>
+    <ol id="board"></ol>
+  </div>
+</div>
+
+<div id="mini-wrap" class="card"><canvas id="mini" width="200" height="200"></canvas></div>
+<div id="feed"></div>
+<div id="hint"></div>
+<div id="toast"></div>
+
+<form id="chat" class="hidden" autocomplete="off">
+  <input id="chat-in" maxlength="120" placeholder="Say something to prospectors nearby">
+</form>
+
+<div id="touch" class="hidden">
+  <button id="t-mine">Mine</button>
+  <button id="t-hover">Hover</button>
+</div>
+
+<div id="login">
+  <form id="login-form" class="card" autocomplete="off">
+    <h1>Starfall Prospectors</h1>
+    <p>A meteor shower is falling somewhere on the badlands. Find it, dig for star crystals, and race across the lava on your hoverboard when it moves.</p>
+    <input id="name" maxlength="16" placeholder="Your name" pattern="[A-Za-z0-9 _.\-]*">
+    <button type="submit">Start prospecting</button>
+    <ul class="keys">
+      <li><kbd>WASD</kbd> walk</li>
+      <li><kbd>Space</kbd> mine (once a second)</li>
+      <li><kbd>F</kbd> hoverboard on/off (on basalt banks)</li>
+      <li><kbd>Enter</kbd> chat · <kbd>wheel</kbd> zoom</li>
+    </ul>
+    <p id="status" class="dim"></p>
+  </form>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
