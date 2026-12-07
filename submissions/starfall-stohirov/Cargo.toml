@@ -1,0 +1,19 @@
+[package]
+name = "starfall-server"
+version = "1.0.0"
+edition = "2021"
+description = "Starfall Meadow: an MMO server for the MMO Server Challenge"
+license = "MIT"
+
+[dependencies]
+libc = "=0.2.191"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 1
+
+# its own workspace (the repo root has one too)
+[workspace]
