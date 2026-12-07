@@ -1,4 +1,5 @@
 pub mod handshake;
+pub mod packer;
 pub mod reliable;
 pub mod wire;
 use std::net::IpAddr;
