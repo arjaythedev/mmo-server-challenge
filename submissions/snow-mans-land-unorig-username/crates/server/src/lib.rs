@@ -1,3 +1,7 @@
+pub mod actions;
+pub mod names;
+pub mod players;
+pub mod spawn;
 pub mod handshake;
 pub mod packer;
 pub mod reliable;

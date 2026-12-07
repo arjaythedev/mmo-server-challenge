@@ -1,0 +1,152 @@
+//! Per-slot player arrays (structure of arrays). A worker owns a fixed slot range.
+
+pub const SLOTS_PER_WORKER: usize = 8192;
+pub const QUARANTINE_TICKS: u32 = 8;
+pub const NEVER: u32 = u32::MAX;
+
+pub struct Players {
+    pub alive: Vec<bool>,
+    pub id: Vec<u32>,
+    pub x: Vec<f32>,
+    pub y: Vec<f32>,
+    pub ux: Vec<f32>,
+    pub uy: Vec<f32>,
+    pub move_seq: Vec<u32>,
+    pub last_use: Vec<u32>,
+    pub balance: Vec<u64>,
+    pub team: Vec<u8>,
+    pub throw_flags: Vec<u8>,
+    pub throw_until: Vec<u32>,
+    pub aim: Vec<(i16, i16, u32)>,
+    pub fresh: Vec<u32>,
+    pub joined: Vec<u32>,
+    pub freed_at: Vec<u32>,
+}
+
+impl Players {
+    pub fn new(workers: usize) -> Self {
+        let n = workers * SLOTS_PER_WORKER;
+        Players {
+            alive: vec![false; n],
+            id: vec![0; n],
+            x: vec![0.0; n],
+            y: vec![0.0; n],
+            ux: vec![0.0; n],
+            uy: vec![0.0; n],
+            move_seq: vec![0; n],
+            last_use: vec![NEVER; n],
+            balance: vec![0; n],
+            team: vec![0; n],
+            throw_flags: vec![0; n],
+            throw_until: vec![0; n],
+            aim: vec![(0, 0, 0); n],
+            fresh: vec![0; n],
+            joined: vec![0; n],
+            freed_at: vec![NEVER; n],
+        }
+    }
+
+    /// A free slot in the worker's range with `slot % 4 == id % 4` whose quarantine has passed.
+    pub fn alloc(&mut self, worker: usize, id: u32, tick: u32) -> Option<usize> {
+        let base = worker * SLOTS_PER_WORKER;
+        if base + SLOTS_PER_WORKER > self.alive.len() {
+            return None;
+        }
+        let slot = (base + (id % 4) as usize..base + SLOTS_PER_WORKER).step_by(4).find(|&s| {
+            !self.alive[s] && (self.freed_at[s] == NEVER || tick.wrapping_sub(self.freed_at[s]) >= QUARANTINE_TICKS)
+        })?;
+        self.alive[slot] = true;
+        self.id[slot] = id;
+        self.x[slot] = 0.0;
+        self.y[slot] = 0.0;
+        self.ux[slot] = 0.0;
+        self.uy[slot] = 0.0;
+        self.move_seq[slot] = 0;
+        self.last_use[slot] = NEVER;
+        self.balance[slot] = 0;
+        self.team[slot] = 0;
+        self.throw_flags[slot] = 0;
+        self.throw_until[slot] = 0;
+        self.aim[slot] = (0, 0, 0);
+        self.fresh[slot] = 0;
+        self.joined[slot] = tick;
+        self.freed_at[slot] = NEVER;
+        Some(slot)
+    }
+
+    pub fn free(&mut self, slot: usize, tick: u32) {
+        self.alive[slot] = false;
+        self.freed_at[slot] = tick;
+    }
+
+    /// team | throw bits while the throw is showing.
+    pub fn flags(&self, slot: usize, tick: u32) -> u8 {
+        if tick < self.throw_until[slot] {
+            self.team[slot] | self.throw_flags[slot]
+        } else {
+            self.team[slot]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alloc_respects_residue_and_quarantine() {
+        let mut p = Players::new(2);
+        for id in [0u32, 1, 2, 3, 7, 1001] {
+            let s = p.alloc(1, id, 0).unwrap();
+            assert_eq!(s % 4, (id % 4) as usize);
+            assert!((SLOTS_PER_WORKER..2 * SLOTS_PER_WORKER).contains(&s));
+        }
+        let mut p = Players::new(1);
+        let s = p.alloc(0, 5, 10).unwrap();
+        p.free(s, 20);
+        // other slots of the same residue exist, so fill them all to force reuse of `s`
+        while p.alloc(0, 5, 20).is_some() {}
+        assert!(!p.alive[s]);
+        assert_eq!(p.alloc(0, 5, 27), None);
+        assert_eq!(p.alloc(0, 5, 28), Some(s));
+    }
+
+    #[test]
+    fn reuse_resets_every_field() {
+        let mut p = Players::new(1);
+        let s = p.alloc(0, 4, 0).unwrap();
+        p.x[s] = 1.0;
+        p.y[s] = 2.0;
+        p.ux[s] = 0.5;
+        p.uy[s] = 0.5;
+        p.move_seq[s] = 9;
+        p.last_use[s] = 3;
+        p.balance[s] = 77;
+        p.team[s] = 3;
+        p.throw_flags[s] = 0x10;
+        p.throw_until[s] = 99;
+        p.aim[s] = (1, -1, 5);
+        p.fresh[s] = 4;
+        p.free(s, 5);
+        while p.alloc(0, 4, 13).map_or(false, |t| t != s) {}
+        assert!(p.alive[s]);
+        assert_eq!(p.id[s], 4);
+        assert_eq!((p.x[s], p.y[s], p.ux[s], p.uy[s]), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!(p.move_seq[s], 0);
+        assert_eq!(p.last_use[s], NEVER);
+        assert_eq!((p.balance[s], p.team[s], p.throw_flags[s], p.throw_until[s]), (0, 0, 0, 0));
+        assert_eq!((p.aim[s], p.fresh[s], p.joined[s], p.freed_at[s]), ((0, 0, 0), 0, 13, NEVER));
+        assert_eq!(p.flags(s, 0), 0);
+    }
+
+    #[test]
+    fn flags_throw_bits_expire() {
+        let mut p = Players::new(1);
+        let s = p.alloc(0, 0, 0).unwrap();
+        p.team[s] = 2;
+        p.throw_flags[s] = 0x20;
+        p.throw_until[s] = 10;
+        assert_eq!(p.flags(s, 9), 0x22);
+        assert_eq!(p.flags(s, 10), 2);
+    }
+}
