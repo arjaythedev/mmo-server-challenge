@@ -28,13 +28,19 @@ impl RelOut {
     }
 
     /// Queue whole frames; messages are cut only at frame boundaries.
+    /// Precondition: `frames` is whole frames and each frame is at most
+    /// `REL_MAX` bytes (callers cap their frames), so every message fits.
     pub fn push(&mut self, frames: &[u8]) {
+        let mut used = 0;
         tide::udp::split_frames(frames, |chunk| {
+            debug_assert!(chunk.len() <= REL_MAX, "frame larger than REL_MAX");
+            used += chunk.len();
             let start = self.base + self.buf.len();
             self.buf.extend_from_slice(chunk);
             self.msgs.push_back(Msg { seq: self.next_seq, at: start..start + chunk.len(), sent: None });
             self.next_seq += 1;
         });
+        debug_assert_eq!(used, frames.len(), "push needs whole frames");
     }
 
     /// Peer expects `ack` next: everything below it has arrived.
@@ -48,7 +54,9 @@ impl RelOut {
     }
 
     /// Messages never sent or unacked for `RESEND_TICKS`, oldest first, up to
-    /// `max_bytes` of bodies (stops at the first that doesn't fit, keeping order).
+    /// `max_bytes` of wire bytes (body plus `REL_HDR` each), stopping at the
+    /// first that doesn't fit to keep order. Pass at least `REL_MAX + REL_HDR`
+    /// or a full message can never be sent.
     pub fn due(&mut self, tick: u32, max_bytes: usize) -> Vec<(u32, Range<usize>)> {
         let mut out = Vec::new();
         let mut used = 0;
@@ -56,10 +64,11 @@ impl RelOut {
             if m.sent.is_some_and(|t| tick.wrapping_sub(t) < RESEND_TICKS) {
                 continue;
             }
-            if used + m.at.len() > max_bytes {
+            let wire = m.at.len() + tide::udp::REL_HDR;
+            if used + wire > max_bytes {
                 break;
             }
-            used += m.at.len();
+            used += wire;
             m.sent = Some(tick);
             out.push((m.seq, m.at.clone()));
         }
@@ -132,6 +141,21 @@ mod tests {
     }
 
     #[test]
+    fn exactly_rel_max_is_one_message() {
+        let mut o = RelOut::new();
+        o.push(&frame(REL_MAX - 3));
+        let d = o.due(0, usize::MAX);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].1.len(), REL_MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "REL_MAX")]
+    fn oversize_frame_panics_in_debug() {
+        RelOut::new().push(&frame(REL_MAX));
+    }
+
+    #[test]
     fn ack_drops_acked() {
         let mut o = RelOut::new();
         o.push(&[frame(1000), frame(1000)].concat());
@@ -157,10 +181,16 @@ mod tests {
     fn due_respects_byte_budget() {
         let mut o = RelOut::new();
         o.push(&[frame(1000), frame(1000)].concat());
-        assert_eq!(o.due(1, 1500).len(), 1);
+        let wire = |d: &[(u32, Range<usize>)]| d.iter().map(|(_, r)| r.len() + tide::udp::REL_HDR).sum::<usize>();
         let d = o.due(1, 1500);
         assert_eq!(d.len(), 1);
+        assert!(wire(&d) <= 1500);
+        let d = o.due(1, 1500);
         assert_eq!(d[0].0, 2);
+        assert!(wire(&d) <= 1500);
+        // 1000 + 6 fits, a second does not (2012 > 2000)
+        o.push(&[frame(1000), frame(1000)].concat());
+        assert_eq!(o.due(50, 2000).len(), 1);
     }
 
     #[test]
@@ -170,6 +200,7 @@ mod tests {
         while !o.over_limit() {
             o.push(&f);
         }
+        assert!(o.over_limit());
         o.on_ack(o.rel_next());
         assert!(!o.over_limit());
     }
