@@ -118,11 +118,14 @@ pub fn reject(out: &mut Vec<u8>, op: u8, reason: u8) {
     end(out, at);
 }
 
-/// Writes the STATE header only (its length field covers just the header); the packer appends records and patches the length.
+/// Writes the STATE header with the length of the whole frame: the caller appends exactly `n` records from `record()`.
 pub fn state_header(out: &mut Vec<u8>, tick: u32, n: u16) {
+    debug_assert!(n as usize <= p::STATE_MAX_RECORDS);
     let at = begin(out, p::S_STATE);
     out.u32(tick).u16(n);
     end(out, at);
+    let len = (1 + 4 + 2 + p::STATE_RECORD * n as usize) as u16;
+    out[at..at + 2].copy_from_slice(&len.to_le_bytes());
 }
 
 pub fn record(id: u32, x: f32, y: f32, flags: u8) -> [u8; 13] {
@@ -317,8 +320,13 @@ mod tests {
 
         o.clear();
         state_header(&mut o, 11, 2);
+        o.extend_from_slice(&record(1, 1.0, 2.0, 3));
+        o.extend_from_slice(&record(2, 4.0, 5.0, 6));
         let mut r = open(&o, 0x82);
         assert_eq!((r.u32(), r.u16()), (Some(11), Some(2)));
+        for (id, x, y, f) in [(1, 1.0, 2.0, 3), (2, 4.0, 5.0, 6)] {
+            assert_eq!((r.u32(), r.f32(), r.f32(), r.u8()), (Some(id), Some(x), Some(y), Some(f)));
+        }
         assert!(r.done());
     }
 }

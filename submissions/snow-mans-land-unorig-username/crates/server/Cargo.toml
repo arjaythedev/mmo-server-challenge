@@ -5,6 +5,7 @@ edition.workspace = true
 
 [lib]
 path = "src/lib.rs"
+doctest = false
 
 [[bin]]
 name = "snow-mans-land-server"
