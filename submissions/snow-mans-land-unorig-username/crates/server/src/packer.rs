@@ -3,7 +3,7 @@
 
 use crate::wire::state_header;
 use tide::proto::{STATE_MAX_RECORDS, STATE_RECORD};
-use tide::udp::{put_data_header, put_rel, set_nrel, DGRAM_MAX, NSEG_AT, REL_HDR};
+use tide::udp::{put_data_header, put_rel, set_nrel, DGRAM_MAX, NSEG_AT, REL_HDR, REL_MAX};
 
 pub const GSO_MAX_SEGS: usize = 40;
 /// STATE frame overhead: len(2) + op(1) + tick(4) + n(2).
@@ -24,9 +24,14 @@ pub struct Packed {
 
 /// `records`: concatenated 13-byte records; `tick_end`: one whole TICK_END frame.
 /// Places every `rel` message in order. Non-final segments are zero-padded to
-/// `DGRAM_MAX` (a zero frame length ends the unreliable tail), so a GSO message
-/// has equal-size segments except possibly its last.
+/// `DGRAM_MAX`; the client cuts each segment's unreliable tail at a zero frame
+/// length, so padding never enters the stream. A GSO message has equal-size
+/// segments except possibly its last.
+/// Padding <= 12 B in a non-final segment that carries records, while records
+/// remain; up to 21 B only when reliable messages leave a gap too small for one record.
 pub fn pack_tick(out: &mut Vec<u8>, h: &Hdr, rel: &[(u32, &[u8])], records: &[u8], tick_end: &[u8]) -> Packed {
+    debug_assert!(records.len() % STATE_RECORD == 0);
+    debug_assert!(rel.iter().all(|r| r.1.len() <= REL_MAX));
     let base = out.len();
     let (mut rel_i, mut rec_off, mut nseg) = (0, 0, 0usize);
     loop {
@@ -111,81 +116,145 @@ mod tests {
         v
     }
 
-    /// Splits a released stream into (op, payload), skipping zero padding
-    /// (no frame in these tests has a length with a zero low byte).
+    /// Strict split of a released stream into (op, payload): every frame has
+    /// len >= 1 and the parse ends exactly at the end of the stream.
     fn frames(s: &[u8]) -> Vec<(u8, Vec<u8>)> {
         let (mut v, mut at) = (Vec::new(), 0);
         while at < s.len() {
-            if s[at] == 0 {
-                at += 1;
-                continue;
-            }
+            assert!(at + 2 <= s.len(), "truncated length at {at}");
             let len = u16::from_le_bytes([s[at], s[at + 1]]) as usize;
+            assert!(len >= 1, "zero-length frame at {at}");
+            assert!(at + 2 + len <= s.len(), "frame past end at {at}");
             v.push((s[at + 2], s[at + 3..at + 2 + len].to_vec()));
             at += 2 + len;
         }
+        assert_eq!(at, s.len());
         v
     }
 
-    fn packed(nrecs: usize) -> (Vec<u8>, Packed, Vec<Vec<u8>>) {
-        let (mut w, mut i) = (Vec::new(), Vec::new());
-        wire::welcome(&mut w, 7, 5, 1.0, 2.0, "me");
-        wire::info(&mut i, 8, "you");
-        let rel: [(u32, &[u8]); 2] = [(1, &w), (2, &i)];
-        let h = Hdr { session: 77, ack: 1, tick: 5, rel_next: 3 };
+    /// A reliable body that is one whole frame (op S_INFO) of `total` bytes.
+    fn rbody(total: usize, tag: u8) -> Vec<u8> {
+        let mut b = ((total - 2) as u16).to_le_bytes().to_vec();
+        b.push(p::S_INFO);
+        b.resize(total, tag);
+        b
+    }
+
+    fn pack(bodies: &[Vec<u8>], nrecs: usize) -> (Packed, Vec<Vec<u8>>) {
+        let rel: Vec<(u32, &[u8])> = bodies.iter().enumerate().map(|(i, b)| (i as u32 + 1, b.as_slice())).collect();
+        let h = Hdr { session: 77, ack: 1, tick: 5, rel_next: bodies.len() as u32 + 1 };
         let mut out = Vec::new();
         let pk = pack_tick(&mut out, &h, &rel, &recs(nrecs), &te(5));
         let s = segs(&out, &pk);
-        (out, pk, s)
+        (pk, s)
     }
 
-    fn released(order: impl Fn(Vec<Vec<u8>>) -> Vec<Vec<u8>>) -> Vec<u8> {
-        let (_, _, s) = packed(1000);
+    fn feed(s: &[Vec<u8>]) -> Vec<u8> {
         let mut c = open_test_conn(9, 77);
         let mut stream = Vec::new();
-        for d in order(s) {
-            c.on_datagram(&d, &mut stream);
+        for d in s {
+            c.on_datagram(d, &mut stream);
         }
         stream
     }
 
-    fn check_stream(stream: &[u8]) {
+    /// Reliable frames in order, then STATE frames carrying exactly `nrecs` records, then TICK_END.
+    fn check_stream(stream: &[u8], bodies: &[Vec<u8>], nrecs: usize) {
         let f = frames(stream);
-        assert_eq!(f[0].0, p::S_WELCOME);
-        assert_eq!(f[1].0, p::S_INFO);
+        let k = bodies.len();
+        for (i, b) in bodies.iter().enumerate() {
+            assert_eq!(f[i].0, b[2]);
+            assert_eq!(f[i].1, b[3..]);
+        }
         let mut got = Vec::new();
-        for (op, b) in &f[2..f.len() - 1] {
+        for (op, b) in &f[k..f.len() - 1] {
             assert_eq!(*op, p::S_STATE);
             assert_eq!(u16::from_le_bytes([b[4], b[5]]) as usize * 13, b.len() - 6);
             got.extend_from_slice(&b[6..]);
         }
-        assert_eq!(got, recs(1000));
+        assert_eq!(got, recs(nrecs));
         assert_eq!(f.last().unwrap().0, p::S_TICK_END);
+    }
+
+    fn welcome_info() -> Vec<Vec<u8>> {
+        let (mut w, mut i) = (Vec::new(), Vec::new());
+        wire::welcome(&mut w, 7, 5, 1.0, 2.0, "me");
+        wire::info(&mut i, 8, "you");
+        vec![w, i]
+    }
+
+    /// (nrel, records carried) of one segment, via the client's parser.
+    fn seg_info(d: &[u8]) -> (usize, usize) {
+        let data = tide::udp::parse_data(d).unwrap();
+        let mut n = 0;
+        tide::udp::split_frames(data.unrel, |f| {
+            if f[0] == p::S_STATE {
+                n += u16::from_le_bytes([f[5], f[6]]) as usize;
+            }
+        });
+        (data.rel.len(), n)
     }
 
     #[test]
     fn roundtrip_through_clientconn() {
-        check_stream(&released(|s| s));
+        let b = welcome_info();
+        let (_, s) = pack(&b, 1000);
+        check_stream(&feed(&s), &b, 1000);
     }
 
     #[test]
     fn reordered_segments_still_release() {
-        check_stream(&released(|mut s| {
-            s.reverse();
-            s
-        }));
+        let b = welcome_info();
+        let (_, mut s) = pack(&b, 1000);
+        s.reverse();
+        check_stream(&feed(&s), &b, 1000);
     }
 
     #[test]
     fn segment_sizes_and_padding() {
-        let (_, pk, s) = packed(1000);
+        let b = welcome_info();
+        let (pk, s) = pack(&b, 1000);
         assert!(s.len() > 2 && s.len() == pk.nseg as usize);
+        let mut left = 1000;
         for d in &s[..s.len() - 1] {
             assert_eq!(d.len(), DGRAM_MAX);
-            let pad = d.iter().rev().take_while(|&&b| b == 0).count();
-            assert!(pad <= 12, "pad {pad}");
+            let (_, n) = seg_info(d);
+            left -= n;
+            assert!(left > 0, "records must remain after a non-final segment");
+            let pad = d.iter().rev().take_while(|&&x| x == 0).count();
+            assert!(pad <= if n > 0 { 12 } else { 21 }, "pad {pad}");
         }
         assert!(s.last().unwrap().len() <= DGRAM_MAX);
+    }
+
+    #[test]
+    fn nseg_in_every_header() {
+        let (pk, s) = pack(&welcome_info(), 1000);
+        assert!(s.iter().all(|d| d[NSEG_AT] == pk.nseg));
+        assert_eq!(s.len(), pk.nseg as usize);
+    }
+
+    #[test]
+    fn reliable_spill_moves_whole_messages_to_later_segments() {
+        let b = vec![rbody(1300, 1), rbody(1300, 2), rbody(1300, 3), rbody(40, 4)];
+        let (_, s) = pack(&b, 50);
+        let nrel: Vec<usize> = s.iter().map(|d| seg_info(d).0).collect();
+        // 1306 + 1306 does not fit one segment; the 46 B message fits after the third.
+        assert_eq!(&nrel[..3], &[1, 1, 2]);
+        assert_eq!(nrel.iter().sum::<usize>(), 4);
+        check_stream(&feed(&s), &b, 50);
+    }
+
+    #[test]
+    fn reliable_only_segment_then_records() {
+        // 21 + 1306 + 58 leaves a 15 B gap: no room for a STATE header plus a record.
+        let b = vec![rbody(1300, 1), rbody(52, 2)];
+        let (_, s) = pack(&b, 200);
+        assert_eq!(seg_info(&s[0]), (2, 0));
+        assert_eq!(s[0].len(), DGRAM_MAX);
+        assert!(s.len() > 2);
+        assert_eq!(seg_info(&s[1]).0, 0);
+        check_stream(&feed(&s), &b, 200);
     }
 
     #[test]
