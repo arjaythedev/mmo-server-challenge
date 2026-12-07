@@ -1,3 +1,4 @@
+pub mod wire;
 use std::net::IpAddr;
 
 pub struct Config {
