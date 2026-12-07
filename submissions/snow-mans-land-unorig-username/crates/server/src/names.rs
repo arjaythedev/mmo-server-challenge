@@ -4,7 +4,7 @@ const BASES: [&str; 6] = ["Frosty", "Sleet", "Slushy", "Icicle", "Mittens", "Yet
 const BLOCKLIST: &[&str] = &["fuck", "shit", "cunt", "nigger", "nigga", "faggot", "rape", "nazi", "hitler"];
 
 pub fn generated(n: u32) -> String {
-    format!("{}{}", BASES[n as usize % BASES.len()], n)
+    format!("{}{}", BASES[n as usize % BASES.len()], n % 1_000_000_000)
 }
 
 /// Strip disallowed bytes; a generated name when the result is empty, blocked or over 16 bytes.
@@ -37,5 +37,8 @@ mod tests {
         assert_eq!(generated(0), "Frosty0");
         assert_eq!(generated(5), "Yeti5");
         assert_eq!(generated(6), "Frosty6");
+        for n in [1_000_000_000, 999_999_994, u32::MAX - 5, u32::MAX - 4, u32::MAX - 3, u32::MAX - 2, u32::MAX - 1, u32::MAX] {
+            assert!(generated(n).len() <= 16, "{n}");
+        }
     }
 }
