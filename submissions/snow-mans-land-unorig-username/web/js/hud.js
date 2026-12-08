@@ -38,8 +38,8 @@ export class Hud {
   reset() { this.team = [0, 0, 0, 0]; this.players = [0, 0, 0, 0]; this.fresh = 0; this.rank = 0; }
   hello(m) { this.len = m.roundLen; this.off = m.roundOffset; }
   onScores(m, time) {
-    this.team = m.team; this.players = m.players; this.fresh = m.fresh; this.rank = m.rank;
-    this.scoresByRound.set(roundOf(m.tick, this.len, this.off), m.team);
+    this.team = m.territory; this.players = m.players; this.fresh = m.points; this.rank = m.rank;
+    this.scoresByRound.set(roundOf(m.tick, this.len, this.off), m.territory);
     for (const e of m.events) {
       const text = e.kind === 7 ? `${TEAMS[e.team & 3].name} claimed the Supply Drop!`
         : `${this.names(e.id) || 'Someone'} (${short(e.team)}) triggered ${(TIER_NAMES[e.kind - 1] || 'a throw').toUpperCase()}!`;

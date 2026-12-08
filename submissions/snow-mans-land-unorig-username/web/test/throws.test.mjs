@@ -48,3 +48,12 @@ test('cooldown_from_result_tick', () => {
   tick = 145;
   assert.equal(t.throwAt(500, 400), true);
 });
+
+test('tier_7_out_is_never_a_throw', () => {
+  const fired = [];
+  const t = new Throws({ send() {}, now: () => 0, onFire: (e) => fired.push(e) });
+  for (let tick = 10; tick < 14; tick++) t.onFlags(7, flags(2, 7, 0), tick);
+  assert.equal(fired.length, 0);
+  t.onFlags(7, flags(2, 3, 1), 20);
+  assert.equal(fired.length, 1);
+});

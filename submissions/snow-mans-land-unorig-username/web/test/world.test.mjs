@@ -72,3 +72,15 @@ test('self_not_snowman_on_first_sight_but_after_5s_idle', () => {
   assert.equal(isSnowman(e, 99), false);
   assert.equal(isSnowman(e, 101), true); // still since tick 0 + 100
 });
+
+test('role_kept_across_throw_and_out_flags', () => {
+  const w = new World(), e = () => w.entities(200).find((q) => q.id === 7);
+  w.onState(1, [rec(7, 0, 0, 1 | (3 << 5))]); // Queen
+  assert.equal(e().role, 3);
+  w.onState(2, [rec(7, 1, 0, 1 | (4 << 2) | (5 << 5))]); // throwing, octant 5
+  assert.equal(e().role, 3);
+  w.onState(3, [rec(7, 2, 0, 1 | (7 << 2))]); // out, code 0
+  assert.deepEqual([e().out, e().role], [true, 0]);
+  w.onState(4, [rec(7, 3, 0, 1 | (1 << 5))]);
+  assert.deepEqual([e().out, e().gift], [false, true]);
+});

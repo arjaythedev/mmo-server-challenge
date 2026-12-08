@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFrames, decode, enc } from '../js/proto.js';
+import { readFileSync } from 'node:fs';
 import { connect } from '../js/net.js';
 
 const te = new TextEncoder();
@@ -59,15 +60,10 @@ test('frames_roundtrip: every server opcode', () => {
 
 test('frames_roundtrip: extension opcodes', () => {
   const seed = (1n << 63n) + 7n;
-  assert.deepEqual(one(frame(0xa0, ['u8', 1], ['u64', seed], ['u32', 18000], ['u32', 600], ['u32', 500], ['u8', 4], ['u8', 2])), {
-    op: 0xa0, version: 1, seed, roundLen: 18000, roundOffset: 600, claimBonus: 500, teams: 4, yourTeam: 2,
+  assert.deepEqual(one(frame(0xa0, ['u8', 2], ['u64', seed], ['u32', 18000], ['u32', 600], ['u8', 30], ['u8', 2], ['u8', 3], ['u8', 5], ['u8', 4], ['u8', 2])), {
+    op: 0xa0, version: 2, seed, roundLen: 18000, roundOffset: 600, targets: { stockingMin: 30, crowns: 2, loads: 3, suits: 5 }, teams: 4, yourTeam: 2,
   });
-  const scores = frame(0xa1, ['u32', 80], ...[1, 2, 3, 4, 5, 6, 7, 8].map((v) => ['u32', v]), ['u32', 99], ['u16', 2], ['u8', 2],
-    ['u32', 7], ['u8', 7], ['u8', 1], ['u16', 5000], ['u16', 10000], ['u32', 3], ['u8', 5], ['u8', 0], ['u16', 1], ['u16', 65535]);
-  assert.deepEqual(one(scores), {
-    op: 0xa1, tick: 80, team: [1, 2, 3, 4], players: [5, 6, 7, 8], fresh: 99, rank: 2,
-    events: [{ id: 7, kind: 7, team: 1, x: 5000, y: 10000 }, { id: 3, kind: 5, team: 0, x: 1, y: 65535 }],
-  });
+  assert.deepEqual([...enc.crown()], [1, 0, 0xb4]);
   // 3-bit packing is pinned by [1..7,0] -> D1 58 1F (ext.rs)
   const pw = one(frame(0xa2, ['u32', 20], ['u16', 368], ['u16', 376], ['u8', 32], ['u8', 24], ['bytes', [0xd1, 0x58, 0x1f, ...new Array(285).fill(0)]]));
   assert.deepEqual([pw.op, pw.tick, pw.cx, pw.cy, pw.w, pw.h, pw.cells.length], [0xa2, 20, 368, 376, 32, 24, 768]);
@@ -141,4 +137,17 @@ test('net: packs frames into one message and reassembles split server frames', (
   assert.equal(got.length, 0);
   ws.onmessage({ data: Uint8Array.from([...f.slice(2), ...f]).buffer });
   assert.equal(got.length, 2);
+});
+
+test('scores_v2 vector decodes to its fields', () => {
+  const v = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url))).scores_v2;
+  const m = one(Uint8Array.from(v.frame));
+  assert.equal(m.op, 0xa1);
+  assert.deepEqual([m.tick, m.territory, m.players, m.stocking, m.target, m.points, m.rank], [v.tick, v.territory, v.players, v.stocking, v.stocking_target, v.points, v.rank]);
+  assert.deepEqual(m.events, v.events);
+  assert.deepEqual(m.queen, { x: v.queen[0], y: v.queen[1] }); // only both 0xFFFF mean none
+  assert.deepEqual([m.suits, m.volunteer, m.win], [v.pass & 31, true, { team: 2, path: 1 }]);
+  assert.deepEqual([m.crowns, m.loads], [[0, 1, 2, 3], [3, 0, 1, 2]]);
+  const none = Uint8Array.from(v.frame); none.set([255, 255], 3 + 42);
+  assert.equal(one(none).queen, null);
 });

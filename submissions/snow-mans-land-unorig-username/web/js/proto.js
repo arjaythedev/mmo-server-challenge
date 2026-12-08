@@ -1,5 +1,7 @@
 // Frame codec (docs/PROTOCOL.md): u16 len (opcode + payload), u8 opcode, payload, little-endian.
 
+import { unpackMeters, unpackWin } from './roles.js';
+
 const utf8 = new TextDecoder();
 const utf8e = new TextEncoder();
 
@@ -75,11 +77,19 @@ export function decode(op, view) {
     case 0x86: o = { tick: r.u32(), x: r.f32(), y: r.f32(), radius: r.f32() }; break;
     case 0x87: o = { tick: r.u32(), lastMoveSeq: r.u32(), x: r.f32(), y: r.f32(), flags: r.u8(), layer: r.u8() }; break;
     case 0x88: o = { opcode: r.u8(), reason: r.u8() }; break;
-    case 0xa0:
-      o = { version: r.u8(), seed: r.u64(), roundLen: r.u32(), roundOffset: r.u32(), claimBonus: r.u32(), teams: r.u8(), yourTeam: r.u8() };
+    case 0xa0: {
+      o = { version: r.u8(), seed: r.u64(), roundLen: r.u32(), roundOffset: r.u32() };
+      o.targets = { stockingMin: r.u8(), crowns: r.u8(), loads: r.u8(), suits: r.u8() };
+      o.teams = r.u8(); o.yourTeam = r.u8();
       break;
+    }
     case 0xa1: {
-      o = { tick: r.u32(), team: [r.u32(), r.u32(), r.u32(), r.u32()], players: [r.u32(), r.u32(), r.u32(), r.u32()], fresh: r.u32(), rank: r.u16(), events: [] };
+      const u4 = (f) => [f(), f(), f(), f()];
+      o = { tick: r.u32(), territory: u4(() => r.u32()), players: u4(() => r.u16()), stocking: u4(() => r.u16()), target: r.u16() };
+      Object.assign(o, unpackMeters(r.u16()));
+      const pass = r.u8(), win = r.u8(), qx = r.u16(), qy = r.u16();
+      Object.assign(o, { suits: pass & 31, volunteer: !!(pass & 128), win: unpackWin(win), queen: qx === 0xffff && qy === 0xffff ? null : { x: qx, y: qy } });
+      Object.assign(o, { points: r.u32(), rank: r.u16(), events: [] });
       for (let i = r.u8(); i > 0; i--) o.events.push({ id: r.u32(), kind: r.u8(), team: r.u8(), x: r.u16(), y: r.u16() });
       break;
     }
@@ -126,5 +136,6 @@ export const enc = {
     const c = (n) => Math.max(-32768, Math.min(32767, Math.round(n)));
     return frame(0xb2, 4, (v, p) => { v.setInt16(p, c(dx), true); v.setInt16(p + 2, c(dy), true); });
   },
+  crown: () => frame(0xb4, 0, () => {}),
   teamPick: (t) => frame(0xb3, 1, (v, p) => v.setUint8(p, t)),
 };

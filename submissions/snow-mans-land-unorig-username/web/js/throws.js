@@ -44,7 +44,7 @@ export class Throws {
   onResult(tick = this.now()) { this.readyAt = tick + COOLDOWN; }
   onFlags(id, flags, tick) {
     const tier = (flags >> 2) & 7;
-    if (!tier) { this.held.delete(id); return; }
+    if (!tier || tier === 7) { this.held.delete(id); return; } // 7 = out, not a throw
     if (this.held.has(id)) return;
     this.held.add(id);
     this.onFire({ id, team: flags & 3, tier, octant: (flags >> 5) & 7, tick });

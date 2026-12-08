@@ -1,3 +1,4 @@
+import { decodeFlags, ROLE } from './roles.js';
 // Other players on the server tick timeline (20 ticks/s). Pure logic, no canvas: world.test.mjs runs it in Node.
 export const IDLE_TICKS = 100; // 5 s without moving makes a snowman (spec 7.4)
 export const THAW_TICKS = 40; // a snowman thaws only after 2 s of continuous motion
@@ -61,9 +62,9 @@ export class World {
   onState(tick, recs) {
     for (const r of recs) {
       let e = this.players.get(r.id);
-      if (!e) this.players.set(r.id, (e = { id: r.id, name: '', team: 0, flags: 0 }));
-      e.team = r.flags & 3;
-      e.flags = r.flags;
+      if (!e) this.players.set(r.id, (e = { id: r.id, name: '', team: 0, flags: 0, role: ROLE.ELF, gift: false, out: false }));
+      const d = decodeFlags(r.flags, e.role);
+      Object.assign(e, { team: d.team, flags: r.flags, role: d.role, out: d.out, gift: d.throwing ? e.gift : d.gift });
       observe(e, tick, r.x, r.y);
     }
   }
@@ -82,7 +83,7 @@ export class World {
       const n = e.s.length, far = n > 1 && e.s[n - 1].t - e.s[n - 2].t >= 2;
       const [x, y] = position(e, renderTick - (far ? FAR_DELAY : NEAR_DELAY));
       if (!e.name && this.names && this.names[e.id]) e.name = this.names[e.id];
-      out.push({ id: e.id, name: e.name, team: e.team, flags: e.flags, x, y, snowman: isSnowman(e, renderTick) });
+      out.push({ id: e.id, name: e.name, team: e.team, flags: e.flags, role: e.role, gift: e.gift, out: e.out, x, y, snowman: isSnowman(e, renderTick) });
     }
     return out;
   }
