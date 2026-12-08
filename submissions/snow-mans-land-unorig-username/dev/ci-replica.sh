@@ -3,22 +3,71 @@
 # (CI runners have 4 vCPUs). Run dev/build-tools.sh first: tide-bot comes from the sml-target volume.
 #   dev/ci-replica.sh [extra tide-bot args, e.g. --churn 0.3]
 # Exit 0 only if every checklist row is PASS. Logs go to $LOG_DIR (default: a new temp dir).
+# Dev only: BOT_LOG=<saved bot.log> skips the box and just runs the checklist on that log.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 sub="$(dirname "$here")"
 WT="$(cd "$sub/../.." && pwd)"
 ENTRY="submissions/$(basename "$sub")"
+[ -z "${BOT_LOG:-}" ] || LOG_DIR="${LOG_DIR:-$(dirname "$BOT_LOG")}"
 LOG_DIR="${LOG_DIR:-$(mktemp -d)}"
 mkdir -p "$LOG_DIR"
-srv_log="$LOG_DIR/server.log" bot_log="$LOG_DIR/bot.log"
+srv_log="$LOG_DIR/server.log" bot_log="${BOT_LOG:-$LOG_DIR/bot.log}"
 box="sml-ci-box-$$" srv_pid=""
 cleanup() {
+  local rc=$?
   if [ -n "$srv_pid" ]; then kill "$srv_pid" 2>/dev/null || true; fi
-  docker rm -f "$box" >/dev/null 2>&1 || true
+  [ -n "${BOT_LOG:-}" ] || docker rm -f "$box" >/dev/null 2>&1 || true
+  echo "rc=$rc"
 }
 trap cleanup EXIT
-fail() { echo "ERROR: $*"; [ ! -s "$srv_log" ] || { echo "--- submission server log ---"; tail -n 100 "$srv_log"; }; exit 1; }
+tail_log() { [ ! -s "$srv_log" ] || { echo "--- submission server log ---"; tail -n 100 "$srv_log"; }; }
+fail() { echo "ERROR: $*"; tail_log; exit 1; }
+
+# Checklist: one line per group of the bot's rows. A group passes only if it has exactly the expected
+# number of rows and every one is PASS (NOT RUN fails, as in the bot).
+check() { # label, expected rows, bot row names (ERE)
+  local rows not_pass n
+  rows=$(sed -n '/^CONFORMANCE CHECK/,$p' "$bot_log" | grep -E "^  (PASS|FAIL|NOT RUN) +($3) " || true)
+  not_pass=$(grep -v '^  PASS' <<<"$rows" || true)
+  n=$(grep -c . <<<"$rows" || true)
+  if [ "$n" -ne "$2" ] || [ -n "$not_pass" ]; then
+    bad=$((bad + 1))
+    if [ "$n" -ne "$2" ]; then printf '  FAIL  %-20s %s of %s rows in the bot output\n' "$1" "$n" "$2"; fi
+    if [ -n "$not_pass" ]; then printf '  FAIL  %-20s %s\n' "$1" "$not_pass"; fi
+  elif [ "$n" -eq 1 ]; then printf '  PASS  %-20s %s\n' "$1" "$(sed -E 's/^  PASS +//' <<<"$rows")"
+  else printf '  PASS  %-20s all %s rows PASS\n' "$1" "$n"; fi
+}
+checklist() {
+  bad=0
+  echo
+  echo "CI REPLICA CHECKLIST ($ENTRY, tide-bot args: ${*:-none})"
+  check "connected" 1 "players connected"
+  check "jitter" 1 "tick timing"
+  check "coverage" 1 "20 ticks a second"
+  check "missed ticks" 1 "missed ticks \+ drops"
+  check "latency" 1 "input latency"
+  check "visibility" 1 "visibility"
+  check "over-sharing" 1 "nobody beyond 155 units"
+  # 15 rows on an open map; a terrain map with locked layers adds a 16th (locked LAYER), so update the count
+  check "exact rules" 15 "terrain map valid|positions exact|movement exact|move acks|hotspot position|hotspot announced|USE balances exact|USE answered in 2 ticks|USE answered within 2 s|too-early USE rejected|layer switches exact|terrain respected|illegal LAYER rejected|LAYER reject reasons|locked LAYER rejected \(17\)|legal actions accepted"
+  check "protocol violations" 1 "valid frames and datagrams"
+  check "odds" 1 "USE odds within 5 sigma"
+  if [ "$bot_rc" -ne 0 ]; then bad=$((bad + 1)); echo "  FAIL  tide-bot exit code   $bot_rc"; fi
+  if [ "$bad" -ne 0 ]; then
+    echo "CI REPLICA: FAIL ($bad)"
+    tail_log
+    exit 1
+  fi
+  echo "CI REPLICA: PASS"
+}
 echo "logs: $LOG_DIR"
+if [ -n "${BOT_LOG:-}" ]; then
+  echo "parse only: $BOT_LOG (tide-bot exit code not checked)"
+  bot_rc=0
+  checklist "$@"
+  exit 0
+fi
 docker run --rm -v sml-target:/t:ro ubuntu:24.04 test -x /t/release/tide-bot ||
   fail "no tide-bot in the sml-target volume: run dev/build-tools.sh"
 
@@ -64,38 +113,4 @@ bot_rc=${PIPESTATUS[0]}
 set -e
 kill -0 "$srv_pid" 2>/dev/null || echo "WARNING: run.sh had exited by the end of the bot run"
 
-# Checklist: one line per group of the bot's rows; a group passes only if every row in it is PASS
-bad=0
-check() { # label, bot row names (ERE)
-  local rows not_pass n
-  rows=$(sed -n '/^CONFORMANCE CHECK/,$p' "$bot_log" | grep -E "^  (PASS|FAIL|NOT RUN) +($2) " || true)
-  not_pass=$(grep -v '^  PASS' <<<"$rows" || true)
-  n=$(grep -c . <<<"$rows" || true)
-  if [ "$n" -gt 0 ] && [ -z "$not_pass" ]; then
-    if [ "$n" -eq 1 ]; then printf '  PASS  %-20s %s\n' "$1" "$(sed -E 's/^  PASS +//' <<<"$rows")"
-    else printf '  PASS  %-20s all %s rows PASS\n' "$1" "$n"; fi
-  else
-    bad=$((bad + 1))
-    printf '  FAIL  %-20s %s\n' "$1" "${not_pass:-no such row in the bot output}"
-  fi
-}
-echo
-echo "CI REPLICA CHECKLIST ($ENTRY, tide-bot args: ${*:-none})"
-check "connected" "players connected"
-check "jitter" "tick timing"
-check "coverage" "20 ticks a second"
-check "missed ticks" "missed ticks \+ drops"
-check "latency" "input latency"
-check "visibility" "visibility"
-check "over-sharing" "nobody beyond 155 units"
-check "exact rules" "terrain map valid|positions exact|movement exact|move acks|hotspot position|hotspot announced|USE balances exact|USE answered in 2 ticks|USE answered within 2 s|too-early USE rejected|layer switches exact|terrain respected|illegal LAYER rejected|LAYER reject reasons|locked LAYER rejected \(17\)|legal actions accepted"
-check "protocol violations" "valid frames and datagrams"
-check "odds" "USE odds within 5 sigma"
-if [ "$bot_rc" -ne 0 ]; then bad=$((bad + 1)); echo "  FAIL  tide-bot exit code   $bot_rc"; fi
-if [ "$bad" -ne 0 ]; then
-  echo "CI REPLICA: FAIL ($bad)"
-  echo "--- submission server log ---"
-  tail -n 100 "$srv_log"
-  exit 1
-fi
-echo "CI REPLICA: PASS"
+checklist "$@"
