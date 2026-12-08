@@ -515,7 +515,7 @@ fn game_hello_follows_welcome_in_seq1() {
     let _queen = (r.u16().unwrap(), r.u16().unwrap());
     assert!(team[2] >= 1 && team[0] == 0, "{team:?}");
     let (fresh, rank, n) = (r.u32().unwrap(), r.u16().unwrap(), r.u8().unwrap());
-    assert_eq!(fresh, 2, "the spawn cell for team 0, then again for team 2");
+    assert_eq!(fresh, 0, "2 fresh cells from the spawns, / 10");
     assert!(rank <= 1 && n == 0 && r.done());
 
     let (_, b) = c.next_of(&[PAINT_WINDOW]);

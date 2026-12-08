@@ -25,7 +25,7 @@
 //!   - `win`: 0 while nobody has won this round, else `0x80 | path << 2 | team`, path 0 Snowdown,
 //!     1 Stocking, 2 Sleigh.
 //!   - `queen_x, queen_y`: your team's Queen in whole units; 0xFFFF, 0xFFFF when the crown is empty.
-//!   - `your_points` is Fresh Tracks plus merit (saturating). `your_rank` is its competition rank
+//!   - `your_points` is Fresh Tracks / 10 plus merit (saturating). `your_rank` is its competition rank
 //!     (1, 2, 2, 4), refreshed on ticks that are multiples of 40, so it lags by up to 39 ticks; 0 until
 //!     your first ranking.
 //! - **SCORES events:** what happened in the 40 ticks since this player's previous SCORES, that is ticks
@@ -41,7 +41,7 @@
 //!     team, x = the path (0 Snowdown, 1 Stocking, 2 Sleigh, 3 Snow Day, sent on the wipe tick), y = 0.
 //!
 //!   x and y are whole world units (fraction dropped, clamped to 0..=65535; the world is 0..=10000).
-//! - **ROUND_BOARD:** the top 10 by points (Fresh Tracks plus merit; ties go to the lower id), refreshed
+//! - **ROUND_BOARD:** the top 10 by points (Fresh Tracks / 10 plus merit; ties go to the lower id), refreshed
 //!   on ticks that are multiples of 40.
 //! - **The round winner:** the `win` byte of the last SCORES when it is set (the first win of a round
 //!   stands); otherwise the team with the most territory in the last SCORES before the wipe (Snow Day;

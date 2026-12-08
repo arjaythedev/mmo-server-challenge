@@ -15,11 +15,17 @@ pub const STOCKING_PER: u32 = 6;
 pub const CROWNS_TO_WIN: u32 = 3;
 pub const LOADS_TO_WIN: u32 = 3;
 pub const CONSCRIPT_EVERY: u32 = 20;
-pub const MERIT_TOPPLE: u32 = 50;
-pub const MERIT_WRAP: u32 = 10;
-pub const MERIT_FREEZE: u32 = 5;
-pub const MERIT_SUIT: u32 = 5;
-pub const MERIT_DELIVER: u32 = 2;
+pub const MERIT_TOPPLE: u32 = 500;
+pub const MERIT_WRAP: u32 = 100;
+pub const MERIT_FREEZE: u32 = 10;
+/// A freeze of an Elf who was carrying a present.
+pub const MERIT_FREEZE_CARRIER: u32 = 30;
+pub const MERIT_SUIT: u32 = 50;
+pub const MERIT_DELIVER: u32 = 20;
+/// To the receiving Queen, per present.
+pub const MERIT_COLLECT: u32 = 5;
+/// To the player whose action won the round (not a sleigh or Snow Day win).
+pub const MERIT_WIN: u32 = 500;
 
 pub const SNOWDOWN: u8 = 0;
 pub const STOCKING: u8 = 1;

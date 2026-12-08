@@ -104,9 +104,9 @@ impl Players {
         self.freed_at[slot] = tick;
     }
 
-    /// Round points: Fresh Tracks plus merit.
+    /// Round points: Fresh Tracks / 10 plus merit.
     pub fn points(&self, slot: usize) -> u32 {
-        self.fresh[slot].saturating_add(self.merit[slot])
+        (self.fresh[slot] / 10).saturating_add(self.merit[slot])
     }
 
     pub fn is_out(&self, slot: usize, tick: u32) -> bool {

@@ -69,7 +69,7 @@ The first win of a round stands. Later ones in the same round are a victory lap.
 **Rounds**
 - A round is 5 minutes (6,000 ticks, 5 drops). The last 200 ticks are the Christmas Truce: scoring freezes (no paint, hits, pickups, deliveries, suits, loads or wins), but you can still throw things at people, and crowns can still change hands (C, and the conscript run every 20 ticks).
 - A banner names the winning team and its path, for example "Team Candy Cane win by Sleigh Ride!". Then everyone goes back to being an Elf with no present, every crown empties, stockings, crowns and loads reset, and Fresh Snowfall wipes the map.
-- Your points for the round are Fresh Tracks (the cells you converted to your team) plus merit: topple +50, wrap +10, freeze +5, suiting up +5, and +2 for each present you deliver. The round board ranks the top 10 by points. Frost points (your core USE balance) are never reset.
+- Your points for the round are Fresh Tracks / 10 (the cells you converted to your team) plus merit: topple +500, wrap +100, freeze +10 (+30 if the Elf was carrying), suiting up +50, +20 for each present you deliver, +5 to the Queen for each present she receives, and +500 for the action that wins the round. The round board ranks the top 10 by points. Frost points (your core USE balance) are never reset.
 
 ## Run it locally
 
@@ -151,7 +151,7 @@ The octant is the throw direction rounded to the nearest 45 degrees: 0 is +x, 2 
 - `pass`: bits 0-4 are the suits left at the Yeti Pass; bit 7 is set when your team's crown is held by a volunteer. Clients compute the pass position from the hotspot seed.
 - `win`: 0 while nobody has won this round, else `0x80 | path << 2 | team`, with path 0 Snowdown, 1 Stocking, 2 Sleigh.
 - `queen_x, queen_y`: your team's Queen in whole units, or `0xFFFF, 0xFFFF` when the crown is empty.
-- `your_points` is Fresh Tracks plus merit. `your_rank` is its competition rank (1, 2, 2, 4), refreshed every 40 ticks, and 0 until your first ranking.
+- `your_points` is Fresh Tracks / 10 plus merit. `your_rank` is its competition rank (1, 2, 2, 4), refreshed every 40 ticks, and 0 until your first ranking.
 
 **SCORES events** cover the 40 ticks since your last SCORES. At most 3 are sent, in priority order: WIN, then TOPPLE (newest first), then SLEIGH, then big throws (newest first).
 
