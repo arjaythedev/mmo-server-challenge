@@ -32,7 +32,7 @@ pub struct Players {
     pub gift: Vec<bool>,
     /// Out while `tick < out_until`; 0 means not out.
     pub out_until: Vec<u32>,
-    /// Hotspot period of the last pickup; NEVER before any.
+    /// Tick of the last pickup; NEVER before any. Compare only with `wrapping_sub`.
     pub picked: Vec<u32>,
     /// This round's merit points.
     pub merit: Vec<u32>,

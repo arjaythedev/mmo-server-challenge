@@ -83,7 +83,7 @@ pub fn leader(v: &[u32; TEAMS]) -> Option<u8> {
     at.next().is_none().then_some(first as u8)
 }
 
-/// Competition ranking of the live slots by `points` (Fresh Tracks plus merit), highest first (1, 2, 2, 4), capped at u16::MAX;
+/// Competition ranking of the live slots by `points` (Fresh Tracks / 10 plus merit), highest first (1, 2, 2, 4), capped at u16::MAX;
 /// 0 for a dead slot. Written into `out`; `live` is scratch. Both are cleared first and keep their capacity.
 pub fn ranks(points: &[u32], alive: &[bool], live: &mut Vec<u32>, out: &mut Vec<u16>) {
     live.clear();

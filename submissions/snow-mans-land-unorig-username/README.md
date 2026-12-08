@@ -48,7 +48,7 @@ Nobody can be stopped, slowed or moved in this game, so a "kill" is a status. Yo
 
 **Presents, the Yeti Pass and Queens**
 - **Santa's drop** jumps somewhere new every minute. The next spot is shown early, with a countdown.
-- **Presents:** an Elf who is not out and not already carrying one picks up a present inside the drop ring (200 units from its centre), once per drop.
+- **Presents:** an Elf who is not out and not already carrying one picks up a present inside the drop ring (200 units from its centre), at most once every 10 s (200 ticks). A present you don't deliver or spend melts 60 s (1,200 ticks) after you picked it up; a "Present melts 0:15" pop-up warns you at 15 s left.
 - **Delivery:** your Queen, while she is not out, collects the presents of her team's carriers within 30 units. Each one adds 1 to your team's stocking.
 - **The Yeti Pass:** from the second drop on, the pass sits halfway between the previous drop and the current one, on the stampede lane. It holds 12 suits and refills at every jump. So a present is the one currency: deliver it to the stocking, or spend it on a suit.
 - **Crowning (C):** a player who is not out takes their team's crown when it is empty or held by a conscript. The conscript goes back to being an Elf. A volunteer's crown can't be taken. You lose a carried present or a Yeti suit when you are crowned. Fresh Snowfall empties every crown, so a volunteer Queen must press C again after each round's wipe.
@@ -62,7 +62,7 @@ The first win of a round stands. Later ones in the same round are a victory lap.
 | Path | Rule |
 |---|---|
 | Snowdown | Your Yetis topple enemy Queens 3 times |
-| Stuffed Stocking | Your stocking reaches the target: max(30, players online / 6) presents, rounded down, so 166 at 1,000 players. It is checked at each delivery and sent in SCORES |
+| Stuffed Stocking | Your stocking reaches the target: max(30, players online / 4) presents, rounded down, so 250 at 1,000 players. It is checked at each delivery and sent in SCORES |
 | Sleigh Ride | At each drop jump, the team with the most paint in the ring Santa is leaving gets a sleigh load (a tie gives nobody one). 3 loads win, and a round holds 5 jumps |
 | Snow Day | Nobody has won by round end: the team with the most painted cells wins (a tie, nobody) |
 
@@ -146,7 +146,7 @@ The octant is the throw direction rounded to the nearest 45 degrees: 0 is +x, 2 
 
 **SCORES fields**
 - `team territory` is painted cells. `team players`, `stocking` and `stocking_target` saturate.
-- `stocking_target` is the live Stuffed Stocking target, max(30, players online / 6). GAME_HELLO's `stocking_min` is its floor, 30.
+- `stocking_target` is the live Stuffed Stocking target, max(30, players online / 4). GAME_HELLO's `stocking_min` is its floor, 30.
 - `crowns_loads`: team t's crowns in bits 4t to 4t+1 and its sleigh loads in bits 4t+2 to 4t+3, each capped at 3.
 - `pass`: bits 0-4 are the suits left at the Yeti Pass; bit 7 is set when your team's crown is held by a volunteer. Clients compute the pass position from the hotspot seed.
 - `win`: 0 while nobody has won this round, else `0x80 | path << 2 | team`, with path 0 Snowdown, 1 Stocking, 2 Sleigh.

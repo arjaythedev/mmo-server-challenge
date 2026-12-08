@@ -52,6 +52,12 @@ export function selfPopups(p, c) {
   return [];
 }
 
+// Your present melts 1200 ticks after the pickup; warn with 15 s (300 ticks) left.
+export const MELT_TICKS = 1200, MELT_WARN_TICKS = 900;
+// The pickup tick of your own present: set on the TICK_END where an Elf's flags go from code 0 to 1, cleared when it is gone.
+export const pickedAtNext = (p, c, tick, at) => (c.role !== ROLE.ELF || !c.gift ? null : p && !p.gift ? tick : at);
+export const meltWarnDue = (at, tick) => at != null && tick - at >= MELT_WARN_TICKS && tick - at < MELT_TICKS;
+
 export const fmtClock = (ticks) => { const s = Math.max(0, Math.ceil(ticks / 20)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const short = (i) => TEAMS[i & 3].name.replace(/^(Team|The) /, '');
 const mid = (i) => TEAMS[i & 3].name.replace(/^The /, 'the '); // mid-sentence

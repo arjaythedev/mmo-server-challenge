@@ -11,7 +11,7 @@ import { draw, pxPerUnit } from './render.js';
 import { titleScreen, toast, TEAMS } from './ui.js';
 import { PaintCanvas } from './paint.js';
 import { Throws, SPLAT_R, landing } from './throws.js';
-import { Hud, roundOf, selfPopups, leavesTracks } from './hud.js';
+import { Hud, roundOf, selfPopups, leavesTracks, pickedAtNext, meltWarnDue } from './hud.js';
 import { sound } from './audio.js';
 import { ROLE, RULES, decodeFlags, passAt, inEffectRange } from './roles.js';
 
@@ -19,7 +19,7 @@ const TICK_MS = 50, HOTSPOT_EVERY = 1200, DIRS = 64, MAX_CATCHUP = 200;
 
 export const ctx = {
   net: null, world: new World(), predictor: null, forecast: null,
-  self: { id: 0, name: '', team: 0, role: ROLE.ELF, gift: false, out: false, x: 0, y: 0, snowman: false, e: {} },
+  self: { id: 0, name: '', team: 0, role: ROLE.ELF, gift: false, out: false, x: 0, y: 0, snowman: false, pickedAt: null, e: {} },
   drop: null, serverTick: 0, serverTickAt: 0, // latest TICK_END and the local time it arrived
   scores: null, // the latest decoded SCORES
   handlers: {}, onTick: [], overlays: [],
@@ -82,6 +82,9 @@ Object.assign(ctx.handlers, {
     const r = roundOf(m.tick, hud.len, hud.off), s = ctx.self, cur = { role: s.role, gift: s.gift, out: s.out };
     if (curRound !== null && r !== curRound) { paint.wipe(); hud.reset(); ctx.scores = null; } // Fresh Snowfall: every role resets, so no pop-ups
     else for (const t of selfPopups(selfWas, cur)) hud.popup(t, performance.now());
+    if (selfWas && cur.gift && !selfWas.gift) s.meltWarned = false;
+    s.pickedAt = pickedAtNext(selfWas, cur, m.tick, s.pickedAt ?? null); // Task 7's director line reads this
+    if (!s.meltWarned && meltWarnDue(s.pickedAt, m.tick)) { s.meltWarned = true; hud.popup('Present melts 0:15', performance.now()); }
     selfWas = cur; curRound = r;
   },
   0xa1: (m) => {

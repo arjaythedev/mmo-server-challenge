@@ -23,6 +23,9 @@ use tide::proto::C_USE;
 use tide::rng::SplitMix64;
 
 pub const TICK_NS: u64 = 50_000_000;
+/// Ticks between an Elf's pickups (10 s), and from a pickup to the melt (60 s).
+const PICK_EVERY: u32 = 200;
+const PRESENT_MELT: u32 = 1200;
 /// Reliable wire bytes per client per tick. A join into a crowd queues an INFO (24 B) per player in
 /// view; 64 KiB carries about 2,700 of them the same tick, so new messages never wait under normal
 /// load. It is at most about 50 reliable segments, leaving 200 of the 255 for STATE records.
@@ -96,7 +99,7 @@ pub(crate) struct Game {
     big_throws: std::collections::VecDeque<(u32, Event)>,
     /// SLEIGH, TOPPLE and WIN events, with their ticks; those older than 40 ticks are dropped on push.
     royal_events: Vec<(u32, Event)>,
-    /// Points (Fresh Tracks plus merit) ranks by slot, and the ROUND_BOARD frame, both from the last tick that is a multiple of 40.
+    /// Points (Fresh Tracks / 10 plus merit) ranks by slot, and the ROUND_BOARD frame, both from the last tick that is a multiple of 40.
     ranks: Vec<u16>,
     board: Vec<u8>,
     /// Scratch for `rank`, kept to skip three slot-sized allocations every 40 ticks: points by slot, the live
@@ -323,15 +326,22 @@ impl Game {
         let truce = in_truce(tick);
         if !truce {
             // this tick's ring: on a jump tick `self.zone` is still the ring being left
-            let (ring, period) = (Zone::new(self.hot.x, self.hot.y), tick / every);
+            let ring = Zone::new(self.hot.x, self.hot.y);
             for s in 0..n {
-                if !self.players.alive[s] || self.players.is_out(s, tick) {
+                if !self.players.alive[s] {
+                    continue;
+                }
+                // the timer is real time: a frozen carrier's present melts too
+                if self.players.gift[s] && tick.wrapping_sub(self.players.picked[s]) >= PRESENT_MELT {
+                    self.players.gift[s] = false;
+                }
+                if self.players.is_out(s, tick) {
                     continue;
                 }
                 let (cell, team) = (paint_cell(self.players.x[s], self.players.y[s]), self.players.team[s]);
                 let (sc, fresh) = (&mut self.scores, &mut self.players.fresh[s]);
                 self.paint.set(cell, team, |_, old| painted(sc, fresh, old, team + 1));
-                self.pick_up_and_suit(s, &ring, period);
+                self.pick_up_and_suit(s, &ring, tick);
             }
         }
         self.occ.rebuild(&self.players);
@@ -372,12 +382,12 @@ impl Game {
         }
     }
 
-    /// Spec 14.3 for a live player who is not out: an Elf in this tick's ring picks up a present once per
-    /// hotspot period; then a carrier within 50 units of the pass spends it on a Yeti suit while suits remain.
-    fn pick_up_and_suit(&mut self, s: usize, ring: &Zone, period: u32) {
+    /// Spec 14.3 for a live player who is not out: an Elf in this tick's ring picks up a present once every
+    /// 200 ticks (10 s); then a carrier within 50 units of the pass spends it on a Yeti suit while suits remain.
+    fn pick_up_and_suit(&mut self, s: usize, ring: &Zone, tick: u32) {
         let (p, r) = (&mut self.players, &mut self.royal);
-        if p.role[s] == ELF && !p.gift[s] && p.picked[s] != period && ring.holds(p.x[s], p.y[s]) {
-            (p.gift[s], p.picked[s]) = (true, period);
+        if p.role[s] == ELF && !p.gift[s] && (p.picked[s] == NEVER || tick.wrapping_sub(p.picked[s]) >= PICK_EVERY) && ring.holds(p.x[s], p.y[s]) {
+            (p.gift[s], p.picked[s]) = (true, tick);
         }
         if let Some((px, py)) = r.pass.filter(|_| r.suits > 0 && p.gift[s]) {
             let (dx, dy) = (p.x[s] - px, p.y[s] - py);
@@ -473,7 +483,7 @@ impl Game {
         )
     }
 
-    /// Ranks by points (Fresh Tracks plus merit), and the ROUND_BOARD of the top 10 (ties to the lower id).
+    /// Ranks by points (Fresh Tracks / 10 plus merit), and the ROUND_BOARD of the top 10 (ties to the lower id).
     fn rank(&mut self, tick: u32) {
         let (p, pts, top) = (&self.players, &mut self.pts, &mut self.top);
         pts.clear();
@@ -1083,7 +1093,7 @@ mod tests {
         assert!(p.gift.iter().all(|&x| !x) && p.out_until.iter().all(|&t| t == 0));
         assert!(p.picked.iter().all(|&t| t == NEVER) && p.merit.iter().all(|&m| m == 0));
         let r = &g.royal;
-        assert_eq!((r.stocking, r.crowns, r.loads, r.won, r.target), ([0; 4], [0; 4], [0; 4], None, 200), "the target follows live players, not the reset");
+        assert_eq!((r.stocking, r.crowns, r.loads, r.won, r.target), ([0; 4], [0; 4], [0; 4], None, 300), "the target follows live players, not the reset");
         for s in [q, y, c, f] {
             let fresh = Some(Queen { slot: s, id: p.id[s], volunteer: false });
             assert!(p.role[s] == ELF || p.role[s] == QUEEN && r.queen[p.team[s] as usize] == fresh, "slot {s}");
@@ -1281,9 +1291,10 @@ mod tests {
         assert_eq!((g.royal.crowns[1], g.players.merit[b], g.players.merit[a]), (1, 500, 0));
     }
 
-    /// An Elf in the drop ring picks up one present per hotspot period; a Yeti or a Queen never does.
+    /// An Elf in the drop ring picks up, delivers, and picks up again 200 ticks after the first pickup,
+    /// not before; a Yeti or a Queen never picks up.
     #[test]
-    fn pickup_once_per_period() {
+    fn pickup_every_200_ticks() {
         let mut g = game();
         let (hx, hy) = drop_at(&g, 0);
         let e = put(&mut g, 1, (hx, hy), 0, ELF);
@@ -1292,19 +1303,63 @@ mod tests {
         let q = put(&mut g, 1, (hx, hy + 100.0), 0, ELF);
         g.make_queen(q, true);
         run(&mut g, 1..2);
-        assert_eq!((g.players.gift[e], g.players.picked[e], g.players.flags(e, 1)), (true, 0, 1 << 5));
-        // delivered to her Queen, it doesn't pick up again this period
+        assert_eq!((g.players.gift[e], g.players.picked[e], g.players.flags(e, 1)), (true, 1, 1 << 5));
         g.players.y[q] = hy + 20.0;
         run(&mut g, 2..3);
         assert_eq!((g.players.gift[e], g.royal.stocking[0]), (false, 1));
-        run(&mut g, 3..41);
-        run(&mut g, 1199..1200);
-        assert!(!g.players.gift[e]);
-        // the next period, in the new ring (from its jump tick), it does
-        (g.players.x[e], g.players.y[e]) = drop_at(&g, 1);
-        run(&mut g, 1200..1201);
-        assert_eq!((g.players.gift[e], g.players.picked[e]), (true, 1));
+        g.players.y[q] = hy + 500.0;
+        run(&mut g, 3..201);
+        assert!(!g.players.gift[e], "199 ticks after the pickup");
+        run(&mut g, 201..202);
+        assert_eq!((g.players.gift[e], g.players.picked[e]), (true, 201));
         assert_eq!([y, qq, q].map(|s| g.players.gift[s]), [false; 3]);
+    }
+
+    /// picked == NEVER never blocks a pickup or panics, at tick 0 and right after the wipe.
+    #[test]
+    fn pickup_at_tick_0_and_after_wipe() {
+        let mut g = game();
+        let (hx, hy) = drop_at(&g, 0);
+        let q = put(&mut g, 0, (100.0, 100.0), 0, ELF);
+        g.make_queen(q, true); // a held crown, so the conscript tick 0 picks nobody
+        let e = put(&mut g, 0, (hx, hy), 0, ELF);
+        run(&mut g, 0..1);
+        assert_eq!((g.players.gift[e], g.players.picked[e]), (true, 0));
+        g.players.picked[e] = NEVER;
+        g.players.gift[e] = false;
+        run(&mut g, 1..2);
+        assert!(g.players.gift[e]);
+        // after the wipe at 6600 everything is NEVER again
+        run(&mut g, 2..6601);
+        assert_eq!(g.players.picked[e], NEVER);
+        let (hx, hy) = drop_at(&g, 5);
+        (g.players.x[e], g.players.y[e], g.players.role[e]) = (hx, hy, ELF); // the wipe may have crowned her
+        run(&mut g, 6601..6602);
+        assert_eq!(g.players.picked[e], 6601);
+    }
+
+    /// An undelivered present is gone at pickup + 1200, flags code back to 0, even for a frozen carrier.
+    #[test]
+    fn present_melts_after_1200_ticks() {
+        let mut g = game();
+        let (hx, hy) = drop_at(&g, 0);
+        let q = put(&mut g, 1, (100.0, 100.0), 0, ELF);
+        g.make_queen(q, true); // a held crown, so tick 1200 conscripts nobody
+        let e = put(&mut g, 1, (hx, hy), 0, ELF);
+        run(&mut g, 1..2);
+        assert!(g.players.gift[e]);
+        (g.players.x[e], g.players.y[e]) = (hx + 5000.0, hy); // out of the ring
+        run(&mut g, 1200..1201);
+        assert!(g.players.gift[e], "pickup + 1199");
+        run(&mut g, 1201..1202);
+        assert_eq!((g.players.gift[e], g.players.flags(e, 1)), (false, 0));
+        // frozen carrier melts too
+        g.players.out_until[e] = 5000;
+        (g.players.gift[e], g.players.picked[e]) = (true, 1300);
+        run(&mut g, 2498..2499);
+        assert!(g.players.gift[e], "pickup + 1198");
+        run(&mut g, 2499..2501);
+        assert!(!g.players.gift[e]);
     }
 
     #[test]
@@ -1417,7 +1472,7 @@ mod tests {
     /// and the target falls below a stocking, its next present wins.
     #[test]
     fn stocking_win_uses_live_target() {
-        for (live, before, won) in [(600, 99, true), (1200, 99, false), (600, 150, true)] {
+        for (live, before, won) in [(400, 99, true), (800, 99, false), (400, 150, true)] {
             let mut g = game();
             let q = put(&mut g, 1, (5000.0, 5000.0), 0, ELF);
             g.make_queen(q, true);
@@ -1425,7 +1480,7 @@ mod tests {
             (g.players.gift[c], g.royal.stocking[0], g.live) = (true, before, live);
             run(&mut g, 1..2);
             let win = won.then_some(Win { team: 0, path: STOCKING, id: g.players.id[c] });
-            assert_eq!((g.royal.stocking[0], g.royal.target, g.royal.won), (before + 1, live as u32 / 6, win), "live {live}, from {before}");
+            assert_eq!((g.royal.stocking[0], g.royal.target, g.royal.won), (before + 1, live as u32 / 4, win), "live {live}, from {before}");
         }
     }
 
@@ -1444,6 +1499,7 @@ mod tests {
             let suiter = put(&mut g, t, (3000.0, 5000.0), 3, ELF);
             (g.royal.pass, g.royal.suits) = (Some((3000.0, 5000.0)), 12);
             (g.players.gift[carrier], g.players.gift[suiter]) = (true, true);
+            (g.players.picked[carrier], g.players.picked[suiter]) = (t, t);
             let royal = |g: &Game| {
                 let r = &g.royal;
                 (r.queen, r.stocking, r.crowns, r.loads, r.suits, r.pass, r.won)
@@ -1478,6 +1534,7 @@ mod tests {
         (g.royal.pass, g.royal.suits) = (Some(old), 12);
         ((g.players.x[a], g.players.y[a]), (g.players.x[b], g.players.y[b])) = (new, old);
         (g.players.gift[a], g.players.gift[b]) = (true, true);
+        (g.players.picked[a], g.players.picked[b]) = (2399, 2399);
         run(&mut g, 2400..2401);
         let p = &g.players;
         assert_eq!([a, b].map(|s| (p.role[s], p.gift[s])), [(YETI, false), (ELF, true)]);

@@ -11,7 +11,7 @@ pub const DELIVER_RANGE: f32 = 30.0;
 pub const PASS_RANGE: f32 = 50.0;
 pub const PASS_SUITS: u8 = 12;
 pub const STOCKING_MIN: u32 = 30;
-pub const STOCKING_PER: u32 = 6;
+pub const STOCKING_PER: u32 = 4;
 pub const CROWNS_TO_WIN: u32 = 3;
 pub const LOADS_TO_WIN: u32 = 3;
 pub const CONSCRIPT_EVERY: u32 = 20;
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn stocking_target_scales() {
-        assert_eq!([0, 180, 1000, 19_000].map(stocking_target), [30, 30, 166, 3166]);
+        assert_eq!([0, 180, 1000, 19_000].map(stocking_target), [30, 45, 250, 4750]);
     }
 
     #[test]
