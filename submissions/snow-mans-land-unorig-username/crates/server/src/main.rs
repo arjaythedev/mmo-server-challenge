@@ -10,6 +10,7 @@ fn main() -> std::io::Result<()> {
         port: 7000,
         seed: std::env::var("HOTSPOT_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0),
         workers: 8,
+        start_tick: 0,
     };
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
