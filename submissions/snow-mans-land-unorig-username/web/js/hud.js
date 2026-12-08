@@ -1,9 +1,17 @@
-// HUD: team bars, round clock, Fresh Tracks and rank, frost points, player count, event ticker, round board,
-// minimap, truce and winner banners. The clock and banners are pure functions of the tick and GAME_HELLO's values.
+// HUD (spec 14.7): the team panel (Snow Day territory, stocking to the live target, Snowdown crowns, sleigh loads,
+// MATCH POINT), the Snow Day clock, points and rank, frost points, the event ticker, the round board, the minimap,
+// your role badge, pop-ups over your player, and the truce and winner banners. The pure parts are exported for tests.
 import { TEAMS } from './ui.js';
 import { TIER_NAMES } from './throws.js';
+import { ROLE, beats, roleName } from './roles.js';
 
-const TRUCE = 200, WINNER_TICKS = 160; // rules: last 200 ticks of a round; the winner banner stays 8 s
+const TRUCE = 200, WINNER_TICKS = 160, POP_MS = 1500; // rules: last 200 ticks of a round; the winner banner stays 8 s
+export const PATHS = ['Snowdown', 'Stuffed Stocking', 'Sleigh Ride', 'Snow Day']; // the win byte's and WIN event's path
+const ROLES = [ROLE.ELF, ROLE.YETI, ROLE.QUEEN];
+const HINT = { // what to do next, by role ('gift': an Elf carrying a present)
+  [ROLE.ELF]: "Grab a present in Santa's ring", gift: 'Take it to your Queen, or to the Yeti Pass to suit up',
+  [ROLE.YETI]: 'Hunt enemy Queens: 3 topples win', [ROLE.QUEEN]: 'Meet your carriers to fill the stocking',
+};
 
 // Mirrors game/rounds.rs: round 0 is the warm-up (ticks 0..off-1), then round 1 + (tick - off) / len.
 export const roundOf = (tick, len, off) => (tick < off ? 0 : 1 + Math.floor((tick - off) / len));
@@ -11,68 +19,111 @@ export function clock(tick, len, off) {
   const into = tick < off ? tick + len - off : (tick - off) % len;
   return { round: roundOf(tick, len, off), left: len - into, truce: into >= len - TRUCE };
 }
-export const winnerOf = (team) => team.reduce((best, v, i) => (v > team[best] ? i : best), 0); // ties: lowest team
-// scoresByRound: round -> the latest team scores seen in it (frozen during the truce). null when no banner applies.
-export function banner(tick, len, off, scoresByRound) {
-  const c = clock(tick, len, off), r = c.round;
-  if (c.truce && scoresByRound.has(r)) return { kind: 'truce', team: winnerOf(scoresByRound.get(r)) };
-  if (r >= 1 && tick - (off + len * (r - 1)) < WINNER_TICKS && scoresByRound.has(r - 1)) {
-    const s = scoresByRound.get(r - 1), top = Math.max(...s);
-    if (top > 0 && s.filter((v) => v === top).length === 1) return { kind: 'winner', team: winnerOf(s) }; // no banner for 0-0-0-0 or a tie
-  }
-  return null;
+// A round's winner: its win (the SCORES byte, or a WIN event), else Snow Day to the unique territory leader of its last SCORES.
+export function winBanner(win, last) {
+  if (win) return { team: win.team, path: win.path };
+  const t = last?.territory, top = t ? Math.max(...t) : 0;
+  return top > 0 && t.filter((v) => v === top).length === 1 ? { team: t.indexOf(top), path: 3 } : null; // none for 0-0-0-0 or a tie
 }
+// lastByRound: round -> its latest SCORES (frozen in the truce); wins: round -> a WIN event {team, path, id}. null when no banner applies.
+export function banner(tick, len, off, lastByRound, wins = new Map()) {
+  const c = clock(tick, len, off), r = c.round;
+  const of = (q) => winBanner(lastByRound.get(q)?.win ?? wins.get(q), lastByRound.get(q));
+  if (c.truce && lastByRound.has(r)) return { kind: 'truce', ...of(r) }; // no team on a tie
+  const w = r >= 1 && tick - (off + len * (r - 1)) < WINNER_TICKS ? of(r - 1) : null;
+  return w && { kind: 'winner', ...w };
+}
+// Teams one step from an instant win: a crown or a load short, or a stocking within 10% of the live target. None once the round is won.
+export function matchPoint(s, targets) {
+  if (!s || s.win) return [];
+  return [0, 1, 2, 3].filter((t) => s.crowns[t] === targets.crowns - 1 || s.loads[t] === targets.loads - 1 || s.stocking[t] >= s.target * 0.9);
+}
+// Pop-ups from your own {role, gift, out} at two TICK_ENDs. The caller keeps the present across a throw, as main.js does.
+export function selfPopups(p, c) {
+  if (!p) return [];
+  if (c.out) return p.out ? [] : [c.role === ROLE.QUEEN ? 'Melted! 10s' : 'Frozen 3s'];
+  if (p.out) return []; // thawing
+  if (c.role === ROLE.YETI && p.role !== ROLE.YETI) return ["Suit up! You're a Yeti"];
+  if (c.role === ROLE.QUEEN && p.role !== ROLE.QUEEN) return ["Crowned! You're the Queen"];
+  if (c.role === ROLE.ELF && p.role === ROLE.YETI) return ['Wrapped! Back to Elf'];
+  if (c.role === ROLE.ELF && p.role === ROLE.ELF && c.gift !== p.gift) return [c.gift ? '+1 present' : 'Delivered!'];
+  return [];
+}
+
 export const fmtClock = (ticks) => { const s = Math.max(0, Math.ceil(ticks / 20)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const short = (i) => TEAMS[i & 3].name.replace(/^(Team|The) /, '');
+const mid = (i) => TEAMS[i & 3].name.replace(/^The /, 'the '); // mid-sentence
+// One SCORES event as a ticker line (kinds 5-9). names(id) -> player name or ''.
+export function eventText(e, names) {
+  const who = `${names(e.id) || 'Someone'} (${short(e.team)})`;
+  if (e.kind === 7) return `Santa's sleigh loads up for ${mid(e.team)}!`;
+  if (e.kind === 8) { const q = mid(e.team >> 4); return `${who} toppled ${q}${q.endsWith('s') ? "'" : "'s"} Queen!`; }
+  if (e.kind === 9) { const n = e.id ? names(e.id) : ''; return `${TEAMS[e.team & 3].name} win by ${PATHS[e.x & 3]}${n ? `, thanks to ${n}` : ''}!`; }
+  return `${who} triggered ${(TIER_NAMES[e.kind - 1] || 'a throw').toUpperCase()}!`;
+}
 
 export class Hud {
   // names(id) -> player name or ''.
   constructor(names) {
     this.names = names;
-    this.len = 6000; this.off = 600;
-    this.scoresByRound = new Map();
-    this.shown = [0, 0, 0, 0]; // animated bar values
+    this.len = 6000; this.off = 600; this.targets = { crowns: 3, loads: 3 };
+    this.lastByRound = new Map(); this.wins = new Map();
+    this.shown = [0, 0, 0, 0]; // animated territory values
     this.reset();
-    this.frost = 0; this.board = []; this.ticker = [];
+    this.frost = 0; this.board = []; this.ticker = []; this.pops = [];
   }
-  reset() { this.team = [0, 0, 0, 0]; this.players = [0, 0, 0, 0]; this.fresh = 0; this.rank = 0; }
-  hello(m) { this.len = m.roundLen; this.off = m.roundOffset; }
+  reset() { this.s = null; } // the latest SCORES of this round
+  hello(m) { this.len = m.roundLen; this.off = m.roundOffset; this.targets = m.targets; }
   onScores(m, time) {
-    this.team = m.territory; this.players = m.players; this.fresh = m.points; this.rank = m.rank;
-    this.scoresByRound.set(roundOf(m.tick, this.len, this.off), m.territory);
+    const r = roundOf(m.tick, this.len, this.off);
+    this.s = m; this.lastByRound.set(r, m);
     for (const e of m.events) {
-      const text = e.kind === 7 ? `${TEAMS[e.team & 3].name} claimed the Supply Drop!`
-        : `${this.names(e.id) || 'Someone'} (${short(e.team)}) triggered ${(TIER_NAMES[e.kind - 1] || 'a throw').toUpperCase()}!`;
-      this.ticker.push({ text, team: e.team & 3, at: time });
+      if (e.kind === 9) this.wins.set(e.x === 3 ? r - 1 : r, { team: e.team & 3, path: e.x & 3, id: e.id }); // Snow Day comes on the wipe tick
+      this.ticker.push({ text: eventText(e, this.names), team: e.team & 3, at: time });
     }
-    this.ticker = this.ticker.slice(-4);
+    this.ticker = this.ticker.slice(-6);
   }
   onBoard(m) { this.board = m.rows; }
   onResult(m) { this.frost = m.balance; }
-  // overlay: g, view {w, h, sx, sy}, ctx2 {tick, time, paint (canvas), self, next}
+  popup(text, time) { this.pops.push({ text, at: time }); }
+  // overlay: g, view {w, h, k, sx, sy}, ctx2 {tick, time, paint (canvas), self, next}
   draw(g, v, o) {
-    const u = Math.max(0.8, v.h / 1080), tick = o.tick, c = clock(tick, this.len, this.off);
+    const u = Math.max(0.8, v.h / 1080), tick = o.tick, c = clock(tick, this.len, this.off), s = this.s, me = o.self;
     const font = (px, w = 600) => { g.font = `${w} ${Math.round(px * u)}px system-ui, sans-serif`; };
-    const text = (s, x, y, color = '#12202b', align = 'left') => { g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y); };
+    const text = (str, x, y, color = '#12202b', align = 'left') => { g.fillStyle = color; g.textAlign = align; g.fillText(str, x, y); };
     const plate = (x, y, w, h) => { g.fillStyle = 'rgba(255,255,255,0.78)'; g.fillRect(x, y, w, h); };
-    const m = 16 * u;
-    // team bars (animated) and clock, top left
-    const bw = 230 * u, max = Math.max(1, ...this.team);
-    plate(m, m, bw + 20 * u, 118 * u);
+    const pill = (str, x, y, color) => { font(11, 800); g.fillStyle = color; g.fillRect(x, y - 12 * u, g.measureText(str).width + 10 * u, 16 * u); text(str, x + 5 * u, y, '#fff'); };
+    const pips = (n, of, x, y, color) => {
+      for (let i = 0; i < of; i++) { g.beginPath(); g.arc(x + i * 12 * u, y, 4.5 * u, 0, 7); g.fillStyle = i < n ? color : '#fff'; g.fill(); g.strokeStyle = '#46606f'; g.lineWidth = 1; g.stroke(); }
+    };
+    const m = 16 * u, X = (n) => m + n * u;
+    // team panel, top left: one row per team under the four ways to win, then the Snow Day clock
+    const mp = matchPoint(s, this.targets);
+    plate(m, m, 430 * u, 144 * u);
+    font(10); [['Snow Day', 100], ['Stuffed Stocking', 155], ['Snowdown', 325], ['Sleigh', 385]].forEach(([h, x]) => text(h, X(x), m + 14 * u, '#46606f'));
     TEAMS.forEach((t, i) => {
-      this.shown[i] += (this.team[i] - this.shown[i]) * 0.1;
-      const y = m + 10 * u + i * 22 * u;
-      g.fillStyle = t.color; g.fillRect(m + 10 * u, y, Math.max(2, (this.shown[i] / max) * bw * 0.8), 15 * u);
-      font(12); text(`${Math.round(this.shown[i])}  ${short(i)}`, m + 14 * u, y + 12 * u, '#12202b');
+      const y = m + 24 * u + i * 22 * u, st = s?.stocking[i] || 0;
+      this.shown[i] += ((s?.territory[i] || 0) - this.shown[i]) * 0.1;
+      if (me && (me.team & 3) === i) { g.fillStyle = 'rgba(18,32,43,0.08)'; g.fillRect(X(4), y, 422 * u, 20 * u); } // your team
+      font(13, 700); text(short(i), X(10), y + 15 * u, t.color);
+      font(12); text(String(Math.round(this.shown[i])), X(100), y + 15 * u);
+      g.fillStyle = '#fff'; g.fillRect(X(155), y + 5 * u, 100 * u, 10 * u);
+      g.fillStyle = t.color; g.fillRect(X(155), y + 5 * u, Math.min(1, st / (s?.target || 1)) * 100 * u, 10 * u);
+      g.strokeStyle = '#46606f'; g.lineWidth = 1; g.strokeRect(X(155), y + 5 * u, 100 * u, 10 * u);
+      text(`${st}/${s?.target || '-'}`, X(262), y + 15 * u);
+      pips(s?.crowns[i] || 0, this.targets.crowns, X(335), y + 10 * u, t.color);
+      pips(s?.loads[i] || 0, this.targets.loads, X(390), y + 10 * u, t.color);
+      if (s?.win?.team === i) pill('WON', X(436), y + 15 * u, t.color);
+      else if (mp.includes(i)) pill('MATCH POINT', X(436), y + 15 * u, '#c81e1e');
     });
-    font(18, 700); text(`${c.round === 0 ? 'Warm-up' : 'Round ' + c.round}  ${fmtClock(c.left)}`, m + 10 * u, m + 112 * u);
+    font(16, 700); text(`${c.round === 0 ? 'Warm-up' : 'Round ' + c.round}  ·  Snow Day in ${fmtClock(c.left)}`, X(10), m + 134 * u);
     // personal stats, top right
     const rx = v.w - m - 200 * u;
     plate(rx, m, 200 * u, 108 * u);
-    font(15, 700); text(`Fresh Tracks ${this.fresh}`, rx + 10 * u, m + 24 * u);
-    font(13); text(`Rank ${this.rank || '-'}`, rx + 10 * u, m + 44 * u);
+    font(15, 700); text(`Points ${s?.points ?? 0}`, rx + 10 * u, m + 24 * u);
+    font(13); text(`Rank ${s?.rank || '-'}`, rx + 10 * u, m + 44 * u);
     text(`Frost points ${this.frost}`, rx + 10 * u, m + 62 * u, '#46606f');
-    text(`${this.players.reduce((a, b) => a + b, 0)} players`, rx + 10 * u, m + 80 * u, '#46606f');
+    text(`${s ? s.players.reduce((a, b) => a + b, 0) : 0} players`, rx + 10 * u, m + 80 * u, '#46606f');
     // round board
     if (this.board.length) {
       plate(rx, m + 116 * u, 200 * u, (14 + this.board.length * 16) * u);
@@ -83,6 +134,27 @@ export class Hud {
     this.ticker = this.ticker.filter((e) => o.time - e.at < 9000);
     font(14, 700);
     this.ticker.forEach((e, i) => text(e.text, m, v.h - m - (this.ticker.length - 1 - i) * 20 * u, TEAMS[e.team].color));
+    // your role badge, bottom centre: the triangle from where you stand, what to do next, and the crown key
+    if (me) {
+      const r = me.role, up = (x) => roleName(x).toUpperCase();
+      const line = `You: ${up(r)}${me.out ? (r === ROLE.QUEEN ? ' (melted)' : ' (frozen)') : ''}, beats ${up(ROLES.find((x) => beats(r, x)))}, fears ${up(ROLES.find((x) => beats(x, r)))}`;
+      const hint = (me.gift ? HINT.gift : HINT[r]) + (r !== ROLE.QUEEN && !me.out && !s?.volunteer ? '   ·   C: take the crown' : '');
+      font(18, 800); const w1 = g.measureText(line).width; font(13); const w2 = g.measureText(hint).width;
+      const bw = Math.max(w1, w2) + 28 * u, by = v.h - m - 50 * u;
+      plate(v.w / 2 - bw / 2, by, bw, 50 * u);
+      font(18, 800); text(line, v.w / 2, by + 22 * u, '#12202b', 'center');
+      font(13); text(hint, v.w / 2, by + 41 * u, '#12202b', 'center');
+    }
+    // pop-ups rising over your player for 1.5 s, newest lowest
+    this.pops = this.pops.filter((p) => o.time - p.at < POP_MS);
+    if (me) {
+      font(20, 800); g.lineWidth = 4; g.strokeStyle = '#fff'; g.textAlign = 'center';
+      this.pops.forEach((p, i) => {
+        const a = (o.time - p.at) / POP_MS, x = v.sx(me.x), y = v.sy(me.y) - (30 + 12 * a) * v.k - (this.pops.length - 1 - i) * 24 * u;
+        g.globalAlpha = 1 - a * a; g.strokeText(p.text, x, y); g.fillStyle = '#12202b'; g.fillText(p.text, x, y);
+      });
+      g.globalAlpha = 1;
+    }
     // minimap: the paint canvas, enlarged for the territory reveal during the truce
     const ms = c.truce ? Math.min(v.w, v.h) * 0.6 : 150 * u, mx = c.truce ? (v.w - ms) / 2 : v.w - m - ms, my = c.truce ? (v.h - ms) / 2 : v.h - m - ms;
     g.fillStyle = '#eef4f8'; g.fillRect(mx, my, ms, ms);
@@ -90,12 +162,14 @@ export class Hud {
     g.strokeStyle = '#12202b'; g.lineWidth = 2; g.strokeRect(mx, my, ms, ms);
     const mark = (x, y, col, r) => { g.fillStyle = col; g.beginPath(); g.arc(mx + (x / 10000) * ms, my + (y / 10000) * ms, r * u, 0, 7); g.fill(); };
     if (o.next) mark(o.next.x, o.next.y, '#7a8fa0', 5);
-    if (o.self) mark(o.self.x, o.self.y, '#12202b', 4);
-    // banners
-    const b = banner(tick, this.len, this.off, this.scoresByRound);
+    if (me) mark(me.x, me.y, '#12202b', 4);
+    // banners: the frozen result in the truce, then the winner and the path for 8 s, with the player who sealed it
+    const b = banner(tick, this.len, this.off, this.lastByRound, this.wins), won = b?.kind === 'winner';
     if (b || c.truce) {
-      font(40, 800); text(b?.kind === 'winner' ? `${TEAMS[b.team].name} holds Snow Man's Land` : 'Christmas Truce', v.w / 2, v.h * 0.16, b ? TEAMS[b.team].color : '#12202b', 'center');
-      if (b?.kind === 'truce') { font(18); text(`Scores are frozen. Fresh Snowfall in ${fmtClock(c.left)}. ${TEAMS[b.team].name} lead.`, v.w / 2, v.h * 0.16 + 32 * u, '#12202b', 'center'); }
+      font(40, 800); text(won ? `${TEAMS[b.team].name} win by ${PATHS[b.path]}!` : 'Christmas Truce', v.w / 2, v.h * 0.16, won ? TEAMS[b.team].color : '#12202b', 'center');
+      const ev = this.wins.get(c.round - 1), who = won && ev?.id && ev.team === b.team && ev.path === b.path ? this.names(ev.id) : '';
+      const sub = won ? (who ? `${who} sealed it!` : '') : b ? `Scores are frozen. Fresh Snowfall in ${fmtClock(c.left)}.${b.team !== undefined ? ` ${TEAMS[b.team].name} win by ${PATHS[b.path]}.` : ''}` : '';
+      if (sub) { font(18); text(sub, v.w / 2, v.h * 0.16 + 32 * u, '#12202b', 'center'); }
     }
   }
 }

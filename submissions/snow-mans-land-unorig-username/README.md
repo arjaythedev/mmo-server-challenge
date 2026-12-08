@@ -4,7 +4,7 @@
 
 A snowy paint war for the MMO Server Challenge. Four teams fight over one big snowfield. Your footsteps and your snowballs paint it your team's colour. On top of the paint sits Chiller Queen, a rock-paper-scissors game of Queens, Elves and Yetis with four ways to win a round. The server is Rust over UDP, and the client is a hand-written browser game with no build step.
 
-Status: this is the Phase 1 engine, a working and conformant skeleton. The server runs the Chiller Queen rules below. The browser client still shows the plain paint war: roles, the Yeti Pass, the team meters and the C key are being added to it. Paced sending and load tuning are still to come (see "Honest state" below).
+Status: this is the Phase 1 engine, a working and conformant skeleton. The server runs the Chiller Queen rules below. Paced sending and load tuning are still to come (see "Honest state" below).
 
 ## How to play
 
@@ -68,7 +68,7 @@ The first win of a round stands. Later ones in the same round are a victory lap.
 
 **Rounds**
 - A round is 5 minutes (6,000 ticks, 5 drops). The last 200 ticks are the Christmas Truce: nothing about the game changes (no paint, hits, pickups, deliveries, suits, loads or wins), but you can still throw things at people.
-- The winning team "holds Snow Man's Land". Then everyone goes back to being an Elf with no present, every crown empties, stockings, crowns and loads reset, and Fresh Snowfall wipes the map.
+- A banner names the winning team and its path, for example "Team Candy Cane win by Sleigh Ride!". Then everyone goes back to being an Elf with no present, every crown empties, stockings, crowns and loads reset, and Fresh Snowfall wipes the map.
 - Your points for the round are Fresh Tracks (the cells you converted to your team) plus merit: topple +50, wrap +10, freeze +5, suiting up +5, and +2 for each present you deliver. The round board ranks the top 10 by points. Frost points (your core USE balance) are never reset.
 
 ## Run it locally

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readFrames, decode } from '../js/proto.js';
 import { PaintCanvas } from '../js/paint.js';
-import { clock, banner, winnerOf } from '../js/hud.js';
+import { clock, banner } from '../js/hud.js';
 
 const fx = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url))).paint;
 const parse = (bytes) => {
@@ -64,15 +64,19 @@ test('clock_and_banners_from_tick_and_game_hello_values', () => {
   assert.deepEqual(clock(6400, len, off), { round: 1, left: 200, truce: true }); // 4:50 into the round
   assert.equal(clock(6599, len, off).truce, true);
   assert.equal(clock(6600, len, off).round, 2);
-  assert.equal(winnerOf([5, 9, 9, 1]), 1);
-  const scores = new Map([[1, [10, 20, 30, 5]]]);
+  const sc = (territory, win = null) => ({ territory, win });
+  const scores = new Map([[1, sc([10, 20, 30, 5])]]);
   assert.equal(banner(6399, len, off, scores), null);
-  assert.deepEqual(banner(6400, len, off, scores), { kind: 'truce', team: 2 }); // the frozen leader is shown too
-  assert.deepEqual(banner(6600, len, off, scores), { kind: 'winner', team: 2 });
+  assert.deepEqual(banner(6400, len, off, scores), { kind: 'truce', team: 2, path: 3 }); // the frozen leader is shown too
+  assert.deepEqual(banner(6600, len, off, scores), { kind: 'winner', team: 2, path: 3 });
   assert.equal(banner(6600 + 400, len, off, scores), null);
-  const warm = new Map([[0, [0, 0, 0, 0]]]); // warm-up with no scores, or a tie at the top: no winner banner
+  const warm = new Map([[0, sc([0, 0, 0, 0])]]); // warm-up with no scores, or a tie at the top: no winner banner
   assert.equal(banner(600, len, off, warm), null);
-  assert.equal(banner(600, len, off, new Map([[0, [7, 9, 9, 1]]])), null);
+  assert.equal(banner(600, len, off, new Map([[0, sc([7, 9, 9, 1])]])), null);
+  assert.deepEqual(banner(6400, len, off, new Map([[1, sc([7, 9, 9, 1])]])), { kind: 'truce' }); // a tie: no team
+  // an instant win beats the territory leader; a Snow Day WIN event fills in when the byte is missing
+  assert.deepEqual(banner(6600, len, off, new Map([[1, sc([10, 20, 30, 5], { team: 0, path: 2 })]])), { kind: 'winner', team: 0, path: 2 });
+  assert.deepEqual(banner(6600, len, off, new Map(), new Map([[1, { team: 3, path: 3, id: 0 }]])), { kind: 'winner', team: 3, path: 3 });
 });
 
 test('ringShare_counts_cells_inside', () => {

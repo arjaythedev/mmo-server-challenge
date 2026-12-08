@@ -11,7 +11,7 @@ import { draw, pxPerUnit } from './render.js';
 import { titleScreen, toast, TEAMS } from './ui.js';
 import { PaintCanvas } from './paint.js';
 import { Throws, SPLAT_R, landing } from './throws.js';
-import { Hud, roundOf } from './hud.js';
+import { Hud, roundOf, selfPopups } from './hud.js';
 import { sound } from './audio.js';
 import { ROLE, decodeFlags, passAt } from './roles.js';
 
@@ -47,6 +47,7 @@ const paint = new PaintCanvas(paintCv.getContext('2d'));
 const hud = new Hud((id) => (id === ctx.self.id ? ctx.self.name : ctx.world.players.get(id)?.name || ''));
 const estTick = () => ctx.serverTick + (performance.now() - ctx.serverTickAt) / TICK_MS;
 let useSeq = 0, shakeUntil = 0, curRound = null, holding = false, mouse = null, aimWorld = null;
+let selfWas = null; // your {role, gift, out} at the previous TICK_END, for pop-ups
 const throws = new Throws({
   send: (...f) => ctx.net.send(...f), now: estTick, seq: () => ++useSeq,
   pos: () => (ctx.predictor ? ctx.predictor.position() : [NaN, NaN]),
@@ -78,11 +79,15 @@ Object.assign(ctx.handlers, {
   0x85: (m) => { throws.onResult(ctx.serverTick + 1); hud.onResult(m); }, // RESULT comes before that tick's TICK_END
   0x87: (m) => {
     throws.onFlags(ctx.self.id, m.flags, m.tick);
-    const r = roundOf(m.tick, hud.len, hud.off);
-    if (curRound !== null && r !== curRound) { paint.wipe(); hud.reset(); } // Fresh Snowfall
-    curRound = r;
+    const r = roundOf(m.tick, hud.len, hud.off), s = ctx.self, cur = { role: s.role, gift: s.gift, out: s.out };
+    if (curRound !== null && r !== curRound) { paint.wipe(); hud.reset(); } // Fresh Snowfall: every role resets, so no pop-ups
+    else for (const t of selfPopups(selfWas, cur)) hud.popup(t, performance.now());
+    selfWas = cur; curRound = r;
   },
-  0xa1: (m) => { ctx.scores = m; hud.onScores(m, performance.now()); },
+  0xa1: (m) => {
+    ctx.scores = m; hud.onScores(m, performance.now());
+    if (m.events.some((e) => e.kind === 8 && e.id === ctx.self.id)) hud.popup('TOPPLED!', performance.now());
+  },
   // a window or minimap from before the wipe would repaint the old round
   0xa2: (m) => { if (roundOf(m.tick, hud.len, hud.off) === curRound) paint.applyWindow(m); },
   0xa3: (m) => { if (roundOf(m.tick, hud.len, hud.off) === curRound) paint.applyMinimap(m); },
@@ -112,6 +117,13 @@ canvas.addEventListener('pointerdown', (e) => { if (e.button === 0) { holding = 
 addEventListener('pointerup', () => { holding = false; });
 addEventListener('keydown', (e) => { if (e.code === 'Space' && !typing(e)) { holding = true; e.preventDefault(); } });
 addEventListener('keyup', (e) => { if (e.code === 'Space') holding = false; });
+addEventListener('keydown', (e) => { // C: take your team's crown (the server ignores it from a player who is out)
+  if (e.key.toLowerCase() !== 'c' || e.repeat || typing(e)) return;
+  if (ctx.self.role === ROLE.QUEEN) toast("You're already the Queen", 2000);
+  else if (ctx.scores?.volunteer) toast('Your crown is taken by a volunteer', 2000);
+  else if (ctx.self.out) toast('Thaw out first', 2000);
+  else ctx.net.send(enc.crown());
+});
 
 let seq = 0, sentDir = -1, localTick = 0, lastTickAt = 0, disp = null, firstSnowmanShown = false;
 let frameNo = 0, share = [0, 0, 0, 0]; // the ring share scans ~200 cells: every 10th frame is enough

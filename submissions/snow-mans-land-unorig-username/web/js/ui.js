@@ -13,9 +13,16 @@ export function titleScreen(root) {
     root.innerHTML = `<div class="card">
       <h1>Snow Man's Land</h1>
       <p class="tag">No man's land? Snow man's land.</p>
-      <ul><li>Walk with WASD or the arrow keys.</li>
-      <li>Your team paints the snow wherever you go.</li>
-      <li>Race the bots to the Supply Drop: it is worth 5x.</li></ul>
+      <p class="how">WASD or arrows: walk. Mouse or Space: throw. <b>C</b>: take the crown.</p>
+      <p class="how"><b>QUEEN &gt; ELF &gt; YETI &gt; QUEEN</b></p>
+      <ul><li>Queens freeze Elves.</li>
+      <li>Elves wrap Yetis back into Elves.</li>
+      <li>Yetis topple Queens; a present buys a suit at the Yeti Pass.</li></ul>
+      <p class="how"><b>Four ways to win a round</b></p>
+      <ul><li><b>Snowdown:</b> topple 3 enemy Queens.</li>
+      <li><b>Stuffed Stocking:</b> carry presents from Santa's ring to your Queen.</li>
+      <li><b>Sleigh Ride:</b> most paint in Santa's ring when he lifts off, 3 times.</li>
+      <li><b>Snow Day:</b> most snow painted when time runs out.</li></ul>
       <input id="nm" type="text" maxlength="16" placeholder="Your name" autocomplete="off">
       <div class="teams"></div>
       <button class="play">Play</button>
