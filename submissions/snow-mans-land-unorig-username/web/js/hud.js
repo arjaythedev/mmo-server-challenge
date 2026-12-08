@@ -1,19 +1,19 @@
 // HUD (spec 14.7): the team panel (Snow Day territory, stocking to the live target, Snowdown crowns, sleigh loads,
 // MATCH POINT), the Snow Day clock, points and rank, frost points, the event ticker, the round board, the minimap,
-// your role badge, pop-ups over your player, hit labels over your victims, and the truce and winner banners. The pure parts are exported for tests.
+// your role badge and the director line, pop-ups over your player, hit labels over your victims, and the top-centre slot
+// (the truce banner, the join callout, the first-orders card). The pure parts are exported for tests.
 // Rounds (game/rounds.rs): each starts where the last ended and runs at most 6,000 ticks; the first win ends it 200
 // ticks later. The HUD learns the round's start and wipe tick from GAME_HELLO, then from each WIN.
 import { TEAMS } from './ui.js';
 import { TIER_NAMES } from './throws.js';
 import { ROLE, beats, roleName } from './roles.js';
 
-const TRUCE = 200, ROUND_CAP = 6000, WINNER_TICKS = 160, POP_MS = 1500; // rules: the last 200 ticks of a round; a round with no win; the winner banner stays 8 s
+const TRUCE = 200, ROUND_CAP = 6000, NO_LOAD = 600, POP_MS = 1500; // rules: the last 200 ticks of a round; a round with no win; no sleigh in a round's first 600 ticks
+const JUMP = 1200, PICK = 200, FROZEN = 60, MELTED = 200, SPEED = 100; // rules (ticks): drop jumps, pickups, out timers; walking speed in units/s
+const THINK = 10, HOLD = 60, ORDERS = 160, CALLOUT = 60, REVEAL = 200; // ticks: the what-now cadence, a director line's hold, the card, the callout, no truce map after joining
+const INK = '#12202b';
 export const PATHS = ['Snowdown', 'Stuffed Stocking', 'Sleigh Ride', 'Snow Day']; // the win byte's and WIN event's path
 const ROLES = [ROLE.ELF, ROLE.YETI, ROLE.QUEEN];
-const HINT = { // what to do next, by role ('gift': an Elf carrying a present)
-  [ROLE.ELF]: "Grab a present in Santa's ring", gift: 'Take it to your Queen, or to the Yeti Pass to suit up',
-  [ROLE.YETI]: 'Hunt enemy Queens: 3 topples win', [ROLE.QUEEN]: 'Meet your carriers to fill the stocking',
-};
 
 // The wipe tick from a WIN event's y (its low 16 bits) and the SCORES tick t: the nearest tick with those bits, so an
 // instant win's wipe (ahead) and a Snow Day wipe (up to 39 ticks behind) both come back.
@@ -28,20 +28,17 @@ export function winBanner(win, last) {
   const t = last?.territory, top = t ? Math.max(...t) : 0;
   return top > 0 && t.filter((v) => v === top).length === 1 ? { team: t.indexOf(top), path: 3 } : null; // none for 0-0-0-0 or a tie
 }
-// h: {start, end, s, win, last, lastWin}, a Hud: the round's start and wipe tick, its latest SCORES (frozen in the truce) and
-// WIN event {team, path, id}, then the last round's. In the truce, this round's result so far (an instant win's celebration,
-// or Snow Day's frozen leader; no team on a tie); for 160 ticks after the wipe, the last round's winner. The id of the
-// player who sealed it comes along when the WIN event agrees. null when no banner applies.
+// h: {end, s, win}, a Hud: the wipe tick, the latest SCORES (frozen in the truce) and WIN event {team, path, id}. In the
+// truce, this round's result so far: an instant win's celebration, or Snow Day's frozen leader (no team on a tie), with the
+// id of the player who sealed it when the WIN event agrees. null outside the truce: the result shows once (spec 14.9).
 export function banner(tick, h) {
-  const of = (s, ev) => { const w = winBanner(s?.win ?? ev, s); return w && ev?.id && ev.team === w.team && ev.path === w.path ? { ...w, id: ev.id } : w; };
-  if (clock(tick, h.end).truce) return { kind: 'truce', ...of(h.s, h.win) };
-  const w = tick - h.start < WINNER_TICKS ? of(h.last, h.lastWin) : null;
-  return w && { kind: 'winner', ...w };
+  if (!clock(tick, h.end).truce) return null;
+  const w = winBanner(h.s?.win ?? h.win, h.s), ev = h.win;
+  return { kind: 'truce', ...(w && ev?.id && ev.team === w.team && ev.path === w.path ? { ...w, id: ev.id } : w) };
 }
 // A banner's [big, small] lines; left: ticks to the wipe; who: the name of the player who sealed it, or ''.
 export function bannerText(b, left, who) {
   const won = b.team === undefined ? '' : `${TEAMS[b.team].name} win by ${PATHS[b.path]}`;
-  if (b.kind === 'winner') return [`${won}!`, who ? `${who} sealed it!` : ''];
   if (b.path < 3) return [`${won}${who ? `, sealed by ${who}` : ''} · Fresh Snowfall in ${fmtClock(left)}`, '']; // the celebration
   return ['Christmas Truce', `Scores are frozen. Fresh Snowfall in ${fmtClock(left)}.${won ? ` ${won}.` : ''}`];
 }
@@ -100,16 +97,71 @@ export const labelText = (l) => `${l.n > 1 ? `${LABEL[l.kind][1]} x${l.n}` : LAB
 // Big throws (kinds 5, 6) reach the ticker only when they are yours or the thrower is in near (ids); SLEIGH, TOPPLE and WIN always.
 export const tickerKeeps = (e, selfId, near) => e.kind >= 7 || e.id === selfId || near.has(e.id);
 
+// ---- what now (spec 14.9): one goal, the director line, the first-orders card. st, your state at a tick:
+// {tick, role, team, gift, out, outAt, pickedAt, lastPick (ticks), x, y, ring {x, y, r}, next, pass, queen ({x, y} or null),
+//  suits, volunteer, stocking, target, crowns, crownsToWin (your team's), held (the director line shown, or null)}
+const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+const liftIn = (tick) => JUMP - (tick % JUMP); // ticks to the next drop jump
+// Whether Santa's lift-off at jump tick j loads a sleigh: not in a truce, nor in a round's first 600 ticks (game/rounds.rs).
+export const liftLoads = (j, start, end) => (j >= end ? j - end >= NO_LOAD : j < end - TRUCE && j - start >= NO_LOAD);
+// Where to go: 'ring' (Santa's ring), 'next' (Santa's next ring) or 'queen' (your Queen).
+export function goalFor(st) {
+  if (st.gift && st.queen) return dist(st, st.queen) > 300 && st.tick % JUMP < 600 ? 'ring' : 'queen'; // after a jump she heads for the new ring
+  return st.role === ROLE.ELF && !st.gift && st.next && dist(st, st.ring) / SPEED > liftIn(st.tick) / 20 ? 'next' : 'ring';
+}
+const left = (at, n, tick) => Math.max(0, (at ?? tick) + n - tick);
+const DIRECTOR = [ // in priority order; each gives its line, or null when it does not apply
+  (st) => st.out && (st.role === ROLE.QUEEN ? `Melted: back in ${Math.ceil(left(st.outAt, MELTED, st.tick) / 20)} s` : `Frozen: thaw in ${(left(st.outAt, FROZEN, st.tick) / 20).toFixed(1)} s`),
+  (st) => st.gift && (st.pass && st.suits === 0 ? `Yeti Pass empty: refills in ${fmtClock(liftIn(st.tick))}`
+    : `Deliver: ${st.queen ? `Queen ${Math.round(dist(st, st.queen) / SPEED)} s away` : 'find your Queen'} · melts ${fmtClock(left(st.pickedAt, MELT_TICKS, st.tick))}`),
+  (st) => st.role === ROLE.ELF && st.lastPick != null && st.tick - st.lastPick < PICK && `Next present in ${fmtClock(st.lastPick + PICK - st.tick)}`,
+  (st) => st.role === ROLE.ELF && !st.volunteer && st.ring && dist(st, st.ring) <= 400 && "Press C: be your team's Queen",
+  (st) => (st.role === ROLE.QUEEN ? `Walk into teammates carrying gift boxes: stocking ${st.stocking}/${st.target}`
+    : st.role === ROLE.YETI ? `Hunt enemy Queens (gold halos): ${st.crowns}/${st.crownsToWin} topples` : "Grab a present in Santa's ring"),
+];
+// The director line {cond (1-5), at, text}: the first condition that holds wins. A line holds at least 3 s against a less
+// urgent one (a more urgent one shows at once), and keeps its object while its text is unchanged, so it is measured once.
+export function director(st) {
+  const h = st.held;
+  for (let c = 1; c <= DIRECTOR.length; c++) {
+    const text = DIRECTOR[c - 1](st);
+    if (!text) continue;
+    if (h && c > h.cond && st.tick - h.at < HOLD) return h;
+    if (h && c === h.cond) return h.text === text ? h : { ...h, text, k: 0 };
+    return { cond: c, at: st.tick, text, k: 0, w: 0 };
+  }
+}
+const up = (r) => roleName(r).toUpperCase();
+export const badgeText = (r, team, out) =>
+  `You: ${up(r)} (${short(team)}${out ? (r === ROLE.QUEEN ? ', melted' : ', frozen') : ''}), beats ${up(ROLES.find((x) => beats(r, x)))}, fears ${up(ROLES.find((x) => beats(x, r)))}`;
+const ORDERS_LINE = { [ROLE.ELF]: "Follow the big arrow to Santa's ring and grab a present", [ROLE.QUEEN]: 'Santa crowned you Queen! Meet your carriers', [ROLE.YETI]: 'Hunt enemy Queens (gold halos)' };
+// The first-orders card's two lines.
+export const ordersText = (r, team) => [`You're ${r === ROLE.ELF ? 'an' : 'a'} ${up(r)} on ${mid(team)}`, ORDERS_LINE[r]];
+// The join callout when Santa's ring lifts off before you could reach it: d units to the next ring, lands in `lift` ticks.
+export const calloutText = (d, lift) => `Santa's next ring: ${Math.round(d).toLocaleString('en-US')} away, lands in ${fmtClock(lift)}. Go!`;
+// The shared top-centre slot shows one item {kind, pri, end (tick)} at a time: the highest priority still live.
+export function slotTop(items, tick) {
+  let top = null;
+  for (const q of items) if (q.end > tick && (!top || q.pri > top.pri)) top = q;
+  return top;
+}
+// A label {text, k, w}: the old one while the text is the same, so it keeps its measured width w (at font size k).
+const keep = (old, text) => (old?.text === text ? old : { text, k: 0, w: 0 });
+
 export class Hud {
   // names(id) -> player name or ''.
   constructor(names) {
     this.names = names;
     this.targets = { crowns: 3, loads: 3 };
     this.n = 0; this.start = 0; this.end = 600; // the round: its number (0 the warm-up, null until ROUND_BOARD names it), first tick, wipe tick
-    this.s = null; this.win = null; this.last = null; this.lastWin = null; // this round's latest SCORES and WIN event, then the last round's
+    this.s = null; this.win = null; // this round's latest SCORES and WIN event
     this.shown = [0, 0, 0, 0]; // animated territory values
     this.frost = 0; this.board = []; this.ticker = []; this.pops = [];
     this.labels = []; this.bonus = 0; this.bonusTick = 0; // hit labels, and merit shown before a SCORES from its tick has it
+    // what now, rebuilt every 10 ticks by think(): the goal, arrow labels, director line, badge, lift-off label, the top-centre
+    // slot's items, and the first-orders card {at, end, join, wasIn, callout} from WELCOME or the last wipe
+    this.thinkAt = -Infinity; this.goal = null; this.arrows = { ring: null, next: null, pass: null, queen: null };
+    this.line = null; this.badge = null; this.lift = null; this.slot = []; this.orders = null; this.joinTick = -Infinity;
   }
   hello(m) {
     if (m.roundOffset + m.roundLen <= this.start) return; // a late one from before the wipe (a TEAM_PICK reply)
@@ -118,9 +170,17 @@ export class Hud {
   }
   // Fresh Snowfall: the next round starts at `at`, at full length until a WIN says otherwise.
   next(at) {
-    this.last = this.s; this.lastWin = this.win; this.s = null; this.win = null;
+    this.s = null; this.win = null;
     this.start = at; this.end = at + ROUND_CAP;
     if (this.n !== null) this.n++;
+    this.arm(at);
+  }
+  // The first-orders card for 8 s from tick `at`: WELCOME (join, which also checks Santa's ring is in reach) or a wipe. An
+  // older wipe (a roll on stale defaults before GAME_HELLO) does not replace it.
+  arm(at, join = false) {
+    if (this.orders && at <= this.orders.at) return;
+    this.orders = { at, end: at + ORDERS, join, wasIn: null, callout: -1 };
+    if (join) this.joinTick = at;
   }
   // Starts the next round once `tick` reaches the wipe; true when it did.
   roll(tick) {
@@ -137,7 +197,7 @@ export class Hud {
     for (const e of m.events) {
       if (e.kind === 9) { // an instant win's wipe is ahead; a Snow Day WIN comes on the wipe tick, for the round it ended
         const wipe = unwrapWipe(m.tick, e.y), w = { team: e.team & 3, path: e.x & 3, id: e.id };
-        if (wipe > this.start) { this.win = w; this.end = wipe; } else this.lastWin = w;
+        if (wipe > this.start) { this.win = w; this.end = wipe; } // a Snow Day WIN: its result showed in the truce
       }
       if (tickerKeeps(e, selfId, near)) this.ticker.push({ text: eventText(e, this.names), team: e.team & 3, at: time });
     }
@@ -164,12 +224,50 @@ export class Hud {
   onResult(m) { this.frost = m.balance; }
   popup(text, time) { this.pops.push({ text, at: time }); }
   // A hit your landing at server tick `tick` caused: its label, and its merit on the Points line at once.
-  hit(tick, h, time) { addLabel(this.labels, tick, h, time); this.bonus += h.merit; this.bonusTick = tick; }
+  // A SCORES from that tick or later already has the merit: no bump then.
+  hit(tick, h, time) {
+    addLabel(this.labels, tick, h, time);
+    if ((this.s?.tick ?? -1) < tick) { this.bonus += h.merit; this.bonusTick = tick; }
+  }
+  // One kind of item in the top-centre slot, or none (item falsy). An item whose lines are unchanged keeps its widths.
+  put(kind, item) {
+    const i = this.slot.findIndex((q) => q.kind === kind), old = this.slot[i];
+    if (old && item && old.lines[0] === item.lines[0] && old.lines[1] === item.lines[1]) { old.end = item.end; return; }
+    if (old) this.slot.splice(i, 1);
+    if (item) this.slot.push({ kind, k: 0, w: 0, w1: 0, ...item });
+  }
+  // What now, on a 10-tick cadence (never per frame): every string here is rebuilt at most twice a second and measured
+  // again only when its text changes. st: as for goalFor and director, without held.
+  think(st) {
+    const t = st.tick;
+    if (t < this.thinkAt) return;
+    this.thinkAt = t + THINK;
+    const a = this.arrows, secs = (p) => Math.round(dist(st, p) / SPEED), lift = liftIn(t);
+    this.goal = st.ring ? goalFor(st) : null;
+    a.ring = st.ring && keep(a.ring, `Santa's ring: ${secs(st.ring)} s`);
+    a.next = st.next && keep(a.next, `Santa's next ring: ${secs(st.next)} s (lands ${fmtClock(lift)})`);
+    a.pass = st.pass && keep(a.pass, `Yeti Pass: ${secs(st.pass)} s`);
+    a.queen = st.queen && keep(a.queen, `Your Queen: ${secs(st.queen)} s`);
+    this.lift = keep(this.lift, `Santa lifts off ${fmtClock(lift)}${liftLoads(t + lift, this.start, this.end) ? '' : ' (no sleigh this time)'}`);
+    this.line = director({ ...st, held: this.line });
+    this.badge = keep(this.badge, badgeText(st.role, st.team, st.out));
+    const b = banner(t, this);
+    this.put('banner', b && { pri: 3, end: this.end, lines: bannerText(b, this.end - t, b.id ? this.names(b.id) : ''), color: b.path < 3 ? TEAMS[b.team].color : INK });
+    const o = this.orders;
+    if (!o || !st.ring || !st.next) return;
+    const inRing = dist(st, st.ring) <= st.ring.r;
+    if (o.wasIn === null && o.join && this.goal === 'next') o.callout = t + CALLOUT; // Santa's ring is out of reach at join
+    if (inRing && o.wasIn === false) o.end = t; // cut short when you enter the ring
+    o.wasIn = inRing;
+    this.put('callout', t < o.callout && { pri: 2, end: o.callout, lines: [calloutText(dist(st, st.next), lift), ''] });
+    this.put('card', t < o.end && { pri: 1, end: o.end, lines: ordersText(st.role, st.team), chip: TEAMS[st.team].color });
+  }
   // overlay: g, view {w, h, k, sx, sy}, ctx2 {tick, time, paint (canvas), self, next}
   draw(g, v, o) {
     const u = Math.max(0.8, v.h / 1080), tick = o.tick, c = clock(tick, this.end), s = this.s, me = o.self;
     const font = (px, w = 600) => { g.font = `${w} ${Math.round(px * u)}px system-ui, sans-serif`; };
-    const text = (str, x, y, color = '#12202b', align = 'left') => { g.fillStyle = color; g.textAlign = align; g.fillText(str, x, y); };
+    const text = (str, x, y, color = INK, align = 'left') => { g.fillStyle = color; g.textAlign = align; g.fillText(str, x, y); };
+    const width = (l, str = l.text) => { if (l.k !== u) { l.k = u; l.w = g.measureText(str).width; } return l.w; }; // once per text and size
     const plate = (x, y, w, h) => { g.fillStyle = 'rgba(255,255,255,0.78)'; g.fillRect(x, y, w, h); };
     const pill = (str, x, y, color) => { font(11, 800); g.fillStyle = color; g.fillRect(x, y - 12 * u, g.measureText(str).width + 10 * u, 16 * u); text(str, x + 5 * u, y, '#fff'); };
     const pips = (n, of, x, y, color) => {
@@ -213,16 +311,21 @@ export class Hud {
     this.ticker = this.ticker.filter((e) => o.time - e.at < 9000);
     font(14, 700);
     this.ticker.forEach((e, i) => text(e.text, m, v.h - m - (this.ticker.length - 1 - i) * 20 * u, TEAMS[e.team].color));
-    // your role badge, bottom centre: the triangle from where you stand, what to do next, and the crown key
-    if (me) {
-      const r = me.role, up = (x) => roleName(x).toUpperCase();
-      const line = `You: ${up(r)}${me.out ? (r === ROLE.QUEEN ? ' (melted)' : ' (frozen)') : ''}, beats ${up(ROLES.find((x) => beats(r, x)))}, fears ${up(ROLES.find((x) => beats(x, r)))}`;
-      const hint = (me.gift ? HINT.gift : HINT[r]) + (r !== ROLE.QUEEN && !me.out && !s?.volunteer ? '   ·   C: take the crown' : '');
-      font(18, 800); const w1 = g.measureText(line).width; font(13); const w2 = g.measureText(hint).width;
-      const bw = Math.max(w1, w2) + 28 * u, by = v.h - m - 50 * u;
-      plate(v.w / 2 - bw / 2, by, bw, 50 * u);
-      font(18, 800); text(line, v.w / 2, by + 22 * u, '#12202b', 'center');
-      font(13); text(hint, v.w / 2, by + 41 * u, '#12202b', 'center');
+    // your role badge, bottom centre: your team and the triangle from where you stand, then the director line (what now),
+    // with a pulsing C keycap on "Press C"
+    const bl = this.badge, dl = this.line;
+    if (me && bl && dl) {
+      const chip = dl.cond === 4 ? 26 * u : 0;
+      font(18, 800); const w1 = width(bl); font(15, 700); const w2 = width(dl) + chip;
+      const bw = Math.max(w1, w2) + 28 * u, by = v.h - m - 52 * u, x2 = v.w / 2 - w2 / 2;
+      plate(v.w / 2 - bw / 2, by, bw, 52 * u);
+      font(18, 800); text(bl.text, v.w / 2, by + 22 * u, INK, 'center');
+      font(15, 700); text(dl.text, x2 + chip, by + 43 * u);
+      if (chip) {
+        const p = 1 + 0.12 * (0.5 + 0.5 * Math.sin((o.time / 1000) * 2 * Math.PI)), cs = 18 * u * p, cx = x2 + 9 * u, cy = by + 38 * u;
+        g.fillStyle = INK; g.fillRect(cx - cs / 2, cy - cs / 2, cs, cs);
+        font(13 * p, 800); text('C', cx, cy + 4.5 * u * p, '#fff', 'center');
+      }
     }
     // pop-ups rising over your player for 1.5 s, newest lowest
     this.pops = this.pops.filter((p) => o.time - p.at < POP_MS);
@@ -244,23 +347,33 @@ export class Hud {
       g.fillStyle = col || TEAMS[(me?.team ?? 0) & 3].color; g.fillText(str, 0, 0);
       g.restore();
     }
-    // minimap: the paint canvas, enlarged for the territory reveal during the truce
-    const ms = c.truce ? Math.min(v.w, v.h) * 0.6 : 150 * u, mx = c.truce ? (v.w - ms) / 2 : v.w - m - ms, my = c.truce ? (v.h - ms) / 2 : v.h - m - ms;
+    // minimap: the paint canvas, enlarged for the territory reveal during the truce (not in your first 10 s)
+    const big = c.truce && tick - this.joinTick >= REVEAL;
+    const ms = big ? Math.min(v.w, v.h) * 0.6 : 150 * u, mx = big ? (v.w - ms) / 2 : v.w - m - ms, my = big ? (v.h - ms) / 2 : v.h - m - ms;
     g.fillStyle = '#eef4f8'; g.fillRect(mx, my, ms, ms);
     g.drawImage(o.paint, mx, my, ms, ms);
     g.strokeStyle = '#12202b'; g.lineWidth = 2; g.strokeRect(mx, my, ms, ms);
     const mark = (x, y, col, r) => { g.fillStyle = col; g.beginPath(); g.arc(mx + (x / 10000) * ms, my + (y / 10000) * ms, r * u, 0, 7); g.fill(); };
     if (o.next) mark(o.next.x, o.next.y, '#7a8fa0', 5);
     if (me) mark(me.x, me.y, '#12202b', 4);
-    // banners: a win's 10-s celebration up to the wipe, or the frozen result in the Snow Day truce, then the round's winner
-    // and the path for 8 s; both name the player who sealed it
-    const b = banner(tick, this);
-    if (b) {
-      const [big, sub] = bannerText(b, c.left, b.id ? this.names(b.id) : '');
-      font(40, 800); const fit = Math.min(1, (v.w * 0.94) / g.measureText(big).width); // the celebration line is long
+    // the top-centre slot, one item at a time: the truce banner (a win's celebration up to the wipe, naming who sealed it,
+    // or the frozen result in the Snow Day truce), else the join callout, else the first-orders card
+    const top = slotTop(this.slot, tick);
+    if (top?.kind === 'banner') {
+      const [big, sub] = top.lines;
+      font(40, 800); const fit = Math.min(1, (v.w * 0.94) / width(top, big)); // the celebration line is long
       if (fit < 1) font(40 * fit, 800);
-      text(big, v.w / 2, v.h * 0.16, b.kind === 'winner' || b.path < 3 ? TEAMS[b.team].color : '#12202b', 'center');
-      if (sub) { font(18); text(sub, v.w / 2, v.h * 0.16 + 32 * u, '#12202b', 'center'); }
+      text(big, v.w / 2, v.h * 0.16, top.color, 'center');
+      if (sub) { font(18); text(sub, v.w / 2, v.h * 0.16 + 32 * u, INK, 'center'); }
+    } else if (top) { // a white plate at (w/2, 0.30h): line 1 at 28 px with your team's chip, line 2 at 18 px
+      const [l1, l2] = top.lines, chip = top.chip ? 34 * u : 0;
+      if (top.k !== u) { font(18); top.w1 = g.measureText(l2).width; }
+      font(28, 800); const w1 = width(top, l1) + chip, pw = Math.max(w1, top.w1) + 48 * u, ph = (l2 ? 88 : 56) * u, py = v.h * 0.3 - ph / 2;
+      g.fillStyle = '#fff'; g.fillRect(v.w / 2 - pw / 2, py, pw, ph);
+      g.strokeStyle = INK; g.lineWidth = 2; g.strokeRect(v.w / 2 - pw / 2, py, pw, ph);
+      if (chip) { g.fillStyle = top.chip; g.fillRect(v.w / 2 - w1 / 2, py + 16 * u, 24 * u, 24 * u); }
+      text(l1, v.w / 2 - w1 / 2 + chip, py + 38 * u);
+      if (l2) { font(18); text(l2, v.w / 2, py + 72 * u, INK, 'center'); }
     }
   }
 }

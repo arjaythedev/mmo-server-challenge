@@ -48,7 +48,7 @@ Nobody can be stopped, slowed or moved in this game, so a "kill" is a status. Yo
 - **Your hits show.** When your throw freezes, wraps or topples someone, the browser flashes them white and floats a label over them: "FROZEN +10" (+30 on a carrier), "WRAPPED +100" or "TOPPLED +500", one label per splat ("FROZE x4 +40"). It also plays a sound and adds the merit to your Points at once. The browser works this out from the flags byte, so it costs no wire bytes. In a crowd, a bot's hit in the same ticks can pass for yours, and the next SCORES sets your points straight. Players beyond 155 units are out of sight, so hits on them are not shown.
 
 **Presents, the Yeti Pass and Queens**
-- **Santa's drop** jumps somewhere new every minute. The next spot is shown early, with a countdown.
+- **Santa's ring** (the supply drop) jumps somewhere new every minute. Santa's next ring is shown early, with a countdown. The countdown adds "(no sleigh this time)" when that lift-off loads no sleigh (in a truce, or in a round's first 30 s).
 - **Presents:** an Elf who is not out and not already carrying one picks up a present inside the drop ring (200 units from its centre), at most once every 10 s (200 ticks). A present you don't deliver or spend melts 60 s (1,200 ticks) after you picked it up; a "Present melts 0:15" pop-up warns you at 15 s left.
 - **Delivery:** your Queen, while she is not out, collects the presents of her team's carriers within 30 units. Each one adds 1 to your team's stocking.
 - **The Yeti Pass:** from the second drop on, the pass sits halfway between the previous drop and the current one, on the stampede lane. It holds 12 suits and refills at every jump. So a present is the one currency: deliver it to the stocking, or spend it on a suit.
@@ -71,7 +71,21 @@ The first win of a round ends it.
 - A round lasts at most 5 minutes (6,000 ticks, 5 drops). The first win ends it: a 10-second celebration (200 ticks), then Fresh Snowfall and the next round at once, so rounds start at any point of the drop clock. Ticks 0-599 are a 30-second warm-up round.
 - The last 200 ticks of a round are the Christmas Truce, or after a win its celebration: scoring freezes (no paint, hits, pickups, deliveries, suits, loads or wins), but you can still throw things at people, and crowns can still change hands (C, and the conscript run every 20 ticks).
 - A banner names the winning team, its path and who sealed it, for example "Team Candy Cane win by Stuffed Stocking, sealed by Lee88 · Fresh Snowfall in 0:07". Then everyone goes back to being an Elf with no present, every crown empties, stockings, crowns and loads reset, and Fresh Snowfall wipes the map.
+- The result shows once: in the celebration, or in the Christmas Truce for Snow Day. After the wipe comes the first-orders card (below).
 - Your points for the round are Fresh Tracks / 10 (the cells you converted to your team) plus merit: topple +500, wrap +100, freeze +10 (+30 if the Elf was carrying), suiting up +50, +20 for each present you deliver, +5 to the Queen for each present she receives, and +500 for the action that wins the round. The round board ranks the top 10 by points. Frost points (your core USE balance) are never reset.
+
+**What now**
+
+The browser works all of this out from what it already receives, so it costs no wire bytes.
+- **First orders:** for 8 s after you join and after every Fresh Snowfall, a card names your role and team, for example "You're an ELF on Team Candy Cane" and "Follow the big arrow to Santa's ring and grab a present". It goes as soon as you step into the ring. If Santa crowns you at the wipe, it reads "Santa crowned you Queen! Meet your carriers". If you join too far away to reach Santa's ring before it lifts off, a 3-s callout sends you to the next one first: "Santa's next ring: 2,088 away, lands in 0:23. Go!".
+- **One goal arrow:** a big white arrow points at where to go, labelled in walking seconds. As an Elf that is Santa's ring ("Santa's ring: 34 s"), or Santa's next ring when the current one lifts off before you would get there ("Santa's next ring: 59 s (lands 0:42)"). With a present, it is your Queen ("Your Queen: 12 s"), or the ring she is heading for when she is over 300 units away just after a jump. A Yeti or a Queen goes to Santa's ring. The other arrows are small and faint, and the next ring's arrow shows only when it is the goal.
+- **The director line**, under your badge ("You: ELF (Candy Cane), beats YETI, fears QUEEN"), says what to do now. The first of these that applies wins, and a line stays at least 3 s unless a more urgent one comes up:
+  1. Out: "Frozen: thaw in 2.1 s" or "Melted: back in 7 s".
+  2. Carrying: "Deliver: Queen 12 s away · melts 0:42", or "Yeti Pass empty: refills in 0:23" when the pass has no suits.
+  3. Just picked up: "Next present in 0:07".
+  4. An Elf within 400 units of Santa's ring whose crown no volunteer holds: "Press C: be your team's Queen".
+  5. Your role's job, such as "Walk into teammates carrying gift boxes: stocking 33/250" or "Hunt enemy Queens (gold halos): 1/3 topples".
+- **One message at a time:** the banners, the callout and the card share the top of the screen and show one at a time, the round's result first. The enlarged truce map waits until you have been in for 10 s.
 
 ## Run it locally
 

@@ -62,22 +62,16 @@ test('clock_and_banners_from_round_start_and_end', () => {
   assert.deepEqual(clock(6400, 6600), { left: 200, truce: true }); // 4:50 into a full round
   assert.deepEqual(clock(3010, 3210), { left: 200, truce: true }, "a win at 3010 starts its celebration");
   const sc = (territory, win = null) => ({ territory, win });
-  const h = { start: 600, end: 6600, s: sc([10, 20, 30, 5]), win: null, last: null, lastWin: null };
+  const h = { end: 6600, s: sc([10, 20, 30, 5]), win: null };
   assert.equal(banner(6399, h), null);
   assert.deepEqual(banner(6400, h), { kind: 'truce', team: 2, path: 3 }); // the frozen leader is shown too
-  assert.deepEqual(banner(500, { start: 0, end: 600, s: null }), { kind: 'truce' }, 'no SCORES yet');
-  const next = { start: 6600, end: 12_600, s: null, win: null, last: h.s, lastWin: null };
-  assert.deepEqual(banner(6600, next), { kind: 'winner', team: 2, path: 3 });
-  assert.equal(banner(6600 + 160, next), null);
-  // warm-up with no scores, or a tie at the top: no winner banner
-  assert.equal(banner(600, { ...next, start: 600, last: sc([0, 0, 0, 0]) }), null);
-  assert.equal(banner(600, { ...next, start: 600, last: sc([7, 9, 9, 1]) }), null);
+  assert.deepEqual(banner(500, { end: 600, s: null }), { kind: 'truce' }, 'no SCORES yet');
+  assert.equal(banner(6600, { end: 12_600, s: null, win: null }), null, 'after the wipe: the result shows once, in the truce');
   assert.deepEqual(banner(6400, { ...h, s: sc([7, 9, 9, 1]) }), { kind: 'truce' }); // a tie: no team
-  // an instant win beats the territory leader and names its player; a Snow Day WIN event fills in when the byte is missing
-  const won = { start: 600, end: 3210, s: sc([10, 20, 30, 5], { team: 0, path: 1 }), win: { team: 0, path: 1, id: 7 }, last: null, lastWin: null };
+  // an instant win beats the territory leader and names its player; the WIN event fills in when the byte is missing
+  const won = { end: 3210, s: sc([10, 20, 30, 5], { team: 0, path: 1 }), win: { team: 0, path: 1, id: 7 } };
   assert.deepEqual(banner(3011, won), { kind: 'truce', team: 0, path: 1, id: 7 });
-  assert.deepEqual(banner(3210, { ...next, start: 3210, last: won.s, lastWin: won.win }), { kind: 'winner', team: 0, path: 1, id: 7 });
-  assert.deepEqual(banner(6600, { ...next, last: null, lastWin: { team: 3, path: 3, id: 0 } }), { kind: 'winner', team: 3, path: 3 });
+  assert.deepEqual(banner(3011, { ...won, s: sc([10, 20, 30, 5]) }), { kind: 'truce', team: 0, path: 1, id: 7 });
 });
 
 test('ringShare_counts_cells_inside', () => {

@@ -8,6 +8,7 @@ const EXTRAP_MAX = 4;
 const KEEP_SAMPLES = 16;
 const MOVED = 0.01; // units
 const RING = 64; // transitions kept for hit confirmation
+const SIGHT_GAP = 8; // ticks without a sample after which a change happened out of sight
 export const OUT_WINDOW = 4, ROLE_WINDOW = 8; // ticks after your landing (spec 14.9): out shows at once (it beats a throw), a role change can hide behind a showing throw
 const MERIT = { freeze: 10, carrier: 30, wrap: 100, topple: 500 }; // the server's merit (spec 14.9 score-roles)
 
@@ -83,13 +84,15 @@ export class World {
     this.transitions = Array.from({ length: RING }, () => ({ id: 0, tick: -Infinity, team: 0, x: 0, y: 0, role: 0, gift: false, out: false, after: 0, hit: true }));
     this.ringAt = 0;
   }
-  // track: false on the round's wipe, where every Queen and Yeti changes role.
+  // track: false on the round's wipe, where every Queen and Yeti changes role. A change seen after a gap of more than
+  // SIGHT_GAP ticks happened out of sight, so it is never recorded (it must not count as your hit).
   onState(tick, recs, track = true) {
     for (const r of recs) {
       let e = this.players.get(r.id);
       if (!e) this.players.set(r.id, (e = { id: r.id, name: '', team: 0, flags: 0, role: ROLE.ELF, gift: false, out: false, flashAt: -Infinity }));
       const d = decodeFlags(r.flags, e.role);
-      if (track && e.s && tick > e.s[e.s.length - 1].t && ((d.out && !e.out) || d.role !== e.role)) {
+      const gap = e.s ? tick - e.s[e.s.length - 1].t : 0;
+      if (track && gap > 0 && gap <= SIGHT_GAP && ((d.out && !e.out) || d.role !== e.role)) {
         const t = this.transitions[this.ringAt++ % RING];
         Object.assign(t, { id: e.id, tick, team: d.team, x: r.x, y: r.y, role: e.role, gift: e.gift, out: d.out && !e.out, after: d.role, hit: false });
       }

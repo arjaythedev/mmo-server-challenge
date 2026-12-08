@@ -19,7 +19,8 @@ const TICK_MS = 50, HOTSPOT_EVERY = 1200, DIRS = 64, MAX_CATCHUP = 200;
 
 export const ctx = {
   net: null, world: new World(), predictor: null, forecast: null,
-  self: { id: 0, name: '', team: 0, role: ROLE.ELF, gift: false, out: false, x: 0, y: 0, snowman: false, pickedAt: null, e: {} },
+  // pickedAt: your present's pickup tick; lastPick: your last pickup this round; outAt: the tick you went out
+  self: { id: 0, name: '', team: 0, role: ROLE.ELF, gift: false, out: false, x: 0, y: 0, snowman: false, pickedAt: null, lastPick: null, outAt: null, e: {} },
   drop: null, serverTick: 0, serverTickAt: 0, // latest TICK_END and the local time it arrived
   scores: null, // the latest decoded SCORES
   handlers: {}, onTick: [], overlays: [],
@@ -98,7 +99,17 @@ const throws = new Throws({
 });
 const last = new Map(); // id -> [x, y, tick] of the previous STATE sample, to fill footprints between samples
 // Fresh Snowfall, from whichever frame first shows the round changed (see Hud.roll)
-const wiped = (changed) => { if (changed) { paint.wipe(); ctx.scores = null; mine = null; } };
+const wiped = (changed) => { if (changed) { paint.wipe(); ctx.scores = null; mine = null; ctx.self.lastPick = null; } };
+// What now (hud.think: the goal, arrow labels, director line, badge and top-centre slot) from your state, every 10th TICK_END
+function think(tick) {
+  if (tick < hud.thinkAt) return;
+  const s = ctx.self, sc = ctx.scores, t = s.team, f = ctx.forecast, period = Math.floor(tick / HOTSPOT_EVERY);
+  hud.think({
+    tick, role: s.role, team: t, gift: s.gift, out: s.out, outAt: s.outAt, pickedAt: s.pickedAt, lastPick: s.lastPick, x: s.x, y: s.y,
+    ring: ctx.drop, next: f ? f.at(period + 1) : null, pass: f && sc ? passAt(f, period) : null, queen: sc?.queen ?? null, suits: sc?.suits ?? 0,
+    volunteer: !!sc?.volunteer, stocking: sc?.stocking[t] ?? 0, target: sc?.target || '-', crowns: sc?.crowns[t] ?? 0, crownsToWin: hud.targets.crowns,
+  });
+}
 Object.assign(ctx.handlers, {
   0xa0: (m) => hud.hello(m),
   0x82: (m) => { // dispatch already rolled the round, before the World update
@@ -118,9 +129,12 @@ Object.assign(ctx.handlers, {
     const s = ctx.self, cur = { role: s.role, gift: s.gift, out: s.out };
     if (curStart === null || hud.start === curStart) for (const t of selfPopups(selfWas, cur)) hud.popup(t, performance.now()); // the wipe resets every role: no pop-ups
     if (selfWas && cur.gift && !selfWas.gift) s.meltWarned = false;
-    s.pickedAt = pickedAtNext(selfWas, cur, m.tick, s.pickedAt ?? null); // Task 7's director line reads this
+    s.pickedAt = pickedAtNext(selfWas, cur, m.tick, s.pickedAt ?? null);
+    if (s.pickedAt != null) s.lastPick = s.pickedAt; // the next present comes 200 ticks after it
+    s.outAt = cur.out ? (selfWas?.out ? s.outAt : m.tick) : null;
     if (!s.meltWarned && meltWarnDue(s.pickedAt, m.tick)) { s.meltWarned = true; hud.popup('Present melts 0:15', performance.now()); }
     selfWas = cur; curStart = hud.start;
+    think(m.tick);
   },
   0xa1: (m) => {
     const near = (id) => { const p = ctx.world.players.get(id)?.s?.at(-1); return p && Math.hypot(p.x - ctx.self.x, p.y - ctx.self.y) <= 150; };
@@ -188,6 +202,7 @@ function dispatch(op, view) {
       localTick = m.tick; lastTickAt = performance.now();
       ctx.serverTick = m.tick; ctx.serverTickAt = lastTickAt;
       if (chosenTeam !== null) ctx.net.send(enc.teamPick(chosenTeam)); // inside the server's 100-tick window
+      hud.arm(m.tick, true); // the first-orders card
       break;
     case 0xa0: // GAME_HELLO
       ctx.forecast = new HotspotForecast(m.seed);
@@ -270,8 +285,8 @@ function frame(now) {
     w: canvas.width, h: canvas.height, cam: [s.x + (Math.random() - 0.5) * shake, s.y + (Math.random() - 0.5) * shake], time: now, paint: paintCv,
     self: ctx.predictor ? { ...s, name: s.name } : null,
     ents: ctx.world.entities(renderTick), drop: ctx.drop, next, overlays: ctx.overlays,
-    ring: ctx.drop ? { share, liftSecs: ((period + 1) * HOTSPOT_EVERY - renderTick) / 20 } : null,
-    pass: pass && { ...pass, suits: ctx.scores.suits }, queen: ctx.scores?.queen ?? null,
+    ring: ctx.drop ? { share, label: hud.lift } : null,
+    pass: pass && { ...pass, suits: ctx.scores.suits }, queen: ctx.scores?.queen ?? null, goal: hud.goal, labels: hud.arrows,
   });
 }
 

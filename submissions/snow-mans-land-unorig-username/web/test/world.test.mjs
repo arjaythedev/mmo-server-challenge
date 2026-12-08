@@ -94,7 +94,7 @@ test('world transitions ring buffer: 64 entries, evicts by tick, nothing pushed 
   assert.equal(w.transitions.length, 64);
   w.onState(1, Array.from({ length: 70 }, (_, i) => rec(i + 1, i * 10, 0, fl(1, 0)))); // first sight pushes nothing
   assert.equal(live().length, 0);
-  for (let i = 0; i < 70; i++) w.onState(2 + i, [rec(i + 1, i * 10, 0, fl(1, 0, 7))]); // one goes out per tick, ticks 2..71
+  for (let i = 0; i < 70; i++) w.onState(2 + i, Array.from({ length: 70 }, (_, j) => rec(j + 1, j * 10, 0, fl(1, 0, j <= i ? 7 : 0)))); // one goes out per tick, ticks 2..71
   assert.equal(w.transitions.length, 64, 'never grows');
   assert.deepEqual(live().map((t) => t.tick).sort((a, b) => a - b), Array.from({ length: 64 }, (_, i) => 8 + i), 'the 6 oldest ticks went first');
   const t = live().find((q) => q.id === 70);
@@ -130,6 +130,7 @@ test('matchHits: own landing at tick L + a victim out false->true at L..L+4 coun
   const e = new World();
   e.onState(L - 1, [rec(20, 500, 500, fl(2, 2)), rec(21, 500, 500, fl(3, 2)), rec(22, 500, 500, fl(2, 3))]);
   e.onState(L + 1, [rec(22, 500, 500, fl(2, 0))]);
+  e.onState(L + 4, [rec(20, 500, 500, fl(2, 2)), rec(21, 500, 500, fl(3, 2))]); // far players: a record every 4th tick
   e.onState(L + 8, [rec(20, 500, 500, fl(2, 0))]);
   e.onState(L + 9, [rec(21, 500, 500, fl(3, 0))]);
   assert.deepEqual(matchHits({ tick: L, x: 500, y: 500, r: 33, role: ROLE.ELF }, e.transitions, me), [{ id: 20, kind: 'wrap', merit: 100, x: 500, y: 500 }]);
@@ -145,4 +146,12 @@ test('entities carry the flash timestamp as a scalar', () => {
   w.onState(1, [rec(5, 0, 0)]);
   w.players.get(5).flashAt = 1234;
   assert.equal(w.entities(10)[0].flashAt, 1234);
+});
+
+test('a transition seen after more than 8 ticks out of sight is not recorded (it happened out of sight)', () => {
+  const w = new World(), live = () => w.transitions.filter((t) => t.tick >= 0).map((t) => [t.id, t.tick]);
+  w.onState(10, [rec(1, 0, 0, fl(2, 0)), rec(2, 0, 0, fl(2, 0))]);
+  w.onState(18, [rec(1, 0, 0, fl(2, 0, 7))]);
+  w.onState(19, [rec(2, 0, 0, fl(2, 0, 7))]);
+  assert.deepEqual(live(), [[1, 18]], 'a gap of 8 counts, 9 does not');
 });
