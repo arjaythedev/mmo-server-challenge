@@ -108,3 +108,18 @@ test('with_constant_latency_prediction_equals_the_server_after_calibration', () 
   }
   assert.ok(compared > 30, `only ${compared} ticks compared`);
 });
+
+test('a_hidden_tab_does_not_leave_the_lead_grown_by_the_gap', () => {
+  const LEAD = 3, TICK_MS = 50;
+  const p = new Predictor(5000, 5000, 100 + LEAD);
+  let T = 100, lastTickAt = 0; // the driver's clock anchor in ms
+  const te = () => { lastTickAt += p.reconcile({ tick: T, lastMoveSeq: 0, x: 5000, y: 5000 }) * TICK_MS; }; // as main.js dispatch
+  for (let i = 0; i < 10; i++) { T++; p.tick(); lastTickAt += TICK_MS; te(); } // normal running
+  assert.equal(p.t - T, LEAD);
+  const hiddenAt = lastTickAt;
+  for (let i = 0; i < 60; i++) { T++; te(); } // hidden: TICK_ENDs and reconcile, no local ticks
+  const now = hiddenAt + 60 * TICK_MS + 10; // rAF resumes 3 s later; the pump catches up what is left of the clock
+  const behind = Math.floor((now - lastTickAt) / TICK_MS);
+  for (let i = 0; i < behind; i++) p.tick();
+  assert.equal(p.t - T, LEAD); // not LEAD + 60
+});

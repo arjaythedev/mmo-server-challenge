@@ -7,6 +7,9 @@
 //  - call tick() once per 50 ms of local time;
 //  - call reconcile(te) with each decoded TICK_END ({tick, lastMoveSeq, x, y});
 //  - read position() ([x, y]) each frame to draw the own player.
+// Ticks reconcile() had to add because the clock fell behind the server (tab hidden, stall) are returned: the driver
+// must treat them as already elapsed (lastTickAt += n * 50 ms), or its catch-up ticks them a second time and the
+// lead over the server grows by the length of the stall, for good.
 // The local tick clock is a lead over the server: local tick n should be the tick in which the server applies
 // what we did at local tick n. reconcile() learns that lead from the first TICK_END that acks a seq (see there).
 // Smoothing of visible corrections (~100 ms, spec 7.2) belongs to the render layer; position() is the raw prediction.
@@ -73,9 +76,11 @@ export class Predictor {
       for (const s of this.pending.keys()) if (s <= lastMoveSeq) this.pending.delete(s);
       this.acked = lastMoveSeq;
     }
-    this.advance(tick - this.t);
+    const behind = Math.max(0, tick - this.t);
+    this.advance(behind);
     this.x = f(x); this.y = f(y);
     this.log = this.log.filter((e) => e.t > tick);
     for (const { ux, uy } of this.log) [this.x, this.y] = stepPos(this.x, this.y, ux, uy);
+    return behind;
   }
 }

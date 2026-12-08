@@ -64,7 +64,7 @@ export class Throws {
         const a = 1 - (time - e.t - FLIGHT_MS) / FADE_MS, r = SPLAT_R[e.tier - 1] * 25 * v.k;
         g.globalAlpha = Math.max(0, a); g.strokeStyle = col; g.lineWidth = 3;
         g.beginPath(); g.arc(v.sx(e.to[0]), v.sy(e.to[1]), r, 0, 7); g.stroke();
-        if (e.tier >= 3) { g.font = '700 20px system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = col; g.fillText(`${TIER_NAMES[e.tier - 1]}!`, v.sx(e.to[0]), v.sy(e.to[1]) - r - 6); }
+        if (e.tier >= 3) { g.font = `700 ${Math.round(20 * Math.max(0.8, v.h / 1080))}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = col; g.fillText(`${TIER_NAMES[e.tier - 1]}!`, v.sx(e.to[0]), v.sy(e.to[1]) - r - 6); }
         g.globalAlpha = 1;
       }
     }

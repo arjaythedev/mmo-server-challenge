@@ -54,13 +54,14 @@ function arrow(g, w, h, tx, ty, color, label) {
   g.fillStyle = color; g.strokeStyle = '#fff'; g.lineWidth = 2;
   g.beginPath(); g.moveTo(16, 0); g.lineTo(-10, -11); g.lineTo(-10, 11); g.closePath(); g.fill(); g.stroke();
   g.restore();
-  g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#12202b';
-  g.fillText(label, x - (dx / d) * 40, y - (dy / d) * 40 + 4);
+  const u = Math.max(0.8, h / 1080); // font scale as in hud.js
+  g.font = `600 ${Math.round(13 * u)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = '#12202b';
+  g.fillText(label, x - (dx / d) * 40 * u, y - (dy / d) * 40 * u + 4 * u);
 }
 
 // s: {w, h, cam: [x, y], self, ents, drop: {x, y, r} | null, next: {x, y, r, secs} | null, time (ms), overlays: [fn(g, view)]}
 export function draw(g, s) {
-  const { w, h } = s, k = PX_PER_UNIT * (h / 1080), [cx, cy] = s.cam;
+  const { w, h } = s, k = PX_PER_UNIT * (h / 1080), [cx, cy] = s.cam, fu = Math.max(0.8, h / 1080); // fu: font scale as in hud.js
   const sx = (x) => w / 2 + (x - cx) * k, sy = (y) => h / 2 + (y - cy) * k;
   g.fillStyle = '#58626b'; g.fillRect(0, 0, w, h); // beyond the world edge
   g.fillStyle = '#eef4f8';
@@ -80,8 +81,8 @@ export function draw(g, s) {
   if (s.drop) {
     ring(g, sx(s.drop.x), sy(s.drop.y), s.drop.r * k, '#e0a800', false);
     g.fillStyle = 'rgba(224,168,0,0.10)'; g.beginPath(); g.arc(sx(s.drop.x), sy(s.drop.y), s.drop.r * k, 0, 7); g.fill();
-    g.font = '700 28px system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#9a6f00';
-    g.fillText('5x', sx(s.drop.x), sy(s.drop.y) + 10);
+    g.font = `700 ${Math.round(28 * fu)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = '#9a6f00';
+    g.fillText('5x', sx(s.drop.x), sy(s.drop.y) + 10 * fu);
   }
   if (s.next) ring(g, sx(s.next.x), sy(s.next.y), s.next.r * k, '#7a8fa0', true);
 
@@ -109,9 +110,9 @@ export function draw(g, s) {
   if (s.next) {
     const d = Math.hypot(s.next.x - px, s.next.y - py);
     if (d > view) arrow(g, w, h, sx(s.next.x), sy(s.next.y), '#7a8fa0', `next ${Math.round(d)}`);
-    else { g.font = '600 14px system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#4b6070'; g.fillText('next drop', sx(s.next.x), sy(s.next.y)); }
-    g.font = '700 18px system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#12202b';
-    g.fillText(`Incoming: Supply Drop in ${fmtClock(s.next.secs)}`, w / 2, 32);
+    else { g.font = `600 ${Math.round(14 * fu)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = '#4b6070'; g.fillText('next drop', sx(s.next.x), sy(s.next.y)); }
+    g.font = `700 ${Math.round(18 * fu)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = '#12202b';
+    g.fillText(`Incoming: Supply Drop in ${fmtClock(s.next.secs)}`, w / 2, 32 * fu);
   }
   for (const fn of s.overlays || []) fn(g, { w, h, k, sx, sy, cam: s.cam, next: s.next });
 }

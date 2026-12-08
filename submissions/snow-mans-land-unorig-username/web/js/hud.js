@@ -16,7 +16,10 @@ export const winnerOf = (team) => team.reduce((best, v, i) => (v > team[best] ? 
 export function banner(tick, len, off, scoresByRound) {
   const c = clock(tick, len, off), r = c.round;
   if (c.truce && scoresByRound.has(r)) return { kind: 'truce', team: winnerOf(scoresByRound.get(r)) };
-  if (r >= 1 && tick - (off + len * (r - 1)) < WINNER_TICKS && scoresByRound.has(r - 1)) return { kind: 'winner', team: winnerOf(scoresByRound.get(r - 1)) };
+  if (r >= 1 && tick - (off + len * (r - 1)) < WINNER_TICKS && scoresByRound.has(r - 1)) {
+    const s = scoresByRound.get(r - 1), top = Math.max(...s);
+    if (top > 0 && s.filter((v) => v === top).length === 1) return { kind: 'winner', team: winnerOf(s) }; // no banner for 0-0-0-0 or a tie
+  }
   return null;
 }
 export const fmtClock = (ticks) => { const s = Math.max(0, Math.ceil(ticks / 20)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };

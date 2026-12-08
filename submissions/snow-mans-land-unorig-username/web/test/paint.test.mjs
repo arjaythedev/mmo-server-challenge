@@ -70,4 +70,7 @@ test('clock_and_banners_from_tick_and_game_hello_values', () => {
   assert.deepEqual(banner(6400, len, off, scores), { kind: 'truce', team: 2 }); // the frozen leader is shown too
   assert.deepEqual(banner(6600, len, off, scores), { kind: 'winner', team: 2 });
   assert.equal(banner(6600 + 400, len, off, scores), null);
+  const warm = new Map([[0, [0, 0, 0, 0]]]); // warm-up with no scores, or a tie at the top: no winner banner
+  assert.equal(banner(600, len, off, warm), null);
+  assert.equal(banner(600, len, off, new Map([[0, [7, 9, 9, 1]]])), null);
 });

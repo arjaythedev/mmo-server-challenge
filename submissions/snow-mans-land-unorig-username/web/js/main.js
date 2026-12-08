@@ -140,7 +140,7 @@ function dispatch(op, view) {
     case 0x87: // TICK_END
       w.onTickEnd(m);
       ctx.serverTick = m.tick; ctx.serverTickAt = performance.now();
-      if (ctx.predictor) { ctx.predictor.reconcile(m); s.team = m.flags & 3; }
+      if (ctx.predictor) { lastTickAt += ctx.predictor.reconcile(m) * TICK_MS; s.team = m.flags & 3; }
       break;
   }
   ctx.handlers[op]?.(m);
