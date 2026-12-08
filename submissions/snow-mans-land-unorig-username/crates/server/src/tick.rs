@@ -898,17 +898,32 @@ mod tests {
         assert_eq!(g.royal.suits, 12);
     }
 
+    /// Paints `cells` cells of `team` (0-based) around hotspot `k`, the ring Santa leaves at jump k + 1.
+    fn paint_ring(g: &mut Game, k: u32, team: u8, cells: u32, dx0: f32) {
+        let mut h = HotspotPath::new(42, &g.map);
+        h.seek(k as u64, &g.map);
+        for i in 0..cells {
+            g.paint.set(paint_cell(h.x as f32 + dx0 + i as f32 * 25.0, h.y as f32), team, |_, _| {});
+        }
+    }
+
     #[test]
     fn sleigh_win_on_third_load() {
         let mut g = game();
-        let mut h0 = HotspotPath::new(42, &g.map);
-        h0.seek(0, &g.map);
-        join(&mut g, 1190, (h0.x as f32, h0.y as f32));
-        g.royal.loads[0] = 2;
+        g.royal.loads[1] = 1; // a rival's load before the streak starts
+        for k in 0..3 {
+            paint_ring(&mut g, k, 0, 3, 0.0);
+        }
         run(&mut g, 1190..1201);
+        assert_eq!(g.royal.loads, [1, 0, 0, 0], "first load; the rival's is gone");
+        run(&mut g, 1201..2401);
+        assert_eq!(g.royal.loads, [2, 0, 0, 0]);
+        assert_eq!(g.royal.won, None);
+        run(&mut g, 2401..3601);
+        assert_eq!(g.royal.loads, [3, 0, 0, 0], "every rival is at 0 after the winning load");
         assert_eq!(g.royal.won, Some(Win { team: 0, path: SLEIGH_RIDE, id: 0 }));
         let mut ev = Vec::new();
-        g.events(1239, &mut ev);
+        g.events(3639, &mut ev);
         assert!(ev.contains(&Event { id: 0, kind: WIN, team: 0, x: 2, y: 0 }), "{ev:?}");
     }
 
@@ -918,6 +933,11 @@ mod tests {
         g.royal.loads = [2, 1, 0, 0];
         run(&mut g, 1190..1201);
         assert_eq!(g.royal.loads, [2, 1, 0, 0], "an empty ring loads nobody and resets nobody");
+        // a true tie: teams 0 and 1 hold 2 cells each in the departing ring
+        paint_ring(&mut g, 1, 0, 2, 0.0);
+        paint_ring(&mut g, 1, 1, 2, -100.0);
+        run(&mut g, 2390..2401);
+        assert_eq!(g.royal.loads, [2, 1, 0, 0], "a tied ring changes no streak");
     }
 
     #[test]
@@ -988,7 +1008,7 @@ mod tests {
     /// Period k's drop centre.
     fn drop_at(g: &Game, k: u64) -> (f32, f32) {
         let mut h = HotspotPath::new(42, &g.map);
-        h.seek(k, &g.map);
+        h.seek(k as u64, &g.map);
         (h.x as f32, h.y as f32)
     }
 
