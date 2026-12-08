@@ -10,6 +10,9 @@
 // Ticks reconcile() had to add because the clock fell behind the server (tab hidden, stall) are returned: the driver
 // must treat them as already elapsed (lastTickAt += n * 50 ms), or its catch-up ticks them a second time and the
 // lead over the server grows by the length of the stall, for good.
+// creditTicks(lastTickAt, n, now) is that re-anchor: lastTickAt + n ticks, but never later than now - 1 tick, so a
+// tick is always due at the next frame (MOVE is only sent from the tick loop; at lead 0 each TICK_END would
+// otherwise eat the tick that falls due just before it) and the anchor never lands in the future.
 // The local tick clock is a lead over the server: local tick n should be the tick in which the server applies
 // what we did at local tick n. reconcile() learns that lead from the first TICK_END that acks a seq (see there).
 // Smoothing of visible corrections (~100 ms, spec 7.2) belongs to the render layer; position() is the raw prediction.
@@ -17,6 +20,8 @@ const f = Math.fround;
 const STEP = f(100 / 20); // world.speed / tick_hz
 const SIZE = f(10000);
 const EPS = f(1e-6);
+
+export const creditTicks = (last, n, now) => (n > 0 ? Math.min(last + n * 50, now - 50) : last);
 
 export function unitDir(dx, dy) {
   dx = f(dx); dy = f(dy);

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { HotspotForecast } from '../js/forecast.js';
-import { unitDir, stepPos, Predictor } from '../js/predict.js';
+import { unitDir, stepPos, Predictor, creditTicks } from '../js/predict.js';
 
 const vectors = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url)));
 const f32 = new Float32Array(1);
@@ -122,4 +122,42 @@ test('a_hidden_tab_does_not_leave_the_lead_grown_by_the_gap', () => {
   const behind = Math.floor((now - lastTickAt) / TICK_MS);
   for (let i = 0; i < behind; i++) p.tick();
   assert.equal(p.t - T, LEAD); // not LEAD + 60
+});
+
+// A minimal copy of main.js's driver: pump() is pumpTicks (MOVE only from here), te() is the TICK_END handler.
+function driver(w0, t0) {
+  const d = { p: new Predictor(5000, 5000, t0), lastTickAt: w0, moves: [], seq: 0, sent: false, held: true };
+  d.pump = (now) => {
+    for (let b = Math.floor((now - d.lastTickAt) / 50); b > 0; b--) {
+      if (d.held && !d.sent) { d.moves.push(now); d.p.move(++d.seq, 1, 0); d.sent = true; }
+      d.p.tick(); d.lastTickAt += 50;
+    }
+  };
+  d.te = (now, tick, ack) => {
+    d.lastTickAt = creditTicks(d.lastTickAt, d.p.reconcile({ tick, lastMoveSeq: ack, x: 5000, y: 5000 }), now);
+    assert.ok(d.lastTickAt <= now, 'lastTickAt in the future');
+  };
+  return d;
+}
+
+test('each_tick_end_just_after_a_due_pump_tick_does_not_block_input_or_calibration', () => {
+  const d = driver(0, 100); // WELCOME(100) at ms 0: lead 0
+  let T = 100;
+  for (let ms = 1; ms <= 1500; ms++) {
+    if (ms % 50 === 5) { T++; d.te(ms, T, d.moves.length && ms >= d.moves[0] + 80 ? d.seq : 0); } // TICK_END just after a due tick
+    if (ms % 16 === 0) d.pump(ms); // the frame that would run it
+  }
+  assert.ok(d.moves.length === 1 && d.moves[0] <= 66, 'MOVE within one tick (plus a frame) of the key press');
+  assert.equal(d.p.acked, 1); // the ack came, so the lead calibrated
+  const lead = d.p.t - T;
+  for (let ms = 1501; ms <= 2500; ms++) { if (ms % 50 === 5) { T++; d.te(ms, T, 1); } if (ms % 16 === 0) d.pump(ms); }
+  assert.equal(d.p.t - T, lead); // and holds
+});
+
+test('welcome_plus_several_tick_ends_in_one_batch_keeps_the_anchor_in_the_past_and_sends_a_move', () => {
+  const d = driver(1000, 100);
+  for (let k = 1; k <= 6; k++) d.te(1000, 100 + k, 0); // same batch as WELCOME
+  assert.ok(d.lastTickAt <= 1000 - 50);
+  d.pump(1016);
+  assert.equal(d.moves.length, 1);
 });

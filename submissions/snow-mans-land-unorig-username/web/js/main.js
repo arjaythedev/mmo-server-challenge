@@ -4,7 +4,7 @@
 //   ctx.overlays.push((g, view) => ...) drawn after the fog (HUD, paint, throws)
 import { decode, enc } from './proto.js';
 import { connect } from './net.js';
-import { Predictor } from './predict.js';
+import { Predictor, creditTicks } from './predict.js';
 import { HotspotForecast } from './forecast.js';
 import { World, observe, isSnowman } from './world.js';
 import { draw, pxPerUnit } from './render.js';
@@ -140,7 +140,11 @@ function dispatch(op, view) {
     case 0x87: // TICK_END
       w.onTickEnd(m);
       ctx.serverTick = m.tick; ctx.serverTickAt = performance.now();
-      if (ctx.predictor) { lastTickAt += ctx.predictor.reconcile(m) * TICK_MS; s.team = m.flags & 3; }
+      if (ctx.predictor) {
+        const n = ctx.predictor.reconcile(m); // ticks the clock was behind; see predict.js
+        lastTickAt = creditTicks(lastTickAt, n, performance.now()); localTick += n;
+        s.team = m.flags & 3;
+      }
       break;
   }
   ctx.handlers[op]?.(m);
