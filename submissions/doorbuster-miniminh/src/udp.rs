@@ -784,6 +784,11 @@ struct LinuxTxScratch {
     segs: Vec<usize>,
 }
 
+// SAFETY: `LinuxTxScratch` is owned exclusively by one `WorkerTx` and only holds
+// transient pointers populated and consumed within a single `send_batch_linux` call.
+#[cfg(target_os = "linux")]
+unsafe impl Send for LinuxTxScratch {}
+
 /// Per-worker TX batcher: processes whole sockets exclusively with zero locking and
 /// reuses pooled buffers + Linux `sendmmsg` GSO scatter-gather `iovec` scratch across ticks.
 pub struct WorkerTx {
