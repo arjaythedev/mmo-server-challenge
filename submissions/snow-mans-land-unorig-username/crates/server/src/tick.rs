@@ -116,6 +116,8 @@ pub(crate) struct Game {
     near: Vec<usize>,
     /// Extension bytes queued in phase 2 (GAME_HELLO), for the stats.
     pub ext_bytes: u64,
+    /// The hotspot period of each team's last stray hand-off (u32::MAX: none yet).
+    handed: [u32; TEAMS],
 }
 
 impl Game {
@@ -152,6 +154,7 @@ impl Game {
             tele: Tele::default(),
             near: Vec::new(),
             ext_bytes: 0,
+            handed: [u32::MAX; TEAMS],
         }
     }
 
@@ -205,17 +208,22 @@ impl Game {
         }
     }
 
-    /// Each team with an empty crown crowns its live Elf (not out) nearest the drop, ties to the lower id:
-    /// one pass over the slots, and none while every crown is held.
+    /// Each team with an empty crown crowns its live Elf (not out) nearest the drop, one with no present
+    /// first, ties to the lower id: one pass over the slots, and none while every crown is held.
     fn conscript(&mut self, tick: u32) {
-        // A conscript who is not out and has strayed from the ring once the chasers are there hands the crown on.
-        if tick % core().hotspot.every_ticks >= 600 {
+        // A conscript who is not out and has strayed from the ring once the chasers are there hands the crown on,
+        // at most once per team per hotspot period, so a sparse team's crown doesn't churn.
+        let (every, mut strayed) = (core().hotspot.every_ticks, [None::<usize>; TEAMS]);
+        if tick % every >= 600 {
             for t in 0..TEAMS as u8 {
+                if self.handed[t as usize] == tick / every {
+                    continue;
+                }
                 let Some(s) = self.queen_of(t).filter(|&s| self.royal.queen[t as usize].is_some_and(|q| !q.volunteer) && !self.players.is_out(s, tick)) else { continue };
                 let (dx, dy) = (self.players.x[s] as f64 - self.hot.x, self.players.y[s] as f64 - self.hot.y);
                 if dx * dx + dy * dy > (STRAY as f64).powi(2) {
                     self.vacate(s);
-                    self.tele.recrown += 1;
+                    strayed[t as usize] = Some(s);
                 }
             }
         }
@@ -224,16 +232,22 @@ impl Game {
             return;
         }
         let (p, (hx, hy)) = (&self.players, (self.hot.x, self.hot.y));
-        let mut best = [None::<(f64, u32, usize)>; TEAMS];
+        let mut best = [None::<(bool, f64, u32, usize)>; TEAMS];
         for s in (0..p.alive.len()).filter(|&s| p.alive[s] && p.role[s] == ELF && empty[p.team[s] as usize] && !p.is_out(s, tick)) {
-            let key = ((p.x[s] as f64 - hx).powi(2) + (p.y[s] as f64 - hy).powi(2), p.id[s]);
+            let key = (p.gift[s], (p.x[s] as f64 - hx).powi(2) + (p.y[s] as f64 - hy).powi(2), p.id[s]);
             let b = &mut best[p.team[s] as usize];
-            if b.map_or(true, |(d, id, _)| key < (d, id)) {
-                *b = Some((key.0, key.1, s));
+            if b.map_or(true, |(g, d, id, _)| key < (g, d, id)) {
+                *b = Some((key.0, key.1, key.2, s));
             }
         }
-        for (_, _, s) in best.into_iter().flatten() {
+        for (_, _, _, s) in best.into_iter().flatten() {
             self.make_queen(s, false);
+        }
+        // a hand-off counts only when the crown moved: a lone stray takes it straight back
+        for t in 0..TEAMS {
+            if strayed[t].is_some_and(|s| self.queen_of(t as u8) != Some(s)) {
+                (self.handed[t], self.tele.recrown) = (tick / every, self.tele.recrown + 1);
+            }
         }
     }
 
@@ -293,9 +307,9 @@ impl Game {
                 self.game_hello(out, team);
             }
             (Msg::Crown, Some(s)) => {
-                // spec 14.3: an empty or conscript crown, to a player who is neither out nor Queen
+                // spec 14.3: an empty or conscript crown, to a player who is not out; a conscript's own makes her a volunteer
                 let held = self.royal.queen[self.players.team[s] as usize].is_some_and(|q| q.volunteer);
-                if !held && self.players.role[s] != QUEEN && !self.players.is_out(s, tick) {
+                if !held && !self.players.is_out(s, tick) {
                     self.make_queen(s, true);
                 }
             }
@@ -1082,6 +1096,9 @@ mod tests {
         let twin = join_team(&mut g, 1, (hx - 150.0, hy), 0); // the same spot: the tie goes to the lower id
         assert!(twin < near && g.players.id[twin] > g.players.id[near], "the higher id sits in the lower slot");
         g.players.out_until[out] = 1000;
+        for s in [far, out, near, twin] {
+            g.players.picked[s] = 1; // no present yet, so carrying doesn't decide
+        }
         run(&mut g, 1..20);
         assert_eq!(g.royal.queen, [None; 4], "no Queen at tick 19");
         run(&mut g, 20..21);
@@ -1092,20 +1109,22 @@ mod tests {
     }
 
     /// CROWN takes an empty or conscript crown, and the conscript goes back to a thawed Elf. It is ignored
-    /// from a Queen, from a player who is out, and against a volunteer's crown.
+    /// from a player who is out, and against a volunteer's crown.
     #[test]
     fn crown_takes_conscript_not_volunteer() {
         let mut g = game();
         let (hx, hy) = drop_at(&g, 0);
         let a = join_team(&mut g, 1, (hx, hy), 0);
         let [b, c, d] = [1.0, 2.0, 3.0].map(|i| join_team(&mut g, 1, (hx, hy + 100.0 * i), 0));
+        for s in [a, b, c, d] {
+            g.players.picked[s] = 1; // no presents picked up
+        }
         run(&mut g, 1..21);
         let conscript = g.royal.queen;
         assert_eq!(conscript[0], Some(Queen { slot: a, id: g.players.id[a], volunteer: false }));
-        msg(&mut g, a, Msg::Crown, 21);
         g.players.out_until[d] = 100;
         msg(&mut g, d, Msg::Crown, 21);
-        assert_eq!((g.royal.queen, g.players.role[d]), (conscript, ELF), "a Queen's or an out Elf's CROWN");
+        assert_eq!((g.royal.queen, g.players.role[d]), (conscript, ELF), "an out Elf's CROWN");
         // a carrier takes the crown of a melted conscript: the present is lost, and the conscript thaws as an Elf
         (g.players.gift[b], g.players.out_until[a]) = (true, 200);
         msg(&mut g, b, Msg::Crown, 21);
@@ -1116,6 +1135,45 @@ mod tests {
         msg(&mut g, c, Msg::Crown, 22);
         msg(&mut g, b, Msg::Crown, 22);
         assert_eq!((g.royal.queen, g.players.role[c], g.players.role[b]), (held, ELF, QUEEN));
+    }
+
+    /// A conscript Queen's own CROWN makes her a volunteer where she stands, so the stray rule no longer
+    /// applies; not while she is melted. A volunteer's CROWN changes nothing.
+    #[test]
+    fn conscript_presses_c_becomes_volunteer() {
+        let mut g = game();
+        let (hx, hy) = drop_at(&g, 0);
+        let a = join_team(&mut g, 1, (hx, hy), 0);
+        run(&mut g, 1..21);
+        let id = g.players.id[a];
+        assert_eq!(g.royal.queen[0], Some(Queen { slot: a, id, volunteer: false }));
+        g.players.out_until[a] = 100;
+        msg(&mut g, a, Msg::Crown, 21);
+        assert_eq!(g.royal.queen[0], Some(Queen { slot: a, id, volunteer: false }), "melted: ignored");
+        g.players.out_until[a] = 0;
+        let at = (g.players.x[a], g.players.y[a]);
+        msg(&mut g, a, Msg::Crown, 21);
+        let vol = [Some(Queen { slot: a, id, volunteer: true }), None, None, None];
+        assert_eq!((g.royal.queen, g.players.role[a], (g.players.x[a], g.players.y[a])), (vol, QUEEN, at));
+        msg(&mut g, a, Msg::Crown, 22);
+        assert_eq!((g.royal.queen, g.players.role[a], g.players.out_until[a]), (vol, QUEEN, 0), "a volunteer's CROWN");
+    }
+
+    /// The conscript prefers the nearest Elf with no present, so a hand-off doesn't burn one, and takes a
+    /// carrier only when no other Elf is eligible.
+    #[test]
+    fn conscript_prefers_non_carrier() {
+        let mut g = game();
+        let (hx, hy) = (g.hot.x as f32, g.hot.y as f32);
+        let carrier = put(&mut g, 1, (hx + 50.0, hy), 0, ELF);
+        let plain = put(&mut g, 1, (hx + 80.0, hy), 0, ELF);
+        (g.players.gift[carrier], g.players.out_until[plain]) = (true, 100);
+        g.conscript(20);
+        assert_eq!(g.queen_of(0), Some(carrier), "the only eligible Elf carries");
+        g.vacate(carrier);
+        (g.players.gift[carrier], g.players.out_until[plain]) = (true, 0);
+        g.conscript(40);
+        assert_eq!((g.queen_of(0), g.players.gift[carrier]), (Some(plain), true));
     }
 
     #[test]
@@ -1258,7 +1316,7 @@ mod tests {
         assert_eq!((g.players.role[y], g.players.out_until[y], g.players.merit[e]), (ELF, 0, 100));
     }
 
-    /// A topple: +1 crown, the Queen melts for 200 ticks, a TOPPLE event, +50. A melted Queen can't be
+    /// A topple: +1 crown, the Queen melts for 200 ticks, a TOPPLE event, +500 merit. A melted Queen can't be
     /// toppled again; the third topple on a thawed Queen wins Snowdown.
     #[test]
     fn yeti_topples_queen() {
@@ -1880,5 +1938,28 @@ mod tests {
     fn melted_conscript_kept() {
         let (g, q, _) = stray(false, 620, true);
         assert_eq!(g.royal.queen[0].map(|r| r.slot), Some(q));
+    }
+
+    /// A sparse team, every Elf over 400 from the ring: the crown moves at most once per hotspot period, and
+    /// `recrown` counts only a crown that moved (a lone conscript is handed back to herself).
+    #[test]
+    fn stray_hand_off_once_per_period() {
+        let every = core().hotspot.every_ticks;
+        let mut g = game_at(every + 600);
+        let (hx, hy) = (g.hot.x as f32, g.hot.y as f32);
+        let [q, a, b] = [900.0, 500.0, 600.0].map(|d| put(&mut g, every, (hx + d, hy), 0, ELF));
+        let lone = put(&mut g, every, (hx - 900.0, hy), 1, ELF);
+        g.make_queen(q, false);
+        g.make_queen(lone, false);
+        g.conscript(every + 600);
+        assert_eq!((g.queen_of(0), g.tele.recrown), (Some(a), 1));
+        (g.players.x[a], g.players.x[b]) = (hx + 600.0, hx + 500.0); // b is nearer now
+        for t in (every + 620..2 * every).step_by(20) {
+            g.conscript(t);
+        }
+        assert_eq!((g.queen_of(0), g.queen_of(1), g.tele.recrown), (Some(a), Some(lone), 1), "once this period");
+        g.conscript(2 * every + 600);
+        g.conscript(2 * every + 620);
+        assert_eq!((g.queen_of(0), g.tele.recrown), (Some(b), 2), "once more the next period");
     }
 }

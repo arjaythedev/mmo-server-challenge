@@ -483,8 +483,27 @@ fn game_hello(b: &[u8]) -> (u8, u64, u32, u32, u8, u8, u8, u8, u8, u8) {
     g
 }
 
+/// GAME_HELLO's (round_len, round_offset) at `tick` of a server started at tick 0 with no wins: the warm-up
+/// round 0..600, then round 1.
+fn round_at(tick: u32) -> (u32, u32) {
+    if tick < 600 { (600, 0) } else { (6000, 600) }
+}
+
+/// The next `op` frame (its body starts with the tick) from outside the warm-up's truce, which paints
+/// nothing, and the 40 ticks after it, whose SCORES may carry the warm-up's Snow Day WIN.
+fn next_settled(c: &mut Client, op: u8) -> Vec<u8> {
+    loop {
+        let (_, b) = c.next_of(&[op]);
+        if !(400..640).contains(&u32::from_le_bytes(b[..4].try_into().unwrap())) {
+            return b;
+        }
+    }
+}
+
 /// The join bundle is reliable message 1: WELCOME, GAME_HELLO, HOTSPOT. An accepted TEAM_PICK gets a
-/// GAME_HELLO with the new team; SCORES and PAINT_WINDOW then arrive on their phased cadence.
+/// GAME_HELLO with the new team; SCORES and PAINT_WINDOW then arrive on their phased cadence. The round
+/// fields and the paint follow the WELCOME tick, so a join that a loaded host delays into the warm-up's
+/// truce or past it still passes.
 #[test]
 fn game_hello_follows_welcome_in_seq1() {
     const TEAM_PICK: u8 = 0xB3;
@@ -493,15 +512,19 @@ fn game_hello_follows_welcome_in_seq1() {
     let seq1 = &c.rel.iter().find(|r| r.0 == 1).expect("WELCOME came in seq 1").1;
     let f = frames(seq1);
     assert_eq!(f.iter().map(|f| f.0).collect::<Vec<_>>(), [p::S_WELCOME, GAME_HELLO, p::S_HOTSPOT]);
-    assert_eq!(game_hello(&f[1].1), (2, SEED, 600, 0, 30, 3, 3, 12, 4, 0));
+    let (len, off) = round_at(w.tick);
+    assert_eq!(game_hello(&f[1].1), (2, SEED, len, off, 30, 3, 3, 12, 4, 0));
     assert_eq!(c.next().0, GAME_HELLO, "the join bundle's, already checked");
 
     c.send(TEAM_PICK, &[2]);
     let (_, b) = c.next_of(&[GAME_HELLO]);
-    assert_eq!(game_hello(&b), (2, SEED, 600, 0, 30, 3, 3, 12, 4, 2));
+    let g = game_hello(&b);
+    assert_eq!((g.0, g.1, g.4, g.5, g.6, g.7, g.8, g.9), (2, SEED, 30, 3, 3, 12, 4, 2));
+    // the pick lands within the 100-tick team-pick window after the join
+    assert!([round_at(w.tick), round_at(w.tick + 100)].contains(&(g.2, g.3)), "round fields {:?} for a join at {}", (g.2, g.3), w.tick);
 
     // everything below was pushed on or after the pick's tick
-    let (_, b) = c.next_of(&[SCORES]);
+    let b = next_settled(&mut c, SCORES);
     let mut r = Rd::new(&b);
     let tick = r.u32().unwrap();
     assert_eq!((tick + w.id) % 40, 0, "SCORES phased by id");
@@ -518,11 +541,12 @@ fn game_hello_follows_welcome_in_seq1() {
     assert_eq!(fresh, 0, "2 fresh cells from the spawns, / 10");
     assert!(rank <= 1 && n == 0 && r.done());
 
-    let (_, b) = c.next_of(&[PAINT_WINDOW]);
+    let b = next_settled(&mut c, PAINT_WINDOW);
     let mut r = Rd::new(&b);
     let (tick, cx, cy, ww, wh) = (r.u32().unwrap(), r.u16().unwrap() as usize, r.u16().unwrap() as usize, r.u8().unwrap(), r.u8().unwrap());
     assert_eq!(((tick + w.id) % 40, ww, wh, r.rest().len()), (0, 32, 24, 288));
-    assert_eq!((cx, cy), { let o = ext::window_origin(w.x, w.y); (o.0 as usize, o.1 as usize) });
+    // the server clamps the window onto the map (cx <= 368, cy <= 376)
+    assert_eq!((cx, cy), { let o = ext::window_origin(w.x, w.y); ((o.0 as usize).min(PAINT - 32), (o.1 as usize).min(PAINT - 24)) });
     let me = paint_cell(w.x, w.y);
     let i = 3 * ((me / PAINT - cy) * 32 + me % PAINT - cx);
     let cells = r.rest();

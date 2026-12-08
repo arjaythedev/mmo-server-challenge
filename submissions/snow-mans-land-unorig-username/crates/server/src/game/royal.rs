@@ -53,7 +53,7 @@ pub struct Win {
     pub id: u32,
 }
 
-/// Spec 14.4: the Stuffed Stocking target is max(30, live players / 6), rounded down.
+/// Spec 14.4: the Stuffed Stocking target is max(30, live players / 4), rounded down.
 pub fn stocking_target(live: u64) -> u32 {
     STOCKING_MIN.max((live / STOCKING_PER as u64) as u32)
 }

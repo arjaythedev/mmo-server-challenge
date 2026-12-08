@@ -17,7 +17,7 @@
 //!   territory (painted cells), 4 x u16 team players (saturating), 4 x u16 stocking (saturating),
 //!   u16 stocking_target (saturating), u16 crowns_loads, u8 pass, u8 win, u16 queen_x, u16 queen_y,
 //!   u32 your_points, u16 your_rank, u8 n_events`, then n <= 3 events.
-//!   - `stocking_target`: max(30, live players / 6), the Stuffed Stocking target this tick. GAME_HELLO's
+//!   - `stocking_target`: max(30, live players / 4), the Stuffed Stocking target this tick. GAME_HELLO's
 //!     `stocking_min` byte is the floor, 30.
 //!   - `crowns_loads`: team t's crowns in bits 4t..4t+1 and loads in bits 4t+2..4t+3, each capped at 3.
 //!   - `pass`: bits 0-4 the suits left at the Yeti Pass; bit 7 set when your team's crown is held by a
