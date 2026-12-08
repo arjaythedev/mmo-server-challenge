@@ -79,6 +79,7 @@ pub(crate) enum Msg {
     Layer(u8),
     Aim(i16, i16),
     TeamPick(u8),
+    Crown,
 }
 
 pub(crate) struct Session {
@@ -210,6 +211,7 @@ impl Net {
                                 ClientMsg::Layer { layer, .. } => s.inbox.push(Msg::Layer(layer)),
                                 ClientMsg::Aim { dx, dy } => s.inbox.push(Msg::Aim(dx, dy)),
                                 ClientMsg::TeamPick(team) => s.inbox.push(Msg::TeamPick(team)),
+                                ClientMsg::Crown => s.inbox.push(Msg::Crown),
                                 ClientMsg::IgnoredExt => {}
                             })
                             .is_err();

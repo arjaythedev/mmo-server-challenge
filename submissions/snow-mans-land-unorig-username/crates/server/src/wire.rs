@@ -9,6 +9,7 @@ pub enum ClientMsg<'a> {
     Layer { seq: u32, layer: u8 },
     Aim { dx: i16, dy: i16 },
     TeamPick(u8),
+    Crown,
     IgnoredExt,
 }
 
@@ -22,6 +23,7 @@ pub enum Malformed {
 
 const C_AIM: u8 = 0xB2;
 const C_TEAM_PICK: u8 = 0xB3;
+const C_CROWN: u8 = 0xB4;
 
 fn decode(op: u8, b: &[u8]) -> Result<ClientMsg<'_>, Malformed> {
     let mut r = Rd::new(b);
@@ -43,6 +45,7 @@ fn decode(op: u8, b: &[u8]) -> Result<ClientMsg<'_>, Malformed> {
             dy: r.u16().unwrap() as i16,
         },
         C_TEAM_PICK if b.len() == 1 => ClientMsg::TeamPick(b[0]),
+        C_CROWN if b.is_empty() => ClientMsg::Crown,
         op if op >= p::EXT_FIRST => ClientMsg::IgnoredExt,
         op => return Err(Malformed::UnknownCore(op)),
     };
@@ -229,6 +232,17 @@ mod tests {
         parse_frames(&b, |m| got.push(m)).unwrap();
         assert_eq!(got.len(), 3);
         assert!(got.iter().all(|m| matches!(m, ClientMsg::IgnoredExt)));
+    }
+
+    #[test]
+    fn crown_parses_empty_payload_only() {
+        let mut b = frame(0xB4, &[]);
+        b.extend(frame(0xB4, &[1]));
+        let mut got = vec![];
+        parse_frames(&b, |m| got.push(m)).unwrap();
+        assert_eq!(got.len(), 2);
+        assert!(matches!(got[0], ClientMsg::Crown));
+        assert!(matches!(got[1], ClientMsg::IgnoredExt));
     }
 
     #[test]

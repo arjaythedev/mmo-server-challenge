@@ -506,8 +506,13 @@ fn game_hello_follows_welcome_in_seq1() {
     let tick = r.u32().unwrap();
     assert_eq!((tick + w.id) % 40, 0, "SCORES phased by id");
     let team: Vec<u32> = (0..4).map(|_| r.u32().unwrap()).collect();
-    let players: Vec<u32> = (0..4).map(|_| r.u32().unwrap()).collect();
+    let players: Vec<u16> = (0..4).map(|_| r.u16().unwrap()).collect();
     assert_eq!(players, [0, 0, 1, 0]);
+    let stocking: Vec<u8> = (0..4).map(|_| r.u8().unwrap()).collect();
+    assert_eq!(stocking, [0; 4]);
+    let (crowns_loads, pass, win) = (r.u16().unwrap(), r.u8().unwrap(), r.u8().unwrap());
+    assert_eq!((crowns_loads, pass & 0x1F, win), (0, 0, 0), "period 0: no pass, no win yet");
+    let _queen = (r.u16().unwrap(), r.u16().unwrap());
     assert!(team[2] >= 1 && team[0] == 0, "{team:?}");
     let (fresh, rank, n) = (r.u32().unwrap(), r.u16().unwrap(), r.u8().unwrap());
     assert_eq!(fresh, 2, "the spawn cell for team 0, then again for team 2");
@@ -516,7 +521,7 @@ fn game_hello_follows_welcome_in_seq1() {
     let (_, b) = c.next_of(&[PAINT_WINDOW]);
     let mut r = Rd::new(&b);
     let (tick, cx, cy, ww, wh) = (r.u32().unwrap(), r.u16().unwrap() as usize, r.u16().unwrap() as usize, r.u8().unwrap(), r.u8().unwrap());
-    assert_eq!(((tick + w.id) % 20, ww, wh, r.rest().len()), (0, 32, 24, 288));
+    assert_eq!(((tick + w.id) % 40, ww, wh, r.rest().len()), (0, 32, 24, 288));
     assert_eq!((cx, cy), { let o = ext::window_origin(w.x, w.y); (o.0 as usize, o.1 as usize) });
     let me = paint_cell(w.x, w.y);
     let i = 3 * ((me / PAINT - cy) * 32 + me % PAINT - cx);

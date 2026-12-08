@@ -13,23 +13,38 @@
 //! - **MINIMAP region value:** region (rx, ry), for 0..50 each, covers paint cells x 8rx..8rx+7 and
 //!   y 8ry..8ry+7. Its value is the most common stored value among those 64 cells, with ties going to
 //!   the lowest value.
-//! - **SCORES events:** what happened in the 40 ticks since this player's previous SCORES, that is
-//!   ticks (tick - 40, tick]. The drop claim comes first, then the newest big throws, newest first, at
-//!   most 3 in all. Each event is `(u32 id, u8 kind, u8 team, u16 x, u16 y)`:
+//! - **SCORES v2** (spec 14.6), every 40 ticks, 47 bytes before the events: `u32 tick, 4 x u32 team
+//!   territory (painted cells), 4 x u16 team players (saturating), 4 x u8 stocking (saturating),
+//!   u16 crowns_loads, u8 pass, u8 win, u16 queen_x, u16 queen_y, u32 your_points, u16 your_rank,
+//!   u8 n_events`, then n <= 3 events.
+//!   - `crowns_loads`: team t's crowns in bits 4t..4t+1 and loads in bits 4t+2..4t+3, each capped at 3.
+//!   - `pass`: bits 0-4 the suits left at the Yeti Pass; bit 7 set when your team's crown is held by a
+//!     volunteer.
+//!   - `win`: 0 while nobody has won this round, else `0x80 | path << 2 | team`, path 0 Snowdown,
+//!     1 Stocking, 2 Sleigh.
+//!   - `queen_x, queen_y`: your team's Queen in whole units; 0xFFFF, 0xFFFF when the crown is empty.
+//!   - `your_points` is Fresh Tracks plus merit (saturating). `your_rank` is its competition rank
+//!     (1, 2, 2, 4), refreshed on ticks that are multiples of 40, so it lags by up to 39 ticks; 0 until
+//!     your first ranking.
+//! - **SCORES events:** what happened in the 40 ticks since this player's previous SCORES, that is ticks
+//!   (tick - 40, tick]. At most 3, in priority order: WIN, then TOPPLE (newest first), then SLEIGH, then
+//!   big throws (newest first). Each is `(u32 id, u8 kind, u8 team, u16 x, u16 y)`:
 //!   - Throws: kind = USE outcome + 1 (5 Avalanche, 6 Snowmageddon), id = the thrower's player id,
 //!     team = the thrower's team, x and y = the landing point.
-//!   - Claims: kind = 7, id = the hotspot period (tick / 1200), team = the winner, x and y = the zone
-//!     centre.
+//!   - SLEIGH (7): id = the departing period (tick / 1200 - 1), team = the team that got the load,
+//!     x and y = the departing ring's centre.
+//!   - TOPPLE (8): id = the Yeti's player id, team = the Yeti's team in bits 0-1 and the toppled
+//!     Queen's team in bits 4-5, x and y = the Queen's position.
+//!   - WIN (9): id = the player whose action won (0 for a sleigh win), team = the winning team,
+//!     x = the path (0 Snowdown, 1 Stocking, 2 Sleigh), y = 0.
 //!
 //!   x and y are whole world units (fraction dropped, clamped to 0..=65535; the world is 0..=10000).
-//! - **SCORES your_rank:** competition rank of your Fresh Tracks (1, 2, 2, 4), refreshed on ticks that
-//!   are multiples of 40, so it lags `your_fresh_tracks` by up to 39 ticks. It is 0 until your first
-//!   ranking.
-//! - **ROUND_BOARD:** the top 10 by Fresh Tracks (ties go to the lower id), refreshed on ticks that are
-//!   multiples of 40.
-//! - The winner of a round is the highest team score in the last SCORES before the wipe. The truce
-//!   freezes scores for 200 ticks, so every player gets them at least 5 times. There is no ROUND_END
-//!   frame.
+//! - **ROUND_BOARD:** the top 10 by points (Fresh Tracks plus merit; ties go to the lower id), refreshed
+//!   on ticks that are multiples of 40.
+//! - **The round winner:** the `win` byte of the last SCORES when it is set (the first win of a round
+//!   stands); otherwise the team with the most territory in the last SCORES before the wipe (Snow Day;
+//!   a tie gives nobody). The truce freezes everything for 200 ticks, so every player gets those
+//!   SCORES at least 5 times. There is no ROUND_END frame.
 
 use crate::game::{paint_cell, Paint, CROWNS_TO_WIN, LOADS_TO_WIN, PASS_SUITS, PAINT, ROUND_LEN, ROUND_OFFSET, STOCKING_TARGET, TEAMS};
 use tide::proto::{begin, end, Put};
@@ -68,15 +83,37 @@ pub fn game_hello(out: &mut Vec<u8>, seed: u64, your_team: u8) {
     end(out, at);
 }
 
+/// One player's SCORES v2 frame (spec 14.6), before the events.
+pub struct ScoresFrame<'a> {
+    pub tick: u32,
+    pub territory: &'a [u32; 4],
+    /// Live players per team; sent as u16, saturating.
+    pub players: &'a [u32; 4],
+    pub stocking: [u8; 4],
+    pub crowns_loads: u16,
+    pub pass: u8,
+    pub win: u8,
+    pub queen: (u16, u16),
+    pub points: u32,
+    pub rank: u16,
+}
+
 /// Writes at most the first 3 `events`.
-pub fn scores(out: &mut Vec<u8>, tick: u32, team: &[u32; 4], players: &[u32; 4], fresh: u32, rank: u16, events: &[Event]) {
+pub fn scores(out: &mut Vec<u8>, f: &ScoresFrame, events: &[Event]) {
     let events = &events[..events.len().min(MAX_EVENTS)];
     let at = begin(out, SCORES);
-    out.u32(tick);
-    for &v in team.iter().chain(players) {
+    out.u32(f.tick);
+    for &v in f.territory {
         out.u32(v);
     }
-    out.u32(fresh).u16(rank).u8(events.len() as u8);
+    for &v in f.players {
+        out.u16(v.min(u16::MAX as u32) as u16);
+    }
+    for v in f.stocking {
+        out.u8(v);
+    }
+    out.u16(f.crowns_loads).u8(f.pass).u8(f.win).u16(f.queen.0).u16(f.queen.1);
+    out.u32(f.points).u16(f.rank).u8(events.len() as u8);
     for e in events {
         out.u32(e.id).u8(e.kind).u8(e.team).u16(e.x).u16(e.y);
     }
@@ -122,8 +159,8 @@ pub fn round_board(out: &mut Vec<u8>, round: u32, top: &[(&str, u8, u32)]) {
     let top = &top[..top.len().min(BOARD)];
     let at = begin(out, ROUND_BOARD);
     out.u32(round).u8(top.len() as u8);
-    for &(name, team, fresh) in top {
-        out.str(name).u8(team).u32(fresh);
+    for &(name, team, points) in top {
+        out.str(name).u8(team).u32(points);
     }
     end(out, at);
 }
@@ -132,7 +169,7 @@ pub fn round_board(out: &mut Vec<u8>, round: u32, top: &[(&str, u8, u32)]) {
 pub fn due(kind: u8, tick: u32, id: u32) -> bool {
     let every = match kind {
         SCORES => SCORES_EVERY,
-        PAINT_WINDOW => 20,
+        PAINT_WINDOW => 40,
         MINIMAP => 400,
         ROUND_BOARD => 200,
         _ => return false,
@@ -205,29 +242,42 @@ mod tests {
             assert_eq!((r.str(), r.u8(), r.u32()), (Some(n.as_str()), Some(3), Some(u32::MAX)));
         }
         assert!(r.done());
+    }
 
-        o.clear();
+    #[test]
+    fn scores_v2_layout() {
         let ev = [
             Event { id: 1, kind: 5, team: 0, x: 10, y: 20 },
-            Event { id: 2, kind: 6, team: 1, x: 10_000, y: 0 },
-            Event { id: 3, kind: SLEIGH, team: 3, x: 5000, y: 4000 },
+            Event { id: 2, kind: TOPPLE, team: 0x31, x: 10_000, y: 0 },
         ];
-        scores(&mut o, 8, &[1, 2, 3, 4], &[5, 6, 7, 8], 9, 10, &ev);
+        let f = ScoresFrame { tick: 8, territory: &[1, 2, 3, 4], players: &[5, 70_000, 7, 8], stocking: [9, 10, 11, 255], crowns_loads: 0xB61C, pass: 0x87, win: 0x86, queen: (5000, 0xFFFF), points: 12, rank: 13 };
+        let mut o = vec![];
+        scores(&mut o, &f, &[]);
+        assert_eq!(payload(&o, SCORES).len(), 47);
+        o.clear();
+        scores(&mut o, &f, &ev);
         let b = payload(&o, SCORES);
-        assert_eq!(b.len(), 4 + 16 + 16 + 4 + 2 + 1 + 3 * 10);
+        assert_eq!(b.len(), 47 + 20);
         let mut r = Rd::new(b);
         assert_eq!(r.u32(), Some(8));
-        for v in 1..=8 {
-            assert_eq!(r.u32(), Some(v));
-        }
-        assert_eq!((r.u32(), r.u16(), r.u8()), (Some(9), Some(10), Some(3)));
+        assert_eq!([r.u32(), r.u32(), r.u32(), r.u32()], [Some(1), Some(2), Some(3), Some(4)]);
+        assert_eq!([r.u16(), r.u16(), r.u16(), r.u16()], [Some(5), Some(u16::MAX), Some(7), Some(8)], "players saturate");
+        assert_eq!([r.u8(), r.u8(), r.u8(), r.u8()], [Some(9), Some(10), Some(11), Some(255)]);
+        assert_eq!((r.u16(), r.u8(), r.u8(), r.u16(), r.u16()), (Some(0xB61C), Some(0x87), Some(0x86), Some(5000), Some(0xFFFF)));
+        assert_eq!((r.u32(), r.u16(), r.u8()), (Some(12), Some(13), Some(2)));
         for e in ev {
             assert_eq!((r.u32(), r.u8(), r.u8(), r.u16(), r.u16()), (Some(e.id), Some(e.kind), Some(e.team), Some(e.x), Some(e.y)));
         }
         assert!(r.done());
-        o.clear();
-        scores(&mut o, 8, &[0; 4], &[0; 4], 0, 0, &[]);
-        assert_eq!(payload(&o, SCORES).len(), 43);
+    }
+
+    #[test]
+    fn paint_window_every_40() {
+        for id in 0..80 {
+            for t in 0..200 {
+                assert_eq!(due(PAINT_WINDOW, t, id), (t + id) % 40 == 0);
+            }
+        }
     }
 
     #[test]
@@ -292,10 +342,10 @@ mod tests {
         let mut fires = vec![0; 1000];
         for tick in 0..400 {
             let n = (0..1000u32).filter(|&id| due(PAINT_WINDOW, tick, id)).inspect(|&id| fires[id as usize] += 1).count();
-            assert_eq!(n, 50, "tick {tick}: ids spread evenly over the ticks");
+            assert_eq!(n, 25, "tick {tick}: ids spread evenly over the ticks");
         }
-        assert!(fires.iter().all(|&f| f == 20), "PAINT_WINDOW 20 times per id in 400 ticks");
-        for (kind, every) in [(SCORES, 40), (PAINT_WINDOW, 20), (MINIMAP, 400), (ROUND_BOARD, 200)] {
+        assert!(fires.iter().all(|&f| f == 10), "PAINT_WINDOW 10 times per id in 400 ticks");
+        for (kind, every) in [(SCORES, 40), (PAINT_WINDOW, 40), (MINIMAP, 400), (ROUND_BOARD, 200)] {
             for id in [0, 1, 7, 12_345, u32::MAX] {
                 let ticks: Vec<u32> = (1000..1000 + 2 * every).filter(|&t| due(kind, t, id)).collect();
                 assert!(ticks.len() == 2 && ticks[1] - ticks[0] == every, "kind {kind:#x} id {id}: {ticks:?}");

@@ -1,5 +1,5 @@
 //! Team scores (spec 14.4): plain territory, the painted cells, kept incrementally from the paint changes;
-//! the ring leader a drop jump loads onto a sleigh. Also the Fresh Tracks ranking.
+//! the ring leader a drop jump loads onto a sleigh. Also the ranking by points.
 
 use crate::game::{Paint, PAINT, PAINT_CELL, TEAMS};
 use tide::core::core;
@@ -83,13 +83,13 @@ pub fn leader(v: &[u32; TEAMS]) -> Option<u8> {
     at.next().is_none().then_some(first as u8)
 }
 
-/// Competition ranking of the live slots by `fresh`, highest first (1, 2, 2, 4), capped at u16::MAX;
+/// Competition ranking of the live slots by `points` (Fresh Tracks plus merit), highest first (1, 2, 2, 4), capped at u16::MAX;
 /// 0 for a dead slot.
-pub fn ranks(fresh: &[u32], alive: &[bool]) -> Vec<u16> {
-    let mut live: Vec<u32> = fresh.iter().zip(alive).filter(|p| *p.1).map(|p| *p.0).collect();
+pub fn ranks(points: &[u32], alive: &[bool]) -> Vec<u16> {
+    let mut live: Vec<u32> = points.iter().zip(alive).filter(|p| *p.1).map(|p| *p.0).collect();
     live.sort_unstable_by(|a, b| b.cmp(a));
     let rank = |f: u32| (1 + live.partition_point(|&g| g > f)).min(u16::MAX as usize) as u16;
-    fresh.iter().zip(alive).map(|(&f, &a)| if a { rank(f) } else { 0 }).collect()
+    points.iter().zip(alive).map(|(&f, &a)| if a { rank(f) } else { 0 }).collect()
 }
 
 #[cfg(test)]

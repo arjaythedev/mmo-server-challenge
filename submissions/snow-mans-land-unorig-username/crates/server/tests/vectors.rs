@@ -6,6 +6,7 @@
 //! `step` = [{x, y, dx, dy, ux, uy, ox, oy}] where every value is the f32 bit pattern as a u32
 //! `paint` = {window, window_clamped, minimap}: whole frames (len, op, payload as byte arrays) written by the real
 //! `ext.rs` writers from a known paint state, with `tick`, `cx`, `cy` and the expected `cells` (stored values, row-major).
+//! `scores_v2` = one whole SCORES frame with 2 events and its decoded fields.
 //! (x, y, dx, dy are the inputs, ux/uy = unit_dir(dx, dy), ox/oy = step_pos(x, y, ux, uy)).
 
 use serde_json::{json, Value};
@@ -134,8 +135,25 @@ fn paint() -> Value {
     })
 }
 
+/// One whole SCORES v2 frame with 2 events, and the fields it was built from.
+fn scores_v2() -> Value {
+    let events = [
+        ext::Event { id: 7, kind: ext::TOPPLE, team: 0x21, x: 5000, y: 4000 },
+        ext::Event { id: 3, kind: 6, team: 3, x: 10_000, y: 0 },
+    ];
+    let f = ext::ScoresFrame { tick: 1240, territory: &[100, 200, 0, 4_000_000_000], players: &[5, 0, 300, 70_000], stocking: [0, 80, 12, 255], crowns_loads: 0xB61C, pass: 0x87, win: 0x86, queen: (5000, 0xFFFF), points: 123, rank: 9 };
+    let mut out = Vec::new();
+    ext::scores(&mut out, &f, &events);
+    let ev: Vec<Value> = events.iter().map(|e| json!({ "id": e.id, "kind": e.kind, "team": e.team, "x": e.x, "y": e.y })).collect();
+    json!({
+        "frame": frame_json(&out),
+        "tick": 1240, "territory": [100, 200, 0, 4_000_000_000u32], "players": [5, 0, 300, 65535], "stocking": [0, 80, 12, 255],
+        "crowns_loads": 0xB61C, "pass": 0x87, "win": 0x86, "queen": [5000, 0xFFFF], "points": 123, "rank": 9, "events": ev,
+    })
+}
+
 fn generate() -> String {
-    let mut s = serde_json::to_string_pretty(&json!({ "hotspot": hotspot(), "step": step(), "paint": paint() })).unwrap();
+    let mut s = serde_json::to_string_pretty(&json!({ "hotspot": hotspot(), "step": step(), "paint": paint(), "scores_v2": scores_v2() })).unwrap();
     s.push('\n');
     s
 }

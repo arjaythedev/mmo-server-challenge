@@ -1,7 +1,7 @@
 //! One tick's apply phase (worker 0) and send phase (each worker), and the absolute-deadline clock.
 
 use crate::actions::{apply_layer, apply_move, apply_use, step, UseReply};
-use crate::ext::{self, due, Event, BOARD, MAX_EVENTS, SLEIGH, WIN, MINIMAP, PAINT_WINDOW, ROUND_BOARD, SCORES, SCORES_EVERY};
+use crate::ext::{self, due, Event, BOARD, MAX_EVENTS, SLEIGH, TOPPLE, WIN, MINIMAP, PAINT_WINDOW, ROUND_BOARD, SCORES, SCORES_EVERY};
 use crate::game::{
     assign_team, in_truce, is_round_end, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, ring_leader, round_of, team_pick_allowed, throw_flags, Paint, Royal, Scores, Zone, AIM_FRESH, SPLAT_R,
     TEAMS, THROW_HOLD,
@@ -63,7 +63,7 @@ struct Throw {
     outcome: u8,
 }
 
-/// The one place every paint change surfaces: (cell, old and new stored values) feed the team scores, and
+/// The one place every paint change surfaces: the old and new stored values feed the team scores, and
 /// since a change always turns the cell to the painter's team, it is one of the painter's Fresh Tracks.
 fn painted(scores: &mut Scores, fresh: &mut u32, old: u8, new: u8) {
     scores.on_paint_change(old, new);
@@ -88,14 +88,14 @@ pub(crate) struct Game {
     throws: Vec<Throw>,
     seed: u64,
     scores: Scores,
-    /// The drop ring Santa is leaving, following `hot`.
+    /// The current drop ring, following `hot`; on a jump tick it is the ring being left until it is replaced.
     zone: Zone,
     royal: Royal,
     /// The newest Avalanche and Snowmageddon landings (at most 3), with their ticks.
     big_throws: std::collections::VecDeque<(u32, Event)>,
-    /// SLEIGH and WIN events, with their ticks; those older than 40 ticks are dropped on push.
+    /// SLEIGH, TOPPLE and WIN events, with their ticks; those older than 40 ticks are dropped on push.
     royal_events: Vec<(u32, Event)>,
-    /// Fresh Tracks ranks by slot, and the ROUND_BOARD frame, both from the last tick that is a multiple of 40.
+    /// Points (Fresh Tracks plus merit) ranks by slot, and the ROUND_BOARD frame, both from the last tick that is a multiple of 40.
     ranks: Vec<u16>,
     board: Vec<u8>,
     /// The last round's winner, from its frozen scores.
@@ -141,11 +141,25 @@ impl Game {
         self.ext_bytes += (out.len() - at) as u64;
     }
 
-    /// The SCORES events for `tick`'s window (see `ext`): royal events, then the newest big throws.
+    /// The SCORES events for `tick`'s window (see `ext`): WIN, TOPPLE, SLEIGH, then big throws, each
+    /// newest first, at most 3.
     fn events(&self, tick: u32, out: &mut Vec<Event>) {
         out.clear();
         let recent = |e: &&(u32, Event)| tick.wrapping_sub(e.0) < SCORES_EVERY;
-        out.extend(self.royal_events.iter().chain(self.big_throws.iter().rev()).filter(recent).map(|e| e.1).take(MAX_EVENTS));
+        for kind in [WIN, TOPPLE, SLEIGH] {
+            out.extend(self.royal_events.iter().rev().filter(recent).map(|e| e.1).filter(|e| e.kind == kind));
+        }
+        out.extend(self.big_throws.iter().rev().filter(recent).map(|e| e.1));
+        out.truncate(MAX_EVENTS);
+    }
+
+    /// The live Queen of `team` in whole units, else (0xFFFF, 0xFFFF).
+    pub fn queen_xy(&self, team: u8) -> (u16, u16) {
+        let p = &self.players;
+        match self.royal.queen[team as usize] {
+            Some(q) if p.alive[q.slot] && p.id[q.slot] == q.id => (p.x[q.slot] as u16, p.y[q.slot] as u16),
+            _ => (0xFFFF, 0xFFFF),
+        }
     }
 
     fn hotspot(&self, out: &mut Vec<u8>, tick: u32) {
@@ -191,12 +205,13 @@ impl Game {
                 self.players.team[s] = team;
                 self.game_hello(out, team);
             }
+            (Msg::Crown, _) => {} // Task 4
             (Msg::Layer(layer), Some(_)) => {
                 if let Some((op, reason)) = apply_layer(layer) {
                     wire::reject(out, op, reason);
                 }
             }
-            _ => {} // nothing counts before HELLO, only the first HELLO does, and a bad TEAM_PICK is ignored
+            _ => {} // nothing counts before HELLO (CROWN too), only the first HELLO does, and a bad TEAM_PICK is ignored
         }
     }
 
@@ -227,6 +242,7 @@ impl Game {
         // a jump tick is never in the truce: the ring Santa leaves loads the sleigh, then the zone follows `hot`
         let every = core().hotspot.every_ticks;
         if tick % every == 0 && tick > 0 {
+            debug_assert!(!truce);
             let old = self.zone.centre();
             if let Some(team) = ring_leader(&self.paint, &self.zone) {
                 self.royal.loads[team as usize] += 1;
@@ -252,15 +268,16 @@ impl Game {
     /// Fresh Tracks ranks, and the ROUND_BOARD of the top 10 (ties to the lower id).
     fn rank(&mut self, tick: u32) {
         let p = &self.players;
-        self.ranks = ranks(&p.fresh, &p.alive);
-        let key = |&s: &usize| (std::cmp::Reverse(p.fresh[s]), p.id[s]);
+        let pts: Vec<u32> = (0..p.alive.len()).map(|s| p.points(s)).collect();
+        self.ranks = ranks(&pts, &p.alive);
+        let key = |&s: &usize| (std::cmp::Reverse(pts[s]), p.id[s]);
         let mut top: Vec<usize> = (0..p.alive.len()).filter(|&s| p.alive[s]).collect();
         if top.len() > BOARD {
             top.select_nth_unstable_by_key(BOARD - 1, key);
             top.truncate(BOARD);
         }
         top.sort_unstable_by_key(key);
-        let rows: Vec<(&str, u8, u32)> = top.iter().map(|&s| (self.names[s].as_str(), p.team[s], p.fresh[s])).collect();
+        let rows: Vec<(&str, u8, u32)> = top.iter().map(|&s| (self.names[s].as_str(), p.team[s], pts[s])).collect();
         self.board.clear();
         ext::round_board(&mut self.board, round_of(tick), &rows);
     }
@@ -374,7 +391,21 @@ pub(crate) fn send(net: &mut Net, g: &Game, sess: &mut [Session], rows: &mut [u6
         let (id, ext_at) = (p.id[slot], x.frames.len());
         if due(SCORES, tick, id) {
             g.events(tick, &mut x.events);
-            ext::scores(&mut x.frames, tick, &g.scores.team, &g.team_n, p.fresh[slot], g.ranks[slot], &x.events);
+            let team = p.team[slot];
+            let r = &g.royal;
+            let f = ext::ScoresFrame {
+                tick,
+                territory: &g.scores.team,
+                players: &g.team_n,
+                stocking: r.stocking.map(|v| v.min(255) as u8),
+                crowns_loads: r.crowns_loads(),
+                pass: r.pass_byte(team),
+                win: r.win_byte(),
+                queen: g.queen_xy(team),
+                points: p.points(slot),
+                rank: g.ranks[slot],
+            };
+            ext::scores(&mut x.frames, &f, &x.events);
         }
         if due(PAINT_WINDOW, tick, id) {
             let (cx, cy) = ext::window_origin(p.x[slot], p.y[slot]);
@@ -435,7 +466,7 @@ fn flush(net: &mut Net, stats: &Stats) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{land_tick, paint_cell, throw_flags, Win, PAINT, SLEIGH_RIDE};
+    use crate::game::{land_tick, paint_cell, throw_flags, Queen, Win, PAINT, SLEIGH_RIDE};
     use crate::grid::cell_of;
 
     fn game() -> Game {
@@ -622,5 +653,60 @@ mod tests {
         let mut ev = Vec::new();
         g.events(1239, &mut ev);
         assert!(ev.contains(&Event { id: 0, kind: WIN, team: 0, x: 2, y: 0 }), "{ev:?}");
+    }
+
+    fn seed(g: &mut Game) {
+        let e = |id, kind| Event { id, kind, team: 0, x: 0, y: 0 };
+        g.royal_events = vec![(100, e(100, WIN)), (101, e(101, TOPPLE)), (102, e(102, TOPPLE)), (103, e(103, SLEIGH))];
+        g.big_throws = [(104, e(104, 5)), (105, e(105, 6))].into();
+    }
+
+    #[test]
+    fn events_priority() {
+        let mut g = game();
+        seed(&mut g);
+        let (mut ev, ids) = (Vec::new(), |ev: &[Event]| ev.iter().map(|e| (e.kind, e.id)).collect::<Vec<_>>());
+        g.events(105, &mut ev);
+        assert_eq!(ids(&ev), [(WIN, 100), (TOPPLE, 102), (TOPPLE, 101)]);
+        g.royal_events.retain(|e| e.1.kind == SLEIGH);
+        g.events(105, &mut ev);
+        assert_eq!(ids(&ev), [(SLEIGH, 103), (6, 105), (5, 104)]);
+    }
+
+    #[test]
+    fn queen_xy_empty_and_live() {
+        let mut g = game();
+        let none = (0xFFFF, 0xFFFF);
+        assert_eq!(g.queen_xy(0), none);
+        let a = join(&mut g, 0, (5000.7, 4000.2));
+        g.royal.queen[0] = Some(Queen { slot: a, id: g.players.id[a], volunteer: false });
+        assert_eq!(g.queen_xy(0), (5000, 4000));
+        g.players.free(a, 1);
+        assert_eq!(g.queen_xy(0), none);
+    }
+
+    #[test]
+    fn points_rank_fresh_plus_merit() {
+        let mut g = game();
+        let (a, b) = (join(&mut g, 0, (100.0, 100.0)), join(&mut g, 0, (200.0, 200.0)));
+        (g.players.fresh[a], g.players.fresh[b], g.players.merit[b]) = (5, 3, 10);
+        g.rank(40);
+        assert_eq!((g.ranks[a], g.ranks[b]), (2, 1));
+        let mut r = tide::proto::Rd::new(&g.board[3..]);
+        let _round = r.u32();
+        assert_eq!(r.u8(), Some(2));
+        assert_eq!((r.str(), r.u8(), r.u32()), (Some("t"), Some(g.players.team[b]), Some(13)));
+        assert_eq!((r.str(), r.u8(), r.u32()), (Some("t"), Some(g.players.team[a]), Some(5)));
+    }
+
+    #[test]
+    fn crown_is_ignored() {
+        let mut g = game();
+        let (mut out, mut slot) = (Vec::new(), None);
+        g.handle(0, &mut slot, Msg::Crown, 5, &mut out);
+        assert!(slot.is_none() && out.is_empty(), "before HELLO");
+        let a = join(&mut g, 5, (100.0, 100.0));
+        assert!(msg(&mut g, a, Msg::Crown, 6).is_empty());
+        assert!(g.royal.queen.iter().all(|q| q.is_none()));
     }
 }

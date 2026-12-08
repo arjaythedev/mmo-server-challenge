@@ -145,6 +145,9 @@ mod tests {
         r.crowns = [0, 1, 2, 5];
         r.loads = [3, 0, 1, 2];
         assert_eq!(r.crowns_loads(), 0xB61C);
+        r.loads[1] = 5; // a victory lap can pass 3: it caps without spilling into team 2's bits
+        assert_eq!(r.crowns_loads(), 0xB6DC);
+        r.loads[1] = 0;
         assert_eq!(r.win_byte(), 0);
         r.won = Some(Win { team: 2, path: STOCKING, id: 0 });
         assert_eq!(r.win_byte(), 0x86);
