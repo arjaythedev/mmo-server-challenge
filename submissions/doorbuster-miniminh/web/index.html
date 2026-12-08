@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>DOORBUSTER — Black Friday Warehouse Heist MMO</title>
+<style>
+  :root {
+    --bg: #15171c;
+    --panel: rgba(20, 23, 30, 0.90);
+    --border: rgba(255, 255, 255, 0.14);
+    --accent: #ff4757;
+    --gold: #feca57;
+    --mint: #2ed573;
+    --cyan: #48dbfb;
+    --purple: #a55eea;
+    --text: #f1f2f6;
+    --muted: #9aa0b4;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+
+  #hud-top {
+    position: fixed; top: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+    pointer-events: none;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px; backdrop-filter: blur(8px); pointer-events: auto;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+  }
+  .title { font-weight: 900; font-size: 16px; letter-spacing: 1px; color: var(--gold); display: flex; align-items: center; gap: 8px; }
+  .pill { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; background: var(--accent); color: #fff; }
+  .stats { display: flex; gap: 14px; margin-top: 6px; font-size: 13px; flex-wrap: wrap; }
+  .stat span { color: var(--muted); font-size: 11px; display: block; text-transform: uppercase; }
+  .stat b { font-size: 15px; font-variant-numeric: tabular-nums; }
+  .stat.cash b { color: var(--mint); }
+  .stat.cart b { color: var(--gold); }
+  .stat.stolen b { color: var(--accent); }
+  .stat.layer b { color: var(--cyan); }
+
+  #badges { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .btn {
+    border: 1px solid var(--border); background: rgba(255,255,255,0.08); color: var(--text);
+    border-radius: 7px; padding: 5px 9px; font-size: 12px; font-weight: 700; cursor: pointer;
+    transition: background .12s, transform .08s;
+  }
+  .btn:hover { background: rgba(255,255,255,0.16); }
+  .btn:active { transform: scale(0.96); }
+  .btn.owned { border-color: var(--mint); color: var(--mint); background: rgba(46,213,115,0.12); }
+  .btn.active-layer { border-color: var(--cyan); background: rgba(72,219,251,0.22); color: #fff; }
+
+  #radar-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  #radar { width: 156px; height: 156px; border-radius: 10px; border: 1px solid var(--border); background: #0f1116; }
+  #sale-info { font-size: 12px; text-align: right; }
+  #sale-info b { color: var(--accent); }
+
+  #hud-bottom {
+    position: fixed; bottom: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 12px;
+    pointer-events: none;
+  }
+  #log {
+    width: 340px; max-height: 160px; overflow: hidden; display: flex; flex-direction: column; gap: 3px;
+    font-size: 12px; line-height: 1.35; pointer-events: none;
+  }
+  .log-line { background: rgba(16,19,26,0.78); padding: 3px 8px; border-radius: 6px; border-left: 3px solid var(--muted); }
+  .log-line.loot { border-color: var(--gold); }
+  .log-line.heist { border-color: var(--accent); }
+  .log-line.bust { border-color: var(--cyan); }
+  .log-line.ok { border-color: var(--mint); }
+
+  #actions { display: flex; gap: 8px; pointer-events: auto; flex-wrap: wrap; justify-content: flex-end; }
+  .act-btn {
+    padding: 8px 12px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--panel); color: var(--text); font-weight: 800; font-size: 12px; cursor: pointer;
+  }
+  .act-btn kbd { background: rgba(255,255,255,0.14); padding: 1px 5px; border-radius: 4px; margin-right: 4px; font-size: 11px; }
+  .act-btn.use { border-color: var(--gold); color: var(--gold); }
+  .act-btn.snatch { border-color: var(--accent); color: var(--accent); }
+  .act-btn.whistle { border-color: var(--cyan); color: var(--cyan); }
+  .act-btn.checkout { border-color: var(--mint); color: var(--mint); }
+
+  #chat-bar {
+    position: fixed; bottom: 64px; left: 12px; display: none; width: 340px;
+  }
+  #chat-input {
+    width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--cyan);
+    background: rgba(15,17,24,0.95); color: #fff; font-size: 13px; outline: none;
+  }
+
+  #join-overlay {
+    position: fixed; inset: 0; background: radial-gradient(circle at 50% 35%, rgba(255,71,87,0.18), rgba(13,15,20,0.96));
+    display: flex; align-items: center; justify-content: center; z-index: 20;
+  }
+  #join-box {
+    width: 420px; max-width: 92vw; background: #181b22; border: 1px solid var(--border);
+    border-radius: 14px; padding: 24px; box-shadow: 0 20px 60px rgba(0,0,0,0.65);
+  }
+  #join-box h1 { font-size: 28px; font-weight: 900; color: var(--gold); letter-spacing: 1px; }
+  #join-box p { color: var(--muted); font-size: 13px; margin: 8px 0 14px; line-height: 1.5; }
+  #join-box ul { margin: 0 0 16px 18px; color: #d1d5e2; font-size: 13px; line-height: 1.65; }
+  #join-row { display: flex; gap: 8px; }
+  #name-in {
+    flex: 1; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: #0f1116; color: #fff; font-size: 14px; outline: none;
+  }
+  #play-btn {
+    padding: 10px 18px; border-radius: 8px; border: none; background: var(--accent);
+    color: #fff; font-weight: 900; font-size: 14px; cursor: pointer;
+  }
+  #play-btn:hover { filter: brightness(1.1); }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud-top">
+  <div class="card">
+    <div class="title">DOORBUSTER MEGA-MART <span class="pill" id="conn-pill">OFFLINE</span></div>
+    <div class="stats">
+      <div class="stat cash"><span>Banked Cash</span><b id="st-cash">$0</b></div>
+      <div class="stat cart"><span>Unbanked Cart</span><b id="st-cart">$0</b></div>
+      <div class="stat stolen"><span>Contraband</span><b id="st-stolen">$0</b></div>
+      <div class="stat"><span>USE Total</span><b id="st-use">$0</b></div>
+      <div class="stat"><span>Heists / Busts</span><b id="st-hb">0 / 0</b></div>
+      <div class="stat layer"><span>Floor Layer</span><b id="st-layer">L0 Floor</b></div>
+    </div>
+    <div id="badges">
+      <button class="btn active-layer" id="btn-l0" onclick="reqLayer(0)">[0] Sales Floor</button>
+      <button class="btn" id="btn-l1" onclick="badgeOrLayer(1)">[1] Backroom ($50)</button>
+      <button class="btn" id="btn-l2" onclick="badgeOrLayer(2)">[2] Catwalk ($250)</button>
+      <button class="btn" id="btn-l3" onclick="badgeOrLayer(3)">[3] VIP Roof ($1k)</button>
+    </div>
+  </div>
+
+  <div class="card" id="radar-wrap">
+    <canvas id="radar" width="156" height="156"></canvas>
+    <div id="sale-info">Flash Sale: <b id="sale-dist">---</b> · Nearby: <b id="near-cnt">0</b></div>
+  </div>
+</div>
+
+<div id="chat-bar"><input id="chat-input" maxlength="120" placeholder="Local chat (Enter to send, Esc to cancel)..."></div>
+
+<div id="hud-bottom">
+  <div id="log"></div>
+  <div id="actions">
+    <button class="act-btn use" onclick="doUse()"><kbd>Space</kbd>Grab Deal</button>
+    <button class="act-btn snatch" onclick="doSnatch()"><kbd>E</kbd>Snatch Cart</button>
+    <button class="act-btn whistle" onclick="doWhistle()"><kbd>Q</kbd>Call Security</button>
+    <button class="act-btn checkout" onclick="doCheckout()"><kbd>C</kbd>Checkout</button>
+  </div>
+</div>
+
+<div id="join-overlay">
+  <div id="join-box">
+    <h1>DOORBUSTER</h1>
+    <p>Black Friday Warehouse Heist &amp; Reverse Turing Test MMO. Blend into the crowd of shoppers, chase the 60s Flash Sale, rob glowing Mythic carts, or blow the whistle on human thieves.</p>
+    <ul>
+      <li><b>WASD</b>: Walk aisles &nbsp;·&nbsp; <b>Space</b>: Grab Deal (USE, 0.1% $10k Mythic!)</li>
+      <li><b>E / Left-Click</b>: Snatch 50% of a glowing cart within 35u (marks you with red contraband!)</li>
+      <li><b>Q / Right-Click</b>: Blow Security Whistle within 120u (Bust thieves for bounty + stash; -$25 false alarm!)</li>
+      <li><b>C</b>: Launder &amp; bank haul at green Checkout Plazas &nbsp;·&nbsp; <b>1–3</b>: Unlock Backroom / Catwalk / Roof</li>
+    </ul>
+    <div id="join-row">
+      <input id="name-in" maxlength="16" placeholder="Shopper name..." value="BargainHunter">
+      <button id="play-btn" onclick="startGame()">ENTER STORE</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Core opcodes
+  const C_HELLO = 0x01, C_MOVE = 0x02, C_USE = 0x03, C_LAYER = 0x04;
+  const S_WELCOME = 0x81, S_STATE = 0x82, S_LEAVE = 0x83, S_INFO = 0x84;
+  const S_RESULT = 0x85, S_HOTSPOT = 0x86, S_TICK_END = 0x87, S_REJECT = 0x88;
+  // DOORBUSTER extension opcodes
+  const C_SNATCH = 0xA1, C_WHISTLE = 0xA2, C_CHECKOUT = 0xA3, C_BUY_BADGE = 0xA4, C_CHAT = 0xA5, C_SYNC = 0xA6;
+  const S_PROFILE = 0xA1, S_EVENT = 0xA2, S_CHAT = 0xA3;
+
+  const FLAG_CONTRABAND = 1 << 3, FLAG_BUSTED = 1 << 4, FLAG_VIP = 1 << 5;
+  const WORLD = 10000, CELL = 25, GRID = 400;
+  const OUTCOMES = [
+    { name: 'Discount Socks', reward: 1, color: '#9aa0b4' },
+    { name: 'Air Fryer', reward: 5, color: '#7bed9f' },
+    { name: 'Mech Keyboard', reward: 25, color: '#48dbfb' },
+    { name: '4K OLED TV', reward: 100, color: '#a55eea' },
+    { name: 'Golden Espresso', reward: 1000, color: '#feca57' },
+    { name: 'MYTHIC GPU', reward: 10000, color: '#ff4757' }
+  ];
+  const LAYER_NAMES = ['L0 Floor', 'L1 Backroom', 'L2 Catwalk', 'L3 Roof'];
+  const CHECKOUTS = [];
+  for (let ry = 0; ry < 4; ry++) for (let rx = 0; rx < 4; rx++) CHECKOUTS.push([1250 + rx * 2500, 1250 + ry * 2500]);
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const radar = document.getElementById('radar');
+  const rctx = radar.getContext('2d');
+  const logEl = document.getElementById('log');
+  const chatBar = document.getElementById('chat-bar');
+  const chatInput = document.getElementById('chat-input');
+
+  let ws = null, rxBuf = new Uint8Array(0);
+  let myId = 0, myName = '', tick = 0, zoom = 2.0;
+  let me = { x: 5000, y: 5000, flags: 0, layer: 0, dx: 0, dy: 0 };
+  let prof = { cash: 0, unbanked: 0, stolen: 0, useTotal: 0, unlocked: 1, snatches: 0, busts: 0 };
+  let hotspot = { x: 5000, y: 5000, r: 200 };
+  let moveSeq = 0, useSeq = 0, layerSeq = 0;
+  const others = new Map(); // id -> { id, x, y, tx, ty, flags, name, chat, chatUntil }
+  const names = new Map();
+  const floats = []; // { x, y, text, color, born }
+  const keys = new Set();
+  let lastDir = [0, 0];
+
+  // Deterministic warehouse cell layout matching terrain.txt for crisp local rendering
+  function cellMask(c, r) {
+    if (c < 0 || c >= GRID || r < 0 || r >= GRID) return 0;
+    let m = 1;
+    const nearBorder = r < 4 || r >= GRID - 4 || c < 4 || c >= GRID - 4;
+    const onBlvdR = (r % 50) <= 3 || (r % 50) >= 47;
+    const onBlvdC = (c % 50) <= 3 || (c % 50) >= 47;
+    if (!nearBorder && !onBlvdR && !onBlvdC) {
+      const ry = r % 6, cx = c % 10;
+      if (ry === 3 && cx >= 2 && cx <= 8) {
+        if (cx === 6) m |= 4;
+        else m |= 2;
+      } else if ((ry === 2 || ry === 4) && cx === 4) m |= 2;
+      else if ((ry === 2 || ry === 4) && cx === 6) m |= 4;
+    }
+    if ((r >= 4 && r < GRID - 4 && c >= 50 && c < GRID && c % 50 === 0) ||
+        (c >= 4 && c < GRID - 4 && r >= 50 && r < GRID && r % 50 === 0)) m |= 4;
+    if (r >= 20 && r < GRID && r % 40 === 20 && c >= 20 && c < GRID && c % 40 === 20) m = 0xF;
+    if (r >= 20 && r < GRID && r % 40 === 20 && c >= 21 && c < GRID && (c - 1) % 40 === 20) {
+      if ((r % 50) > 4 && (r % 50) < 46) m |= 8;
+    }
+    for (const [px, py] of CHECKOUTS) {
+      if (Math.abs(c - (px / CELL | 0)) <= 3 && Math.abs(r - (py / CELL | 0)) <= 3) m |= 1;
+    }
+    return m;
+  }
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(innerWidth * dpr);
+    canvas.height = Math.floor(innerHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  function addLog(text, cls = '') {
+    const d = document.createElement('div');
+    d.className = 'log-line ' + cls;
+    d.textContent = text;
+    logEl.appendChild(d);
+    while (logEl.children.length > 7) logEl.removeChild(logEl.firstChild);
+  }
+
+  function addFloat(x, y, text, color) {
+    floats.push({ x, y, text, color, born: performance.now() });
+  }
+
+  function encodeFrame(op, writer) {
+    const tmp = [];
+    const dv = new DataView(new ArrayBuffer(64));
+    const api = {
+      u8: v => tmp.push(v & 255),
+      u16: v => { dv.setUint16(0, v, true); tmp.push(dv.getUint8(0), dv.getUint8(1)); },
+      u32: v => { dv.setUint32(0, v, true); for (let i = 0; i < 4; i++) tmp.push(dv.getUint8(i)); },
+      f32: v => { dv.setFloat32(0, v, true); for (let i = 0; i < 4; i++) tmp.push(dv.getUint8(i)); },
+      str: s => {
+        const b = new TextEncoder().encode(s).slice(0, 255);
+        tmp.push(b.length);
+        for (const x of b) tmp.push(x);
+      }
+    };
+    if (writer) writer(api);
+    const len = 1 + tmp.length;
+    const out = new Uint8Array(2 + len);
+    out[0] = len & 255; out[1] = (len >> 8) & 255; out[2] = op;
+    out.set(tmp, 3);
+    if (ws && ws.readyState === 1) ws.send(out);
+  }
+
+  function appendRx(chunk) {
+    const merged = new Uint8Array(rxBuf.length + chunk.length);
+    merged.set(rxBuf, 0);
+    merged.set(chunk, rxBuf.length);
+    rxBuf = merged;
+    let p = 0;
+    while (rxBuf.length - p >= 2) {
+      const len = rxBuf[p] | (rxBuf[p + 1] << 8);
+      if (len === 0 || rxBuf.length - p - 2 < len) break;
+      const op = rxBuf[p + 2];
+      const payload = rxBuf.subarray(p + 3, p + 2 + len);
+      handleFrame(op, payload);
+      p += 2 + len;
+    }
+    if (p > 0) rxBuf = rxBuf.slice(p);
+  }
+
+  function handleFrame(op, p) {
+    const dv = new DataView(p.buffer, p.byteOffset, p.byteLength);
+    let o = 0;
+    const u8 = () => p[o++];
+    const u16 = () => { const v = dv.getUint16(o, true); o += 2; return v; };
+    const u32 = () => { const v = dv.getUint32(o, true); o += 4; return v; };
+    const u64 = () => { const lo = dv.getUint32(o, true), hi = dv.getUint32(o + 4, true); o += 8; return hi * 4294967296 + lo; };
+    const f32 = () => { const v = dv.getFloat32(o, true); o += 4; return v; };
+    const str = () => { const n = u8(); const s = new TextDecoder().decode(p.subarray(o, o + n)); o += n; return s; };
+
+    switch (op) {
+      case S_WELCOME:
+        myId = u32(); tick = u32(); me.x = f32(); me.y = f32(); myName = str();
+        document.getElementById('conn-pill').textContent = 'LIVE #' + myId;
+        document.getElementById('conn-pill').style.background = '#2ed573';
+        addLog(`Entered Mega-Mart as ${myName}! Grab deals or rob glowing carts.`, 'ok');
+        encodeFrame(C_SYNC);
+        break;
+      case S_HOTSPOT:
+        u32(); hotspot.x = f32(); hotspot.y = f32(); hotspot.r = f32();
+        addLog(`FLASH SALE moved to (${hotspot.x | 0}, ${hotspot.y | 0})!`, 'heist');
+        break;
+      case S_INFO: {
+        const id = u32(), name = str();
+        names.set(id, name);
+        const e = others.get(id);
+        if (e) e.name = name;
+        break;
+      }
+      case S_STATE: {
+        u32();
+        const n = u16();
+        for (let i = 0; i < n; i++) {
+          const id = u32(), x = f32(), y = f32(), fl = u8();
+          let e = others.get(id);
+          if (!e) {
+            e = { id, x, y, tx: x, ty: y, flags: fl, name: names.get(id) || ('#' + id), chat: '', chatUntil: 0 };
+            others.set(id, e);
+          } else {
+            e.tx = x; e.ty = y; e.flags = fl;
+          }
+        }
+        break;
+      }
+      case S_LEAVE: {
+        u32();
+        const n = u16();
+        for (let i = 0; i < n; i++) others.delete(u32());
+        break;
+      }
+      case S_TICK_END:
+        tick = u32(); u32(); me.x = f32(); me.y = f32(); me.flags = u8(); me.layer = u8();
+        updateHud();
+        break;
+      case S_RESULT: {
+        u32();
+        const outIdx = u16(), bal = u64();
+        const item = OUTCOMES[outIdx] || OUTCOMES[0];
+        prof.useTotal = bal;
+        prof.unbanked += item.reward;
+        addFloat(me.x, me.y - 18, `+$${item.reward} ${item.name}!`, item.color);
+        if (outIdx >= 3) addLog(`JACKPOT! Grabbed ${item.name} (+$${item.reward}) — head to Checkout before someone robs you!`, 'loot');
+        updateHud();
+        break;
+      }
+      case S_PROFILE:
+        prof.cash = u64(); prof.unbanked = u64(); prof.stolen = u64();
+        prof.unlocked = u8(); prof.snatches = u16(); prof.busts = u16();
+        updateHud();
+        break;
+      case S_EVENT: {
+        const kind = u8(), actor = u32(), target = u32(), amt = u64(), extra = u8();
+        const tname = names.get(target) || ('#' + target);
+        const aname = names.get(actor) || ('#' + actor);
+        if (kind === 1) { addLog(`SNATCHED $${amt} from ${tname}'s cart! Run to Checkout!`, 'heist'); addFloat(me.x, me.y - 22, `SNATCHED +$${amt}!`, '#ff4757'); }
+        else if (kind === 2) { addLog(`${aname} ROBBED $${amt} from your cart! Blow the Whistle [Q]!`, 'heist'); addFloat(me.x, me.y - 22, `ROBBED -$${amt}!`, '#ff4757'); }
+        else if (kind === 3) { addLog(`BUSTED thief ${tname}! Earned $${amt} bounty + stash!`, 'bust'); addFloat(me.x, me.y - 22, `BUSTED +$${amt}!`, '#48dbfb'); }
+        else if (kind === 4) { addLog(`SECURITY BUSTED YOU! ${aname} confiscated $${amt} contraband!`, 'heist'); addFloat(me.x, me.y - 22, `BUSTED!`, '#ff4757'); }
+        else if (kind === 5) { addLog(`FALSE ALARM on ${tname}! Paid $${amt} fine.`, 'heist'); addFloat(me.x, me.y - 22, `FALSE ALARM -$${amt}`, '#ff6b81'); }
+        else if (kind === 6) { addLog(`Checked out & banked $${amt} safely!`, 'ok'); addFloat(me.x, me.y - 22, `BANKED $${amt}`, '#2ed573'); }
+        else if (kind === 7) { addLog(`Unlocked ${LAYER_NAMES[extra]} badge!`, 'ok'); }
+        break;
+      }
+      case S_CHAT: {
+        const from = u32(), text = str();
+        const who = from === myId ? myName : (names.get(from) || ('#' + from));
+        addLog(`${who}: ${text}`);
+        const target = from === myId ? me : others.get(from);
+        if (target) { target.chat = text; target.chatUntil = performance.now() + 4500; }
+        break;
+      }
+      case S_REJECT: {
+        const rop = u8(), reason = u8();
+        const msgs = {
+          1: 'Action unavailable right now', 2: 'Target out of range', 3: 'Nothing to snatch/checkout',
+          6: 'Walk to a green Checkout Plaza first', 7: 'Not enough banked cash', 8: 'Badge already owned',
+          12: 'Cooldown active', 15: 'USE cooldown (1s)', 16: 'Stand on a Door/Stair/Elevator to switch layer',
+          17: 'Unlock that Badge first (click button top-left)'
+        };
+        addLog(msgs[reason] || `Rejected op 0x${rop.toString(16)} (${reason})`);
+        break;
+      }
+    }
+  }
+
+  function updateHud() {
+    document.getElementById('st-cash').textContent = '$' + prof.cash.toLocaleString();
+    document.getElementById('st-cart').textContent = '$' + prof.unbanked.toLocaleString();
+    document.getElementById('st-stolen').textContent = '$' + prof.stolen.toLocaleString();
+    document.getElementById('st-use').textContent = '$' + prof.useTotal.toLocaleString();
+    document.getElementById('st-hb').textContent = `${prof.snatches} / ${prof.busts}`;
+    document.getElementById('st-layer').textContent = LAYER_NAMES[me.layer] || ('L' + me.layer);
+    document.getElementById('near-cnt').textContent = others.size;
+    const dist = Math.hypot(hotspot.x - me.x, hotspot.y - me.y) | 0;
+    document.getElementById('sale-dist').textContent = dist + 'u';
+
+    for (let l = 0; l < 4; l++) {
+      const btn = document.getElementById('btn-l' + l);
+      const owned = ((prof.unlocked >> l) & 1) === 1;
+      btn.className = 'btn' + (owned && l > 0 ? ' owned' : '') + (me.layer === l ? ' active-layer' : '');
+      if (l === 1) btn.textContent = owned ? '[1] Backroom' : '[1] Backroom ($50)';
+      if (l === 2) btn.textContent = owned ? '[2] Catwalk' : '[2] Catwalk ($250)';
+      if (l === 3) btn.textContent = owned ? '[3] VIP Roof' : '[3] VIP Roof ($1k)';
+    }
+  }
+
+  window.startGame = () => {
+    const name = document.getElementById('name-in').value.trim() || 'BargainHunter';
+    document.getElementById('join-overlay').style.display = 'none';
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => {
+      encodeFrame(C_HELLO, w => w.str(name));
+    };
+    ws.onmessage = ev => appendRx(new Uint8Array(ev.data));
+    ws.onclose = () => {
+      document.getElementById('conn-pill').textContent = 'DISCONNECTED';
+      document.getElementById('conn-pill').style.background = '#ff4757';
+      addLog('Disconnected from server.', 'heist');
+    };
+  };
+
+  function findBestTarget(maxDist, preferContraband) {
+    let best = null, bestScore = -1e9;
+    for (const p of others.values()) {
+      const d = Math.hypot(p.x - me.x, p.y - me.y);
+      if (d > maxDist) continue;
+      if (!preferContraband && ((p.flags >> 6) & 3) !== me.layer) continue;
+      let score = -d;
+      if (preferContraband) {
+        if (p.flags & FLAG_CONTRABAND) score += 500;
+      } else {
+        const tier = p.flags & 7;
+        score += tier * 200;
+        if (tier === 0 && (p.flags & FLAG_CONTRABAND)) score -= 300;
+      }
+      if (score > bestScore) { bestScore = score; best = p; }
+    }
+    return best;
+  }
+
+  window.doUse = () => encodeFrame(C_USE, w => w.u32(++useSeq));
+  window.doCheckout = () => encodeFrame(C_CHECKOUT);
+  window.doSnatch = (explicitId) => {
+    const t = explicitId ? others.get(explicitId) : findBestTarget(35, false);
+    if (!t) return addLog('No shopper within 35u to snatch!');
+    encodeFrame(C_SNATCH, w => w.u32(t.id));
+  };
+  window.doWhistle = (explicitId) => {
+    const t = explicitId ? others.get(explicitId) : findBestTarget(120, true);
+    if (!t) return addLog('No shopper within 120u to call Security on!');
+    encodeFrame(C_WHISTLE, w => w.u32(t.id));
+  };
+  window.reqLayer = (l) => encodeFrame(C_LAYER, w => { w.u32(++layerSeq); w.u8(l); });
+  window.badgeOrLayer = (l) => {
+    if (((prof.unlocked >> l) & 1) === 1) reqLayer(l);
+    else encodeFrame(C_BUY_BADGE, w => w.u8(l));
+  };
+
+  function syncMove() {
+    let dx = 0, dy = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) dy -= 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) dy += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
+    if (dx !== lastDir[0] || dy !== lastDir[1]) {
+      lastDir = [dx, dy];
+      encodeFrame(C_MOVE, w => { w.u32(++moveSeq); w.f32(dx); w.f32(dy); });
+    }
+  }
+
+  addEventListener('keydown', e => {
+    if (document.getElementById('join-overlay').style.display !== 'none') {
+      if (e.key === 'Enter') startGame();
+      return;
+    }
+    if (chatBar.style.display === 'block') {
+      if (e.key === 'Enter') {
+        const t = chatInput.value.trim();
+        if (t) encodeFrame(C_CHAT, w => w.str(t));
+        chatInput.value = ''; chatBar.style.display = 'none';
+      } else if (e.key === 'Escape') {
+        chatInput.value = ''; chatBar.style.display = 'none';
+      }
+      return;
+    }
+    if (e.key === 'Enter') { keys.clear(); syncMove(); chatBar.style.display = 'block'; chatInput.focus(); return; }
+    if (e.code === 'Space') { e.preventDefault(); doUse(); return; }
+    if (e.code === 'KeyE') return doSnatch();
+    if (e.code === 'KeyQ') return doWhistle();
+    if (e.code === 'KeyC') return doCheckout();
+    if (e.key === '0') return reqLayer(0);
+    if (e.key === '1') return badgeOrLayer(1);
+    if (e.key === '2') return badgeOrLayer(2);
+    if (e.key === '3') return badgeOrLayer(3);
+    keys.add(e.code);
+    syncMove();
+  });
+  addEventListener('keyup', e => { keys.delete(e.code); syncMove(); });
+  addEventListener('blur', () => { keys.clear(); syncMove(); });
+  canvas.addEventListener('wheel', e => {
+    zoom = Math.max(0.8, Math.min(4.0, zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
+  }, { passive: true });
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('mousedown', e => {
+    if (!myId) return;
+    const wx = me.x + (e.clientX - innerWidth / 2) / zoom;
+    const wy = me.y + (e.clientY - innerHeight / 2) / zoom;
+    let pick = null, best = 24;
+    for (const p of others.values()) {
+      const d = Math.hypot(p.x - wx, p.y - wy);
+      if (d < best) { best = d; pick = p; }
+    }
+    if (e.button === 0) doSnatch(pick?.id);
+    else if (e.button === 2) doWhistle(pick?.id);
+  });
+
+  function drawShopper(x, y, flags, name, isMe, now) {
+    const tier = flags & 7;
+    const contra = (flags & FLAG_CONTRABAND) !== 0;
+    const busted = (flags & FLAG_BUSTED) !== 0;
+    const layer = (flags >> 6) & 3;
+
+    // Cart Loot Glow (Epic / Legendary / Mythic!)
+    if (tier >= 3) {
+      const pulse = 1 + 0.18 * Math.sin(now * 0.01);
+      const r = (tier === 5 ? 20 : tier === 4 ? 15 : 11) * pulse;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = tier === 5
+        ? `hsla(${(now * 0.25) % 360}, 95%, 60%, 0.35)`
+        : tier === 4 ? 'rgba(254,202,87,0.32)' : 'rgba(165,94,234,0.28)';
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (busted) {
+      ctx.beginPath();
+      ctx.arc(x, y, 14, 0, Math.PI * 2);
+      ctx.strokeStyle = ((now / 120) | 0) % 2 ? '#ff4757' : '#1e90ff';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+
+    // Body
+    ctx.beginPath();
+    ctx.arc(x, y, isMe ? 7.5 : 6.2, 0, Math.PI * 2);
+    ctx.fillStyle = isMe ? '#ffffff' : (tier >= 5 ? '#ff4757' : tier >= 4 ? '#feca57' : tier >= 3 ? '#a55eea' : '#d2dae2');
+    ctx.fill();
+    ctx.lineWidth = isMe ? 2.5 : 1.4;
+    ctx.strokeStyle = isMe ? '#2ed573' : '#1e272e';
+    ctx.stroke();
+
+    // Contraband thief ring + red stolen tag (Reverse Turing Test clue — Whistle [Q]!)
+    if (contra) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, 10.5, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255, 71, 87, 0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([3, 2]);
+      ctx.stroke();
+      ctx.restore();
+      ctx.beginPath();
+      ctx.arc(x + 5, y - 5, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff4757';
+      ctx.fill();
+    }
+
+    if (layer > 0) {
+      ctx.fillStyle = '#48dbfb';
+      ctx.font = 'bold 7px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('L' + layer, x, y - 9);
+    }
+
+    if (isMe || tier >= 4 || contra) {
+      ctx.fillStyle = isMe ? '#2ed573' : (tier >= 4 ? '#feca57' : '#f1f2f6');
+      ctx.font = 'bold 8px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(name, x, y + 14);
+    }
+  }
+
+  function render(now) {
+    requestAnimationFrame(render);
+    // Smooth interpolation for visible shoppers
+    for (const p of others.values()) {
+      p.x += (p.tx - p.x) * 0.35;
+      p.y += (p.ty - p.y) * 0.35;
+    }
+
+    ctx.fillStyle = '#1d2028';
+    ctx.fillRect(0, 0, innerWidth, innerHeight);
+
+    ctx.save();
+    ctx.translate(innerWidth / 2, innerHeight / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-me.x, -me.y);
+
+    // Draw visible warehouse cells
+    const hw = innerWidth / (2 * zoom) + CELL;
+    const hh = innerHeight / (2 * zoom) + CELL;
+    const c0 = Math.max(0, Math.floor((me.x - hw) / CELL));
+    const c1 = Math.min(GRID - 1, Math.ceil((me.x + hw) / CELL));
+    const r0 = Math.max(0, Math.floor((me.y - hh) / CELL));
+    const r1 = Math.min(GRID - 1, Math.ceil((me.y + hh) / CELL));
+
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const m = cellMask(c, r);
+        const x = c * CELL, y = r * CELL;
+        if (m === 0) {
+          // Solid shelving rack
+          ctx.fillStyle = '#2d3436';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.fillStyle = '#e17055';
+          ctx.fillRect(x + 2, y + 3, CELL - 4, 4);
+          ctx.fillStyle = '#0984e3';
+          ctx.fillRect(x + 2, y + 10, CELL - 4, 4);
+          ctx.fillStyle = '#fdcb6e';
+          ctx.fillRect(x + 2, y + 17, CELL - 4, 4);
+        } else if (m === 0xF) {
+          // VIP Service Elevator
+          ctx.fillStyle = '#3c3219';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.strokeStyle = '#feca57';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x + 1, y + 1, CELL - 2, CELL - 2);
+        } else if (m === 2) {
+          // Employees-only backroom shortcut
+          ctx.fillStyle = '#243447';
+          ctx.fillRect(x, y, CELL, CELL);
+        } else if (m === 4) {
+          // Catwalk overpass
+          ctx.fillStyle = '#1b3b44';
+          ctx.fillRect(x, y, CELL, CELL);
+        } else {
+          // Polished warehouse concrete floor
+          ctx.fillStyle = ((c + r) & 1) ? '#232730' : '#252a34';
+          ctx.fillRect(x, y, CELL, CELL);
+          if (m & 2) { ctx.fillStyle = 'rgba(52,152,219,0.22)'; ctx.fillRect(x + 4, y + 4, CELL - 8, CELL - 8); }
+          if (m & 4) { ctx.fillStyle = 'rgba(72,219,251,0.16)'; ctx.fillRect(x, y + CELL / 2 - 2, CELL, 4); }
+          if (m & 8) {
+            ctx.strokeStyle = 'rgba(254,202,87,0.55)';
+            ctx.lineWidth = 1.2;
+            ctx.strokeRect(x + 2, y + 2, CELL - 4, CELL - 4);
+          }
+        }
+      }
+    }
+
+    // Checkout Plazas
+    for (const [cx, cy] of CHECKOUTS) {
+      if (Math.abs(cx - me.x) > hw + 100 || Math.abs(cy - me.y) > hh + 100) continue;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 85, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(46, 213, 115, 0.12)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(46, 213, 115, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#2ed573';
+      ctx.font = 'bold 11px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('CHECKOUT [C]', cx, cy + 4);
+    }
+
+    // Flash Sale Hotspot Beacon
+    ctx.beginPath();
+    ctx.arc(hotspot.x, hotspot.y, hotspot.r, 0, Math.PI * 2);
+    const pulse = 0.12 + 0.08 * Math.sin(now * 0.006);
+    ctx.fillStyle = `rgba(255, 71, 87, ${pulse})`;
+    ctx.fill();
+    ctx.strokeStyle = '#ff4757';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = '#feca57';
+    ctx.font = '900 14px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText('★ FLASH SALE ★', hotspot.x, hotspot.y + 5);
+
+    // AOI & Snatch range rings around self
+    ctx.beginPath();
+    ctx.arc(me.x, me.y, 150, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(me.x, me.y, 35, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,71,87,0.22)';
+    ctx.stroke();
+
+    // Draw other shoppers
+    for (const p of others.values()) {
+      drawShopper(p.x, p.y, p.flags, p.name, false, now);
+      if (p.chat && now < p.chatUntil) {
+        ctx.fillStyle = 'rgba(15,17,24,0.85)';
+        ctx.fillRect(p.x - 50, p.y - 28, 100, 14);
+        ctx.fillStyle = '#fff';
+        ctx.font = '9px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.chat.slice(0, 26), p.x, p.y - 18);
+      }
+    }
+    drawShopper(me.x, me.y, me.flags, myName || 'YOU', true, now);
+
+    // Floating combat/loot text
+    for (let i = floats.length - 1; i >= 0; i--) {
+      const f = floats[i];
+      const age = (now - f.born) / 1400;
+      if (age >= 1) { floats.splice(i, 1); continue; }
+      ctx.globalAlpha = 1 - age;
+      ctx.fillStyle = f.color;
+      ctx.font = 'bold 11px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(f.text, f.x, f.y - age * 30);
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+
+    // Draw Radar Minimap
+    rctx.fillStyle = '#0f1116';
+    rctx.fillRect(0, 0, 156, 156);
+    const s = 156 / WORLD;
+    // Checkouts
+    rctx.fillStyle = 'rgba(46,213,115,0.65)';
+    for (const [cx, cy] of CHECKOUTS) rctx.fillRect(cx * s - 1.5, cy * s - 1.5, 3, 3);
+    // Flash Sale
+    rctx.beginPath();
+    rctx.arc(hotspot.x * s, hotspot.y * s, 5, 0, Math.PI * 2);
+    rctx.fillStyle = '#ff4757';
+    rctx.fill();
+    // Nearby glowing carts
+    for (const p of others.values()) {
+      if ((p.flags & 7) >= 3 || (p.flags & FLAG_CONTRABAND)) {
+        rctx.fillStyle = (p.flags & FLAG_CONTRABAND) ? '#ff4757' : '#feca57';
+        rctx.fillRect(p.x * s - 1, p.y * s - 1, 2, 2);
+      }
+    }
+    // Me
+    rctx.beginPath();
+    rctx.arc(me.x * s, me.y * s, 3, 0, Math.PI * 2);
+    rctx.fillStyle = '#ffffff';
+    rctx.fill();
+  }
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
