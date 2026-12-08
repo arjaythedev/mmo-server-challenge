@@ -314,7 +314,7 @@ impl Game {
             if let Some(w) = self.winner.filter(|w| w.path == SNOW_DAY) {
                 self.push_royal(tick, Event { id: 0, kind: WIN, team: w.team, x: SNOW_DAY as u16, y: tick as u16 });
             }
-            self.tele.end_round(self.round.n, tick - self.round.start, self.winner);
+            self.tele.end_round(self.round.n, tick - self.round.start, self.winner, self.royal.stocking, self.royal.target);
             self.paint.wipe();
             self.scores.reset();
             self.players.fresh.fill(0);
@@ -467,7 +467,7 @@ impl Game {
                     p.merit[c] = p.merit[c].saturating_add(MERIT_DELIVER);
                     p.merit[q] = p.merit[q].saturating_add(MERIT_COLLECT);
                     *stocking += 1;
-                    tele.vol += vol as u32;
+                    tele.vol[team as usize] += vol as u32;
                     if *stocking >= target {
                         by = by.or(Some((p.id[c], c)));
                     }
@@ -495,8 +495,9 @@ impl Game {
         let list = |a: [u32; TEAMS]| a.map(|v| v.to_string()).join(",");
         let win = |w: Option<Win>| w.map_or("-".into(), |w| format!("{}:{}", w.team, ["snowdown", "stocking", "sleigh", "snowday"][w.path as usize]));
         format!(
-            "[game] tick={tick} round={} queens={queens} yetis={yetis} carriers={carriers} out={out} stocking={} target={} crowns={} loads={} suits={} won={} last={}{}",
+            "[game] tick={tick} round={} rt={} queens={queens} yetis={yetis} carriers={carriers} out={out} stocking={} target={} crowns={} loads={} suits={} won={} last={}{}",
             self.round.n,
+            tick.saturating_sub(self.round.start),
             list(r.stocking),
             r.target,
             list(r.crowns),
@@ -1255,6 +1256,7 @@ mod tests {
         let y = [0; 3].map(|_| put(&mut g, 1, (5000.0, 5040.0), 1, YETI));
         let l = throw(&mut g, y[0], 1, None);
         assert_eq!((g.royal.crowns[1], g.players.out_until[q], g.players.merit[y[0]]), (1, l + 200, 500));
+        assert_eq!(g.tele.topples, 1, "hit() bumps the counter");
         assert_eq!(g.players.flags(q, l), 2 | 7 << 2 | 3 << 5);
         let mut ev = Vec::new();
         g.events(l, &mut ev);
@@ -1765,9 +1767,9 @@ mod tests {
         (g.players.gift[c], g.players.out_until[f]) = (true, 61);
         (g.royal.stocking[2], g.royal.won) = (7, Some(Win { team: 2, path: STOCKING, id: 9 }));
         let l = g.game_line(1);
-        assert!(l.starts_with("[game] tick=1 round=0 queens=1 yetis=1 carriers=1 out=1 stocking=0,0,7,0 target=30 "), "{l}");
+        assert!(l.starts_with("[game] tick=1 round=0 rt=1 queens=1 yetis=1 carriers=1 out=1 stocking=0,0,7,0 target=30 "), "{l}");
         assert!(l.contains(" suits=0 won=2:stocking last=- ring=-"), "{l}");
-        assert!(l.ends_with(" suits_empty_after=- topples=0/0 vol=0 picks=0 melts=0"), "{l}");
+        assert!(l.ends_with(" suits_out_last=- topples=0/0 vol=0,0,0,0 picks=0 melts=0"), "{l}");
     }
 
     /// Event sites bump fixed counters: pickups, melts, suits running out, volunteer deliveries, topples
@@ -1790,7 +1792,7 @@ mod tests {
         let c = put(&mut g, 1, (3000.0, 5000.0), 1, ELF);
         (g.players.gift[c], g.players.picked[c]) = (true, 1850);
         run(&mut g, 1850..1860);
-        assert_eq!((g.royal.suits, g.tele.suits_empty_after), (0, Some(g.tele.suits_empty_after.unwrap())));
+        assert_eq!(g.royal.suits, 0);
         assert!(g.tele.suits_empty_after.unwrap() >= 50 && g.tele.suits_empty_after.unwrap() <= 60);
         for id in [5, 6, 5, 6, 7] {
             g.tele.topple(id);
@@ -1800,6 +1802,15 @@ mod tests {
             g.tele.topple(id);
         }
         assert!(g.game_line(1).contains(" topples=105/32 "));
+        // suits_out_last survives the refill until the next stamp; each cycle lands in the round summary
+        let first = g.tele.suits_empty_after;
+        g.tele.refill(2400);
+        assert_eq!(g.tele.suits_empty_after, first);
+        g.tele.suits_out(2430);
+        g.tele.end_round(1, 10, None, [1, 2, 3, 4], 30);
+        let e = g.tele.ended.take().unwrap();
+        assert!(e.line().ends_with(&format!(" stocking=1,2,3,4 target=30 topples=105/32 vol=0,0,0,0 picks=1 melts=1 suits_out={},30", first.unwrap())), "{}", e.line());
+        assert!(e.line().contains(" team=- "));
         g.tele.jump(Some(1), &[3, 2, 0, 0]);
         assert!(g.game_line(1).contains(" ring=1:60%/40% "), "{}", g.game_line(1));
     }
@@ -1810,12 +1821,11 @@ mod tests {
         let mut g = game_at(3010);
         let c = win_stocking(&mut g, 3010);
         g.tele.topple(9);
-        g.tele.vol = 4;
         run(&mut g, 3011..3210);
         assert_eq!(g.tele.ended, None);
         g.advance(3210);
         let e = g.tele.ended.take().unwrap();
-        assert_eq!(e.line(), format!("[round] n=1 len=2610 path=stocking team=0 winner={} topples=1/1 vol=4 picks=0 melts=0", g.players.id[c]));
-        assert_eq!((g.tele.topples, g.tele.vol, g.tele.ended), (0, 0, None), "the next round counts afresh");
+        assert_eq!(e.line(), format!("[round] n=1 len=2610 path=stocking team=0 winner={} stocking=30,0,0,0 target=30 topples=1/1 vol=1,0,0,0 picks=0 melts=0 suits_out=-", g.players.id[c]));
+        assert_eq!((g.tele.topples, g.tele.vol, g.tele.ended), (0, [0; 4], None), "the next round counts afresh");
     }
 }
