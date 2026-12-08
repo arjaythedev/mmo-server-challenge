@@ -2,7 +2,7 @@
 //! deadlines. Each tick runs three phases with a barrier after the first two:
 //! 1. ingest, every worker on its own sockets and sessions: handshakes, acks, strict frame parsing;
 //! 2. apply, worker 0 alone: joins, client messages, leaves, movement, rounds, paint and throws, scores
-//!    and claims, hotspot, spatial grid;
+//!    and roles, hotspot, spatial grid;
 //! 3. send, every worker on its own sessions and membership rows: visibility, extension pushes, reliable
 //!    lane, packing.
 //!

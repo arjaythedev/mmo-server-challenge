@@ -99,6 +99,11 @@ pub(crate) struct Game {
     /// Points (Fresh Tracks plus merit) ranks by slot, and the ROUND_BOARD frame, both from the last tick that is a multiple of 40.
     ranks: Vec<u16>,
     board: Vec<u8>,
+    /// Scratch for `rank`, kept to skip three slot-sized allocations every 40 ticks: points by slot, the live
+    /// points sorted, and the live slots.
+    pts: Vec<u32>,
+    sorted_pts: Vec<u32>,
+    top: Vec<usize>,
     /// The last round's winner: its first instant win, else Snow Day from its frozen scores.
     winner: Option<Win>,
     /// Scratch: the players in an aimed throw's splat.
@@ -133,6 +138,9 @@ impl Game {
             royal_events: Vec::new(),
             ranks: vec![0; n],
             board: Vec::new(),
+            pts: Vec::new(),
+            sorted_pts: Vec::new(),
+            top: Vec::new(),
             winner: None,
             near: Vec::new(),
             ext_bytes: 0,
@@ -416,7 +424,7 @@ impl Game {
         for team in 0..TEAMS as u8 {
             let Some(q) = self.queen_of(team).filter(|&q| !self.players.is_out(q, tick)) else { continue };
             let (p, stocking, mut by) = (&mut self.players, &mut self.royal.stocking[team as usize], None);
-            for_each_near(&self.grid, p.x[q], p.y[q], DELIVER_RANGE, |c| {
+            for_each_near(&self.grid, p.x[q], p.y[q], DELIVER_RANGE, |c, _| {
                 if p.team[c] == team && p.gift[c] && !p.is_out(c, tick) {
                     p.gift[c] = false;
                     p.merit[c] += MERIT_DELIVER;
@@ -462,11 +470,13 @@ impl Game {
 
     /// Ranks by points (Fresh Tracks plus merit), and the ROUND_BOARD of the top 10 (ties to the lower id).
     fn rank(&mut self, tick: u32) {
-        let p = &self.players;
-        let pts: Vec<u32> = (0..p.alive.len()).map(|s| p.points(s)).collect();
-        self.ranks = ranks(&pts, &p.alive);
+        let (p, pts, top) = (&self.players, &mut self.pts, &mut self.top);
+        pts.clear();
+        pts.extend((0..p.alive.len()).map(|s| p.points(s)));
+        ranks(pts, &p.alive, &mut self.sorted_pts, &mut self.ranks);
         let key = |&s: &usize| (std::cmp::Reverse(pts[s]), p.id[s]);
-        let mut top: Vec<usize> = (0..p.alive.len()).filter(|&s| p.alive[s]).collect();
+        top.clear();
+        top.extend((0..p.alive.len()).filter(|&s| p.alive[s]));
         if top.len() > BOARD {
             top.select_nth_unstable_by_key(BOARD - 1, key);
             top.truncate(BOARD);
@@ -524,7 +534,7 @@ impl Game {
             (None, Some(e)) => self.hit(s, e, tick),
             (Some(_), _) if dx * dx + dy * dy <= EFFECT_RANGE * EFFECT_RANGE => {
                 let mut near = std::mem::take(&mut self.near);
-                for_each_near(&self.grid, x, y, r as f32 * PAINT_CELL, |v| near.push(v));
+                for_each_near(&self.grid, x, y, r as f32 * PAINT_CELL, |v, _| near.push(v));
                 for &v in &near {
                     self.hit(s, v, tick);
                 }

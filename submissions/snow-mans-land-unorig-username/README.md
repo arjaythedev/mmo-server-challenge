@@ -44,14 +44,14 @@ Nobody can be stopped, slowed or moved in this game, so a "kill" is a status. Yo
 - A hit counts only against another team, and never against someone who is already out (frozen or melted). A melted Queen can't be toppled again until she thaws. Same-role and reverse hits only paint.
 - While you are out you paint nothing, and a throw of yours that lands while you are out does nothing at all. Your USE still rolls and is still answered.
 - **Unaimed throws** (every bot throw) hit the nearest enemy within 60 units, if your role beats theirs. A throw in a random direction hits nobody.
-- **Aimed throws** that land within 80 units of you hit every enemy you beat inside the splat. One that lands further away only paints, so nobody can snipe from beyond a bot's reach.
+- **Aimed throws** that land within 80 units of you hit every enemy you beat inside the splat. One that lands further away only paints, so nobody can snipe from beyond a bot's reach. The browser client sends every throw aimed, so the 80-unit cap applies to every human throw: a faint ring around you marks the range, and past it the cursor ring turns dashed with a "too far" hint.
 
 **Presents, the Yeti Pass and Queens**
 - **Santa's drop** jumps somewhere new every minute. The next spot is shown early, with a countdown.
 - **Presents:** an Elf who is not out and not already carrying one picks up a present inside the drop ring (200 units from its centre), once per drop.
 - **Delivery:** your Queen, while she is not out, collects the presents of her team's carriers within 30 units. Each one adds 1 to your team's stocking.
 - **The Yeti Pass:** from the second drop on, the pass sits halfway between the previous drop and the current one, on the stampede lane. It holds 12 suits and refills at every jump. So a present is the one currency: deliver it to the stocking, or spend it on a suit.
-- **Crowning (C):** a player who is not out takes their team's crown when it is empty or held by a conscript. The conscript goes back to being an Elf. A volunteer's crown can't be taken. You lose a carried present or a Yeti suit when you are crowned.
+- **Crowning (C):** a player who is not out takes their team's crown when it is empty or held by a conscript. The conscript goes back to being an Elf. A volunteer's crown can't be taken. You lose a carried present or a Yeti suit when you are crowned. Fresh Snowfall empties every crown, so a volunteer Queen must press C again after each round's wipe.
 - **Conscripts:** every 20 ticks, each team with an empty crown crowns its Elf (not out) nearest the drop centre. Bots never press C, so with bots alone every Queen is a conscript.
 - A Queen who leaves or changes team empties the crown. A toppled Queen keeps it; she just melts for 10 s.
 
@@ -67,7 +67,7 @@ The first win of a round stands. Later ones in the same round are a victory lap.
 | Snow Day | Nobody has won by round end: the team with the most painted cells wins (a tie, nobody) |
 
 **Rounds**
-- A round is 5 minutes (6,000 ticks, 5 drops). The last 200 ticks are the Christmas Truce: nothing about the game changes (no paint, hits, pickups, deliveries, suits, loads or wins), but you can still throw things at people.
+- A round is 5 minutes (6,000 ticks, 5 drops). The last 200 ticks are the Christmas Truce: scoring freezes (no paint, hits, pickups, deliveries, suits, loads or wins), but you can still throw things at people, and crowns can still change hands (C, and the conscript run every 20 ticks).
 - A banner names the winning team and its path, for example "Team Candy Cane win by Sleigh Ride!". Then everyone goes back to being an Elf with no present, every crown empties, stockings, crowns and loads reset, and Fresh Snowfall wipes the map.
 - Your points for the round are Fresh Tracks (the cells you converted to your team) plus merit: topple +50, wrap +10, freeze +5, suiting up +5, and +2 for each present you deliver. The round board ranks the top 10 by points. Frost points (your core USE balance) are never reset.
 
@@ -112,7 +112,7 @@ The server logs two kinds of line to stderr. Every 5 s, a stats line: players, t
 
 - **Spawn rule.** Players spawn away from Santa's current drop and from crowds. That is a gameplay rule, allowed by `CORE.md`.
 - **The `flags` byte** carries team, role, whether you are out, and the throw tier and direction. It is game-defined, as `CORE.md` allows. Layout below.
-- **Pushes.** Every extension push (0xA0 to 0xA4) goes to every player, on one code path, whether human or bot. In a 200-player local run the extension frames were about 21% of egress (19.5 bytes per player per tick out of about 92). That is high because per-player traffic is small at 200 players. Computed at about 3 KB per player per tick, the roughly 19k-player regime, it was about 0.65%, over our own 0.5% target. PAINT_WINDOW was about three quarters of those bytes, so it now goes every 40 ticks instead of 20. Computed the same way, that brings the share to about 0.4%. AIM, TEAM_PICK and CROWN are player inputs. If a player doesn't send them, the server falls back to nearest-enemy targeting, auto-balance and conscript Queens.
+- **Pushes.** Every extension push (0xA0 to 0xA4) goes to every player, on one code path, whether human or bot. In the 200-player CI-replica run the extension frames are 11.6 to 15.1% of egress. That is high because per-player traffic is small at 200 players. PAINT_WINDOW was about three quarters of the extension bytes, so it now goes every 40 ticks instead of 20; before that, the 200-player share was about 21% (19.5 bytes per player per tick out of about 92). Computed at about 3 KB per player per tick, the roughly 19k-player regime, the halving takes the share from about 0.65%, over our own 0.5% target, to about 0.4%. AIM, TEAM_PICK and CROWN are player inputs. If a player doesn't send them, the server falls back to nearest-enemy targeting, auto-balance and conscript Queens.
 - **Pacing.** Not implemented in this version. The plan is a fixed send slot per client within the tick, to spread egress evenly. Today each client is sent as soon as it is built.
 - **LEAVE radius.** 155, the standard. Nothing non-standard has shipped.
 - **sysctls.** `setup.sh` sets one: `net.core.rmem_max=67108864`, which raises the kernel's receive-buffer cap to 64 MB. The server asks for 16 MiB receive and 1 MiB send per socket.
@@ -130,7 +130,7 @@ The server logs two kinds of line to stderr. Every 5 s, a stats line: players, t
 
 - A throw's tier is set on the landing tick and held for 4 ticks. Clients react to the rising edge, and keep the player's last role while a throw shows.
 - Tier 7 is a status, never a throw: a frozen Elf (code 0) or a melted Queen (code 3). Out wins over a showing throw.
-- An Elf with no present and no throw showing sends the bare team byte, exactly as before roles existed. So does every bot Elf most of the time.
+- An Elf with no present, no throw showing and not out sends the bare team byte, exactly as before roles existed. So does every bot Elf most of the time.
 
 The octant is the throw direction rounded to the nearest 45 degrees: 0 is +x, 2 is +y, 4 is -x, 6 is -y (y grows downward, as in the world). Flags never trigger an extra record outside a player's phase.
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventText, winBanner, matchPoint, selfPopups, tickerKeeps, Hud } from '../js/hud.js';
+import { eventText, winBanner, matchPoint, selfPopups, tickerKeeps, leavesTracks, Hud } from '../js/hud.js';
 import { decodeFlags } from '../js/roles.js';
 
 const names = (id) => ({ 7: 'Kai' })[id] || '';
@@ -70,4 +70,25 @@ test('Hud.onScores: the first instant win of a round starts its banner once; far
   assert.equal(h.instant.at, 1000, 'not again in the same round');
   h.onScores(sc(6700, { team: 2, path: 0 }), 9000, 3, new Set());
   assert.deepEqual(h.instant, { round: 2, at: 9000, team: 2, path: 0 }, 'a new round can show its own');
+});
+
+test('Hud.onScores: a win already standing in your first SCORES (a reload) shows no banner, in that round or later in it', () => {
+  const h = new Hud(names), sc = (tick, win) => ({ tick, win, events: [] }), showing = (t) => !!h.instant && t - h.instant.at < 6000;
+  h.onScores(sc(740, { team: 0, path: 1 }), 1000, 3, new Set());
+  assert.equal(showing(1000), false, 'the WON pill tells a late joiner');
+  h.onScores(sc(780, { team: 0, path: 1 }), 3000, 3, new Set());
+  assert.equal(showing(3000), false, 'not on the second SCORES either');
+  h.onScores(sc(6700, { team: 2, path: 0 }), 9000, 3, new Set());
+  assert.equal(showing(9000), true, 'a win you see happen still shows');
+});
+
+test('leavesTracks: no footprints while out or in the truce (the last 200 ticks of a round)', () => {
+  const len = 6000, off = 600;
+  assert.equal(leavesTracks(false, 700, len, off), true);
+  assert.equal(leavesTracks(true, 700, len, off), false, 'out');
+  assert.equal(leavesTracks(false, 6399, len, off), true, 'the last tick before the truce');
+  assert.equal(leavesTracks(false, 6400, len, off), false, 'the truce');
+  assert.equal(leavesTracks(false, 6599, len, off), false);
+  assert.equal(leavesTracks(false, 6600, len, off), true, 'the new round');
+  assert.equal(leavesTracks(false, 400, len, off), false, "the warm-up's truce");
 });

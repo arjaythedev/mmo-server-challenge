@@ -72,7 +72,7 @@ test('frames_roundtrip: extension opcodes', () => {
   assert.equal(mm.cells.length, 2500);
   assert.deepEqual([...mm.cells.slice(0, 8)], [1, 2, 3, 4, 5, 6, 7, 0]);
   assert.deepEqual(one(frame(0xa4, ['u32', 2], ['u8', 2], ['str', 'A'], ['u8', 1], ['u32', 50], ['str', 'Bee'], ['u8', 3], ['u32', 40])), {
-    op: 0xa4, round: 2, rows: [{ name: 'A', team: 1, fresh: 50 }, { name: 'Bee', team: 3, fresh: 40 }],
+    op: 0xa4, round: 2, rows: [{ name: 'A', team: 1, points: 50 }, { name: 'Bee', team: 3, points: 40 }],
   });
 });
 

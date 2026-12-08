@@ -107,7 +107,7 @@ export function decode(op, view) {
     }
     case 0xa4: {
       o = { round: r.u32(), rows: [] };
-      for (let i = r.u8(); i > 0; i--) o.rows.push({ name: r.str(), team: r.u8(), fresh: r.u32() });
+      for (let i = r.u8(); i > 0; i--) o.rows.push({ name: r.str(), team: r.u8(), points: r.u32() });
       break;
     }
     default: return null;

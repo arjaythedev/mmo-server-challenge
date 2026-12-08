@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { HotspotForecast } from '../js/forecast.js';
-import { ROLE, RULES, THREAT, decodeFlags, beats, passAt, markFor, roleName, unpackMeters, unpackWin, namedIds } from '../js/roles.js';
+import { ROLE, RULES, THREAT, decodeFlags, beats, passAt, markFor, roleName, unpackMeters, unpackWin, namedIds, inEffectRange } from '../js/roles.js';
 
 const f = (team, tier, hi) => team | (tier << 2) | (hi << 5);
 
@@ -88,4 +88,12 @@ test('namedIds: you, every Queen and Yeti, and the k nearest others', () => {
   assert.deepEqual(ids(6), [1, 11, 12, 13, 14, 15, 16, 20, 21], 'a near Yeti does not take a nearest slot');
   assert.deepEqual(ids(0), [1, 20, 21]);
   assert.deepEqual(ids(), ids(6), 'k defaults to 6');
+});
+
+test('inEffectRange: an aim point within RULES.effect (80) of you, edge included', () => {
+  const me = { x: 1000, y: 1000 };
+  assert.equal(inEffectRange(me, [1000, 1000]), true, 'at your feet');
+  assert.equal(inEffectRange(me, [1048, 1064]), true, 'exactly 80');
+  assert.equal(inEffectRange(me, [1048, 1064.5]), false, 'just past 80');
+  assert.equal(inEffectRange(me, [880, 1000]), false, '120, the throw clamp');
 });

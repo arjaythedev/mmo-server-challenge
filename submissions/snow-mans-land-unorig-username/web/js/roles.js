@@ -16,6 +16,9 @@ export function markFor(me, e, d) {
   return beats(e.role, me.role) && d <= THREAT ? 'threat' : null;
 }
 
+// Whether an aimed throw at aim ([x, y]) lands close enough to you ({x, y}) to freeze, wrap, topple or suit (EFFECT_RANGE on the server).
+export const inEffectRange = (self, aim) => Math.hypot(aim[0] - self.x, aim[1] - self.y) <= RULES.effect;
+
 // Ids whose names are drawn: yours, every Queen and Yeti, and the k nearest others (the rest of the crowd stays nameless).
 export function namedIds(self, ents, k = 6) {
   const ids = new Set([self.id]), big = (e) => e.role === ROLE.QUEEN || e.role === ROLE.YETI, d = (e) => Math.hypot(e.x - self.x, e.y - self.y);

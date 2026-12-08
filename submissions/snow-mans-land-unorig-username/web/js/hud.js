@@ -19,6 +19,8 @@ export function clock(tick, len, off) {
   const into = tick < off ? tick + len - off : (tick - off) % len;
   return { round: roundOf(tick, len, off), left: len - into, truce: into >= len - TRUCE };
 }
+// The server paints no footprints for a player who is out, nor in the truce.
+export const leavesTracks = (out, tick, len, off) => !out && !clock(tick, len, off).truce;
 // A round's winner: its win (the SCORES byte, or a WIN event), else Snow Day to the unique territory leader of its last SCORES.
 export function winBanner(win, last) {
   if (win) return { team: win.team, path: win.path };
@@ -79,9 +81,10 @@ export class Hud {
   hello(m) { this.len = m.roundLen; this.off = m.roundOffset; this.targets = m.targets; }
   // selfId: your id; near: ids of the players within 150 units of you, for the ticker.
   onScores(m, time, selfId, near) {
-    const r = roundOf(m.tick, this.len, this.off);
+    const r = roundOf(m.tick, this.len, this.off), first = !this.lastByRound.size;
     this.s = m; this.lastByRound.set(r, m);
-    if (m.win && this.instant?.round !== r) this.instant = { round: r, at: time, ...m.win };
+    // a win already standing in your first SCORES (a reload) is recorded as long expired: the WON pill tells you
+    if (m.win && this.instant?.round !== r) this.instant = { round: r, at: first ? -Infinity : time, ...m.win };
     for (const e of m.events) {
       if (e.kind === 9) this.wins.set(e.x === 3 ? r - 1 : r, { team: e.team & 3, path: e.x & 3, id: e.id }); // Snow Day comes on the wipe tick
       if (tickerKeeps(e, selfId, near)) this.ticker.push({ text: eventText(e, this.names), team: e.team & 3, at: time });
@@ -133,7 +136,7 @@ export class Hud {
     if (this.board.length) {
       plate(rx, m + 116 * u, 200 * u, (14 + this.board.length * 16) * u);
       font(12);
-      this.board.forEach((r, i) => text(`${i + 1}. ${r.name}  ${r.fresh}`, rx + 10 * u, m + 134 * u + i * 16 * u, TEAMS[r.team & 3].color));
+      this.board.forEach((r, i) => text(`${i + 1}. ${r.name}  ${r.points}`, rx + 10 * u, m + 134 * u + i * 16 * u, TEAMS[r.team & 3].color));
     }
     // event ticker, bottom left
     this.ticker = this.ticker.filter((e) => o.time - e.at < 9000);

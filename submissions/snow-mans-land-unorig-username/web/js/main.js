@@ -11,9 +11,9 @@ import { draw, pxPerUnit } from './render.js';
 import { titleScreen, toast, TEAMS } from './ui.js';
 import { PaintCanvas } from './paint.js';
 import { Throws, SPLAT_R, landing } from './throws.js';
-import { Hud, roundOf, selfPopups } from './hud.js';
+import { Hud, roundOf, selfPopups, leavesTracks } from './hud.js';
 import { sound } from './audio.js';
-import { ROLE, decodeFlags, passAt } from './roles.js';
+import { ROLE, RULES, decodeFlags, passAt, inEffectRange } from './roles.js';
 
 const TICK_MS = 50, HOTSPOT_EVERY = 1200, DIRS = 64, MAX_CATCHUP = 200;
 
@@ -70,7 +70,7 @@ Object.assign(ctx.handlers, {
   0x82: (m) => {
     for (const r of m.recs) {
       const prev = last.get(r.id);
-      paint.footprint(r.x, r.y, r.flags & 3, m.tick, prev && m.tick - prev[2] <= 8 ? prev : null);
+      if (leavesTracks(((r.flags >> 2) & 7) === 7, m.tick, hud.len, hud.off)) paint.footprint(r.x, r.y, r.flags & 3, m.tick, prev && m.tick - prev[2] <= 8 ? prev : null);
       last.set(r.id, [r.x, r.y, m.tick]);
       throws.onFlags(r.id, r.flags, m.tick);
     }
@@ -80,7 +80,7 @@ Object.assign(ctx.handlers, {
   0x87: (m) => {
     throws.onFlags(ctx.self.id, m.flags, m.tick);
     const r = roundOf(m.tick, hud.len, hud.off), s = ctx.self, cur = { role: s.role, gift: s.gift, out: s.out };
-    if (curRound !== null && r !== curRound) { paint.wipe(); hud.reset(); } // Fresh Snowfall: every role resets, so no pop-ups
+    if (curRound !== null && r !== curRound) { paint.wipe(); hud.reset(); ctx.scores = null; } // Fresh Snowfall: every role resets, so no pop-ups
     else for (const t of selfPopups(selfWas, cur)) hud.popup(t, performance.now());
     selfWas = cur; curRound = r;
   },
@@ -97,7 +97,7 @@ Object.assign(ctx.handlers, {
 let prevSelf = null;
 ctx.onTick.push((t) => {
   const [x, y] = ctx.predictor.position();
-  paint.footprint(x, y, ctx.self.team, t, prevSelf);
+  if (leavesTracks(ctx.self.out, t, hud.len, hud.off)) paint.footprint(x, y, ctx.self.team, t, prevSelf);
   prevSelf = [x, y];
 });
 // overlays: throw arcs and splats, the cursor with its cooldown ring, then the HUD
@@ -105,9 +105,14 @@ ctx.overlays.push((g, v) => {
   const now = performance.now();
   throws.draw(g, v, now, TEAMS.map((t) => t.color));
   if (mouse && ctx.predictor) {
-    const cd = throws.cooldown();
-    g.strokeStyle = cd ? 'rgba(18,32,43,0.5)' : '#12202b'; g.lineWidth = 3;
-    g.beginPath(); g.arc(mouse[0], mouse[1], 16, 0, 7); g.stroke();
+    // every throw is aimed, and an aimed throw only hits within RULES.effect of you: a faint ring there, and a dashed cursor past it
+    const cd = throws.cooldown(), near = !aimWorld || inEffectRange(ctx.self, aimWorld);
+    g.globalAlpha = 0.25; g.setLineDash([6, 8]); g.strokeStyle = '#12202b'; g.lineWidth = 1.5;
+    g.beginPath(); g.arc(v.sx(ctx.self.x), v.sy(ctx.self.y), RULES.effect * v.k, 0, 7); g.stroke();
+    g.globalAlpha = 1; g.setLineDash(near ? [] : [5, 5]);
+    g.strokeStyle = cd || !near ? 'rgba(18,32,43,0.5)' : '#12202b'; g.lineWidth = 3;
+    g.beginPath(); g.arc(mouse[0], mouse[1], 16, 0, 7); g.stroke(); g.setLineDash([]);
+    if (!near) { g.font = `600 ${Math.round(12 * Math.max(0.8, v.h / 1080))}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = 'rgba(18,32,43,0.7)'; g.fillText('too far', mouse[0], mouse[1] + 32); }
     if (cd) { g.strokeStyle = '#e0a800'; g.lineWidth = 5; g.beginPath(); g.arc(mouse[0], mouse[1], 16, -Math.PI / 2, -Math.PI / 2 + cd * 2 * Math.PI); g.stroke(); }
   }
   hud.draw(g, v, { tick: estTick(), time: now, paint: paintCv, self: ctx.predictor ? ctx.self : null, next: v.next });

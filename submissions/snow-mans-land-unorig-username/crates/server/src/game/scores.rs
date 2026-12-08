@@ -84,12 +84,14 @@ pub fn leader(v: &[u32; TEAMS]) -> Option<u8> {
 }
 
 /// Competition ranking of the live slots by `points` (Fresh Tracks plus merit), highest first (1, 2, 2, 4), capped at u16::MAX;
-/// 0 for a dead slot.
-pub fn ranks(points: &[u32], alive: &[bool]) -> Vec<u16> {
-    let mut live: Vec<u32> = points.iter().zip(alive).filter(|p| *p.1).map(|p| *p.0).collect();
+/// 0 for a dead slot. Written into `out`; `live` is scratch. Both are cleared first and keep their capacity.
+pub fn ranks(points: &[u32], alive: &[bool], live: &mut Vec<u32>, out: &mut Vec<u16>) {
+    live.clear();
+    live.extend(points.iter().zip(alive).filter(|p| *p.1).map(|p| *p.0));
     live.sort_unstable_by(|a, b| b.cmp(a));
     let rank = |f: u32| (1 + live.partition_point(|&g| g > f)).min(u16::MAX as usize) as u16;
-    points.iter().zip(alive).map(|(&f, &a)| if a { rank(f) } else { 0 }).collect()
+    out.clear();
+    out.extend(points.iter().zip(alive).map(|(&f, &a)| if a { rank(f) } else { 0 }));
 }
 
 #[cfg(test)]
@@ -162,6 +164,12 @@ mod tests {
 
     #[test]
     fn ranks_competition() {
+        // through fresh buffers holding stale values, which must not leak into the result
+        let ranks = |points: &[u32], alive: &[bool]| {
+            let mut out = vec![7; 2];
+            ranks(points, alive, &mut vec![9; 3], &mut out);
+            out
+        };
         let fresh = [5, 3, 3, 1, 9, 0, 3];
         let alive = [true, true, true, true, false, true, true];
         assert_eq!(ranks(&fresh, &alive), [1, 2, 2, 5, 0, 6, 2]);
