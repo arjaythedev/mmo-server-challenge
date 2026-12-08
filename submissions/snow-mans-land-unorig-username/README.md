@@ -63,7 +63,7 @@ The first win of a round stands. Later ones in the same round are a victory lap.
 |---|---|
 | Snowdown | Your Yetis topple enemy Queens 3 times |
 | Stuffed Stocking | Your stocking reaches the target: max(30, players online / 4) presents, rounded down, so 250 at 1,000 players. It is checked at each delivery and sent in SCORES |
-| Sleigh Ride | At each drop jump, the team with the most paint in the ring Santa is leaving gets a sleigh load (a tie gives nobody one). 3 loads win, and a round holds 5 jumps |
+| Sleigh Ride | At each drop jump, the team with the most paint in the ring Santa is leaving gets a sleigh load (a tie gives nobody one). 3 loads in a row win (a load for one team sends every rival back to 0; a tie or an empty ring changes nothing), and a round holds 5 jumps |
 | Snow Day | Nobody has won by round end: the team with the most painted cells wins (a tie, nobody) |
 
 **Rounds**
@@ -147,7 +147,7 @@ The octant is the throw direction rounded to the nearest 45 degrees: 0 is +x, 2 
 **SCORES fields**
 - `team territory` is painted cells. `team players`, `stocking` and `stocking_target` saturate.
 - `stocking_target` is the live Stuffed Stocking target, max(30, players online / 4). GAME_HELLO's `stocking_min` is its floor, 30.
-- `crowns_loads`: team t's crowns in bits 4t to 4t+1 and its sleigh loads in bits 4t+2 to 4t+3, each capped at 3.
+- `crowns_loads`: team t's crowns in bits 4t to 4t+1 and its sleigh loads (the current streak) in bits 4t+2 to 4t+3, each capped at 3.
 - `pass`: bits 0-4 are the suits left at the Yeti Pass; bit 7 is set when your team's crown is held by a volunteer. Clients compute the pass position from the hotspot seed.
 - `win`: 0 while nobody has won this round, else `0x80 | path << 2 | team`, with path 0 Snowdown, 1 Stocking, 2 Sleigh.
 - `queen_x, queen_y`: your team's Queen in whole units, or `0xFFFF, 0xFFFF` when the crown is empty.

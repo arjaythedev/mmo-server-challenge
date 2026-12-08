@@ -102,3 +102,12 @@ test('present melt timer: pickup tick from the flags, warn at 15 s left, gone wi
   assert.deepEqual([1399, 1400, 1699, 1700].map((t) => meltWarnDue(500, t)), [false, true, true, false]);
   assert.equal(meltWarnDue(null, 9999), false);
 });
+
+test('Hud.onScores: a SLEIGH that resets a team on 2 puts "Streak broken!" in the ticker', () => {
+  const h = new Hud(names), sc = (tick, loads, events = []) => ({ tick, win: null, loads, events });
+  h.onScores(sc(700, [0, 2, 0, 0]), 0, 3, new Set());
+  h.onScores(sc(740, [0, 0, 1, 0], [{ id: 0, kind: 7, team: 2, x: 0, y: 0 }]), 1000, 3, new Set());
+  assert.deepEqual(h.ticker.map((e) => e.text), ["Santa's sleigh loads up for Team Yellow Snow!", 'Streak broken! The Evergreens are back to 0']);
+  h.onScores(sc(780, [0, 0, 1, 0]), 2000, 3, new Set());
+  assert.equal(h.ticker.length, 2, 'no repeat');
+});

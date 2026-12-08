@@ -88,12 +88,16 @@ export class Hud {
   // selfId: your id; near: ids of the players within 150 units of you, for the ticker.
   onScores(m, time, selfId, near) {
     const r = roundOf(m.tick, this.len, this.off), first = !this.lastByRound.size;
+    const prev = this.s; // a rival's load zeroes a team that was one load from winning: say so
     this.s = m; this.lastByRound.set(r, m);
     // a win already standing in your first SCORES (a reload) is recorded as long expired: the WON pill tells you
     if (m.win && this.instant?.round !== r) this.instant = { round: r, at: first ? -Infinity : time, ...m.win };
     for (const e of m.events) {
       if (e.kind === 9) this.wins.set(e.x === 3 ? r - 1 : r, { team: e.team & 3, path: e.x & 3, id: e.id }); // Snow Day comes on the wipe tick
       if (tickerKeeps(e, selfId, near)) this.ticker.push({ text: eventText(e, this.names), team: e.team & 3, at: time });
+    }
+    if (prev?.loads && m.loads && m.events.some((e) => e.kind === 7)) {
+      for (let t = 0; t < 4; t++) if (prev.loads[t] === 2 && m.loads[t] === 0) this.ticker.push({ text: `Streak broken! ${TEAMS[t].name} ${TEAMS[t].name.startsWith('The ') ? 'are' : 'is'} back to 0`, team: t, at: time });
     }
     this.ticker = this.ticker.slice(-6);
   }
@@ -114,7 +118,7 @@ export class Hud {
     // team panel, top left: one row per team under the four ways to win, then the Snow Day clock
     const mp = matchPoint(s, this.targets);
     plate(m, m, 540 * u, 144 * u); // wide enough for the WON and MATCH POINT pills at 436
-    font(10); [['Snow Day', 100], ['Stuffed Stocking', 155], ['Snowdown', 325], ['Sleigh', 385]].forEach(([h, x]) => text(h, X(x), m + 14 * u, '#46606f'));
+    font(10); [['Snow Day', 100], ['Stuffed Stocking', 155], ['Snowdown', 325], ['Sleigh (in a row)', 385]].forEach(([h, x]) => text(h, X(x), m + 14 * u, '#46606f'));
     TEAMS.forEach((t, i) => {
       const y = m + 24 * u + i * 22 * u, st = s?.stocking[i] || 0;
       this.shown[i] += ((s?.territory[i] || 0) - this.shown[i]) * 0.1;

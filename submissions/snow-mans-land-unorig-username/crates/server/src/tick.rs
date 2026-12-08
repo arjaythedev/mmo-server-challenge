@@ -354,8 +354,10 @@ impl Game {
         if jump {
             debug_assert!(!truce);
             if let Some(team) = ring_leader(&self.paint, &self.zone) {
-                let old = self.zone.centre();
-                self.royal.loads[team as usize] += 1;
+                let (old, prev) = (self.zone.centre(), self.royal.loads);
+                // 3 in a row: a load for one team zeroes every rival's streak
+                self.royal.loads = [0; 4];
+                self.royal.loads[team as usize] = prev[team as usize] + 1;
                 self.push_royal(tick, Event { id: tick / every - 1, kind: SLEIGH, team, x: old.0 as u16, y: old.1 as u16 });
                 self.check_win(tick, team, 0, None);
             }
@@ -908,6 +910,26 @@ mod tests {
         let mut ev = Vec::new();
         g.events(1239, &mut ev);
         assert!(ev.contains(&Event { id: 0, kind: WIN, team: 0, x: 2, y: 0 }), "{ev:?}");
+    }
+
+    #[test]
+    fn sleigh_tie_keeps_streak() {
+        let mut g = game();
+        g.royal.loads = [2, 1, 0, 0];
+        run(&mut g, 1190..1201);
+        assert_eq!(g.royal.loads, [2, 1, 0, 0], "an empty ring loads nobody and resets nobody");
+    }
+
+    #[test]
+    fn sleigh_rival_resets_streak() {
+        let mut g = game();
+        let mut h0 = HotspotPath::new(42, &g.map);
+        h0.seek(0, &g.map);
+        let b = join_team(&mut g, 1190, (h0.x as f32, h0.y as f32), 1);
+        assert_eq!(g.players.team[b], 1);
+        g.royal.loads = [2, 0, 1, 0];
+        run(&mut g, 1190..1201);
+        assert_eq!(g.royal.loads, [0, 1, 0, 0], "team 1 takes a load, every rival is back to 0");
     }
 
     fn seed(g: &mut Game) {

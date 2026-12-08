@@ -21,7 +21,7 @@ export function titleScreen(root) {
       <p class="how"><b>Four ways to win a round</b></p>
       <ul><li><b>Snowdown:</b> topple 3 enemy Queens.</li>
       <li><b>Stuffed Stocking:</b> carry presents from Santa's ring to your Queen.</li>
-      <li><b>Sleigh Ride:</b> most paint in Santa's ring when he lifts off, 3 times.</li>
+      <li><b>Sleigh Ride:</b> most paint in Santa's ring when he lifts off, 3 times in a row.</li>
       <li><b>Snow Day:</b> most snow painted when time runs out.</li></ul>
       <input id="nm" type="text" maxlength="16" placeholder="Your name" autocomplete="off">
       <div class="teams"></div>
