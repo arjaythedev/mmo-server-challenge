@@ -11,7 +11,7 @@ import { draw, pxPerUnit } from './render.js';
 import { titleScreen, toast, TEAMS } from './ui.js';
 import { PaintCanvas } from './paint.js';
 import { Throws, SPLAT_R, landing } from './throws.js';
-import { Hud, selfPopups, leavesTracks, pickedAtNext, meltWarnDue } from './hud.js';
+import { Hud, selfPopups, leavesTracks, pickedAtNext, meltWarnDue, crownRefusal } from './hud.js';
 import { sound } from './audio.js';
 import { ROLE, RULES, THREAT, decodeFlags, passAt, inEffectRange } from './roles.js';
 
@@ -132,7 +132,7 @@ Object.assign(ctx.handlers, {
     s.pickedAt = pickedAtNext(selfWas, cur, m.tick, s.pickedAt ?? null);
     if (s.pickedAt != null) s.lastPick = s.pickedAt; // the next present comes 200 ticks after it
     s.outAt = cur.out ? (selfWas?.out ? s.outAt : m.tick) : null;
-    if (!s.meltWarned && meltWarnDue(s.pickedAt, m.tick)) { s.meltWarned = true; hud.popup('Present melts 0:15', performance.now()); }
+    if (!s.meltWarned && meltWarnDue(s.pickedAt, m.tick, hud.end)) { s.meltWarned = true; hud.popup('Present melts 0:15', performance.now()); }
     selfWas = cur; curStart = hud.start;
     think(m.tick);
   },
@@ -176,11 +176,10 @@ canvas.addEventListener('pointerdown', (e) => { if (e.button === 0) { holding = 
 addEventListener('pointerup', () => { holding = false; });
 addEventListener('keydown', (e) => { if (e.code === 'Space' && !typing(e)) { holding = true; e.preventDefault(); } });
 addEventListener('keyup', (e) => { if (e.code === 'Space') holding = false; });
-addEventListener('keydown', (e) => { // C: take your team's crown (the server ignores it from a player who is out)
+addEventListener('keydown', (e) => { // C: take your team's crown, or keep it as its conscript Queen
   if (e.key.toLowerCase() !== 'c' || e.repeat || typing(e)) return;
-  if (ctx.self.role === ROLE.QUEEN) toast("You're already the Queen", 2000);
-  else if (ctx.scores?.volunteer) toast('Your crown is taken by a volunteer', 2000);
-  else if (ctx.self.out) toast('Thaw out first', 2000);
+  const no = crownRefusal(ctx.self.role, !!ctx.scores?.volunteer, ctx.self.out);
+  if (no) toast(no, 2000);
   else ctx.net.send(enc.crown());
 });
 

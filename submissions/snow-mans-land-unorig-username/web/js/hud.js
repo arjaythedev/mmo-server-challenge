@@ -56,15 +56,17 @@ export function selfPopups(p, c) {
   if (c.role === ROLE.YETI && p.role !== ROLE.YETI) return ["Suit up! You're a Yeti"];
   if (c.role === ROLE.QUEEN && p.role !== ROLE.QUEEN) return ["Crowned! You're the Queen"];
   if (c.role === ROLE.ELF && p.role === ROLE.YETI) return ['Wrapped! Back to Elf'];
+  if (c.role === ROLE.ELF && p.role === ROLE.QUEEN) return ["Crown passed on: stay near Santa's ring"]; // a stray conscript, handed on
   if (c.role === ROLE.ELF && p.role === ROLE.ELF && c.gift !== p.gift) return [c.gift ? '+1 present' : 'Delivered!'];
   return [];
 }
 
-// Your present melts 1200 ticks after the pickup; warn with 15 s (300 ticks) left.
+// Your present melts 1200 ticks after the pickup; warn with 15 s (300 ticks) left, but not with the wipe (end) 200
+// ticks or less away: nothing melts in the truce, and the wipe takes the present.
 export const MELT_TICKS = 1200, MELT_WARN_TICKS = 900;
 // The pickup tick of your own present: set on the TICK_END where an Elf's flags go from code 0 to 1, cleared when it is gone.
 export const pickedAtNext = (p, c, tick, at) => (c.role !== ROLE.ELF || !c.gift ? null : p && !p.gift ? tick : at);
-export const meltWarnDue = (at, tick) => at != null && tick - at >= MELT_WARN_TICKS && tick - at < MELT_TICKS;
+export const meltWarnDue = (at, tick, end) => at != null && end - tick > TRUCE && tick - at >= MELT_WARN_TICKS && tick - at < MELT_TICKS;
 
 export const fmtClock = (ticks) => { const s = Math.max(0, Math.ceil(ticks / 20)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 // n: the round number, 0 for the warm-up, null until the first ROUND_BOARD names it.
@@ -114,15 +116,15 @@ export function goalFor(st) {
 const left = (at, n, tick) => Math.max(0, (at ?? tick) + n - tick);
 const DIRECTOR = [ // in priority order; each gives its line, or null when it does not apply
   (st) => st.out && (st.role === ROLE.QUEEN ? `Melted: back in ${Math.ceil(left(st.outAt, MELTED, st.tick) / 20)} s` : `Frozen: thaw in ${(left(st.outAt, FROZEN, st.tick) / 20).toFixed(1)} s`),
-  (st) => st.gift && (st.wipeIn <= TRUCE ? `Truce: no deliveries · Fresh Snowfall in ${fmtClock(st.wipeIn)}` // deliveries freeze in the truce
-    : `Deliver: ${goalFor(st) === 'queen' ? `Queen ${Math.round(dist(st, st.queen) / SPEED)} s away` : "meet your Queen at Santa's ring"}` // as the arrow says
-      + ` · melts ${fmtClock(left(st.pickedAt, MELT_TICKS, st.tick))}${st.pass && st.suits === 0 && st.queen && dist(st, st.pass) < dist(st, st.queen) ? ' · Yeti Pass empty' : ''}`),
+  (st) => st.wipeIn <= TRUCE && `Truce: Fresh Snowfall in ${fmtClock(st.wipeIn)}`, // nothing scores in the truce
+  (st) => st.gift && `Deliver: ${goalFor(st) === 'queen' ? `Queen ${Math.round(dist(st, st.queen) / SPEED)} s away` : "meet your Queen at Santa's ring"}` // as the arrow says
+    + ` · melts ${fmtClock(left(st.pickedAt, MELT_TICKS, st.tick))}${st.pass && st.suits === 0 && st.queen && dist(st, st.pass) < dist(st, st.queen) ? ' · Yeti Pass empty' : ''}`,
   (st) => st.role === ROLE.ELF && st.lastPick != null && st.tick - st.lastPick < PICK && `Next present in ${fmtClock(st.lastPick + PICK - st.tick)}`,
   (st) => st.role === ROLE.ELF && !st.volunteer && st.ring && dist(st, st.ring) <= 400 && "Press C: be your team's Queen",
-  (st) => (st.role === ROLE.QUEEN ? `Walk into teammates carrying gift boxes: stocking ${st.stocking}/${st.target}`
+  (st) => (st.role === ROLE.QUEEN ? (st.volunteer ? `Walk into teammates carrying gift boxes: stocking ${st.stocking}/${st.target}` : "Stay near Santa's ring, or press C to keep the crown")
     : st.role === ROLE.YETI ? `Hunt enemy Queens (gold halos): ${st.crowns}/${st.crownsToWin} topples` : "Grab a present in Santa's ring"),
 ];
-// The director line {cond (1-5), at, text}: the first condition that holds wins. A line holds at least 3 s against a less
+// The director line {cond (1-6), at, text}: the first condition that holds wins. A line holds at least 3 s against a less
 // urgent one (a more urgent one shows at once), and keeps its object while its text is unchanged, so it is measured once.
 export function director(st) {
   const h = st.held;
@@ -137,12 +139,16 @@ export function director(st) {
 const up = (r) => roleName(r).toUpperCase();
 export const badgeText = (r, team, out) =>
   `You: ${up(r)} (${short(team)}${out ? (r === ROLE.QUEEN ? ', melted' : ', frozen') : ''}), beats ${up(ROLES.find((x) => beats(r, x)))}, fears ${up(ROLES.find((x) => beats(x, r)))}`;
-const ORDERS_LINE = { [ROLE.ELF]: "Follow the big arrow to Santa's ring and grab a present", [ROLE.QUEEN]: 'Santa crowned you Queen! Meet your carriers', [ROLE.YETI]: 'Hunt enemy Queens (gold halos)' };
+const ORDERS_LINE = { [ROLE.ELF]: "Follow the big arrow to Santa's ring and grab a present", [ROLE.QUEEN]: "Santa crowned you Queen! Stay near Santa's ring to meet your carriers", [ROLE.YETI]: 'Hunt enemy Queens (gold halos)' };
 // The first-orders card's two lines; next: the goal arrow points at Santa's next ring.
 export const ordersText = (r, team, next = false) =>
   [`You're ${r === ROLE.ELF ? 'an' : 'a'} ${up(r)} on ${mid(team)}`, next ? "Follow the big arrow to Santa's next ring" : ORDERS_LINE[r]];
 // The join callout when Santa's ring lifts off before you could reach it: d units to the next ring, lands in `lift` ticks.
 export const calloutText = (d, lift) => `Santa's next ring: ${Math.round(d).toLocaleString('en-US')} away, lands in ${fmtClock(lift)}. Go!`;
+// What C says instead of sending CROWN, or null to send it: a volunteer's crown, yours or another's, stays put, and
+// the server ignores a player who is out. A conscript Queen's CROWN makes her a volunteer.
+export const crownRefusal = (role, volunteer, out) =>
+  volunteer ? (role === ROLE.QUEEN ? "You're already the Queen" : 'Your crown is taken by a volunteer') : out ? 'Thaw out first' : null;
 // The shared top-centre slot shows one item {kind, pri, end (tick)} at a time: the highest priority still live.
 export function slotTop(items, tick) {
   let top = null;
@@ -319,7 +325,7 @@ export class Hud {
     // with a pulsing C keycap on "Press C"
     const bl = this.badge, dl = this.line;
     if (me && bl && dl) {
-      const chip = dl.cond === 4 ? 26 * u : 0;
+      const chip = dl.cond === 5 ? 26 * u : 0; // "Press C"
       font(18, 800); const w1 = width(bl); font(15, 700); const w2 = width(dl) + chip;
       const bw = Math.max(w1, w2) + 28 * u, by = v.h - m - 52 * u, x2 = v.w / 2 - w2 / 2;
       plate(v.w / 2 - bw / 2, by, bw, 52 * u);
