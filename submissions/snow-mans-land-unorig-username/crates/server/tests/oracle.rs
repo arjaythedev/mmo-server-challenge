@@ -237,7 +237,7 @@ fn run_world(n: usize, side: f32, sampled: bool, seed: u64) {
             let ctx = |sid: usize| format!("n={n} t={t} viewer={vid} subject={sid}");
             let vp = now[vid];
             let pr = &mut pairs[row * ids..(row + 1) * ids];
-            view(t, vs, &sim.p, &g, &mut sim.m, &mut out);
+            view(t, vs, &sim.p, &g, sim.m.row_mut(vs), &mut out);
 
             for &lid in &out.leaves {
                 let sid = lid as usize;

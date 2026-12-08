@@ -1,7 +1,7 @@
 //! Per-viewer visibility (spec 6.4): near pass, phased far pass, leaves from the membership bitset.
 
 use crate::grid::{axis, Grid, GRID};
-use crate::players::Players;
+use crate::players::{Players, SLOTS_PER_WORKER};
 use std::cell::RefCell;
 
 const NEAR2: f32 = 50.0 * 50.0;
@@ -16,7 +16,9 @@ thread_local! {
     static SEEN: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
-/// One bitset row per viewer slot, one bit per subject slot.
+/// One bitset row per viewer slot, one bit per subject slot. Rows are viewer-major, so each worker's
+/// viewer rows form one contiguous chunk. A fresh slot's row must be zeroed (`clear_row`, or
+/// `row.fill(0)` on a row taken from a worker chunk) before its first `view`.
 pub struct Membership {
     words: usize,
     bits: Vec<u64>,
@@ -30,7 +32,24 @@ impl Membership {
 
     /// Call when the slot is (re)allocated, before its first `view`.
     pub fn clear_row(&mut self, viewer: usize) {
-        self.bits[viewer * self.words..(viewer + 1) * self.words].fill(0);
+        self.row_mut(viewer).fill(0);
+    }
+
+    pub fn row_mut(&mut self, viewer: usize) -> &mut [u64] {
+        &mut self.bits[viewer * self.words..(viewer + 1) * self.words]
+    }
+
+    /// Read before `worker_rows`: viewer v of worker w is
+    /// `chunk[(v - w * SLOTS_PER_WORKER) * wpr..][..wpr]`.
+    pub fn words_per_row(&self) -> usize {
+        self.words
+    }
+
+    /// One disjoint chunk per worker holding the rows of its `SLOTS_PER_WORKER` viewer slots.
+    pub fn worker_rows(&mut self, workers: usize) -> Vec<&mut [u64]> {
+        let rows: Vec<&mut [u64]> = self.bits.chunks_mut(SLOTS_PER_WORKER * self.words).collect();
+        assert_eq!(rows.len(), workers, "Membership::new(workers * SLOTS_PER_WORKER) expected");
+        rows
     }
 }
 
@@ -50,14 +69,13 @@ fn span(v: f32, r: f32) -> std::ops::RangeInclusive<usize> {
     axis(v - r - 0.01)..=axis(v + r + 0.01)
 }
 
-/// Spec 6.4 for one viewer at `tick`: touches only this viewer's membership row.
-pub fn view(tick: u32, viewer: usize, p: &Players, g: &Grid, m: &mut Membership, out: &mut ViewOut) {
+/// Spec 6.4 for one viewer at `tick`. `row` is this viewer's own membership row, the only state written.
+pub fn view(tick: u32, viewer: usize, p: &Players, g: &Grid, row: &mut [u64], out: &mut ViewOut) {
     out.info.clear();
     out.records.clear();
     out.leaves.clear();
     let ph = (tick % 4) as usize;
     let (vx, vy) = (p.x[viewer], p.y[viewer]);
-    let row = &mut m.bits[viewer * m.words..(viewer + 1) * m.words];
     SEEN.with_borrow_mut(|seen| {
         if seen.len() < row.len() {
             seen.resize(row.len(), 0);
@@ -128,7 +146,7 @@ mod tests {
     /// Builds the grid, runs `view` and returns the recorded ids in output order.
     fn step(tick: u32, v: usize, p: &Players, g: &mut Grid, m: &mut Membership, out: &mut ViewOut) -> Vec<u32> {
         g.build(p, tick);
-        view(tick, v, p, g, m, out);
+        view(tick, v, p, g, m.row_mut(v), out);
         out.records.chunks(13).map(|r| u32::from_le_bytes(r[..4].try_into().unwrap())).collect()
     }
 
@@ -175,5 +193,40 @@ mod tests {
             assert_eq!(info, match tick { 0 => vec![2], 3 => vec![3], _ => vec![] }, "info, tick {tick}");
             assert_eq!(out.leaves, if tick == 11 { vec![3] } else { vec![] }, "leaves, tick {tick}");
         }
+    }
+
+    #[test]
+    fn worker_rows_are_disjoint_and_match_row_mut() {
+        let mut p = Players::new(2);
+        let n = p.alive.len();
+        let (mut g, mut a, mut b) = (Grid::new(n), Membership::new(n), Membership::new(n));
+        let (mut out_a, mut out_b) = (ViewOut::default(), ViewOut::default());
+        let wpr = b.words_per_row();
+        // all in worker 1's slot range; id 4 (phase 0) is in view at 140, then walks out to 200
+        let [v, _, _, walker] = [(1, 0.0), (2, 30.0), (3, 120.0), (4, 140.0)].map(|(id, dx)| {
+            let s = p.alloc(1, id, 0).unwrap();
+            (p.x[s], p.y[s]) = (2000.0 + dx, 2000.0);
+            s
+        });
+        let local = v - SLOTS_PER_WORKER;
+        {
+            let rows = b.worker_rows(2);
+            assert!(rows.iter().all(|r| r.len() == SLOTS_PER_WORKER * wpr));
+            assert_eq!(rows[0].as_ptr_range().end, rows[1].as_ptr());
+        }
+        let mut leaves = 0;
+        for tick in 0..8 {
+            if tick == 4 {
+                p.x[walker] = 2200.0;
+            }
+            g.build(&p, tick);
+            view(tick, v, &p, &g, a.row_mut(v), &mut out_a);
+            let mut rows = b.worker_rows(2);
+            view(tick, v, &p, &g, &mut rows[1][local * wpr..][..wpr], &mut out_b);
+            assert_eq!((&out_a.info, &out_a.records, &out_a.leaves), (&out_b.info, &out_b.records, &out_b.leaves), "tick {tick}");
+            leaves += out_b.leaves.len();
+        }
+        assert_eq!(leaves, 1);
+        assert_eq!(a.row_mut(v), b.row_mut(v));
     }
 }
