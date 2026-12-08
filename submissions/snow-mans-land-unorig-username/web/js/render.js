@@ -2,6 +2,7 @@
 import { TEAMS } from './ui.js';
 
 const PX_PER_UNIT = 3.2; // at 1080p (spec 7.4): the 150-unit fog circle fills the screen height
+export const pxPerUnit = (h) => PX_PER_UNIT * (h / 1080);
 const FOG_NEAR = 120, FOG_FAR = 150; // units
 const SIZE = 10000;
 const R = 8; // player radius in units
@@ -65,6 +66,11 @@ export function draw(g, s) {
   g.fillStyle = '#eef4f8';
   const x0 = sx(0), y0 = sy(0), x1 = sx(SIZE), y1 = sy(SIZE);
   g.fillRect(x0, y0, x1 - x0, y1 - y0);
+  if (s.paint) { // only the visible part of the 400 x 400 canvas (a 32000 px destination is slow to clip)
+    const u = 25 * k, c0 = Math.max(0, Math.floor((-x0) / u)), r0 = Math.max(0, Math.floor((-y0) / u));
+    const c1 = Math.min(400, Math.ceil((w - x0) / u)), r1 = Math.min(400, Math.ceil((h - y0) / u));
+    if (c1 > c0 && r1 > r0) { g.imageSmoothingEnabled = true; g.drawImage(s.paint, c0, r0, c1 - c0, r1 - r0, x0 + c0 * u, y0 + r0 * u, (c1 - c0) * u, (r1 - r0) * u); }
+  }
   g.strokeStyle = 'rgba(120,150,170,0.22)'; g.lineWidth = 1; g.beginPath(); // faint grid so motion reads
   const half = Math.max(w, h) / 2 / k + 50;
   for (let gx = Math.max(0, Math.floor((cx - half) / 50) * 50); gx <= Math.min(SIZE, cx + half); gx += 50) { g.moveTo(sx(gx), 0); g.lineTo(sx(gx), h); }
@@ -107,5 +113,5 @@ export function draw(g, s) {
     g.font = '700 18px system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#12202b';
     g.fillText(`Incoming: Supply Drop in ${fmtClock(s.next.secs)}`, w / 2, 32);
   }
-  for (const fn of s.overlays || []) fn(g, { w, h, k, sx, sy, cam: s.cam });
+  for (const fn of s.overlays || []) fn(g, { w, h, k, sx, sy, cam: s.cam, next: s.next });
 }

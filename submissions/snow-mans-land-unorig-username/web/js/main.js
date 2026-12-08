@@ -7,8 +7,12 @@ import { connect } from './net.js';
 import { Predictor } from './predict.js';
 import { HotspotForecast } from './forecast.js';
 import { World, observe, isSnowman } from './world.js';
-import { draw } from './render.js';
-import { titleScreen, toast } from './ui.js';
+import { draw, pxPerUnit } from './render.js';
+import { titleScreen, toast, TEAMS } from './ui.js';
+import { PaintCanvas } from './paint.js';
+import { Throws, SPLAT_R, landing } from './throws.js';
+import { Hud, roundOf } from './hud.js';
+import { sound } from './audio.js';
 
 const TICK_MS = 50, HOTSPOT_EVERY = 1200, DIRS = 64, MAX_CATCHUP = 200;
 
@@ -34,6 +38,78 @@ export function dirIndex(dx, dy) {
   return Math.round((Math.atan2(dy, dx) / (2 * Math.PI)) * DIRS + DIRS) % DIRS;
 }
 const dirVec = (i) => (i < 0 ? [0, 0] : [Math.cos((i * 2 * Math.PI) / DIRS), Math.sin((i * 2 * Math.PI) / DIRS)]);
+
+// ---- game layer: paint, throws, HUD, sound ----
+const paintCv = Object.assign(document.createElement('canvas'), { width: 400, height: 400 });
+const paint = new PaintCanvas(paintCv.getContext('2d'));
+const hud = new Hud((id) => (id === ctx.self.id ? ctx.self.name : ctx.world.players.get(id)?.name || ''));
+const estTick = () => ctx.serverTick + (performance.now() - ctx.serverTickAt) / TICK_MS;
+let useSeq = 0, shakeUntil = 0, curRound = null, holding = false, mouse = null, aimWorld = null;
+const throws = new Throws({
+  send: (...f) => ctx.net.send(...f), now: estTick, seq: () => ++useSeq,
+  pos: () => (ctx.predictor ? ctx.predictor.position() : [NaN, NaN]),
+  onFire(e) {
+    const isSelf = e.id === ctx.self.id, p = isSelf ? ctx.predictor?.position() : ctx.world.players.get(e.id)?.s?.at(-1);
+    if (!p) return;
+    const from = Array.isArray(p) ? p : [p.x, p.y], aim = isSelf && throws.lastAim && estTick() - throws.lastAim.t < 12 ? [throws.lastAim.x, throws.lastAim.y] : null;
+    const to = landing(from, e.octant, aim), now = performance.now();
+    paint.splat(to[0], to[1], SPLAT_R[e.tier - 1], e.team, e.tick);
+    throws.addFx({ from, to, team: e.team, tier: e.tier, name: ctx.world.players.get(e.id)?.name }, now);
+    const vol = Math.max(0, 1 - Math.hypot(to[0] - ctx.self.x, to[1] - ctx.self.y) / 300);
+    sound('throw', vol * 0.6);
+    setTimeout(() => sound(e.tier >= 5 ? 'avalanche' : 'splat', vol), 350);
+    if (e.tier === 6 && vol > 0.3) shakeUntil = now + 600;
+  },
+});
+const last = new Map(); // id -> [x, y, tick] of the previous STATE sample, to fill footprints between samples
+Object.assign(ctx.handlers, {
+  0xa0: (m) => hud.hello(m),
+  0x82: (m) => {
+    for (const r of m.recs) {
+      const prev = last.get(r.id);
+      paint.footprint(r.x, r.y, r.flags & 3, m.tick, prev && m.tick - prev[2] <= 8 ? prev : null);
+      last.set(r.id, [r.x, r.y, m.tick]);
+      throws.onFlags(r.id, r.flags, m.tick);
+    }
+  },
+  0x83: (m) => { for (const id of m.ids) last.delete(id); throws.onLeave(m.ids); },
+  0x85: (m) => { throws.onResult(ctx.serverTick + 1); hud.onResult(m); }, // RESULT comes before that tick's TICK_END
+  0x87: (m) => {
+    throws.onFlags(ctx.self.id, m.flags, m.tick);
+    const r = roundOf(m.tick, hud.len, hud.off);
+    if (curRound !== null && r !== curRound) { paint.wipe(); hud.reset(); } // Fresh Snowfall
+    curRound = r;
+  },
+  0xa1: (m) => hud.onScores(m, performance.now()),
+  // a window or minimap from before the wipe would repaint the old round
+  0xa2: (m) => { if (roundOf(m.tick, hud.len, hud.off) === curRound) paint.applyWindow(m); },
+  0xa3: (m) => { if (roundOf(m.tick, hud.len, hud.off) === curRound) paint.applyMinimap(m); },
+  0xa4: (m) => hud.onBoard(m),
+});
+let prevSelf = null;
+ctx.onTick.push((t) => {
+  const [x, y] = ctx.predictor.position();
+  paint.footprint(x, y, ctx.self.team, t, prevSelf);
+  prevSelf = [x, y];
+});
+// overlays: throw arcs and splats, the cursor with its cooldown ring, then the HUD
+ctx.overlays.push((g, v) => {
+  const now = performance.now();
+  throws.draw(g, v, now, TEAMS.map((t) => t.color));
+  if (mouse && ctx.predictor) {
+    const cd = throws.cooldown();
+    g.strokeStyle = cd ? 'rgba(18,32,43,0.5)' : '#12202b'; g.lineWidth = 3;
+    g.beginPath(); g.arc(mouse[0], mouse[1], 16, 0, 7); g.stroke();
+    if (cd) { g.strokeStyle = '#e0a800'; g.lineWidth = 5; g.beginPath(); g.arc(mouse[0], mouse[1], 16, -Math.PI / 2, -Math.PI / 2 + cd * 2 * Math.PI); g.stroke(); }
+  }
+  hud.draw(g, v, { tick: estTick(), time: now, paint: paintCv, self: ctx.predictor ? ctx.self : null, next: v.next });
+});
+const track = (e) => { mouse = [e.clientX * (devicePixelRatio || 1), e.clientY * (devicePixelRatio || 1)]; };
+canvas.addEventListener('pointermove', track);
+canvas.addEventListener('pointerdown', (e) => { if (e.button === 0) { holding = true; track(e); } });
+addEventListener('pointerup', () => { holding = false; });
+addEventListener('keydown', (e) => { if (e.code === 'Space' && !typing(e)) { holding = true; e.preventDefault(); } });
+addEventListener('keyup', (e) => { if (e.code === 'Space') holding = false; });
 
 let seq = 0, sentDir = -1, localTick = 0, lastTickAt = 0, disp = null, firstSnowmanShown = false;
 
@@ -110,11 +186,18 @@ function frame(now) {
     s.snowman = isSnowman(s.e, localTick);
     if (s.snowman && !firstSnowmanShown) { firstSnowmanShown = true; toast("You're a snowman. Move to thaw."); }
   }
+  if (ctx.predictor && mouse) { // the cursor in world units, then auto-throw while held (throwAt checks the cooldown)
+    const k = pxPerUnit(canvas.height);
+    aimWorld = [s.x + (mouse[0] - canvas.width / 2) / k, s.y + (mouse[1] - canvas.height / 2) / k];
+    if (holding) throws.throwAt(aimWorld[0], aimWorld[1]);
+  }
+  paint.flush();
+  const shake = performance.now() < shakeUntil ? 6 : 0;
   const renderTick = ctx.serverTick + (now - ctx.serverTickAt) / TICK_MS;
   const period = Math.floor(renderTick / HOTSPOT_EVERY);
   const next = ctx.forecast && ctx.drop ? { ...ctx.forecast.at(period + 1), r: ctx.drop.r, secs: ((period + 1) * HOTSPOT_EVERY - renderTick) / 20 } : null;
   draw(g, {
-    w: canvas.width, h: canvas.height, cam: [s.x, s.y], time: now,
+    w: canvas.width, h: canvas.height, cam: [s.x + (Math.random() - 0.5) * shake, s.y + (Math.random() - 0.5) * shake], time: now, paint: paintCv,
     self: ctx.predictor ? { ...s, name: s.name } : null,
     ents: ctx.world.entities(renderTick), drop: ctx.drop, next, overlays: ctx.overlays,
   });
