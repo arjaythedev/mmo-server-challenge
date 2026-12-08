@@ -31,7 +31,7 @@
 //!   freezes scores for 200 ticks, so every player gets them at least 5 times. There is no ROUND_END
 //!   frame.
 
-use crate::game::{paint_cell, Paint, CLAIM_BONUS, PAINT, ROUND_LEN, ROUND_OFFSET, TEAMS};
+use crate::game::{paint_cell, Paint, CROWNS_TO_WIN, LOADS_TO_WIN, PASS_SUITS, PAINT, ROUND_LEN, ROUND_OFFSET, STOCKING_TARGET, TEAMS};
 use tide::proto::{begin, end, Put};
 
 pub const GAME_HELLO: u8 = 0xA0;
@@ -39,9 +39,11 @@ pub const SCORES: u8 = 0xA1;
 pub const PAINT_WINDOW: u8 = 0xA2;
 pub const MINIMAP: u8 = 0xA3;
 pub const ROUND_BOARD: u8 = 0xA4;
-pub const VERSION: u8 = 1;
-/// SCORES event kind of a drop claim; a throw's kind is its USE outcome + 1 (5 Avalanche, 6 Snowmageddon).
-pub const CLAIM: u8 = 7;
+pub const VERSION: u8 = 2;
+/// SCORES event kinds; a throw's kind is its USE outcome + 1 (5 Avalanche, 6 Snowmageddon).
+pub const SLEIGH: u8 = 7;
+pub const TOPPLE: u8 = 8;
+pub const WIN: u8 = 9;
 pub const MAX_EVENTS: usize = 3;
 pub const BOARD: usize = 10;
 pub const SCORES_EVERY: u32 = 40;
@@ -62,7 +64,7 @@ pub struct Event {
 
 pub fn game_hello(out: &mut Vec<u8>, seed: u64, your_team: u8) {
     let at = begin(out, GAME_HELLO);
-    out.u8(VERSION).u64(seed).u32(ROUND_LEN).u32(ROUND_OFFSET).u32(CLAIM_BONUS).u8(TEAMS as u8).u8(your_team);
+    out.u8(VERSION).u64(seed).u32(ROUND_LEN).u32(ROUND_OFFSET).u8(STOCKING_TARGET as u8).u8(CROWNS_TO_WIN as u8).u8(LOADS_TO_WIN as u8).u8(PASS_SUITS).u8(TEAMS as u8).u8(your_team);
     end(out, at);
 }
 
@@ -181,7 +183,7 @@ mod tests {
         let mut o = vec![];
         game_hello(&mut o, 42, 3);
         let mut r = Rd::new(payload(&o, GAME_HELLO));
-        assert_eq!((r.u8(), r.u64(), r.u32(), r.u32(), r.u32(), r.u8(), r.u8()), (Some(1), Some(42), Some(6000), Some(600), Some(2000), Some(4), Some(3)));
+        assert_eq!((r.u8(), r.u64(), r.u32(), r.u32(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8()), (Some(2), Some(42), Some(6000), Some(600), Some(80), Some(3), Some(3), Some(12), Some(4), Some(3)));
         assert!(r.done());
 
         o.clear();
@@ -208,7 +210,7 @@ mod tests {
         let ev = [
             Event { id: 1, kind: 5, team: 0, x: 10, y: 20 },
             Event { id: 2, kind: 6, team: 1, x: 10_000, y: 0 },
-            Event { id: 3, kind: CLAIM, team: 3, x: 5000, y: 4000 },
+            Event { id: 3, kind: SLEIGH, team: 3, x: 5000, y: 4000 },
         ];
         scores(&mut o, 8, &[1, 2, 3, 4], &[5, 6, 7, 8], 9, 10, &ev);
         let b = payload(&o, SCORES);

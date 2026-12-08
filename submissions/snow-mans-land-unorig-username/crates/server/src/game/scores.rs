@@ -1,11 +1,8 @@
-//! Team scores (spec 5.2): weighted territory, where a painted cell inside the drop zone counts 5, plus
-//! Supply Drop claim bonuses; kept incrementally from the paint changes. Also the Fresh Tracks ranking.
+//! Team scores (spec 14.4): plain territory, the painted cells, kept incrementally from the paint changes;
+//! the ring leader a drop jump loads onto a sleigh. Also the Fresh Tracks ranking.
 
 use crate::game::{Paint, PAINT, PAINT_CELL, TEAMS};
 use tide::core::core;
-
-pub const CLAIM_BONUS: u32 = 2000;
-pub const ZONE_WEIGHT: u32 = 5;
 
 /// The drop zone: the paint cells whose centre is within the hotspot radius (200) of the hotspot.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -26,6 +23,15 @@ impl Zone {
         dx * dx + dy * dy <= self.r * self.r
     }
 
+    pub fn centre(&self) -> (f64, f64) {
+        (self.x, self.y)
+    }
+
+    /// Whether the point is within the zone radius of its centre.
+    pub fn holds(&self, x: f32, y: f32) -> bool {
+        (x as f64 - self.x).powi(2) + (y as f64 - self.y).powi(2) <= self.r * self.r
+    }
+
     /// Every cell of the zone, from its clamped bounding box.
     fn cells(&self) -> impl Iterator<Item = usize> + '_ {
         let span = |v: f64| ((v - self.r) / PAINT_CELL as f64).max(0.0) as usize..=(((v + self.r) / PAINT_CELL as f64) as usize).min(PAINT - 1);
@@ -44,45 +50,29 @@ impl Scores {
     }
 
     /// `old` and `new` are stored values (0 snow, 1..=4 team + 1).
-    pub fn on_paint_change(&mut self, cell: usize, old: u8, new: u8, zone: &Zone) {
-        let w = if zone.contains(cell) { ZONE_WEIGHT } else { 1 };
+    pub fn on_paint_change(&mut self, old: u8, new: u8) {
         if old > 0 {
-            self.team[old as usize - 1] -= w;
+            self.team[old as usize - 1] -= 1;
         }
         if new > 0 {
-            self.team[new as usize - 1] += w;
+            self.team[new as usize - 1] += 1;
         }
-    }
-
-    pub fn on_zone_move(&mut self, paint: &Paint, old: &Zone, new: &Zone) {
-        for c in old.cells() {
-            if let Some(t) = (paint.get(c) as usize).checked_sub(1) {
-                self.team[t] -= ZONE_WEIGHT - 1;
-            }
-        }
-        for c in new.cells() {
-            if let Some(t) = (paint.get(c) as usize).checked_sub(1) {
-                self.team[t] += ZONE_WEIGHT - 1;
-            }
-        }
-    }
-
-    /// The team with the most painted cells in `zone` gets CLAIM_BONUS; a tie (all snow included) gives None.
-    pub fn claim(&mut self, paint: &Paint, zone: &Zone) -> Option<u8> {
-        let mut held = [0; TEAMS];
-        for c in zone.cells() {
-            if let Some(t) = (paint.get(c) as usize).checked_sub(1) {
-                held[t] += 1;
-            }
-        }
-        let t = leader(&held)?;
-        self.team[t as usize] += CLAIM_BONUS;
-        Some(t)
     }
 
     pub fn reset(&mut self) {
         self.team = [0; TEAMS];
     }
+}
+
+/// The team with the most painted cells in `zone`; a tie (all snow included) gives None.
+pub fn ring_leader(paint: &Paint, zone: &Zone) -> Option<u8> {
+    let mut held = [0; TEAMS];
+    for c in zone.cells() {
+        if let Some(t) = (paint.get(c) as usize).checked_sub(1) {
+            held[t] += 1;
+        }
+    }
+    leader(&held)
 }
 
 /// The single highest value's index; None on a tie for the top.
@@ -112,15 +102,12 @@ mod tests {
         ((c % PAINT) as f64 * PAINT_CELL as f64 + h, (c / PAINT) as f64 * PAINT_CELL as f64 + h)
     }
 
-    /// Recount from scratch, with the zone test written out here rather than taken from `Zone`.
-    fn brute(p: &Paint, zone: (f64, f64), bonus: &[u32; TEAMS]) -> [u32; TEAMS] {
-        let mut t = *bonus;
+    /// Recount plain painted cells from scratch.
+    fn brute(p: &Paint) -> [u32; TEAMS] {
+        let mut t = [0; TEAMS];
         for c in 0..PAINT * PAINT {
-            let v = p.get(c) as usize;
-            if v > 0 {
-                let (x, y) = centre(c);
-                let inside = (x - zone.0).powi(2) + (y - zone.1).powi(2) <= 200.0 * 200.0;
-                t[v - 1] += if inside { ZONE_WEIGHT } else { 1 };
+            if let Some(i) = (p.get(c) as usize).checked_sub(1) {
+                t[i] += 1;
             }
         }
         t
@@ -136,11 +123,10 @@ mod tests {
     }
 
     #[test]
-    fn claim_bonus_leader_only_and_ties_none() {
-        let (z, mut p, mut s) = (Zone::new(5000.0, 5000.0), Paint::new(), Scores::new());
+    fn ring_leader_counts_cells_ties_none() {
+        let (z, mut p, s) = (Zone::new(5000.0, 5000.0), Paint::new(), Scores::new());
         let at = |dx: f32| crate::game::paint_cell(5000.0 + dx, 5000.0);
-        assert_eq!(s.claim(&p, &z), None, "all snow is a tie");
-        assert_eq!(s.team, [0; 4]);
+        assert_eq!(ring_leader(&p, &z), None, "all snow is a tie");
         // team 1 holds 3 cells, team 2 holds 2 in the zone; team 3 holds 9 outside it
         for (i, team) in [1, 1, 1, 2, 2].into_iter().enumerate() {
             p.set(at(i as f32 * 25.0), team, |_, _| {});
@@ -148,46 +134,30 @@ mod tests {
         for i in 0..9 {
             p.set(crate::game::paint_cell(1000.0 + i as f32 * 25.0, 1000.0), 3, |_, _| {});
         }
-        assert_eq!(s.claim(&p, &z), Some(1));
-        assert_eq!(s.team, [0, CLAIM_BONUS, 0, 0], "only the leader gets the bonus");
-        // a third team-2 cell ties it with team 1: nobody gets the bonus
+        assert_eq!(ring_leader(&p, &z), Some(1));
+        // a third team-2 cell ties it with team 1
         p.set(at(-25.0), 2, |_, _| {});
-        assert_eq!(s.claim(&p, &z), None);
-        assert_eq!(s.team, [0, CLAIM_BONUS, 0, 0]);
+        assert_eq!(ring_leader(&p, &z), None);
+        assert_eq!(s.team, [0; 4], "scores are untouched");
         assert_eq!(leader(&[3, 7, 7, 1]), None);
         assert_eq!(leader(&[3, 7, 8, 1]), Some(2));
         assert_eq!(leader(&[0; 4]), None);
-        s.reset();
-        assert_eq!(s.team, [0; 4]);
+        assert!(z.holds(5200.0, 5000.0) && !z.holds(5201.0, 5000.0));
     }
 
     #[test]
     fn scores_match_bruteforce() {
         let mut rng = SplitMix64(11);
         let (mut p, mut s) = (Paint::new(), Scores::new());
-        // zones and paint in the same 1,500-unit square, so the zone weight is exercised hard
-        let spot = |rng: &mut SplitMix64| (4500.0 + rng.f64() * 1000.0, 4500.0 + rng.f64() * 1000.0);
-        let mut at = spot(&mut rng);
-        let mut zone = Zone::new(at.0, at.1);
-        let mut bonus = [0; TEAMS];
         for i in 1..=10_000 {
             let (x, y) = (4250.0 + rng.f64() as f32 * 1500.0, 4250.0 + rng.f64() as f32 * 1500.0);
             let team = rng.below(4) as u8;
-            p.set(crate::game::paint_cell(x, y), team, |c, old| s.on_paint_change(c, old, team + 1, &zone));
-            if i % 2000 == 0 {
-                let next = spot(&mut rng);
-                let nz = Zone::new(next.0, next.1);
-                s.on_zone_move(&p, &zone, &nz);
-                (at, zone) = (next, nz);
-                if let Some(t) = s.claim(&p, &zone) {
-                    bonus[t as usize] += CLAIM_BONUS;
-                }
-            }
+            p.set(crate::game::paint_cell(x, y), team, |_, old| s.on_paint_change(old, team + 1));
             if i % 500 == 0 {
-                assert_eq!(s.team, brute(&p, at, &bonus), "after {i} changes");
+                assert_eq!(s.team, brute(&p), "after {i} changes");
             }
         }
-        assert!(bonus.iter().sum::<u32>() > 0, "some claim was won");
+        assert!(s.team.iter().sum::<u32>() > 0);
     }
 
     #[test]

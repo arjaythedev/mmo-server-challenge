@@ -1,9 +1,9 @@
 //! One tick's apply phase (worker 0) and send phase (each worker), and the absolute-deadline clock.
 
 use crate::actions::{apply_layer, apply_move, apply_use, step, UseReply};
-use crate::ext::{self, due, Event, BOARD, CLAIM, MAX_EVENTS, MINIMAP, PAINT_WINDOW, ROUND_BOARD, SCORES, SCORES_EVERY};
+use crate::ext::{self, due, Event, BOARD, MAX_EVENTS, SLEIGH, WIN, MINIMAP, PAINT_WINDOW, ROUND_BOARD, SCORES, SCORES_EVERY};
 use crate::game::{
-    assign_team, in_truce, is_round_end, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, round_of, team_pick_allowed, throw_flags, Paint, Scores, Zone, AIM_FRESH, SPLAT_R,
+    assign_team, in_truce, is_round_end, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, ring_leader, round_of, team_pick_allowed, throw_flags, Paint, Royal, Scores, Zone, AIM_FRESH, SPLAT_R,
     TEAMS, THROW_HOLD,
 };
 use crate::grid::Grid;
@@ -65,8 +65,8 @@ struct Throw {
 
 /// The one place every paint change surfaces: (cell, old and new stored values) feed the team scores, and
 /// since a change always turns the cell to the painter's team, it is one of the painter's Fresh Tracks.
-fn painted(scores: &mut Scores, zone: &Zone, fresh: &mut u32, cell: usize, old: u8, new: u8) {
-    scores.on_paint_change(cell, old, new, zone);
+fn painted(scores: &mut Scores, fresh: &mut u32, old: u8, new: u8) {
+    scores.on_paint_change(old, new);
     *fresh += 1;
 }
 
@@ -88,11 +88,13 @@ pub(crate) struct Game {
     throws: Vec<Throw>,
     seed: u64,
     scores: Scores,
-    /// The drop zone `scores` weighs, following `hot`.
+    /// The drop ring Santa is leaving, following `hot`.
     zone: Zone,
-    /// The newest Avalanche and Snowmageddon landings (at most 3) and the last claim, with their ticks.
+    royal: Royal,
+    /// The newest Avalanche and Snowmageddon landings (at most 3), with their ticks.
     big_throws: std::collections::VecDeque<(u32, Event)>,
-    claim: Option<(u32, Event)>,
+    /// SLEIGH and WIN events, with their ticks; those older than 40 ticks are dropped on push.
+    royal_events: Vec<(u32, Event)>,
     /// Fresh Tracks ranks by slot, and the ROUND_BOARD frame, both from the last tick that is a multiple of 40.
     ranks: Vec<u16>,
     board: Vec<u8>,
@@ -124,7 +126,8 @@ impl Game {
             zone: Zone::new(hot.x, hot.y),
             hot,
             big_throws: Default::default(),
-            claim: None,
+            royal: Royal::new(),
+            royal_events: Vec::new(),
             ranks: vec![0; n],
             board: Vec::new(),
             winner: None,
@@ -138,11 +141,11 @@ impl Game {
         self.ext_bytes += (out.len() - at) as u64;
     }
 
-    /// The SCORES events for `tick`'s window (see `ext`): the claim, then the newest big throws.
+    /// The SCORES events for `tick`'s window (see `ext`): royal events, then the newest big throws.
     fn events(&self, tick: u32, out: &mut Vec<Event>) {
         out.clear();
         let recent = |e: &&(u32, Event)| tick.wrapping_sub(e.0) < SCORES_EVERY;
-        out.extend(self.claim.iter().chain(self.big_throws.iter().rev()).filter(recent).map(|e| e.1).take(MAX_EVENTS));
+        out.extend(self.royal_events.iter().chain(self.big_throws.iter().rev()).filter(recent).map(|e| e.1).take(MAX_EVENTS));
     }
 
     fn hotspot(&self, out: &mut Vec<u8>, tick: u32) {
@@ -199,7 +202,7 @@ impl Game {
 
     /// After the messages: movement; on a round's first tick, the winner and Fresh Snowfall; footprints on
     /// the post-move cells (not in the truce); spawn occupancy, the grid sort, this tick's landings (they
-    /// need the sorted grid and set flags); the drop zone and claim; ranks; then the records.
+    /// need the sorted grid and set flags); the sleigh load and drop zone; ranks; then the records.
     fn advance(&mut self, tick: u32) {
         let n = self.players.alive.len();
         step(&mut self.players, 0..n);
@@ -214,29 +217,36 @@ impl Game {
         if !truce {
             for s in (0..n).filter(|&s| self.players.alive[s]) {
                 let (cell, team) = (paint_cell(self.players.x[s], self.players.y[s]), self.players.team[s]);
-                let (sc, zone, fresh) = (&mut self.scores, &self.zone, &mut self.players.fresh[s]);
-                self.paint.set(cell, team, |c, old| painted(sc, zone, fresh, c, old, team + 1));
+                let (sc, fresh) = (&mut self.scores, &mut self.players.fresh[s]);
+                self.paint.set(cell, team, |_, old| painted(sc, fresh, old, team + 1));
             }
         }
         self.occ.rebuild(&self.players);
         self.grid.sort(&self.players);
         self.land_throws(tick, truce);
-        // the zone moves and claims only on landing ticks, which are never in the truce
-        let zone = Zone::new(self.hot.x, self.hot.y);
-        if zone != self.zone {
-            self.scores.on_zone_move(&self.paint, &self.zone, &zone);
-            self.zone = zone;
-        }
+        // a jump tick is never in the truce: the ring Santa leaves loads the sleigh, then the zone follows `hot`
         let every = core().hotspot.every_ticks;
         if tick % every == 0 && tick > 0 {
-            if let Some(team) = self.scores.claim(&self.paint, &self.zone) {
-                self.claim = Some((tick, Event { id: tick / every, kind: CLAIM, team, x: self.hot.x as u16, y: self.hot.y as u16 }));
+            let old = self.zone.centre();
+            if let Some(team) = ring_leader(&self.paint, &self.zone) {
+                self.royal.loads[team as usize] += 1;
+                self.push_royal(tick, Event { id: tick / every - 1, kind: SLEIGH, team, x: old.0 as u16, y: old.1 as u16 });
+                if let Some(w) = self.royal.check_win(team, 0) {
+                    self.push_royal(tick, Event { id: w.id, kind: WIN, team: w.team, x: w.path as u16, y: 0 });
+                }
             }
+            self.royal.on_jump(old, (self.hot.x, self.hot.y));
         }
+        self.zone = Zone::new(self.hot.x, self.hot.y);
         if tick % SCORES_EVERY == 0 || self.board.is_empty() {
             self.rank(tick);
         }
         self.grid.encode(&self.players, tick);
+    }
+
+    fn push_royal(&mut self, tick: u32, e: Event) {
+        self.royal_events.retain(|o| tick.wrapping_sub(o.0) < SCORES_EVERY);
+        self.royal_events.push((tick, e));
     }
 
     /// Fresh Tracks ranks, and the ROUND_BOARD of the top 10 (ties to the lower id).
@@ -282,8 +292,8 @@ impl Game {
                 self.big_throws.push_back((tick, Event { id: t.id, kind: t.outcome + 1, team, x: x as u16, y: y as u16 }));
             }
             if !truce {
-                let (sc, zone, fresh) = (&mut self.scores, &self.zone, &mut p.fresh[s]);
-                self.paint.splat(x, y, SPLAT_R[t.outcome as usize], team, |c, old| painted(sc, zone, fresh, c, old, team + 1));
+                let (sc, fresh) = (&mut self.scores, &mut p.fresh[s]);
+                self.paint.splat(x, y, SPLAT_R[t.outcome as usize], team, |_, old| painted(sc, fresh, old, team + 1));
             }
             false
         });
@@ -425,8 +435,7 @@ fn flush(net: &mut Net, stats: &Stats) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ext::CLAIM;
-    use crate::game::{land_tick, paint_cell, throw_flags, CLAIM_BONUS, PAINT, ZONE_WEIGHT};
+    use crate::game::{land_tick, paint_cell, throw_flags, Win, PAINT, SLEIGH_RIDE};
     use crate::grid::cell_of;
 
     fn game() -> Game {
@@ -554,7 +563,7 @@ mod tests {
         let (cells, frozen, fresh) = (painted_cells(&g), g.scores.team, g.players.fresh.clone());
         assert_eq!(fresh[a], 21, "a converted the cells of its 500-unit walk");
         assert_eq!(fresh[b], 1);
-        assert!(frozen[0] >= 21 && frozen[1] <= ZONE_WEIGHT && frozen[2..] == [0, 0], "{frozen:?}");
+        assert!(frozen[0] >= 21 && frozen[1] == 1 && frozen[2..] == [0, 0], "{frozen:?}");
 
         run(&mut g, 6400..6450);
         let reply = msg(&mut g, b, Msg::Use(1), 6450);
@@ -571,32 +580,47 @@ mod tests {
         run(&mut g, 6600..6601);
         assert_eq!(g.winner, Some(0), "the frozen leader wins");
         let (ca, cb) = (paint_cell(g.players.x[a], g.players.y[a]), paint_cell(g.players.x[b], g.players.y[b]));
-        let w = |c: usize| if g.zone.contains(c) { ZONE_WEIGHT } else { 1 };
         // only tick 6600's own footprints, the first paint of round 2
         assert_eq!(painted_cells(&g), [ca.min(cb), ca.max(cb)]);
-        assert_eq!(g.scores.team, [w(ca), w(cb), 0, 0]);
+        assert_eq!(g.scores.team, [1, 1, 0, 0]);
         assert_eq!((g.players.fresh[a], g.players.fresh[b]), (1, 1));
         assert_eq!(g.players.balance[b], balance, "balances are never reset");
     }
 
-    /// On a period's first tick the new zone's leader gets the bonus, and the claim is a SCORES event for
-    /// the 40 ticks after it.
+    /// On a jump tick the ring Santa leaves loads the sleigh of its leader (a SCORES event for the 40 ticks
+    /// after it), and the pass moves to the midpoint of the two drops.
     #[test]
-    fn claim_on_landing_tick_is_a_scores_event() {
+    fn sleigh_scores_departing_ring() {
         let mut g = game();
-        let mut hot = HotspotPath::new(42, &g.map);
-        hot.seek(1, &g.map);
-        let a = join(&mut g, 1190, (hot.x as f32, hot.y as f32));
-        run(&mut g, 1190..1200);
-        assert_eq!(g.scores.team[0], 1, "outside period 0's zone");
-        run(&mut g, 1200..1201);
-        assert_eq!(g.zone, Zone::new(hot.x, hot.y));
-        assert_eq!(g.scores.team, [CLAIM_BONUS + ZONE_WEIGHT, 0, 0, 0]);
-        assert_eq!(g.players.fresh[a], 1);
+        let (mut h0, mut h1) = (HotspotPath::new(42, &g.map), HotspotPath::new(42, &g.map));
+        h0.seek(0, &g.map);
+        h1.seek(1, &g.map);
+        let a = join(&mut g, 1190, (h0.x as f32, h0.y as f32));
+        let b = join(&mut g, 1190, (h1.x as f32, h1.y as f32));
+        assert_eq!((g.players.team[a], g.players.team[b]), (0, 1));
+        run(&mut g, 1190..1201);
+        assert_eq!(g.royal.loads, [1, 0, 0, 0]);
+        assert_eq!(g.scores.team, [1, 1, 0, 0], "plain cell counts");
         let mut ev = Vec::new();
         g.events(1239, &mut ev);
-        assert_eq!(ev, [Event { id: 1, kind: CLAIM, team: 0, x: hot.x as u16, y: hot.y as u16 }]);
+        assert_eq!(ev, [Event { id: 0, kind: SLEIGH, team: 0, x: h0.x as u16, y: h0.y as u16 }]);
         g.events(1240, &mut ev);
         assert!(ev.is_empty(), "the next SCORES window no longer holds it");
+        assert_eq!(g.royal.pass, Some((((h0.x + h1.x) / 2.0) as f32, ((h0.y + h1.y) / 2.0) as f32)));
+        assert_eq!(g.royal.suits, 12);
+    }
+
+    #[test]
+    fn sleigh_win_on_third_load() {
+        let mut g = game();
+        let mut h0 = HotspotPath::new(42, &g.map);
+        h0.seek(0, &g.map);
+        join(&mut g, 1190, (h0.x as f32, h0.y as f32));
+        g.royal.loads[0] = 2;
+        run(&mut g, 1190..1201);
+        assert_eq!(g.royal.won, Some(Win { team: 0, path: SLEIGH_RIDE, id: 0 }));
+        let mut ev = Vec::new();
+        g.events(1239, &mut ev);
+        assert!(ev.contains(&Event { id: 0, kind: WIN, team: 0, x: 2, y: 0 }), "{ev:?}");
     }
 }
