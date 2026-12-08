@@ -208,8 +208,8 @@ impl Game {
         }
     }
 
-    /// Each team with an empty crown crowns its live Elf (not out) nearest the drop, one with no present
-    /// first, ties to the lower id: one pass over the slots, and none while every crown is held.
+    /// Each team with an empty crown crowns its live Elf (not out) nearest the drop, ties to the lower id:
+    /// one pass over the slots, and none while every crown is held.
     fn conscript(&mut self, tick: u32) {
         // A conscript who is not out and has strayed from the ring once the chasers are there hands the crown on,
         // at most once per team per hotspot period, so a sparse team's crown doesn't churn.
@@ -232,15 +232,15 @@ impl Game {
             return;
         }
         let (p, (hx, hy)) = (&self.players, (self.hot.x, self.hot.y));
-        let mut best = [None::<(bool, f64, u32, usize)>; TEAMS];
+        let mut best = [None::<(f64, u32, usize)>; TEAMS];
         for s in (0..p.alive.len()).filter(|&s| p.alive[s] && p.role[s] == ELF && empty[p.team[s] as usize] && !p.is_out(s, tick)) {
-            let key = (p.gift[s], (p.x[s] as f64 - hx).powi(2) + (p.y[s] as f64 - hy).powi(2), p.id[s]);
+            let key = ((p.x[s] as f64 - hx).powi(2) + (p.y[s] as f64 - hy).powi(2), p.id[s]);
             let b = &mut best[p.team[s] as usize];
-            if b.map_or(true, |(g, d, id, _)| key < (g, d, id)) {
-                *b = Some((key.0, key.1, key.2, s));
+            if b.map_or(true, |(d, id, _)| key < (d, id)) {
+                *b = Some((key.0, key.1, s));
             }
         }
-        for (_, _, _, s) in best.into_iter().flatten() {
+        for (_, _, s) in best.into_iter().flatten() {
             self.make_queen(s, false);
         }
         // a hand-off counts only when the crown moved: a lone stray takes it straight back
@@ -1096,9 +1096,6 @@ mod tests {
         let twin = join_team(&mut g, 1, (hx - 150.0, hy), 0); // the same spot: the tie goes to the lower id
         assert!(twin < near && g.players.id[twin] > g.players.id[near], "the higher id sits in the lower slot");
         g.players.out_until[out] = 1000;
-        for s in [far, out, near, twin] {
-            g.players.picked[s] = 1; // no present yet, so carrying doesn't decide
-        }
         run(&mut g, 1..20);
         assert_eq!(g.royal.queen, [None; 4], "no Queen at tick 19");
         run(&mut g, 20..21);
@@ -1116,9 +1113,6 @@ mod tests {
         let (hx, hy) = drop_at(&g, 0);
         let a = join_team(&mut g, 1, (hx, hy), 0);
         let [b, c, d] = [1.0, 2.0, 3.0].map(|i| join_team(&mut g, 1, (hx, hy + 100.0 * i), 0));
-        for s in [a, b, c, d] {
-            g.players.picked[s] = 1; // no presents picked up
-        }
         run(&mut g, 1..21);
         let conscript = g.royal.queen;
         assert_eq!(conscript[0], Some(Queen { slot: a, id: g.players.id[a], volunteer: false }));
@@ -1159,21 +1153,17 @@ mod tests {
         assert_eq!((g.royal.queen, g.players.role[a], g.players.out_until[a]), (vol, QUEEN, 0), "a volunteer's CROWN");
     }
 
-    /// The conscript prefers the nearest Elf with no present, so a hand-off doesn't burn one, and takes a
-    /// carrier only when no other Elf is eligible.
+    /// The conscript is the nearest Elf, carrier or not (chasers in the ring nearly all carry): a carrier at 50
+    /// beats a non-carrier at 80, and loses her present on crowning.
     #[test]
-    fn conscript_prefers_non_carrier() {
+    fn conscript_crowns_nearest_carrier_or_not() {
         let mut g = game();
         let (hx, hy) = (g.hot.x as f32, g.hot.y as f32);
         let carrier = put(&mut g, 1, (hx + 50.0, hy), 0, ELF);
         let plain = put(&mut g, 1, (hx + 80.0, hy), 0, ELF);
-        (g.players.gift[carrier], g.players.out_until[plain]) = (true, 100);
+        g.players.gift[carrier] = true;
         g.conscript(20);
-        assert_eq!(g.queen_of(0), Some(carrier), "the only eligible Elf carries");
-        g.vacate(carrier);
-        (g.players.gift[carrier], g.players.out_until[plain]) = (true, 0);
-        g.conscript(40);
-        assert_eq!((g.queen_of(0), g.players.gift[carrier]), (Some(plain), true));
+        assert_eq!((g.queen_of(0), g.players.gift[carrier], g.players.role[plain]), (Some(carrier), false, ELF));
     }
 
     #[test]
