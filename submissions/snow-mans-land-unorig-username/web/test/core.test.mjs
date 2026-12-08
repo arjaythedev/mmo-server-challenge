@@ -37,28 +37,74 @@ test('step_matches_rust', () => {
   }
 });
 
-test('reconcile_replays_unacked_moves', () => {
+test('reconcile_adopts_server_position_and_replays_ticks_after_it', () => {
   const p = new Predictor(5000, 5000, 100);
   p.move(1, 1, 0);
-  p.tick(); // tick 101
-  p.tick(); // 102
-  p.move(2, 0, 1); // the server has not seen this yet
-  p.tick(); // 103
-  p.tick(); // 104
-  // server state after tick 102: it applied move 1 only
-  let sx = 5000, sy = 5000;
-  for (let t = 0; t < 2; t++) [sx, sy] = stepPos(sx, sy, 1, 0);
-  sx += 0.5; // a small disagreement the client must adopt
-  p.reconcile({ tick: 102, lastMoveSeq: 1, x: sx, y: sy });
-  let ex = sx, ey = sy;
-  for (let t = 0; t < 2; t++) [ex, ey] = stepPos(ex, ey, 0, 1); // ticks 103, 104 under move 2
-  assert.equal(p.x, ex);
-  assert.equal(p.y, ey);
-  // later ticks keep using the newest direction
+  for (let i = 0; i < 4; i++) p.tick(); // ticks 101..104
+  p.reconcile({ tick: 101, lastMoveSeq: 1, x: 5010.5, y: 5000 }); // acked in the tick it took effect: no clock change
+  let [ex, ey] = stepPos(5010.5, 5000, 1, 0);
+  for (let i = 0; i < 2; i++) [ex, ey] = stepPos(ex, ey, 1, 0); // 102, 103, 104
+  assert.deepEqual(p.position(), [ex, ey]);
+});
+
+test('unacked_move_at_or_before_server_tick_is_replayed_from_server_position', () => {
+  const p = new Predictor(5000, 5000, 100);
+  p.move(1, 1, 0); // takes effect in local tick 101
+  for (let i = 0; i < 5; i++) p.tick(); // to 105
+  // the server is at tick 103 and has not read the MOVE (lastMoveSeq 0): its player has not moved
+  p.reconcile({ tick: 103, lastMoveSeq: 0, x: 5000, y: 5000 });
+  let [ex, ey] = stepPos(5000, 5000, 1, 0);
+  [ex, ey] = stepPos(ex, ey, 1, 0); // ticks 104, 105 under the unacked move
+  assert.deepEqual(p.position(), [ex, ey]);
+  assert.equal(p.pending.size, 1); // still waiting for the ack
+});
+
+test('client_clock_behind_the_server_resyncs_and_prediction_resumes', () => {
+  const p = new Predictor(0, 0, 100);
+  p.move(1, 1, 0);
+  p.tick(); p.tick(); // local tick 102
+  p.reconcile({ tick: 110, lastMoveSeq: 0, x: 1000, y: 1000 });
+  assert.equal(p.t, 110);
+  assert.deepEqual(p.position(), [1000, 1000]);
   p.tick();
-  [ex, ey] = stepPos(ex, ey, 0, 1);
-  assert.deepEqual([p.x, p.y], [ex, ey]);
-  // a confirmation past everything we simulated just adopts the server position
-  p.reconcile({ tick: 105, lastMoveSeq: 2, x: 1, y: 2 });
-  assert.deepEqual([p.x, p.y], [1, 2]);
+  assert.equal(p.t, 111);
+  assert.deepEqual(p.position(), stepPos(1000, 1000, 1, 0));
+  // and the next TICK_END is replayed, not dropped
+  p.tick();
+  p.reconcile({ tick: 111, lastMoveSeq: 0, x: 1005, y: 1000 });
+  assert.deepEqual(p.position(), stepPos(1005, 1000, 1, 0));
+});
+
+test('with_constant_latency_prediction_equals_the_server_after_calibration', () => {
+  const LAT = 3, SEED = [100, 5000, 5000];
+  const sv = { t: SEED[0] + 7, x: SEED[1], y: SEED[2], dir: [0, 0], seq: 0 }; // server runs ahead of the client's start
+  const p = new Predictor(SEED[1], SEED[2], SEED[0]); // client clock starts behind
+  const toServer = [], toClient = [], srvAt = new Map(), predAt = new Map();
+  const script = new Map([[5, [1, 1, 0]], [20, [2, 0, 1]], [35, [3, -1, 1]], [50, [4, 3, -2]]]);
+  let move2First;
+  for (let step = 1; step <= 70; step++) {
+    for (const m of toServer.filter((m) => m.at <= step)) { sv.seq = m.seq; sv.dir = unitDir(m.dx, m.dy); }
+    toServer.splice(0, toServer.length, ...toServer.filter((m) => m.at > step));
+    sv.t++;
+    [sv.x, sv.y] = stepPos(sv.x, sv.y, ...sv.dir);
+    srvAt.set(sv.t, [sv.x, sv.y]);
+    toClient.push({ at: step + LAT, tick: sv.t, lastMoveSeq: sv.seq, x: sv.x, y: sv.y });
+    for (const te of toClient.filter((m) => m.at <= step)) p.reconcile(te);
+    toClient.splice(0, toClient.length, ...toClient.filter((m) => m.at > step));
+    if (script.has(step)) {
+      const [seq, dx, dy] = script.get(step);
+      p.move(seq, dx, dy);
+      if (seq === 2) move2First = p.t + 1;
+      toServer.push({ at: step + LAT, seq, dx, dy });
+    }
+    p.tick();
+    predAt.set(p.t, p.position());
+  }
+  let compared = 0;
+  for (const [n, pos] of predAt) {
+    if (n < move2First || !srvAt.has(n)) continue;
+    assert.deepEqual(pos.map(bitsOf), srvAt.get(n).map(bitsOf), `local tick ${n}`);
+    compared++;
+  }
+  assert.ok(compared > 30, `only ${compared} ticks compared`);
 });
