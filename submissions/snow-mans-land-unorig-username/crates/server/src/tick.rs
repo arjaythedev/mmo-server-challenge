@@ -4,7 +4,7 @@ use crate::actions::{apply_layer, apply_move, apply_use, step, UseReply};
 use crate::ext::{self, due, Event, BOARD, MAX_EVENTS, SLEIGH, TOPPLE, WIN, MINIMAP, PAINT_WINDOW, ROUND_BOARD, SCORES, SCORES_EVERY};
 use crate::game::{
     assign_team, beats, for_each_near, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, ring_leader, stocking_target, team_pick_allowed, throw_flags, Paint, Queen,
-    Round, Royal, Scores, Win, Zone, AIM_FRESH, CONSCRIPT_EVERY, DELIVER_RANGE, EFFECT_RANGE, FREEZE_TICKS, MELT_TICKS, MERIT_COLLECT, MERIT_DELIVER, MERIT_FREEZE, MERIT_FREEZE_CARRIER, MERIT_SUIT, MERIT_TOPPLE, MERIT_WIN, MERIT_WRAP, PAINT_CELL,
+    Round, Royal, Scores, Tele, Win, Zone, AIM_FRESH, CONSCRIPT_EVERY, DELIVER_RANGE, EFFECT_RANGE, FREEZE_TICKS, MELT_TICKS, MERIT_COLLECT, MERIT_DELIVER, MERIT_FREEZE, MERIT_FREEZE_CARRIER, MERIT_SUIT, MERIT_TOPPLE, MERIT_WIN, MERIT_WRAP, PAINT_CELL,
     PASS_RANGE, SNOW_DAY, SPLAT_R, TEAMS, THROW_HOLD,
 };
 use crate::grid::Grid;
@@ -110,6 +110,8 @@ pub(crate) struct Game {
     /// The last round's winner: its first instant win, else Snow Day from its frozen scores.
     winner: Option<Win>,
     round: Round,
+    /// Counters and facts for the `[game]` line.
+    tele: Tele,
     /// Scratch: the players in an aimed throw's splat.
     near: Vec<usize>,
     /// Extension bytes queued in phase 2 (GAME_HELLO), for the stats.
@@ -147,6 +149,7 @@ impl Game {
             top: Vec::new(),
             winner: None,
             round: Round::new(),
+            tele: Tele::default(),
             near: Vec::new(),
             ext_bytes: 0,
         }
@@ -311,6 +314,7 @@ impl Game {
             if let Some(w) = self.winner.filter(|w| w.path == SNOW_DAY) {
                 self.push_royal(tick, Event { id: 0, kind: WIN, team: w.team, x: SNOW_DAY as u16, y: tick as u16 });
             }
+            self.tele.end_round(self.round.n, tick - self.round.start, self.winner);
             self.paint.wipe();
             self.scores.reset();
             self.players.fresh.fill(0);
@@ -327,6 +331,7 @@ impl Game {
         if jump {
             // the pass moves first, so this tick's suits use the new one; `self.zone` is still the ring left
             self.royal.on_jump(self.zone.centre(), (self.hot.x, self.hot.y));
+            self.tele.refill(tick);
         }
         let truce = self.round.in_truce(tick);
         if !truce {
@@ -339,6 +344,7 @@ impl Game {
                 // the timer is real time: a frozen carrier's present melts too
                 if self.players.gift[s] && tick.wrapping_sub(self.players.picked[s]) >= PRESENT_MELT {
                     self.players.gift[s] = false;
+                    self.tele.melts += 1;
                 }
                 if self.players.is_out(s, tick) {
                     continue;
@@ -358,7 +364,9 @@ impl Game {
         // the ring Santa leaves loads the sleigh, except in a truce (a win earlier this tick starts one) or in
         // a round's first 600 ticks; then the zone follows `hot`
         if jump && self.round.loads(tick) {
-            if let Some(team) = ring_leader(&self.paint, &self.zone) {
+            let (lead, held) = ring_leader(&self.paint, &self.zone);
+            self.tele.jump(lead, &held);
+            if let Some(team) = lead {
                 let (old, prev) = (self.zone.centre(), self.royal.loads);
                 // 3 in a row: a load for one team zeroes every rival's streak
                 self.royal.loads = [0; 4];
@@ -394,9 +402,10 @@ impl Game {
     /// Spec 14.3 for a live player who is not out: an Elf in this tick's ring picks up a present once every
     /// 200 ticks (10 s); then a carrier within 50 units of the pass spends it on a Yeti suit while suits remain.
     fn pick_up_and_suit(&mut self, s: usize, ring: &Zone, tick: u32) {
-        let (p, r) = (&mut self.players, &mut self.royal);
+        let (p, r, tele) = (&mut self.players, &mut self.royal, &mut self.tele);
         if p.role[s] == ELF && !p.gift[s] && (p.picked[s] == NEVER || tick.wrapping_sub(p.picked[s]) >= PICK_EVERY) && ring.holds(p.x[s], p.y[s]) {
             (p.gift[s], p.picked[s]) = (true, tick);
+            tele.picks += 1;
         }
         if let Some((px, py)) = r.pass.filter(|_| r.suits > 0 && p.gift[s]) {
             let (dx, dy) = (p.x[s] - px, p.y[s] - py);
@@ -404,6 +413,9 @@ impl Game {
                 (p.role[s], p.gift[s]) = (YETI, false);
                 p.merit[s] = p.merit[s].saturating_add(MERIT_SUIT);
                 r.suits -= 1;
+                if r.suits == 0 {
+                    tele.suits_out(tick);
+                }
             }
         }
     }
@@ -433,6 +445,7 @@ impl Game {
                 p.merit[thrower] = p.merit[thrower].saturating_add(MERIT_TOPPLE);
                 let (id, x, y) = (p.id[thrower], p.x[victim] as u16, p.y[victim] as u16);
                 self.royal.crowns[team as usize] += 1;
+                self.tele.topple(id);
                 self.push_royal(tick, Event { id, kind: TOPPLE, team: team | foe << 4, x, y });
                 self.check_win(tick, team, id, Some(thrower));
             }
@@ -446,13 +459,15 @@ impl Game {
         let target = self.royal.target;
         for team in 0..TEAMS as u8 {
             let Some(q) = self.queen_of(team).filter(|&q| !self.players.is_out(q, tick)) else { continue };
-            let (p, stocking, mut by) = (&mut self.players, &mut self.royal.stocking[team as usize], None::<(u32, usize)>);
+            let vol = self.royal.queen[team as usize].is_some_and(|q| q.volunteer);
+            let (p, stocking, tele, mut by) = (&mut self.players, &mut self.royal.stocking[team as usize], &mut self.tele, None::<(u32, usize)>);
             for_each_near(&self.grid, p.x[q], p.y[q], DELIVER_RANGE, |c, _| {
                 if p.team[c] == team && p.gift[c] && !p.is_out(c, tick) {
                     p.gift[c] = false;
                     p.merit[c] = p.merit[c].saturating_add(MERIT_DELIVER);
                     p.merit[q] = p.merit[q].saturating_add(MERIT_COLLECT);
                     *stocking += 1;
+                    tele.vol += vol as u32;
                     if *stocking >= target {
                         by = by.or(Some((p.id[c], c)));
                     }
@@ -480,7 +495,7 @@ impl Game {
         let list = |a: [u32; TEAMS]| a.map(|v| v.to_string()).join(",");
         let win = |w: Option<Win>| w.map_or("-".into(), |w| format!("{}:{}", w.team, ["snowdown", "stocking", "sleigh", "snowday"][w.path as usize]));
         format!(
-            "[game] tick={tick} round={} queens={queens} yetis={yetis} carriers={carriers} out={out} stocking={} target={} crowns={} loads={} suits={} won={} last={}",
+            "[game] tick={tick} round={} queens={queens} yetis={yetis} carriers={carriers} out={out} stocking={} target={} crowns={} loads={} suits={} won={} last={}{}",
             self.round.n,
             list(r.stocking),
             r.target,
@@ -489,6 +504,7 @@ impl Game {
             r.suits,
             win(r.won),
             win(self.winner),
+            self.tele.fields(),
         )
     }
 
@@ -604,6 +620,9 @@ pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32, 
     g.advance(tick);
     if tick % 100 == 0 {
         stats.push_game_line(&g.game_line(tick));
+    }
+    if let Some(e) = g.tele.ended.take() {
+        stats.push_game_line(&e.line());
     }
 }
 
@@ -1747,6 +1766,56 @@ mod tests {
         (g.royal.stocking[2], g.royal.won) = (7, Some(Win { team: 2, path: STOCKING, id: 9 }));
         let l = g.game_line(1);
         assert!(l.starts_with("[game] tick=1 round=0 queens=1 yetis=1 carriers=1 out=1 stocking=0,0,7,0 target=30 "), "{l}");
-        assert!(l.ends_with(" suits=0 won=2:stocking last=-"), "{l}");
+        assert!(l.contains(" suits=0 won=2:stocking last=- ring=-"), "{l}");
+        assert!(l.ends_with(" suits_empty_after=- topples=0/0 vol=0 picks=0 melts=0"), "{l}");
+    }
+
+    /// Event sites bump fixed counters: pickups, melts, suits running out, volunteer deliveries, topples
+    /// by distinct Yetis (saturating at 32), and the loaded jump's ring margin.
+    #[test]
+    fn counters_and_ring_margin_reach_the_line() {
+        let mut g = game_at(601);
+        let (hx, hy) = drop_at(&g, 0);
+        let q = put(&mut g, 0, (100.0, 100.0), 0, ELF);
+        g.make_queen(q, true);
+        let e = put(&mut g, 0, (hx, hy), 0, ELF);
+        run(&mut g, 601..602);
+        assert_eq!((g.tele.picks, g.players.gift[e]), (1, true));
+        (g.players.x[e], g.players.y[e]) = (hx + 5000.0, hy);
+        run(&mut g, 1800..1802);
+        assert_eq!((g.tele.melts, g.players.gift[e]), (1, false));
+        // one suit left, spent on the next carrier near the pass
+        (g.royal.pass, g.royal.suits) = (Some((3000.0, 5000.0)), 1);
+        g.tele.refill(1800);
+        let c = put(&mut g, 1, (3000.0, 5000.0), 1, ELF);
+        (g.players.gift[c], g.players.picked[c]) = (true, 1850);
+        run(&mut g, 1850..1860);
+        assert_eq!((g.royal.suits, g.tele.suits_empty_after), (0, Some(g.tele.suits_empty_after.unwrap())));
+        assert!(g.tele.suits_empty_after.unwrap() >= 50 && g.tele.suits_empty_after.unwrap() <= 60);
+        for id in [5, 6, 5, 6, 7] {
+            g.tele.topple(id);
+        }
+        assert_eq!((g.tele.topples, g.game_line(1).contains(" topples=5/3 ")), (5, true));
+        for id in 100..200 {
+            g.tele.topple(id);
+        }
+        assert!(g.game_line(1).contains(" topples=105/32 "));
+        g.tele.jump(Some(1), &[3, 2, 0, 0]);
+        assert!(g.game_line(1).contains(" ring=1:60%/40% "), "{}", g.game_line(1));
+    }
+
+    /// A round end leaves one line: its number, length, path and the winner's id, once.
+    #[test]
+    fn round_end_line() {
+        let mut g = game_at(3010);
+        let c = win_stocking(&mut g, 3010);
+        g.tele.topple(9);
+        g.tele.vol = 4;
+        run(&mut g, 3011..3210);
+        assert_eq!(g.tele.ended, None);
+        g.advance(3210);
+        let e = g.tele.ended.take().unwrap();
+        assert_eq!(e.line(), format!("[round] n=1 len=2610 path=stocking team=0 winner={} topples=1/1 vol=4 picks=0 melts=0", g.players.id[c]));
+        assert_eq!((g.tele.topples, g.tele.vol, g.tele.ended), (0, 0, None), "the next round counts afresh");
     }
 }

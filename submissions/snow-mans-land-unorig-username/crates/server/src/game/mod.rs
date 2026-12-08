@@ -6,6 +6,7 @@ pub mod royal;
 pub mod rounds;
 pub mod scores;
 pub mod teams;
+pub mod tele;
 pub mod throws;
 
 pub use paint::*;
@@ -13,4 +14,5 @@ pub use royal::*;
 pub use rounds::*;
 pub use scores::*;
 pub use teams::*;
+pub use tele::*;
 pub use throws::*;

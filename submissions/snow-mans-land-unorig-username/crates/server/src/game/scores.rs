@@ -64,15 +64,15 @@ impl Scores {
     }
 }
 
-/// The team with the most painted cells in `zone`; a tie (all snow included) gives None.
-pub fn ring_leader(paint: &Paint, zone: &Zone) -> Option<u8> {
+/// The team with the most painted cells in `zone` (a tie, all snow included, gives None), with the held counts.
+pub fn ring_leader(paint: &Paint, zone: &Zone) -> (Option<u8>, [u32; TEAMS]) {
     let mut held = [0; TEAMS];
     for c in zone.cells() {
         if let Some(t) = (paint.get(c) as usize).checked_sub(1) {
             held[t] += 1;
         }
     }
-    leader(&held)
+    (leader(&held), held)
 }
 
 /// The single highest value's index; None on a tie for the top.
@@ -128,7 +128,7 @@ mod tests {
     fn ring_leader_counts_cells_ties_none() {
         let (z, mut p, s) = (Zone::new(5000.0, 5000.0), Paint::new(), Scores::new());
         let at = |dx: f32| crate::game::paint_cell(5000.0 + dx, 5000.0);
-        assert_eq!(ring_leader(&p, &z), None, "all snow is a tie");
+        assert_eq!(ring_leader(&p, &z), (None, [0; 4]), "all snow is a tie");
         // team 1 holds 3 cells, team 2 holds 2 in the zone; team 3 holds 9 outside it
         for (i, team) in [1, 1, 1, 2, 2].into_iter().enumerate() {
             p.set(at(i as f32 * 25.0), team, |_, _| {});
@@ -136,10 +136,10 @@ mod tests {
         for i in 0..9 {
             p.set(crate::game::paint_cell(1000.0 + i as f32 * 25.0, 1000.0), 3, |_, _| {});
         }
-        assert_eq!(ring_leader(&p, &z), Some(1));
+        assert_eq!(ring_leader(&p, &z), (Some(1), [0, 3, 2, 0]), "the held counts come back with the leader");
         // a third team-2 cell ties it with team 1
         p.set(at(-25.0), 2, |_, _| {});
-        assert_eq!(ring_leader(&p, &z), None);
+        assert_eq!(ring_leader(&p, &z), (None, [0, 3, 3, 0]));
         assert_eq!(s.team, [0; 4], "scores are untouched");
         assert_eq!(leader(&[3, 7, 7, 1]), None);
         assert_eq!(leader(&[3, 7, 8, 1]), Some(2));
