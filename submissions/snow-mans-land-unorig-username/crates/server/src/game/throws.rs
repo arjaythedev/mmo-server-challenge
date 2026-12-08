@@ -55,19 +55,29 @@ pub fn throw_flags(team: u8, tier: u8, octant: u8) -> u8 {
 pub fn nearest_enemy(g: &Grid, p: &Players, thrower: usize) -> Option<usize> {
     let (x, y, team) = (p.x[thrower], p.y[thrower], p.team[thrower]);
     let mut best: Option<(f32, u32, usize)> = None;
-    for cy in span(y, AUTO_RANGE) {
-        let xs = span(x, AUTO_RANGE);
+    for_each_near(g, x, y, AUTO_RANGE, |s| {
+        // the grid holds this tick's positions, so p.x and p.y are the values the scan measured
+        let (dx, dy) = (p.x[s] - x, p.y[s] - y);
+        let d2 = dx * dx + dy * dy;
+        if p.team[s] != team && best.map_or(true, |b| (d2, p.id[s]) < (b.0, b.1)) {
+            best = Some((d2, p.id[s], s));
+        }
+    });
+    best.map(|b| b.2)
+}
+
+/// Calls `f` with the slot of every player in this tick's sorted grid within `r` of (x, y).
+pub fn for_each_near(g: &Grid, x: f32, y: f32, r: f32, mut f: impl FnMut(usize)) {
+    let xs = span(x, r);
+    for cy in span(y, r) {
         // a row of cells, all phases, is one contiguous range
         for i in g.run(cy * GRID + xs.start(), 0).start..g.run(cy * GRID + xs.end(), 3).end {
-            let s = g.slot(i);
             let (dx, dy) = (g.xy(i).0 - x, g.xy(i).1 - y);
-            let d2 = dx * dx + dy * dy;
-            if p.team[s] != team && d2 <= AUTO_RANGE * AUTO_RANGE && best.map_or(true, |b| (d2, p.id[s]) < (b.0, b.1)) {
-                best = Some((d2, p.id[s], s));
+            if dx * dx + dy * dy <= r * r {
+                f(g.slot(i));
             }
         }
     }
-    best.map(|b| b.2)
 }
 
 #[cfg(test)]
