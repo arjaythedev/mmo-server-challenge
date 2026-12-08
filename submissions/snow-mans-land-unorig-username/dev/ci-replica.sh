@@ -18,6 +18,9 @@ cleanup() {
   echo "rc=$rc"
 }
 trap cleanup EXIT
+# so rc= shows the signal, not the last command's status (bash runs these after the current step ends)
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [ "${1:-}" = "--parse-only" ]; then
   parse_log="${2:?--parse-only needs a saved bot.log}"
   shift 2
