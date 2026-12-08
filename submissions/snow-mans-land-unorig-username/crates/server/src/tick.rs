@@ -1,7 +1,11 @@
 //! One tick's apply phase (worker 0) and send phase (each worker), and the absolute-deadline clock.
 
 use crate::actions::{apply_layer, apply_move, apply_use, step, UseReply};
-use crate::game::{assign_team, land_tick, landing, nearest_enemy, paint_cell, team_pick_allowed, throw_flags, Paint, AIM_FRESH, SPLAT_R, TEAMS, THROW_HOLD};
+use crate::ext::{self, due, Event, BOARD, CLAIM, MAX_EVENTS, MINIMAP, PAINT_WINDOW, ROUND_BOARD, SCORES, SCORES_EVERY};
+use crate::game::{
+    assign_team, in_truce, is_round_end, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, round_of, team_pick_allowed, throw_flags, Paint, Scores, Zone, AIM_FRESH, SPLAT_R,
+    TEAMS, THROW_HOLD,
+};
 use crate::grid::Grid;
 use crate::names;
 use crate::packer::{pack_tick, Hdr};
@@ -59,9 +63,12 @@ struct Throw {
     outcome: u8,
 }
 
-/// The one place every paint change surfaces: (cell, old and new stored values, painter's slot).
-/// Nothing listens yet; team scores and Fresh Tracks will.
-fn painted(_cell: usize, _old: u8, _new: u8, _slot: usize) {}
+/// The one place every paint change surfaces: (cell, old and new stored values) feed the team scores, and
+/// since a change always turns the cell to the painter's team, it is one of the painter's Fresh Tracks.
+fn painted(scores: &mut Scores, zone: &Zone, fresh: &mut u32, cell: usize, old: u8, new: u8) {
+    scores.on_paint_change(cell, old, new, zone);
+    *fresh += 1;
+}
 
 pub(crate) struct Game {
     pub players: Players,
@@ -79,18 +86,32 @@ pub(crate) struct Game {
     team_n: [u32; TEAMS],
     /// In USE order.
     throws: Vec<Throw>,
+    seed: u64,
+    scores: Scores,
+    /// The drop zone `scores` weighs, following `hot`.
+    zone: Zone,
+    /// The newest Avalanche and Snowmageddon landings (at most 3) and the last claim, with their ticks.
+    big_throws: std::collections::VecDeque<(u32, Event)>,
+    claim: Option<(u32, Event)>,
+    /// Fresh Tracks ranks by slot, and the ROUND_BOARD frame, both from the last tick that is a multiple of 40.
+    ranks: Vec<u16>,
+    board: Vec<u8>,
+    /// The last round's winner, from its frozen scores.
+    winner: Option<u8>,
+    /// Extension bytes queued in phase 2 (GAME_HELLO), for the stats.
+    pub ext_bytes: u64,
 }
 
 impl Game {
     pub fn new(players: Players, seed: u64, entropy: u64) -> Self {
         let n = players.alive.len();
         let map = TerrainMap::open();
+        let hot = HotspotPath::new(seed, &map);
         Game {
             players,
             grid: Grid::new(n),
             occ: Occupancy::new(),
             names: vec![String::new(); n],
-            hot: HotspotPath::new(seed, &map),
             map,
             rng: SplitMix64(entropy),
             next_id: 1,
@@ -98,7 +119,30 @@ impl Game {
             paint: Paint::new(),
             team_n: [0; TEAMS],
             throws: Vec::new(),
+            seed,
+            scores: Scores::new(),
+            zone: Zone::new(hot.x, hot.y),
+            hot,
+            big_throws: Default::default(),
+            claim: None,
+            ranks: vec![0; n],
+            board: Vec::new(),
+            winner: None,
+            ext_bytes: 0,
         }
+    }
+
+    fn game_hello(&mut self, out: &mut Vec<u8>, team: u8) {
+        let at = out.len();
+        ext::game_hello(out, self.seed, team);
+        self.ext_bytes += (out.len() - at) as u64;
+    }
+
+    /// The SCORES events for `tick`'s window (see `ext`): the claim, then the newest big throws.
+    fn events(&self, tick: u32, out: &mut Vec<Event>) {
+        out.clear();
+        let recent = |e: &&(u32, Event)| tick.wrapping_sub(e.0) < SCORES_EVERY;
+        out.extend(self.claim.iter().chain(self.big_throws.iter().rev()).filter(recent).map(|e| e.1).take(MAX_EVENTS));
     }
 
     fn hotspot(&self, out: &mut Vec<u8>, tick: u32) {
@@ -123,7 +167,9 @@ impl Game {
                 self.players.team[s] = team;
                 self.team_n[team as usize] += 1;
                 *slot = Some(s);
+                self.ranks[s] = 0; // unranked until the next ranking, not the slot's last occupant's rank
                 wire::welcome(out, id, tick, x, y, &self.names[s]);
+                self.game_hello(out, team);
                 self.hotspot(out, tick);
             }
             (Msg::Move(seq, dx, dy), Some(s)) => apply_move(&mut self.players, s, seq, dx, dy),
@@ -140,6 +186,7 @@ impl Game {
                 self.team_n[self.players.team[s] as usize] -= 1;
                 self.team_n[team as usize] += 1;
                 self.players.team[s] = team;
+                self.game_hello(out, team);
             }
             (Msg::Layer(layer), Some(_)) => {
                 if let Some((op, reason)) = apply_layer(layer) {
@@ -150,24 +197,62 @@ impl Game {
         }
     }
 
-    /// After the messages: movement, footprints on the post-move cells, spawn occupancy, the grid sort,
-    /// this tick's landings (they need the sorted grid and set flags), then the records.
+    /// After the messages: movement; on a round's first tick, the winner and Fresh Snowfall; footprints on
+    /// the post-move cells (not in the truce); spawn occupancy, the grid sort, this tick's landings (they
+    /// need the sorted grid and set flags); the drop zone and claim; ranks; then the records.
     fn advance(&mut self, tick: u32) {
         let n = self.players.alive.len();
         step(&mut self.players, 0..n);
-        // shortcut: no rounds yet, so never a truce; the round clock replaces this
-        let truce = false;
+        if is_round_end(tick) {
+            // the truce froze the scores every client saw last; this tick's footprints open the new round
+            self.winner = leader(&self.scores.team);
+            self.paint.wipe();
+            self.scores.reset();
+            self.players.fresh.fill(0);
+        }
+        let truce = in_truce(tick);
         if !truce {
-            let p = &self.players;
-            for s in (0..n).filter(|&s| p.alive[s]) {
-                let team = p.team[s];
-                self.paint.set(paint_cell(p.x[s], p.y[s]), team, |c, old| painted(c, old, team + 1, s));
+            for s in (0..n).filter(|&s| self.players.alive[s]) {
+                let (cell, team) = (paint_cell(self.players.x[s], self.players.y[s]), self.players.team[s]);
+                let (sc, zone, fresh) = (&mut self.scores, &self.zone, &mut self.players.fresh[s]);
+                self.paint.set(cell, team, |c, old| painted(sc, zone, fresh, c, old, team + 1));
             }
         }
         self.occ.rebuild(&self.players);
         self.grid.sort(&self.players);
         self.land_throws(tick, truce);
+        // the zone moves and claims only on landing ticks, which are never in the truce
+        let zone = Zone::new(self.hot.x, self.hot.y);
+        if zone != self.zone {
+            self.scores.on_zone_move(&self.paint, &self.zone, &zone);
+            self.zone = zone;
+        }
+        let every = core().hotspot.every_ticks;
+        if tick % every == 0 && tick > 0 {
+            if let Some(team) = self.scores.claim(&self.paint, &self.zone) {
+                self.claim = Some((tick, Event { id: tick / every, kind: CLAIM, team, x: self.hot.x as u16, y: self.hot.y as u16 }));
+            }
+        }
+        if tick % SCORES_EVERY == 0 || self.board.is_empty() {
+            self.rank(tick);
+        }
         self.grid.encode(&self.players, tick);
+    }
+
+    /// Fresh Tracks ranks, and the ROUND_BOARD of the top 10 (ties to the lower id).
+    fn rank(&mut self, tick: u32) {
+        let p = &self.players;
+        self.ranks = ranks(&p.fresh, &p.alive);
+        let key = |&s: &usize| (std::cmp::Reverse(p.fresh[s]), p.id[s]);
+        let mut top: Vec<usize> = (0..p.alive.len()).filter(|&s| p.alive[s]).collect();
+        if top.len() > BOARD {
+            top.select_nth_unstable_by_key(BOARD - 1, key);
+            top.truncate(BOARD);
+        }
+        top.sort_unstable_by_key(key);
+        let rows: Vec<(&str, u8, u32)> = top.iter().map(|&s| (self.names[s].as_str(), p.team[s], p.fresh[s])).collect();
+        self.board.clear();
+        ext::round_board(&mut self.board, round_of(tick), &rows);
     }
 
     /// Lands the throws due at `tick`, in USE order, from the thrower's current position.
@@ -189,8 +274,16 @@ impl Game {
             let team = p.team[s];
             p.throw_flags[s] = throw_flags(team, t.outcome + 1, octant);
             p.throw_until[s] = tick + THROW_HOLD;
+            if t.outcome >= 4 {
+                // Avalanche or Snowmageddon: a SCORES event, truce or not
+                if self.big_throws.len() == MAX_EVENTS {
+                    self.big_throws.pop_front();
+                }
+                self.big_throws.push_back((tick, Event { id: t.id, kind: t.outcome + 1, team, x: x as u16, y: y as u16 }));
+            }
             if !truce {
-                self.paint.splat(x, y, SPLAT_R[t.outcome as usize], team, |c, old| painted(c, old, team + 1, s));
+                let (sc, zone, fresh) = (&mut self.scores, &self.zone, &mut p.fresh[s]);
+                self.paint.splat(x, y, SPLAT_R[t.outcome as usize], team, |c, old| painted(sc, zone, fresh, c, old, team + 1));
             }
             false
         });
@@ -236,11 +329,15 @@ pub(crate) struct SendScratch {
     frames: Vec<u8>,
     tick_end: Vec<u8>,
     out: Vec<u8>,
+    events: Vec<Event>,
+    /// This tick's MINIMAP frame, the same for every player: built once per worker per tick.
+    minimap: Vec<u8>,
+    minimap_tick: Option<u32>,
 }
 
 /// Phase 3 (each worker, its own sessions): HOTSPOT on a period's first tick, LEAVE and INFO from the
-/// visibility pass, then due reliable messages, STATE records and TICK_END, sent as soon as each client
-/// is built (`sendmmsg` every 32 clients).
+/// visibility pass, the extension pushes due for this player (`ext::due`), then due reliable messages,
+/// STATE records and TICK_END, sent as soon as each client is built (`sendmmsg` every 32 clients).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn send(net: &mut Net, g: &Game, sess: &mut [Session], rows: &mut [u64], wpr: usize, w: usize, tick: u32, x: &mut SendScratch, stats: &Stats) {
     let p = &g.players;
@@ -263,6 +360,29 @@ pub(crate) fn send(net: &mut Net, g: &Game, sess: &mut [Session], rows: &mut [u6
         }
         for &o in &x.view.info {
             wire::info(&mut x.frames, p.id[o], &g.names[o]);
+        }
+        let (id, ext_at) = (p.id[slot], x.frames.len());
+        if due(SCORES, tick, id) {
+            g.events(tick, &mut x.events);
+            ext::scores(&mut x.frames, tick, &g.scores.team, &g.team_n, p.fresh[slot], g.ranks[slot], &x.events);
+        }
+        if due(PAINT_WINDOW, tick, id) {
+            let (cx, cy) = ext::window_origin(p.x[slot], p.y[slot]);
+            ext::paint_window(&mut x.frames, tick, &g.paint, cx, cy);
+        }
+        if due(MINIMAP, tick, id) {
+            if x.minimap_tick != Some(tick) {
+                x.minimap.clear();
+                ext::minimap(&mut x.minimap, tick, &g.paint);
+                x.minimap_tick = Some(tick);
+            }
+            x.frames.extend_from_slice(&x.minimap);
+        }
+        if due(ROUND_BOARD, tick, id) {
+            x.frames.extend_from_slice(&g.board);
+        }
+        if x.frames.len() > ext_at {
+            stats.ext_bytes.fetch_add((x.frames.len() - ext_at) as u64, Relaxed);
         }
         if !x.frames.is_empty() {
             s.out.push(&x.frames);
@@ -305,7 +425,8 @@ fn flush(net: &mut Net, stats: &Stats) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{land_tick, paint_cell, throw_flags};
+    use crate::ext::CLAIM;
+    use crate::game::{land_tick, paint_cell, throw_flags, CLAIM_BONUS, PAINT, ZONE_WEIGHT};
     use crate::grid::cell_of;
 
     fn game() -> Game {
@@ -397,7 +518,10 @@ mod tests {
             assert!(msg(&mut g, s[0], Msg::TeamPick(team), tick).is_empty());
             assert_eq!(g.players.team[s[0]], 0);
         }
-        assert!(msg(&mut g, s[0], Msg::TeamPick(3), 110).is_empty());
+        // an accepted pick is answered with a GAME_HELLO naming the new team
+        let mut want = Vec::new();
+        crate::ext::game_hello(&mut want, 42, 3);
+        assert_eq!(msg(&mut g, s[0], Msg::TeamPick(3), 110), want);
         assert_eq!((g.players.team[s[0]], g.team_n), (3, [1, 1, 1, 2]));
         // a leaver frees its team's place for the next join
         let mut sess = vec![Session::new(St::Closing, 0, ([127, 0, 0, 1], 1).into(), 0, 0, 111)];
@@ -406,5 +530,73 @@ mod tests {
         assert_eq!(g.team_n, [1, 0, 1, 2]);
         let next = join(&mut g, 112, (0.0, 0.0));
         assert_eq!(g.players.team[next], 1);
+    }
+
+    fn painted_cells(g: &Game) -> Vec<usize> {
+        (0..PAINT * PAINT).filter(|&c| g.paint.get(c) != 0).collect()
+    }
+
+    /// Phase 2 for `ticks`, with no sessions.
+    fn run(g: &mut Game, ticks: std::ops::Range<u32>) {
+        ticks.for_each(|t| apply(g, &mut [], t));
+    }
+
+    /// Paint counts before the truce; in the truce nothing paints and scores and Fresh Tracks freeze,
+    /// while USE still answers and throws still show; at 6600 the frozen leader wins, then Fresh Snowfall.
+    #[test]
+    fn wipe_at_round_end_resets_paint_scores_fresh() {
+        let mut g = game();
+        let a = join(&mut g, 6300, (2012.5, 2012.5));
+        let b = join(&mut g, 6300, (8012.5, 8012.5));
+        assert_eq!((g.players.team[a], g.players.team[b]), (0, 1));
+        msg(&mut g, a, Msg::Move(1, 1.0, 0.0), 6300);
+        run(&mut g, 6300..6400);
+        let (cells, frozen, fresh) = (painted_cells(&g), g.scores.team, g.players.fresh.clone());
+        assert_eq!(fresh[a], 21, "a converted the cells of its 500-unit walk");
+        assert_eq!(fresh[b], 1);
+        assert!(frozen[0] >= 21 && frozen[1] <= ZONE_WEIGHT && frozen[2..] == [0, 0], "{frozen:?}");
+
+        run(&mut g, 6400..6450);
+        let reply = msg(&mut g, b, Msg::Use(1), 6450);
+        assert_eq!(reply[2], tide::proto::S_RESULT, "USE answers in the truce");
+        let balance = g.players.balance[b];
+        assert!(balance > 0);
+        let land = land_tick(6450, g.players.id[b]);
+        run(&mut g, 6450..land + 1);
+        assert_ne!(g.players.flags(b, land) >> 2 & 7, 0, "the throw still shows");
+        run(&mut g, land + 1..6600);
+        assert_ne!(g.players.x[a], 2512.5, "a kept walking");
+        assert_eq!((painted_cells(&g), g.scores.team, &g.players.fresh), (cells, frozen, &fresh), "truce froze it all");
+
+        run(&mut g, 6600..6601);
+        assert_eq!(g.winner, Some(0), "the frozen leader wins");
+        let (ca, cb) = (paint_cell(g.players.x[a], g.players.y[a]), paint_cell(g.players.x[b], g.players.y[b]));
+        let w = |c: usize| if g.zone.contains(c) { ZONE_WEIGHT } else { 1 };
+        // only tick 6600's own footprints, the first paint of round 2
+        assert_eq!(painted_cells(&g), [ca.min(cb), ca.max(cb)]);
+        assert_eq!(g.scores.team, [w(ca), w(cb), 0, 0]);
+        assert_eq!((g.players.fresh[a], g.players.fresh[b]), (1, 1));
+        assert_eq!(g.players.balance[b], balance, "balances are never reset");
+    }
+
+    /// On a period's first tick the new zone's leader gets the bonus, and the claim is a SCORES event for
+    /// the 40 ticks after it.
+    #[test]
+    fn claim_on_landing_tick_is_a_scores_event() {
+        let mut g = game();
+        let mut hot = HotspotPath::new(42, &g.map);
+        hot.seek(1, &g.map);
+        let a = join(&mut g, 1190, (hot.x as f32, hot.y as f32));
+        run(&mut g, 1190..1200);
+        assert_eq!(g.scores.team[0], 1, "outside period 0's zone");
+        run(&mut g, 1200..1201);
+        assert_eq!(g.zone, Zone::new(hot.x, hot.y));
+        assert_eq!(g.scores.team, [CLAIM_BONUS + ZONE_WEIGHT, 0, 0, 0]);
+        assert_eq!(g.players.fresh[a], 1);
+        let mut ev = Vec::new();
+        g.events(1239, &mut ev);
+        assert_eq!(ev, [Event { id: 1, kind: CLAIM, team: 0, x: hot.x as u16, y: hot.y as u16 }]);
+        g.events(1240, &mut ev);
+        assert!(ev.is_empty(), "the next SCORES window no longer holds it");
     }
 }

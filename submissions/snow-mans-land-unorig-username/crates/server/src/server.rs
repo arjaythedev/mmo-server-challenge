@@ -1,8 +1,10 @@
 //! The running server (spec 6.2, 6.3, 6.6): 16 sockets, pinned workers, a 20 Hz tick on absolute
 //! deadlines. Each tick runs three phases with a barrier after the first two:
 //! 1. ingest, every worker on its own sockets and sessions: handshakes, acks, strict frame parsing;
-//! 2. apply, worker 0 alone: joins, client messages, leaves, movement, paint and throws, hotspot, spatial grid;
-//! 3. send, every worker on its own sessions and membership rows: visibility, reliable lane, packing.
+//! 2. apply, worker 0 alone: joins, client messages, leaves, movement, rounds, paint and throws, scores
+//!    and claims, hotspot, spatial grid;
+//! 3. send, every worker on its own sessions and membership rows: visibility, extension pushes, reliable
+//!    lane, packing.
 //!
 //! Players are written only in phase 2: several workers writing their own slot ranges at once would
 //! need aliased `&mut Players`. Phase 3 of tick T and phase 2 of T+1 are ordered by T+1's first barrier.
@@ -262,6 +264,7 @@ fn worker(w: usize, sh: &Shared, socks: Vec<UdpSocket>, rows: &mut [u64], wpr: u
             let (g, mut all) = unsafe { (sh.game.get_mut(), sh.sessions.iter().map(|s| s.get_mut()).collect::<Vec<_>>()) };
             tick::apply(g, &mut all, tick);
             sh.stats.players.store(g.live, std::sync::atomic::Ordering::Relaxed);
+            sh.stats.ext_bytes.fetch_add(std::mem::take(&mut g.ext_bytes), std::sync::atomic::Ordering::Relaxed);
             tick::lap(&sh.stats, 1, t);
         }
         sh.after_apply.wait();

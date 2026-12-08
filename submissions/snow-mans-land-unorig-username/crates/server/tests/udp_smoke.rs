@@ -1,5 +1,7 @@
 //! End-to-end smoke tests: a real server (2 workers, 16 loopback ports) driven by `tide::udp::ClientConn`.
 
+use snow_mans_land_server::ext::{self, GAME_HELLO, PAINT_WINDOW, SCORES};
+use snow_mans_land_server::game::{paint_cell, PAINT};
 use snow_mans_land_server::{run, Config};
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -11,7 +13,7 @@ use std::time::{Duration, Instant};
 use tide::core::{core, step_pos, unit_dir, HotspotPath};
 use tide::map::TerrainMap;
 use tide::proto::{self as p, Rd};
-use tide::udp::{ClientConn, HELLO_MIN, K_CHALLENGE, K_HELLO};
+use tide::udp::{parse_data, ClientConn, HELLO_MIN, K_CHALLENGE, K_HELLO};
 
 const SEED: u64 = 42;
 const WAIT: Duration = Duration::from_secs(20);
@@ -79,6 +81,8 @@ struct Client {
     conn: ClientConn,
     stream: Vec<u8>,
     at: usize,
+    /// Every reliable message received, (seq, body), resends included.
+    rel: Vec<(u32, Vec<u8>)>,
 }
 
 struct Welcome {
@@ -110,7 +114,7 @@ impl Client {
         let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
         sock.connect(("127.0.0.1", port)).unwrap();
         sock.set_nonblocking(true).unwrap();
-        Client { sock, conn: ClientConn::new(random()), stream: Vec::new(), at: 0 }
+        Client { sock, conn: ClientConn::new(random()), stream: Vec::new(), at: 0, rel: Vec::new() }
     }
 
     fn open(port: u16) -> Client {
@@ -125,6 +129,9 @@ impl Client {
     fn pump(&mut self) {
         let mut b = [0u8; 2048];
         while let Ok(n) = self.sock.recv(&mut b) {
+            if let Some(d) = parse_data(&b[..n]) {
+                self.rel.extend(d.rel.iter().map(|&(seq, body)| (seq, body.to_vec())));
+            }
             self.conn.on_datagram(&b[..n], &mut self.stream);
         }
         let s = &self.sock;
@@ -206,8 +213,9 @@ fn welcome_hotspot_and_ticks() {
     assert_eq!(w.name, "tester");
     assert!((0.0..=10_000.0).contains(&w.x) && (0.0..=10_000.0).contains(&w.y));
 
+    assert_eq!(c.next().0, GAME_HELLO, "GAME_HELLO right after WELCOME");
     let (op, b) = c.next();
-    assert_eq!(op, p::S_HOTSPOT, "HOTSPOT right after WELCOME");
+    assert_eq!(op, p::S_HOTSPOT, "then HOTSPOT");
     let mut r = Rd::new(&b);
     let (t, x, y, rad) = (r.u32().unwrap(), r.f32().unwrap(), r.f32().unwrap(), r.f32().unwrap());
     assert_eq!(t, w.tick);
@@ -349,6 +357,7 @@ fn boundary_attempt() -> bool {
     if w.tick != every {
         return false;
     }
+    assert_eq!(b.next().0, GAME_HELLO);
     let (op, f) = b.next();
     assert_eq!(op, p::S_HOTSPOT);
     let mut r = Rd::new(&f);
@@ -452,4 +461,66 @@ fn two_clients_see_each_other() {
             sleep(Duration::from_millis(1));
         }
     }
+}
+
+/// (op, payload) of each frame in a reliable message body.
+fn frames(body: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < body.len() {
+        let len = u16::from_le_bytes([body[at], body[at + 1]]) as usize;
+        out.push((body[at + 2], body[at + 3..at + 2 + len].to_vec()));
+        at += 2 + len;
+    }
+    out
+}
+
+/// (version, seed, round_len, round_offset, claim_bonus, teams, your_team) of a GAME_HELLO.
+fn game_hello(b: &[u8]) -> (u8, u64, u32, u32, u32, u8, u8) {
+    let mut r = Rd::new(b);
+    let g = (r.u8().unwrap(), r.u64().unwrap(), r.u32().unwrap(), r.u32().unwrap(), r.u32().unwrap(), r.u8().unwrap(), r.u8().unwrap());
+    assert!(r.done());
+    g
+}
+
+/// The join bundle is reliable message 1: WELCOME, GAME_HELLO, HOTSPOT. An accepted TEAM_PICK gets a
+/// GAME_HELLO with the new team; SCORES and PAINT_WINDOW then arrive on their phased cadence.
+#[test]
+fn game_hello_follows_welcome_in_seq1() {
+    const TEAM_PICK: u8 = 0xB3;
+    let port = server(0);
+    let (mut c, w) = Client::join(port, "painter");
+    let seq1 = &c.rel.iter().find(|r| r.0 == 1).expect("WELCOME came in seq 1").1;
+    let f = frames(seq1);
+    assert_eq!(f.iter().map(|f| f.0).collect::<Vec<_>>(), [p::S_WELCOME, GAME_HELLO, p::S_HOTSPOT]);
+    assert_eq!(game_hello(&f[1].1), (1, SEED, 6000, 600, 2000, 4, 0));
+    assert_eq!(c.next().0, GAME_HELLO, "the join bundle's, already checked");
+
+    c.send(TEAM_PICK, &[2]);
+    let (_, b) = c.next_of(&[GAME_HELLO]);
+    assert_eq!(game_hello(&b), (1, SEED, 6000, 600, 2000, 4, 2));
+
+    // everything below was pushed on or after the pick's tick
+    let (_, b) = c.next_of(&[SCORES]);
+    let mut r = Rd::new(&b);
+    let tick = r.u32().unwrap();
+    assert_eq!((tick + w.id) % 40, 0, "SCORES phased by id");
+    let team: Vec<u32> = (0..4).map(|_| r.u32().unwrap()).collect();
+    let players: Vec<u32> = (0..4).map(|_| r.u32().unwrap()).collect();
+    assert_eq!(players, [0, 0, 1, 0]);
+    assert!(team[2] >= 1 && team[0] == 0, "{team:?}");
+    let (fresh, rank, n) = (r.u32().unwrap(), r.u16().unwrap(), r.u8().unwrap());
+    assert_eq!(fresh, 2, "the spawn cell for team 0, then again for team 2");
+    assert!(rank <= 1 && n == 0 && r.done());
+
+    let (_, b) = c.next_of(&[PAINT_WINDOW]);
+    let mut r = Rd::new(&b);
+    let (tick, cx, cy, ww, wh) = (r.u32().unwrap(), r.u16().unwrap() as usize, r.u16().unwrap() as usize, r.u8().unwrap(), r.u8().unwrap());
+    assert_eq!(((tick + w.id) % 20, ww, wh, r.rest().len()), (0, 32, 24, 288));
+    assert_eq!((cx, cy), { let o = ext::window_origin(w.x, w.y); (o.0 as usize, o.1 as usize) });
+    let me = paint_cell(w.x, w.y);
+    let i = 3 * ((me / PAINT - cy) * 32 + me % PAINT - cx);
+    let cells = r.rest();
+    let v = (cells[i / 8] as u32 | (cells.get(i / 8 + 1).copied().unwrap_or(0) as u32) << 8) >> (i % 8) & 7;
+    assert_eq!(v, 3, "the player's own cell, in team 2's stored value");
 }
