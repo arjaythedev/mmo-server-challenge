@@ -46,7 +46,7 @@ fn step() -> Value {
     let mut r = SplitMix64(0x5EED_0012);
     let mut cases = Vec::new();
     for i in 0..CASES {
-        let mut coord = |r: &mut SplitMix64| match r.below(8) {
+        let coord = |r: &mut SplitMix64| match r.below(8) {
             0 => 0.0f32,
             1 => 10_000.0,
             2 => 9_998.0,

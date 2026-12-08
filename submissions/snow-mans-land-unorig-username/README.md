@@ -2,9 +2,9 @@
 
 *No man's land? Snow man's land.*
 
-A snowy paint war for the MMO Server Challenge. Four teams fight over one big snowfield. Your footsteps and your snowballs paint it your team's colour. The server is Rust over UDP, and the client is a hand-written browser game with no build step.
+A snowy paint war for the MMO Server Challenge. Four teams fight over one big snowfield. Your footsteps and your snowballs paint it your team's colour. On top of the paint sits Chiller Queen, a rock-paper-scissors game of Queens, Elves and Yetis with four ways to win a round. The server is Rust over UDP, and the client is a hand-written browser game with no build step.
 
-Status: this is the Phase 1 engine, a working and conformant skeleton. Paced sending and load tuning are still to come (see "Honest state" below).
+Status: this is the Phase 1 engine, a working and conformant skeleton. The server runs the Chiller Queen rules below. The browser client still shows the plain paint war: roles, the Yeti Pass, the team meters and the C key are being added to it. Paced sending and load tuning are still to come (see "Honest state" below).
 
 ## How to play
 
@@ -22,22 +22,54 @@ Pick one on the title screen. Anyone who doesn't pick, including every bot, is p
 - Move: WASD or the arrow keys. Touch controls are planned, not built.
 - Aim: the mouse.
 - Throw: click or Space. Hold to keep throwing whenever the cooldown allows.
+- Take your team's crown: C.
 
 **Painting**
 - Every tick, you paint the cell under your feet in your team's colour (the map is 400 x 400 cells of 25 units).
 - A snowball splats your colour where it lands. The size is the USE roll: Flurry, Snowball, Packed Snowball, Boulder, Avalanche, and the 1-in-1,000 Snowmageddon, which repaints a 400-unit radius and shakes the screen.
 - A throw lands at your aim (up to 120 units), else on the nearest enemy within 60 units, else 60 units away in a random direction.
 - Stand still for 5 seconds and you become a snowman. Move to thaw.
+- Your team's score is plain territory: the cells it has painted.
 
-**Santa's Supply Drop**
-- A zone (the hotspot) that jumps somewhere new every minute. Territory inside it counts 5x.
-- The next landing spot is shown early, with a countdown. Pre-paint it.
-- When it lands, the team that holds the most paint inside the new zone claims a bonus (2,000 points to start with).
+**Chiller Queen: Queen beats Elf, Elf beats Yeti, Yeti beats Queen**
+
+Nobody can be stopped, slowed or moved in this game, so a "kill" is a status. You keep walking, but for a while you paint nothing and your throws do nothing.
+
+| Role | How you become one | Beats | What your hit does to it |
+|---|---|---|---|
+| Elf | Everyone joins as one, and every round starts with all Elves | Yeti | **Wrap:** the Yeti turns back into an Elf |
+| Yeti | Carry a present to within 50 units of the Yeti Pass while it has suits left. The present is spent | Queen | **Topple:** +1 crown for your team, and the Queen melts for 10 s |
+| Queen | One per team: a volunteer (C) or a conscript | Elf | **Freeze:** the Elf is frozen for 3 s and drops any present it carries |
+
+- A hit counts only against another team, and never against someone who is already out (frozen or melted). A melted Queen can't be toppled again until she thaws. Same-role and reverse hits only paint.
+- While you are out you paint nothing, and a throw of yours that lands while you are out does nothing at all. Your USE still rolls and is still answered.
+- **Unaimed throws** (every bot throw) hit the nearest enemy within 60 units, if your role beats theirs. A throw in a random direction hits nobody.
+- **Aimed throws** that land within 80 units of you hit every enemy you beat inside the splat. One that lands further away only paints, so nobody can snipe from beyond a bot's reach.
+
+**Presents, the Yeti Pass and Queens**
+- **Santa's drop** jumps somewhere new every minute. The next spot is shown early, with a countdown.
+- **Presents:** an Elf who is not out and not already carrying one picks up a present inside the drop ring (200 units from its centre), once per drop.
+- **Delivery:** your Queen, while she is not out, collects the presents of her team's carriers within 30 units. Each one adds 1 to your team's stocking.
+- **The Yeti Pass:** from the second drop on, the pass sits halfway between the previous drop and the current one, on the stampede lane. It holds 12 suits and refills at every jump. So a present is the one currency: deliver it to the stocking, or spend it on a suit.
+- **Crowning (C):** a player who is not out takes their team's crown when it is empty or held by a conscript. The conscript goes back to being an Elf. A volunteer's crown can't be taken. You lose a carried present or a Yeti suit when you are crowned.
+- **Conscripts:** every 20 ticks, each team with an empty crown crowns its Elf (not out) nearest the drop centre. Bots never press C, so with bots alone every Queen is a conscript.
+- A Queen who leaves or changes team empties the crown. A toppled Queen keeps it; she just melts for 10 s.
+
+**Four ways to win a round**
+
+The first win of a round stands. Later ones in the same round are a victory lap.
+
+| Path | Rule |
+|---|---|
+| Snowdown | Your Yetis topple enemy Queens 3 times |
+| Stuffed Stocking | Your stocking reaches 80 presents |
+| Sleigh Ride | At each drop jump, the team with the most paint in the ring Santa is leaving gets a sleigh load (a tie gives nobody one). 3 loads win, and a round holds 5 jumps |
+| Snow Day | Nobody has won by round end: the team with the most painted cells wins (a tie, nobody) |
 
 **Rounds**
-- A round is 5 minutes (6,000 ticks, 5 drops). The last 200 ticks are the Christmas Truce: scores freeze and paint stops counting, but you can still throw things at people.
-- The highest frozen score wins and "holds Snow Man's Land". Then Fresh Snowfall wipes the map.
-- Fresh Tracks is your personal stat, the cells you converted to your team this round. The round board ranks the top 10. Frost points (your core USE balance) are never reset.
+- A round is 5 minutes (6,000 ticks, 5 drops). The last 200 ticks are the Christmas Truce: nothing about the game changes (no paint, hits, pickups, deliveries, suits, loads or wins), but you can still throw things at people.
+- The winning team "holds Snow Man's Land". Then everyone goes back to being an Elf with no present, every crown empties, stockings, crowns and loads reset, and Fresh Snowfall wipes the map.
+- Your points for the round are Fresh Tracks (the cells you converted to your team) plus merit: topple +50, wrap +10, freeze +5, suiting up +5, and +2 for each present you deliver. The round board ranks the top 10 by points. Frost points (your core USE balance) are never reset.
 
 ## Run it locally
 
@@ -58,7 +90,9 @@ To play in a browser:
 dev/play.sh           # then open http://localhost:8080
 ```
 
-It starts our server, the challenge's browser bridge and 1,000 bots in one container. Other helpers: `dev/run.sh <cmd>` runs a command in the dev container (for example `dev/run.sh cargo test -p snow-mans-land-server` or `dev/run.sh node --test web/test/`), `dev/ci-replica.sh` mirrors the CI conformance job (about 5 minutes), and `dev/build-tools.sh` builds the challenge's bot tools.
+It starts our server, the challenge's browser bridge and 1,000 bots in one container (`BOT_SECS` sets how long the bots stay, 3,600 by default). Other helpers: `dev/run.sh <cmd>` runs a command in the dev container (for example `dev/run.sh cargo test -p snow-mans-land-server` or `dev/run.sh node --test web/test/`), `dev/ci-replica.sh` mirrors the CI conformance job (about 5 minutes), and `dev/build-tools.sh` builds the challenge's bot tools.
+
+The server logs two kinds of line to stderr. Every 5 s, a stats line: players, the p50/p99/max milliseconds of each tick phase (ingest, apply, send), egress and the extension share of it. Every 100 ticks, a `[game]` line: Queens, Yetis, carriers and players out, then each team's stocking, crowns and loads, the suits left, this round's win and the last round's winner.
 
 ## Stack
 
@@ -71,14 +105,14 @@ It starts our server, the challenge's browser bridge and 1,000 bots in one conta
 - 16 UDP sockets and 8 pinned workers by default (`--workers` changes it). Each worker ingests and sends for its own sockets and sessions.
 - Batched receive and send: `recvmmsg`, then `sendmmsg` with GSO segments grouped per client.
 - A spatial grid plus phased visibility: near players every tick, far players on a phase by id, with the standard 50 / 150 / 155 view rules.
-- Each tick has three phases with barriers: ingest (all workers), apply (worker 0 alone: joins, movement, paint, throws, scores, rounds, the grid), then send (all workers). All player-state writes are single-threaded in the apply phase.
+- Each tick has three phases with barriers: ingest (all workers), apply (worker 0 alone: joins, movement, paint, throws and hits, the Chiller Queen rules, scores, rounds, the grid), then send (all workers). All player-state writes are single-threaded in the apply phase.
 - Phase 1 sends each client as soon as its packet is built. **There are no paced send slots yet.** Pacing, continuous ingest and load tuning are planned for later and are not in this version. No cloud load results exist yet; the only numbers so far are the local CI-replica runs at 200 bots.
 
 ## Disclosures
 
-- **Spawn rule.** Players spawn away from the current Supply Drop and from crowds. That is a gameplay rule, allowed by `CORE.md`.
-- **The `flags` byte** carries team, throw tier and throw direction. It is game-defined, as `CORE.md` allows. Layout below.
-- **Pushes.** Every extension push (0xA0 to 0xA4) goes to every player, on one code path, whether human or bot. In a 200-player local run the extension frames were about 21% of egress (19.5 bytes per player per tick out of about 92). That is high because per-player traffic is small at 200 players. Computed at about 3 KB per player per tick, the roughly 19k-player regime, it is about 0.65%, which is over our own 0.5% target; we may halve PAINT_WINDOW's rate. AIM and TEAM_PICK are player inputs. If a player doesn't send them, the server falls back to nearest-enemy targeting and auto-balance.
+- **Spawn rule.** Players spawn away from Santa's current drop and from crowds. That is a gameplay rule, allowed by `CORE.md`.
+- **The `flags` byte** carries team, role, whether you are out, and the throw tier and direction. It is game-defined, as `CORE.md` allows. Layout below.
+- **Pushes.** Every extension push (0xA0 to 0xA4) goes to every player, on one code path, whether human or bot. In a 200-player local run the extension frames were about 21% of egress (19.5 bytes per player per tick out of about 92). That is high because per-player traffic is small at 200 players. Computed at about 3 KB per player per tick, the roughly 19k-player regime, it was about 0.65%, over our own 0.5% target. PAINT_WINDOW was about three quarters of those bytes, so it now goes every 40 ticks instead of 20. Computed the same way, that brings the share to about 0.4%. AIM, TEAM_PICK and CROWN are player inputs. If a player doesn't send them, the server falls back to nearest-enemy targeting, auto-balance and conscript Queens.
 - **Pacing.** Not implemented in this version. The plan is a fixed send slot per client within the tick, to spread egress evenly. Today each client is sent as soon as it is built.
 - **LEAVE radius.** 155, the standard. Nothing non-standard has shipped.
 - **sysctls.** `setup.sh` sets one: `net.core.rmem_max=67108864`, which raises the kernel's receive-buffer cap to 64 MB. The server asks for 16 MiB receive and 1 MiB send per socket.
@@ -91,8 +125,12 @@ It starts our server, the challenge's browser bridge and 1,000 bots in one conta
 | Bits | Meaning |
 |---|---|
 | 0-1 | team (0-3) |
-| 2-4 | throw tier: 0 for none, 1-6 for USE outcome index + 1. Set on the landing tick and held for 4 ticks. Clients react to the rising edge. |
-| 5-7 | throw direction octant (0-7), valid while the tier is non-zero |
+| 2-4 | tier: 0 for no throw showing, 1-6 for a throw showing (USE outcome index + 1), 7 for out |
+| 5-7 | with tier 0 or 7, the role code: 0 Elf, 1 Elf carrying a present, 2 Yeti, 3 Queen. With tier 1-6, the throw direction octant (0-7) |
+
+- A throw's tier is set on the landing tick and held for 4 ticks. Clients react to the rising edge, and keep the player's last role while a throw shows.
+- Tier 7 is a status, never a throw: a frozen Elf (code 0) or a melted Queen (code 3). Out wins over a showing throw.
+- An Elf with no present and no throw showing sends the bare team byte, exactly as before roles existed. So does every bot Elf most of the time.
 
 The octant is the throw direction rounded to the nearest 45 degrees: 0 is +x, 2 is +y, 4 is -x, 6 is -y (y grows downward, as in the world). Flags never trigger an extra record outside a player's phase.
 
@@ -100,11 +138,28 @@ The octant is the throw direction rounded to the nearest 45 degrees: 0 is +x, 2 
 
 | Op | Name | Payload | Cadence |
 |---|---|---|---|
-| 0xA0 | GAME_HELLO | `u8 version, u64 hotspot_seed, u32 round_len, u32 round_offset, u32 claim_bonus, u8 teams, u8 your_team` | Once after WELCOME, and again after a TEAM_PICK |
-| 0xA1 | SCORES | `u32 tick, 4 x u32 team score, 4 x u32 team players, u32 your_fresh_tracks, u16 your_rank, u8 n_events`, then n x (`u32 id, u8 kind, u8 team, u16 x, u16 y`), n at most 3 | Every 40 ticks per player, phased by id |
-| 0xA2 | PAINT_WINDOW | `u32 tick, u16 cx, u16 cy, u8 w, u8 h`, then 3-bit cells (32 x 24 = 288 B) | Every 20 ticks per player, phased by id |
+| 0xA0 | GAME_HELLO | `u8 version = 2, u64 hotspot_seed, u32 round_len, u32 round_offset, u8 stocking_target, u8 crowns_to_win, u8 loads_to_win, u8 pass_suits, u8 teams, u8 your_team` | Once after WELCOME, and again after a TEAM_PICK |
+| 0xA1 | SCORES | `u32 tick, 4 x u32 team territory, 4 x u16 team players, 4 x u8 stocking, u16 crowns_loads, u8 pass, u8 win, u16 queen_x, u16 queen_y, u32 your_points, u16 your_rank, u8 n_events` (47 B), then n x (`u32 id, u8 kind, u8 team, u16 x, u16 y`), n at most 3 | Every 40 ticks per player, phased by id |
+| 0xA2 | PAINT_WINDOW | `u32 tick, u16 cx, u16 cy, u8 w, u8 h`, then 3-bit cells (32 x 24 = 288 B) | Every 40 ticks per player, phased by id |
 | 0xA3 | MINIMAP | `u32 tick`, then 50 x 50 regions, 3 bits each (938 B) | Every 400 ticks per player, phased by id |
-| 0xA4 | ROUND_BOARD | `u32 round, u8 n`, then n x (`str name, u8 team, u32 fresh_tracks`), n at most 10 | Every 200 ticks per player, phased by id |
+| 0xA4 | ROUND_BOARD | `u32 round, u8 n`, then n x (`str name, u8 team, u32 points`), n at most 10 | Every 200 ticks per player, phased by id |
+
+**SCORES fields**
+- `team territory` is painted cells. `team players` and `stocking` saturate.
+- `crowns_loads`: team t's crowns in bits 4t to 4t+1 and its sleigh loads in bits 4t+2 to 4t+3, each capped at 3.
+- `pass`: bits 0-4 are the suits left at the Yeti Pass; bit 7 is set when your team's crown is held by a volunteer. Clients compute the pass position from the hotspot seed.
+- `win`: 0 while nobody has won this round, else `0x80 | path << 2 | team`, with path 0 Snowdown, 1 Stocking, 2 Sleigh.
+- `queen_x, queen_y`: your team's Queen in whole units, or `0xFFFF, 0xFFFF` when the crown is empty.
+- `your_points` is Fresh Tracks plus merit. `your_rank` is its competition rank (1, 2, 2, 4), refreshed every 40 ticks, and 0 until your first ranking.
+
+**SCORES events** cover the 40 ticks since your last SCORES. At most 3 are sent, in priority order: WIN, then TOPPLE (newest first), then SLEIGH, then big throws (newest first).
+
+| Kind | Name | id | team | x, y |
+|---|---|---|---|---|
+| 5, 6 | Avalanche, Snowmageddon | the thrower | the thrower's team | the landing point |
+| 7 | SLEIGH | the departing period (tick / 1200 - 1) | the team that got the load | the departing ring's centre |
+| 8 | TOPPLE | the Yeti's player id | the Yeti's team in bits 0-1, the toppled Queen's team in bits 4-5 | the Queen's position |
+| 9 | WIN | the player whose action won (0 for a sleigh or Snow Day win) | the winning team | x = path (0 Snowdown, 1 Stocking, 2 Sleigh, 3 Snow Day, sent on the wipe tick), y = 0 |
 
 ### Client to server (human inputs; bots never send them)
 
@@ -112,8 +167,9 @@ The octant is the throw direction rounded to the nearest 45 degrees: 0 is +x, 2 
 |---|---|---|---|
 | 0xB2 | AIM | `i16 dx, i16 dy` | Aim offset for the next throw, sent in the same message as USE. The server uses it only if the USE arrives within 20 ticks of the AIM |
 | 0xB3 | TEAM_PICK | `u8 team` | Accepted within 100 ticks of WELCOME, ignored after |
+| 0xB4 | CROWN | empty | Takes your team's crown when it is empty or held by a conscript and you are not out. A CROWN with any payload is ignored |
 
-Unknown or malformed extension frames from a client are ignored. There is no ROUND_END frame: the winner is the highest team score in the last SCORES before the wipe.
+Unknown or malformed extension frames from a client are ignored. There is no ROUND_END frame. The round's winner is the `win` byte of the last SCORES when it is set (the first win of a round stands), otherwise the team with the most territory in the last SCORES before the wipe (Snow Day). The truce freezes everything for 200 ticks, so every player gets those final SCORES at least 5 times.
 
 ### Conventions
 
@@ -121,8 +177,7 @@ Unknown or malformed extension frames from a client are ignored. There is no ROU
 - **PAINT_WINDOW origin:** `cx, cy` is the window's top-left paint cell (0 to 399). The window is 32 x 24 cells with your cell at column 16, row 12, clamped to stay on the map (`cx` at most 368, `cy` at most 376).
 - **MINIMAP regions:** region (rx, ry) covers paint cells x 8rx to 8rx+7 and y 8ry to 8ry+7. Its value is the most common stored value among those 64 cells, ties going to the lowest value.
 - **Octant:** as above, 0 is +x, 2 is +y, 4 is -x, 6 is -y. See `crates/server/src/game/throws.rs`.
-- **SCORES events:** kind is the USE outcome + 1 for big throws (5 Avalanche, 6 Snowmageddon), or 7 for a Supply Drop claim. A tied or all-snow zone gives no claim and no event. The claim comes first, then the newest big throws, at most 3 in all. For a claim, `id` is the hotspot period (tick / 1200), and x, y is the zone centre.
-- **SCORES your_rank:** competition rank of your Fresh Tracks (1, 2, 2, 4), refreshed every 40 ticks.
+- **Positions in frames** (event x and y, `queen_x`, `queen_y`) are whole world units, the fraction dropped.
 - Full details are in the module doc of `crates/server/src/ext.rs`.
 
 ## Credits

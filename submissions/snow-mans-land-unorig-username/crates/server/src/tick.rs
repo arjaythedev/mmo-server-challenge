@@ -281,10 +281,10 @@ impl Game {
     }
 
     /// After the messages: movement; on a round's first tick, the winner, Fresh Snowfall and the role
-    /// reset; the conscript; footprints on the post-move cells, pickups and suits (not in the truce, and
-    /// not for players who are out); spawn occupancy, the grid sort, this tick's landings and hits (they
-    /// need the sorted grid and set flags); deliveries (not in the truce); the sleigh load and drop zone;
-    /// ranks; then the records.
+    /// reset; the conscript; on a jump tick the pass moves and refills; footprints on the post-move
+    /// cells, pickups and suits (not in the truce, and not for players who are out); spawn occupancy, the
+    /// grid sort, this tick's landings and hits (they need the sorted grid and set flags); deliveries (not
+    /// in the truce); the sleigh load and drop zone; ranks; then the records.
     fn advance(&mut self, tick: u32) {
         let n = self.players.alive.len();
         step(&mut self.players, 0..n);
@@ -303,6 +303,12 @@ impl Game {
         }
         if tick % CONSCRIPT_EVERY == 0 {
             self.conscript(tick);
+        }
+        let every = core().hotspot.every_ticks;
+        let jump = tick % every == 0 && tick > 0;
+        if jump {
+            // the pass moves first, so this tick's suits use the new one; `self.zone` is still the ring left
+            self.royal.on_jump(self.zone.centre(), (self.hot.x, self.hot.y));
         }
         let truce = in_truce(tick);
         if !truce {
@@ -325,16 +331,14 @@ impl Game {
             self.deliver(tick);
         }
         // a jump tick is never in the truce: the ring Santa leaves loads the sleigh, then the zone follows `hot`
-        let every = core().hotspot.every_ticks;
-        if tick % every == 0 && tick > 0 {
+        if jump {
             debug_assert!(!truce);
-            let old = self.zone.centre();
             if let Some(team) = ring_leader(&self.paint, &self.zone) {
+                let old = self.zone.centre();
                 self.royal.loads[team as usize] += 1;
                 self.push_royal(tick, Event { id: tick / every - 1, kind: SLEIGH, team, x: old.0 as u16, y: old.1 as u16 });
                 self.check_win(tick, team, 0);
             }
-            self.royal.on_jump(old, (self.hot.x, self.hot.y));
         }
         self.zone = Zone::new(self.hot.x, self.hot.y);
         if tick % SCORES_EVERY == 0 || self.board.is_empty() {
@@ -425,6 +429,32 @@ impl Game {
         }
     }
 
+    /// The `[game]` telemetry line: roles, carriers and players out, counted in one pass over the slots,
+    /// then the royal meters, this round's win and the last round's winner (Snow Day included).
+    fn game_line(&self, tick: u32) -> String {
+        let p = &self.players;
+        let (mut queens, mut yetis, mut carriers, mut out) = (0, 0, 0, 0);
+        for s in (0..p.alive.len()).filter(|&s| p.alive[s]) {
+            queens += (p.role[s] == QUEEN) as u32;
+            yetis += (p.role[s] == YETI) as u32;
+            carriers += p.gift[s] as u32;
+            out += p.is_out(s, tick) as u32;
+        }
+        let r = &self.royal;
+        let list = |a: [u32; TEAMS]| a.map(|v| v.to_string()).join(",");
+        let win = |w: Option<Win>| w.map_or("-".into(), |w| format!("{}:{}", w.team, ["snowdown", "stocking", "sleigh", "snowday"][w.path as usize]));
+        format!(
+            "[game] tick={tick} round={} queens={queens} yetis={yetis} carriers={carriers} out={out} stocking={} crowns={} loads={} suits={} won={} last={}",
+            round_of(tick),
+            list(r.stocking),
+            list(r.crowns),
+            list(r.loads),
+            r.suits,
+            win(r.won),
+            win(self.winner),
+        )
+    }
+
     /// Ranks by points (Fresh Tracks plus merit), and the ROUND_BOARD of the top 10 (ties to the lower id).
     fn rank(&mut self, tick: u32) {
         let p = &self.players;
@@ -502,7 +532,8 @@ impl Game {
 }
 
 /// Phase 2 (worker 0 alone): the hotspot period of `tick` first, so a join on a period's first tick gets
-/// the new HOTSPOT; then every worker's leaves and client messages in arrival order; then `advance`.
+/// the new HOTSPOT; then every worker's leaves and client messages in arrival order; then `advance`; and
+/// every 100 ticks the `[game]` line on stderr.
 pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32) {
     g.hot.seek((tick / core().hotspot.every_ticks) as u64, &g.map);
     let mut out = Vec::new();
@@ -532,6 +563,9 @@ pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32) 
         }
     }
     g.advance(tick);
+    if tick % 100 == 0 {
+        eprintln!("{}", g.game_line(tick));
+    }
 }
 
 #[derive(Default)]
@@ -1194,12 +1228,14 @@ mod tests {
         run(&mut g, 1..2);
         let reply = msg(&mut g, q, Msg::Use(1), 2);
         assert_eq!(reply[2], tide::proto::S_RESULT);
+        g.throws[0].outcome = 4; // an Avalanche, so a landing would push a big-throw event
         g.players.out_until[q] = 100;
         let cells = painted_cells(&g);
         let land = land_tick(2, g.players.id[q]);
         run(&mut g, 2..land + 1);
         assert_eq!(painted_cells(&g), cells);
         assert_eq!((g.players.out_until[v], g.players.flags(q, land)), (0, 7 << 2 | 3 << 5));
+        assert_eq!(g.players.throw_until[q], 0, "no throw flags were set");
         assert!(g.throws.is_empty() && g.big_throws.is_empty());
     }
 
@@ -1322,5 +1358,45 @@ mod tests {
                 assert!(p.merit.iter().all(|&m| m == 0));
             }
         }
+    }
+
+    /// On a jump tick the pass moves and refills before the footprints, so that tick's suits use the new
+    /// pass and the old one suits nobody.
+    #[test]
+    fn jump_tick_suits_at_new_pass() {
+        let mut g = game();
+        let mid = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        let (old, new) = (mid(drop_at(&g, 0), drop_at(&g, 1)), mid(drop_at(&g, 1), drop_at(&g, 2)));
+        assert!((old.0 - new.0).hypot(old.1 - new.1) > 2.0 * PASS_RANGE);
+        // team 0's crown is held, so nobody is conscripted at 2400
+        let q = put(&mut g, 2390, (100.0, 100.0), 0, ELF);
+        g.make_queen(q, true);
+        let a = put(&mut g, 2390, (100.0, 300.0), 0, ELF);
+        let b = put(&mut g, 2390, (300.0, 100.0), 0, ELF);
+        run(&mut g, 2390..2400);
+        // the pass period 1 left behind, then the carriers arrive on the jump tick
+        (g.royal.pass, g.royal.suits) = (Some(old), 12);
+        ((g.players.x[a], g.players.y[a]), (g.players.x[b], g.players.y[b])) = (new, old);
+        (g.players.gift[a], g.players.gift[b]) = (true, true);
+        run(&mut g, 2400..2401);
+        let p = &g.players;
+        assert_eq!([a, b].map(|s| (p.role[s], p.gift[s])), [(YETI, false), (ELF, true)]);
+        assert_eq!(g.royal.suits, 11);
+    }
+
+    /// The telemetry line counts each role and status once, then prints the royal meters.
+    #[test]
+    fn game_line_counts() {
+        let mut g = game();
+        let q = put(&mut g, 1, (5000.0, 5000.0), 0, ELF);
+        g.make_queen(q, true);
+        put(&mut g, 1, (3000.0, 3000.0), 1, YETI);
+        let c = put(&mut g, 1, (2000.0, 2000.0), 2, ELF);
+        let f = put(&mut g, 1, (1000.0, 1000.0), 3, ELF);
+        (g.players.gift[c], g.players.out_until[f]) = (true, 61);
+        (g.royal.stocking[2], g.royal.won) = (7, Some(Win { team: 2, path: STOCKING, id: 9 }));
+        let l = g.game_line(1);
+        assert!(l.starts_with("[game] tick=1 round=0 queens=1 yetis=1 carriers=1 out=1 stocking=0,0,7,0 "), "{l}");
+        assert!(l.ends_with(" suits=0 won=2:stocking last=-"), "{l}");
     }
 }
