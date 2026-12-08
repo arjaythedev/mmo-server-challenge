@@ -129,6 +129,24 @@ test('Hud: backups for a missed wipe: a WIN whose wipe has passed, the win byte 
   assert.deepEqual([r.n, r.start, r.end], [3, 9000, 15_000]);
 });
 
+test('Hud: a late SCORES or GAME_HELLO from before the wipe changes nothing (newer snapshots can pass a reliable gap)', () => {
+  const h = new Hud(names), sc = (tick, win, events = []) => ({ tick, win, events });
+  h.hello({ roundLen: 6000, roundOffset: 600, targets: {} });
+  h.onBoard({ round: 1, rows: [] }, 700);
+  h.onScores(sc(3005, { team: 0, path: 1 }, [{ id: 7, kind: 9, team: 0, x: 1, y: 3200 }]), 0, 3, new Set());
+  assert.equal(h.roll(3200), true);
+  assert.equal(h.onScores(sc(3195, { team: 0, path: 1 }), 0, 3, new Set()), false, 'the SCORES due at 3195, resent');
+  assert.equal(h.s, null);
+  assert.equal(h.onScores(sc(3235, null), 0, 3, new Set()), false, 'no second wipe');
+  assert.deepEqual([h.n, h.start, h.end, h.s.tick], [2, 3200, 9200, 3235]);
+  const g = new Hud(names);
+  g.hello({ roundLen: 6000, roundOffset: 600, targets: {} });
+  g.onBoard({ round: 1, rows: [] }, 6550);
+  assert.equal(g.roll(6600), true);
+  g.hello({ roundLen: 6000, roundOffset: 600, targets: {} }); // a TEAM_PICK reply from before the wipe
+  assert.deepEqual([g.n, g.start, g.end, g.roll(6610)], [2, 6600, 12_600, false]);
+});
+
 test('bannerText: the celebration, the Snow Day truce, then the winner', () => {
   assert.deepEqual(bannerText({ kind: 'truce', team: 0, path: 1, id: 7 }, 140, 'Lee88'), ['Team Candy Cane win by Stuffed Stocking, sealed by Lee88 · Fresh Snowfall in 0:07', '']);
   assert.deepEqual(bannerText({ kind: 'truce', team: 0, path: 2 }, 140, ''), ['Team Candy Cane win by Sleigh Ride · Fresh Snowfall in 0:07', '']);

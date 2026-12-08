@@ -96,6 +96,7 @@ export class Hud {
     this.frost = 0; this.board = []; this.ticker = []; this.pops = [];
   }
   hello(m) {
+    if (m.roundOffset + m.roundLen <= this.start) return; // a late one from before the wipe (a TEAM_PICK reply)
     if (m.roundOffset !== this.start) this.n = m.roundOffset === 0 ? 0 : null; // only the warm-up starts at 0
     this.start = m.roundOffset; this.end = m.roundOffset + m.roundLen; this.targets = m.targets;
   }
@@ -112,7 +113,9 @@ export class Hud {
     return true;
   }
   // selfId: your id; near: ids of the players within 150 units of you, for the ticker. True when the round changed.
+  // A late SCORES from before the wipe is ignored: newer snapshots can pass a reliable gap and roll the round first.
   onScores(m, time, selfId, near) {
+    if (m.tick < this.start) return false;
     let fresh = this.roll(m.tick);
     for (const e of m.events) {
       if (e.kind === 9) { // an instant win's wipe is ahead; a Snow Day WIN comes on the wipe tick, for the round it ended
