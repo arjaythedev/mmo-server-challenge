@@ -40,7 +40,8 @@ export function banner(tick, h) {
 export function bannerText(b, left, who) {
   const won = b.team === undefined ? '' : `${TEAMS[b.team].name} win by ${PATHS[b.path]}`;
   if (b.path < 3) return [`${won}${who ? `, sealed by ${who}` : ''} · Fresh Snowfall in ${fmtClock(left)}`, '']; // the celebration
-  return ['Christmas Truce', `Scores are frozen. Fresh Snowfall in ${fmtClock(left)}.${won ? ` ${won}.` : ''}`];
+  if (won) return [`${won}!`, `Christmas Truce: scores are frozen. Fresh Snowfall in ${fmtClock(left)}.`]; // Snow Day's frozen leader
+  return ['Christmas Truce', `Scores are frozen. Fresh Snowfall in ${fmtClock(left)}.`]; // a tie
 }
 // Teams one step from an instant win: a crown or a load short, or a stocking within 10% of the live target. None once the round is won.
 export function matchPoint(s, targets) {
@@ -99,7 +100,8 @@ export const tickerKeeps = (e, selfId, near) => e.kind >= 7 || e.id === selfId |
 
 // ---- what now (spec 14.9): one goal, the director line, the first-orders card. st, your state at a tick:
 // {tick, role, team, gift, out, outAt, pickedAt, lastPick (ticks), x, y, ring {x, y, r}, next, pass, queen ({x, y} or null),
-//  suits, volunteer, stocking, target, crowns, crownsToWin (your team's), held (the director line shown, or null)}
+//  suits, volunteer, stocking, target, crowns, crownsToWin (your team's), held (the director line shown, or null),
+//  wipeIn (ticks to the wipe: the truce in the last 200)}
 const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 const liftIn = (tick) => JUMP - (tick % JUMP); // ticks to the next drop jump
 // Whether Santa's lift-off at jump tick j loads a sleigh: not in a truce, nor in a round's first 600 ticks (game/rounds.rs).
@@ -112,8 +114,9 @@ export function goalFor(st) {
 const left = (at, n, tick) => Math.max(0, (at ?? tick) + n - tick);
 const DIRECTOR = [ // in priority order; each gives its line, or null when it does not apply
   (st) => st.out && (st.role === ROLE.QUEEN ? `Melted: back in ${Math.ceil(left(st.outAt, MELTED, st.tick) / 20)} s` : `Frozen: thaw in ${(left(st.outAt, FROZEN, st.tick) / 20).toFixed(1)} s`),
-  (st) => st.gift && (st.pass && st.suits === 0 ? `Yeti Pass empty: refills in ${fmtClock(liftIn(st.tick))}`
-    : `Deliver: ${st.queen ? `Queen ${Math.round(dist(st, st.queen) / SPEED)} s away` : 'find your Queen'} · melts ${fmtClock(left(st.pickedAt, MELT_TICKS, st.tick))}`),
+  (st) => st.gift && (st.wipeIn <= TRUCE ? `Truce: no deliveries · Fresh Snowfall in ${fmtClock(st.wipeIn)}` // deliveries freeze in the truce
+    : `Deliver: ${goalFor(st) === 'queen' ? `Queen ${Math.round(dist(st, st.queen) / SPEED)} s away` : "meet your Queen at Santa's ring"}` // as the arrow says
+      + ` · melts ${fmtClock(left(st.pickedAt, MELT_TICKS, st.tick))}${st.pass && st.suits === 0 && st.queen && dist(st, st.pass) < dist(st, st.queen) ? ' · Yeti Pass empty' : ''}`),
   (st) => st.role === ROLE.ELF && st.lastPick != null && st.tick - st.lastPick < PICK && `Next present in ${fmtClock(st.lastPick + PICK - st.tick)}`,
   (st) => st.role === ROLE.ELF && !st.volunteer && st.ring && dist(st, st.ring) <= 400 && "Press C: be your team's Queen",
   (st) => (st.role === ROLE.QUEEN ? `Walk into teammates carrying gift boxes: stocking ${st.stocking}/${st.target}`
@@ -135,8 +138,9 @@ const up = (r) => roleName(r).toUpperCase();
 export const badgeText = (r, team, out) =>
   `You: ${up(r)} (${short(team)}${out ? (r === ROLE.QUEEN ? ', melted' : ', frozen') : ''}), beats ${up(ROLES.find((x) => beats(r, x)))}, fears ${up(ROLES.find((x) => beats(x, r)))}`;
 const ORDERS_LINE = { [ROLE.ELF]: "Follow the big arrow to Santa's ring and grab a present", [ROLE.QUEEN]: 'Santa crowned you Queen! Meet your carriers', [ROLE.YETI]: 'Hunt enemy Queens (gold halos)' };
-// The first-orders card's two lines.
-export const ordersText = (r, team) => [`You're ${r === ROLE.ELF ? 'an' : 'a'} ${up(r)} on ${mid(team)}`, ORDERS_LINE[r]];
+// The first-orders card's two lines; next: the goal arrow points at Santa's next ring.
+export const ordersText = (r, team, next = false) =>
+  [`You're ${r === ROLE.ELF ? 'an' : 'a'} ${up(r)} on ${mid(team)}`, next ? "Follow the big arrow to Santa's next ring" : ORDERS_LINE[r]];
 // The join callout when Santa's ring lifts off before you could reach it: d units to the next ring, lands in `lift` ticks.
 export const calloutText = (d, lift) => `Santa's next ring: ${Math.round(d).toLocaleString('en-US')} away, lands in ${fmtClock(lift)}. Go!`;
 // The shared top-centre slot shows one item {kind, pri, end (tick)} at a time: the highest priority still live.
@@ -249,10 +253,10 @@ export class Hud {
     a.pass = st.pass && keep(a.pass, `Yeti Pass: ${secs(st.pass)} s`);
     a.queen = st.queen && keep(a.queen, `Your Queen: ${secs(st.queen)} s`);
     this.lift = keep(this.lift, `Santa lifts off ${fmtClock(lift)}${liftLoads(t + lift, this.start, this.end) ? '' : ' (no sleigh this time)'}`);
-    this.line = director({ ...st, held: this.line });
+    this.line = director({ ...st, held: this.line, wipeIn: this.end - t });
     this.badge = keep(this.badge, badgeText(st.role, st.team, st.out));
     const b = banner(t, this);
-    this.put('banner', b && { pri: 3, end: this.end, lines: bannerText(b, this.end - t, b.id ? this.names(b.id) : ''), color: b.path < 3 ? TEAMS[b.team].color : INK });
+    this.put('banner', b && { pri: 3, end: this.end, lines: bannerText(b, this.end - t, b.id ? this.names(b.id) : ''), color: b.team === undefined ? INK : TEAMS[b.team].color });
     const o = this.orders;
     if (!o || !st.ring || !st.next) return;
     const inRing = dist(st, st.ring) <= st.ring.r;
@@ -260,7 +264,7 @@ export class Hud {
     if (inRing && o.wasIn === false) o.end = t; // cut short when you enter the ring
     o.wasIn = inRing;
     this.put('callout', t < o.callout && { pri: 2, end: o.callout, lines: [calloutText(dist(st, st.next), lift), ''] });
-    this.put('card', t < o.end && { pri: 1, end: o.end, lines: ordersText(st.role, st.team), chip: TEAMS[st.team].color });
+    this.put('card', t < o.end && { pri: 1, end: o.end, lines: ordersText(st.role, st.team, this.goal === 'next'), chip: TEAMS[st.team].color });
   }
   // overlay: g, view {w, h, k, sx, sy}, ctx2 {tick, time, paint (canvas), self, next}
   draw(g, v, o) {

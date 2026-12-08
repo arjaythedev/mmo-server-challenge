@@ -49,11 +49,11 @@ Nobody can be stopped, slowed or moved in this game, so a "kill" is a status. Yo
 
 **Presents, the Yeti Pass and Queens**
 - **Santa's ring** (the supply drop) jumps somewhere new every minute. Santa's next ring is shown early, with a countdown. The countdown adds "(no sleigh this time)" when that lift-off loads no sleigh (in a truce, or in a round's first 30 s).
-- **Presents:** an Elf who is not out and not already carrying one picks up a present inside the drop ring (200 units from its centre), at most once every 10 s (200 ticks). A present you don't deliver or spend melts 60 s (1,200 ticks) after you picked it up; a "Present melts 0:15" pop-up warns you at 15 s left.
+- **Presents:** an Elf who is not out and not already carrying one picks up a present inside Santa's ring (200 units from its centre), at most once every 10 s (200 ticks). A present you don't deliver or spend melts 60 s (1,200 ticks) after you picked it up; a "Present melts 0:15" pop-up warns you at 15 s left.
 - **Delivery:** your Queen, while she is not out, collects the presents of her team's carriers within 30 units. Each one adds 1 to your team's stocking.
-- **The Yeti Pass:** from the second drop on, the pass sits halfway between the previous drop and the current one, on the stampede lane. It holds 12 suits and refills at every jump. So a present is the one currency: deliver it to the stocking, or spend it on a suit.
+- **The Yeti Pass:** from Santa's second ring on, the pass sits halfway between the previous ring and the current one, on the stampede lane. It holds 12 suits and refills at every jump. So a present is the one currency: deliver it to the stocking, or spend it on a suit.
 - **Crowning (C):** a player who is not out takes their team's crown when it is empty or held by a conscript. The conscript goes back to being an Elf. A volunteer's crown can't be taken. You lose a carried present or a Yeti suit when you are crowned. Fresh Snowfall empties every crown, so a volunteer Queen must press C again after each round's wipe.
-- **Conscripts:** every 20 ticks, each team with an empty crown crowns its Elf (not out) nearest the drop centre. Bots never press C, so with bots alone every Queen is a conscript.
+- **Conscripts:** every 20 ticks, each team with an empty crown crowns its Elf (not out) nearest the centre of Santa's ring. Bots never press C, so with bots alone every Queen is a conscript.
 - A Queen who leaves or changes team empties the crown. A toppled Queen keeps it; she just melts for 10 s.
 
 **Four ways to win a round**
@@ -64,24 +64,24 @@ The first win of a round ends it.
 |---|---|
 | Snowdown | Your Yetis topple enemy Queens 3 times |
 | Stuffed Stocking | Your stocking reaches the target: max(30, players online / 4) presents, rounded down, so 250 at 1,000 players. It is checked at each delivery and sent in SCORES |
-| Sleigh Ride | At each drop jump, the team with the most paint in the ring Santa is leaving gets a sleigh load (a tie gives nobody one). 3 loads in a row win (a load for one team sends every rival back to 0; a tie or an empty ring changes nothing). A jump in a truce or in a round's first 30 s loads nobody, so a full round has at most 5 that count |
+| Sleigh Ride | Each time Santa's ring jumps, the team with the most paint in the ring Santa is leaving gets a sleigh load (a tie gives nobody one). 3 loads in a row win (a load for one team sends every rival back to 0; a tie or an empty ring changes nothing). A jump in a truce or in a round's first 30 s loads nobody, so a full round has at most 5 that count |
 | Snow Day | Nobody has won by the 5-minute cap: the team with the most painted cells wins (a tie, nobody) |
 
 **Rounds**
-- A round lasts at most 5 minutes (6,000 ticks, 5 drops). The first win ends it: a 10-second celebration (200 ticks), then Fresh Snowfall and the next round at once, so rounds start at any point of the drop clock. Ticks 0-599 are a 30-second warm-up round.
+- A round lasts at most 5 minutes (6,000 ticks, 5 of Santa's rings). The first win ends it: a 10-second celebration (200 ticks), then Fresh Snowfall and the next round at once, so rounds start at any point of Santa's minute-long cycle. Ticks 0-599 are a 30-second warm-up round.
 - The last 200 ticks of a round are the Christmas Truce, or after a win its celebration: scoring freezes (no paint, hits, pickups, deliveries, suits, loads or wins), but you can still throw things at people, and crowns can still change hands (C, and the conscript run every 20 ticks).
 - A banner names the winning team, its path and who sealed it, for example "Team Candy Cane win by Stuffed Stocking, sealed by Lee88 · Fresh Snowfall in 0:07". Then everyone goes back to being an Elf with no present, every crown empties, stockings, crowns and loads reset, and Fresh Snowfall wipes the map.
-- The result shows once: in the celebration, or in the Christmas Truce for Snow Day. After the wipe comes the first-orders card (below).
+- The result shows once: in the celebration, or in the Christmas Truce for Snow Day ("The Frostbites win by Snow Day!", in the team's colour). After the wipe comes the first-orders card (below).
 - Your points for the round are Fresh Tracks / 10 (the cells you converted to your team) plus merit: topple +500, wrap +100, freeze +10 (+30 if the Elf was carrying), suiting up +50, +20 for each present you deliver, +5 to the Queen for each present she receives, and +500 for the action that wins the round. The round board ranks the top 10 by points. Frost points (your core USE balance) are never reset.
 
 **What now**
 
 The browser works all of this out from what it already receives, so it costs no wire bytes.
-- **First orders:** for 8 s after you join and after every Fresh Snowfall, a card names your role and team, for example "You're an ELF on Team Candy Cane" and "Follow the big arrow to Santa's ring and grab a present". It goes as soon as you step into the ring. If Santa crowns you at the wipe, it reads "Santa crowned you Queen! Meet your carriers". If you join too far away to reach Santa's ring before it lifts off, a 3-s callout sends you to the next one first: "Santa's next ring: 2,088 away, lands in 0:23. Go!".
+- **First orders:** for 8 s after you join and after every Fresh Snowfall, a card names your role and team, for example "You're an ELF on Team Candy Cane" and "Follow the big arrow to Santa's ring and grab a present" (or "to Santa's next ring" when that is where the arrow points). It goes as soon as you step into the ring. If Santa crowns you at the wipe, it reads "Santa crowned you Queen! Meet your carriers". If you join too far away to reach Santa's ring before it lifts off, a 3-s callout sends you to the next one first: "Santa's next ring: 2,088 away, lands in 0:23. Go!".
 - **One goal arrow:** a big white arrow points at where to go, labelled in walking seconds. As an Elf that is Santa's ring ("Santa's ring: 34 s"), or Santa's next ring when the current one lifts off before you would get there ("Santa's next ring: 59 s (lands 0:42)"). With a present, it is your Queen ("Your Queen: 12 s"), or the ring she is heading for when she is over 300 units away just after a jump. A Yeti or a Queen goes to Santa's ring. The other arrows are small and faint, and the next ring's arrow shows only when it is the goal.
 - **The director line**, under your badge ("You: ELF (Candy Cane), beats YETI, fears QUEEN"), says what to do now. The first of these that applies wins, and a line stays at least 3 s unless a more urgent one comes up:
   1. Out: "Frozen: thaw in 2.1 s" or "Melted: back in 7 s".
-  2. Carrying: "Deliver: Queen 12 s away · melts 0:42", or "Yeti Pass empty: refills in 0:23" when the pass has no suits.
+  2. Carrying: "Deliver: Queen 12 s away · melts 0:42". Just after a jump, while she is still over 300 units away, it reads "Deliver: meet your Queen at Santa's ring". The line adds "· Yeti Pass empty" when the pass has no suits and is nearer than your Queen. In the truce, deliveries freeze, so it reads "Truce: no deliveries · Fresh Snowfall in 0:07".
   3. Just picked up: "Next present in 0:07".
   4. An Elf within 400 units of Santa's ring whose crown no volunteer holds: "Press C: be your team's Queen".
   5. Your role's job, such as "Walk into teammates carrying gift boxes: stocking 33/250" or "Hunt enemy Queens (gold halos): 1/3 topples".
@@ -126,7 +126,7 @@ The server logs two kinds of line to stderr. Every 5 s, a stats line: players, t
 
 ## Disclosures
 
-- **Spawn rule.** Players spawn away from Santa's current drop and from crowds. That is a gameplay rule, allowed by `CORE.md`.
+- **Spawn rule.** Players spawn away from Santa's current ring and from crowds. That is a gameplay rule, allowed by `CORE.md`.
 - **The `flags` byte** carries team, role, whether you are out, and the throw tier and direction. It is game-defined, as `CORE.md` allows. Layout below.
 - **Pushes.** Every extension push (0xA0 to 0xA4) goes to every player, on one code path, whether human or bot. In the 200-player CI-replica run the extension frames are 11.6 to 15.1% of egress. That is high because per-player traffic is small at 200 players. PAINT_WINDOW was about three quarters of the extension bytes, so it now goes every 40 ticks instead of 20; before that, the 200-player share was about 21% (19.5 bytes per player per tick out of about 92). Computed at about 3 KB per player per tick, the roughly 19k-player regime, the halving takes the share from about 0.65%, over our own 0.5% target, to about 0.4%. AIM, TEAM_PICK and CROWN are player inputs. If a player doesn't send them, the server falls back to nearest-enemy targeting, auto-balance and conscript Queens.
 - **Pacing.** Not implemented in this version. The plan is a fixed send slot per client within the tick, to spread egress evenly. Today each client is sent as soon as it is built.

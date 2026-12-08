@@ -151,7 +151,7 @@ test('Hud: a late SCORES or GAME_HELLO from before the wipe changes nothing (new
 test('bannerText: the celebration and the Snow Day truce', () => {
   assert.deepEqual(bannerText({ kind: 'truce', team: 0, path: 1, id: 7 }, 140, 'Lee88'), ['Team Candy Cane win by Stuffed Stocking, sealed by Lee88 · Fresh Snowfall in 0:07', '']);
   assert.deepEqual(bannerText({ kind: 'truce', team: 0, path: 2 }, 140, ''), ['Team Candy Cane win by Sleigh Ride · Fresh Snowfall in 0:07', '']);
-  assert.deepEqual(bannerText({ kind: 'truce', team: 2, path: 3 }, 140, ''), ['Christmas Truce', 'Scores are frozen. Fresh Snowfall in 0:07. Team Yellow Snow win by Snow Day.']);
+  assert.deepEqual(bannerText({ kind: 'truce', team: 2, path: 3 }, 140, ''), ['Team Yellow Snow win by Snow Day!', 'Christmas Truce: scores are frozen. Fresh Snowfall in 0:07.']);
   assert.deepEqual(bannerText({ kind: 'truce' }, 140, ''), ['Christmas Truce', 'Scores are frozen. Fresh Snowfall in 0:07.']);
 });
 
@@ -254,9 +254,14 @@ test('director: the first true condition of the five', () => {
   const line = (o) => director(me(o)).text;
   assert.equal(line({ out: true, outAt: 1482 }), 'Frozen: thaw in 2.1 s');
   assert.equal(line({ out: true, role: ROLE.QUEEN, outAt: 1440 }), 'Melted: back in 7 s');
-  assert.equal(line({ gift: true, pickedAt: 1140, x: 3900 }), 'Deliver: Queen 12 s away · melts 0:42');
-  assert.equal(line({ gift: true, pickedAt: 1140, suits: 0 }), 'Yeti Pass empty: refills in 0:45');
-  assert.equal(line({ gift: true, pickedAt: 1140, suits: 0, pass: null }), 'Deliver: Queen 46 s away · melts 0:42', 'no pass in the first minute');
+  const carry = (o) => line({ tick: 1900, gift: true, pickedAt: 1540, ...o }); // 700 ticks after the jump; melts in 840
+  assert.equal(carry({ x: 3900 }), 'Deliver: Queen 12 s away · melts 0:42');
+  assert.equal(carry({ x: 3900, suits: 0 }), 'Deliver: Queen 12 s away · melts 0:42', 'the empty pass is further than the Queen');
+  assert.equal(carry({ suits: 0 }), 'Deliver: Queen 46 s away · melts 0:42 · Yeti Pass empty', 'the empty pass is nearer');
+  assert.equal(carry({ suits: 0, pass: null }), 'Deliver: Queen 46 s away · melts 0:42', 'no pass in the first minute');
+  assert.equal(line({ gift: true, pickedAt: 1140, x: 3900 }), "Deliver: meet your Queen at Santa's ring · melts 0:42", 'she is 1,200 away just after a jump: as the arrow says');
+  assert.equal(line({ gift: true, pickedAt: 1140, queen: null }), "Deliver: meet your Queen at Santa's ring · melts 0:42", 'no Queen yet');
+  assert.equal(line({ gift: true, pickedAt: 1140, wipeIn: 140 }), 'Truce: no deliveries · Fresh Snowfall in 0:07', 'deliveries are frozen in the truce');
   assert.equal(line({ lastPick: 1440, x: 5000 }), 'Next present in 0:07', 'beats Press C in the ring');
   assert.equal(line({ lastPick: 1300, x: 4600 }), "Press C: be your team's Queen", 'the next present is due; 400 from the ring');
   assert.equal(line({ x: 4600, volunteer: true }), "Grab a present in Santa's ring", 'a volunteer holds the crown');
@@ -312,6 +317,7 @@ test('badgeText and first-orders text: Elf, conscripted Queen, unreachable ring'
   assert.equal(badgeText(ROLE.QUEEN, 1, true), 'You: QUEEN (Evergreens, melted), beats ELF, fears YETI');
   assert.deepEqual(ordersText(ROLE.ELF, 0), ["You're an ELF on Team Candy Cane", "Follow the big arrow to Santa's ring and grab a present"]);
   assert.deepEqual(ordersText(ROLE.QUEEN, 1), ["You're a QUEEN on the Evergreens", 'Santa crowned you Queen! Meet your carriers']);
+  assert.deepEqual(ordersText(ROLE.ELF, 0, true), ["You're an ELF on Team Candy Cane", "Follow the big arrow to Santa's next ring"], 'the arrow points at the next ring');
   assert.equal(calloutText(2088.4, 460), "Santa's next ring: 2,088 away, lands in 0:23. Go!");
 });
 
@@ -329,7 +335,7 @@ test('Hud: the first-orders card after WELCOME and after Fresh Snowfall, the joi
   assert.equal(slot(1500).kind, 'callout');
   assert.deepEqual(slot(1500).lines, ["Santa's next ring: 7,600 away, lands in 0:45. Go!", '']);
   assert.equal(slot(1560).kind, 'card', 'the callout lasts 3 s');
-  assert.deepEqual(slot(1560).lines, ["You're an ELF on Team Candy Cane", "Follow the big arrow to Santa's ring and grab a present"]);
+  assert.deepEqual(slot(1560).lines, ["You're an ELF on Team Candy Cane", "Follow the big arrow to Santa's next ring"]);
   assert.equal(slot(1660), null, 'the card lasts 8 s');
   const w = new Hud(names);
   w.hello({ roundLen: 6000, roundOffset: 600, targets: {} });
@@ -350,4 +356,19 @@ test('Hud: the first-orders card after WELCOME and after Fresh Snowfall, the joi
   w.think(me({ tick: 3210, x: 4900, role: ROLE.QUEEN }));
   assert.deepEqual(slotTop(w.slot, 3210).lines, ["You're a QUEEN on Team Candy Cane", 'Santa crowned you Queen! Meet your carriers']);
   assert.equal(slotTop(w.slot, 3360), null);
+});
+
+test('Hud: a Snow Day win gets its banner in the team colour; a tie keeps the Christmas Truce in ink', () => {
+  const h = new Hud(names), sc = (territory) => ({ tick: 6420, win: null, territory, events: [] });
+  h.hello({ roundLen: 6000, roundOffset: 600, targets: {} });
+  h.onScores(sc([1, 2, 0, 9]), 0, 3, new Set());
+  h.think(me({ tick: 6460 }));
+  const b = slotTop(h.slot, 6460);
+  assert.deepEqual([b.lines, b.color], [['The Frostbites win by Snow Day!', 'Christmas Truce: scores are frozen. Fresh Snowfall in 0:07.'], '#2F5BD3']);
+  const t = new Hud(names);
+  t.hello({ roundLen: 6000, roundOffset: 600, targets: {} });
+  t.onScores(sc([1, 9, 0, 9]), 0, 3, new Set());
+  t.think(me({ tick: 6460 }));
+  const c = slotTop(t.slot, 6460);
+  assert.deepEqual([c.lines, c.color], [['Christmas Truce', 'Scores are frozen. Fresh Snowfall in 0:07.'], '#12202b']);
 });
