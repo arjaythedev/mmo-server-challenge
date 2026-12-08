@@ -5,7 +5,7 @@ import { TEAMS } from './ui.js';
 import { TIER_NAMES } from './throws.js';
 import { ROLE, beats, roleName } from './roles.js';
 
-const TRUCE = 200, WINNER_TICKS = 160, POP_MS = 1500; // rules: last 200 ticks of a round; the winner banner stays 8 s
+const TRUCE = 200, WINNER_TICKS = 160, POP_MS = 1500, WIN_MS = 6000; // rules: last 200 ticks of a round; the winner banner stays 8 s, an instant win's 6 s
 export const PATHS = ['Snowdown', 'Stuffed Stocking', 'Sleigh Ride', 'Snow Day']; // the win byte's and WIN event's path
 const ROLES = [ROLE.ELF, ROLE.YETI, ROLE.QUEEN];
 const HINT = { // what to do next, by role ('gift': an Elf carrying a present)
@@ -62,24 +62,29 @@ export function eventText(e, names) {
   return `${who} triggered ${(TIER_NAMES[e.kind - 1] || 'a throw').toUpperCase()}!`;
 }
 
+// Big throws (kinds 5, 6) reach the ticker only when they are yours or the thrower is in near (ids); SLEIGH, TOPPLE and WIN always.
+export const tickerKeeps = (e, selfId, near) => e.kind >= 7 || e.id === selfId || near.has(e.id);
+
 export class Hud {
   // names(id) -> player name or ''.
   constructor(names) {
     this.names = names;
     this.len = 6000; this.off = 600; this.targets = { crowns: 3, loads: 3 };
-    this.lastByRound = new Map(); this.wins = new Map();
+    this.lastByRound = new Map(); this.wins = new Map(); this.instant = null; // instant: {round, at, team, path} of this round's win
     this.shown = [0, 0, 0, 0]; // animated territory values
     this.reset();
     this.frost = 0; this.board = []; this.ticker = []; this.pops = [];
   }
   reset() { this.s = null; } // the latest SCORES of this round
   hello(m) { this.len = m.roundLen; this.off = m.roundOffset; this.targets = m.targets; }
-  onScores(m, time) {
+  // selfId: your id; near: ids of the players within 150 units of you, for the ticker.
+  onScores(m, time, selfId, near) {
     const r = roundOf(m.tick, this.len, this.off);
     this.s = m; this.lastByRound.set(r, m);
+    if (m.win && this.instant?.round !== r) this.instant = { round: r, at: time, ...m.win };
     for (const e of m.events) {
       if (e.kind === 9) this.wins.set(e.x === 3 ? r - 1 : r, { team: e.team & 3, path: e.x & 3, id: e.id }); // Snow Day comes on the wipe tick
-      this.ticker.push({ text: eventText(e, this.names), team: e.team & 3, at: time });
+      if (tickerKeeps(e, selfId, near)) this.ticker.push({ text: eventText(e, this.names), team: e.team & 3, at: time });
     }
     this.ticker = this.ticker.slice(-6);
   }
@@ -99,12 +104,12 @@ export class Hud {
     const m = 16 * u, X = (n) => m + n * u;
     // team panel, top left: one row per team under the four ways to win, then the Snow Day clock
     const mp = matchPoint(s, this.targets);
-    plate(m, m, 430 * u, 144 * u);
+    plate(m, m, 540 * u, 144 * u); // wide enough for the WON and MATCH POINT pills at 436
     font(10); [['Snow Day', 100], ['Stuffed Stocking', 155], ['Snowdown', 325], ['Sleigh', 385]].forEach(([h, x]) => text(h, X(x), m + 14 * u, '#46606f'));
     TEAMS.forEach((t, i) => {
       const y = m + 24 * u + i * 22 * u, st = s?.stocking[i] || 0;
       this.shown[i] += ((s?.territory[i] || 0) - this.shown[i]) * 0.1;
-      if (me && (me.team & 3) === i) { g.fillStyle = 'rgba(18,32,43,0.08)'; g.fillRect(X(4), y, 422 * u, 20 * u); } // your team
+      if (me && (me.team & 3) === i) { g.fillStyle = 'rgba(18,32,43,0.08)'; g.fillRect(X(4), y, 532 * u, 20 * u); } // your team
       font(13, 700); text(short(i), X(10), y + 15 * u, t.color);
       font(12); text(String(Math.round(this.shown[i])), X(100), y + 15 * u);
       g.fillStyle = '#fff'; g.fillRect(X(155), y + 5 * u, 100 * u, 10 * u);
@@ -163,11 +168,13 @@ export class Hud {
     const mark = (x, y, col, r) => { g.fillStyle = col; g.beginPath(); g.arc(mx + (x / 10000) * ms, my + (y / 10000) * ms, r * u, 0, 7); g.fill(); };
     if (o.next) mark(o.next.x, o.next.y, '#7a8fa0', 5);
     if (me) mark(me.x, me.y, '#12202b', 4);
-    // banners: the frozen result in the truce, then the winner and the path for 8 s, with the player who sealed it
-    const b = banner(tick, this.len, this.off, this.lastByRound, this.wins), won = b?.kind === 'winner';
-    if (b || c.truce) {
-      font(40, 800); text(won ? `${TEAMS[b.team].name} win by ${PATHS[b.path]}!` : 'Christmas Truce', v.w / 2, v.h * 0.16, won ? TEAMS[b.team].color : '#12202b', 'center');
-      const ev = this.wins.get(c.round - 1), who = won && ev?.id && ev.team === b.team && ev.path === b.path ? this.names(ev.id) : '';
+    // banners: an instant win for 6 s when it happens, the frozen result in the truce, then the round's winner and the path
+    // for 8 s; a winner names the player who sealed it
+    const b = banner(tick, this.len, this.off, this.lastByRound, this.wins), iw = this.instant;
+    const fresh = !b && !c.truce && iw && o.time - iw.at < WIN_MS, won = b?.kind === 'winner' ? b : fresh ? iw : null;
+    if (b || c.truce || fresh) {
+      font(40, 800); text(won ? `${TEAMS[won.team].name} win by ${PATHS[won.path]}!` : 'Christmas Truce', v.w / 2, v.h * 0.16, won ? TEAMS[won.team].color : '#12202b', 'center');
+      const ev = this.wins.get(fresh ? iw.round : c.round - 1), who = won && ev?.id && ev.team === won.team && ev.path === won.path ? this.names(ev.id) : '';
       const sub = won ? (who ? `${who} sealed it!` : '') : b ? `Scores are frozen. Fresh Snowfall in ${fmtClock(c.left)}.${b.team !== undefined ? ` ${TEAMS[b.team].name} win by ${PATHS[b.path]}.` : ''}` : '';
       if (sub) { font(18); text(sub, v.w / 2, v.h * 0.16 + 32 * u, '#12202b', 'center'); }
     }

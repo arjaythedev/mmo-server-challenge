@@ -85,7 +85,8 @@ Object.assign(ctx.handlers, {
     selfWas = cur; curRound = r;
   },
   0xa1: (m) => {
-    ctx.scores = m; hud.onScores(m, performance.now());
+    const near = (id) => { const p = ctx.world.players.get(id)?.s?.at(-1); return p && Math.hypot(p.x - ctx.self.x, p.y - ctx.self.y) <= 150; };
+    ctx.scores = m; hud.onScores(m, performance.now(), ctx.self.id, new Set(m.events.map((e) => e.id).filter(near)));
     if (m.events.some((e) => e.kind === 8 && e.id === ctx.self.id)) hud.popup('TOPPLED!', performance.now());
   },
   // a window or minimap from before the wipe would repaint the old round

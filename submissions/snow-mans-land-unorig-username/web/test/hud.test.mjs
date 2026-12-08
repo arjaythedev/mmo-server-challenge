@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventText, winBanner, matchPoint, selfPopups } from '../js/hud.js';
+import { eventText, winBanner, matchPoint, selfPopups, tickerKeeps, Hud } from '../js/hud.js';
 import { decodeFlags } from '../js/roles.js';
 
 const names = (id) => ({ 7: 'Kai' })[id] || '';
@@ -48,4 +48,26 @@ test('selfPopups: your own flags, previous then current', () => {
   assert.deepEqual(selfPopups(frozen, elf), [], 'thawing');
   assert.deepEqual(selfPopups(elf, elf), []);
   assert.deepEqual(selfPopups(null, carrier), []);
+});
+
+test('tickerKeeps: big throws only yours or within reach; sleigh, topple and win always', () => {
+  const near = new Set([7]);
+  assert.equal(tickerKeeps({ id: 3, kind: 5 }, 3, near), true, 'your own throw');
+  assert.equal(tickerKeeps({ id: 7, kind: 6 }, 3, near), true, 'a thrower near you');
+  assert.equal(tickerKeeps({ id: 9, kind: 5 }, 3, near), false, 'far or not seen');
+  assert.equal(tickerKeeps({ id: 9, kind: 6 }, 3, near), false);
+  for (const kind of [7, 8, 9]) assert.equal(tickerKeeps({ id: 9, kind }, 3, near), true, `kind ${kind}`);
+});
+
+test('Hud.onScores: the first instant win of a round starts its banner once; far big throws skip the ticker', () => {
+  const h = new Hud(names), sc = (tick, win, events = []) => ({ tick, win, events });
+  h.onScores(sc(700, null, [{ id: 9, kind: 5, team: 1, x: 0, y: 0 }, { id: 7, kind: 6, team: 1, x: 0, y: 0 }]), 0, 3, new Set([7]));
+  assert.equal(h.instant, null);
+  assert.deepEqual(h.ticker.map((e) => e.text), ['Kai (Evergreens) triggered SNOWMAGEDDON!']);
+  h.onScores(sc(740, { team: 0, path: 1 }), 1000, 3, new Set());
+  assert.deepEqual(h.instant, { round: 1, at: 1000, team: 0, path: 1 });
+  h.onScores(sc(780, { team: 0, path: 1 }), 3000, 3, new Set());
+  assert.equal(h.instant.at, 1000, 'not again in the same round');
+  h.onScores(sc(6700, { team: 2, path: 0 }), 9000, 3, new Set());
+  assert.deepEqual(h.instant, { round: 2, at: 9000, team: 2, path: 0 }, 'a new round can show its own');
 });

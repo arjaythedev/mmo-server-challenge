@@ -16,6 +16,14 @@ export function markFor(me, e, d) {
   return beats(e.role, me.role) && d <= THREAT ? 'threat' : null;
 }
 
+// Ids whose names are drawn: yours, every Queen and Yeti, and the k nearest others (the rest of the crowd stays nameless).
+export function namedIds(self, ents, k = 6) {
+  const ids = new Set([self.id]), big = (e) => e.role === ROLE.QUEEN || e.role === ROLE.YETI, d = (e) => Math.hypot(e.x - self.x, e.y - self.y);
+  for (const e of ents) if (big(e)) ids.add(e.id);
+  for (const e of ents.filter((e) => !big(e) && e.id !== self.id).sort((a, b) => d(a) - d(b)).slice(0, k)) ids.add(e.id);
+  return ids;
+}
+
 // Tier 0 and 7 carry the role code in bits 5-7 (1 = Elf with a present, 4-7 unknown: Elf); tiers 1-6 are a throw and keep lastRole.
 export function decodeFlags(flags, lastRole = ROLE.ELF) {
   const tier = (flags >> 2) & 7, code = flags >> 5, throwing = tier >= 1 && tier <= 6;

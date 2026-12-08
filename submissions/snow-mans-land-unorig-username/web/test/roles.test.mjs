@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { HotspotForecast } from '../js/forecast.js';
-import { ROLE, RULES, THREAT, decodeFlags, beats, passAt, markFor, roleName, unpackMeters, unpackWin } from '../js/roles.js';
+import { ROLE, RULES, THREAT, decodeFlags, beats, passAt, markFor, roleName, unpackMeters, unpackWin, namedIds } from '../js/roles.js';
 
 const f = (team, tier, hi) => team | (tier << 2) | (hi << 5);
 
@@ -78,4 +78,14 @@ test('unpackMeters and unpackWin', () => {
   assert.deepEqual(unpackMeters(0xb61c), { crowns: [0, 1, 2, 3], loads: [3, 0, 1, 2] });
   assert.deepEqual(unpackWin(0x86), { team: 2, path: 1 });
   assert.equal(unpackWin(0), null);
+});
+
+test('namedIds: you, every Queen and Yeti, and the k nearest others', () => {
+  const me = { id: 1, x: 0, y: 0 }, elf = (id, d) => ({ id, role: ROLE.ELF, x: d, y: 0 });
+  const ents = [elf(10, 100), elf(11, 5), elf(12, 50), elf(13, 20), elf(14, 70), elf(15, 10), elf(16, 30), elf(17, 90),
+    { id: 20, role: ROLE.QUEEN, x: 900, y: 0 }, { id: 21, role: ROLE.YETI, x: 1, y: 1 }];
+  const ids = (k) => [...namedIds(me, ents, k)].sort((a, b) => a - b);
+  assert.deepEqual(ids(6), [1, 11, 12, 13, 14, 15, 16, 20, 21], 'a near Yeti does not take a nearest slot');
+  assert.deepEqual(ids(0), [1, 20, 21]);
+  assert.deepEqual(ids(), ids(6), 'k defaults to 6');
 });
