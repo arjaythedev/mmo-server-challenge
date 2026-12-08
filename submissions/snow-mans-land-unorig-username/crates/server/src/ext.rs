@@ -13,10 +13,12 @@
 //! - **MINIMAP region value:** region (rx, ry), for 0..50 each, covers paint cells x 8rx..8rx+7 and
 //!   y 8ry..8ry+7. Its value is the most common stored value among those 64 cells, with ties going to
 //!   the lowest value.
-//! - **SCORES v2** (spec 14.6), every 40 ticks, 47 bytes before the events: `u32 tick, 4 x u32 team
-//!   territory (painted cells), 4 x u16 team players (saturating), 4 x u8 stocking (saturating),
-//!   u16 crowns_loads, u8 pass, u8 win, u16 queen_x, u16 queen_y, u32 your_points, u16 your_rank,
-//!   u8 n_events`, then n <= 3 events.
+//! - **SCORES v2** (spec 14.6), every 40 ticks, 53 bytes before the events: `u32 tick, 4 x u32 team
+//!   territory (painted cells), 4 x u16 team players (saturating), 4 x u16 stocking (saturating),
+//!   u16 stocking_target (saturating), u16 crowns_loads, u8 pass, u8 win, u16 queen_x, u16 queen_y,
+//!   u32 your_points, u16 your_rank, u8 n_events`, then n <= 3 events.
+//!   - `stocking_target`: max(30, live players / 6), the Stuffed Stocking target this tick. GAME_HELLO's
+//!     `stocking_min` byte is the floor, 30.
 //!   - `crowns_loads`: team t's crowns in bits 4t..4t+1 and loads in bits 4t+2..4t+3, each capped at 3.
 //!   - `pass`: bits 0-4 the suits left at the Yeti Pass; bit 7 set when your team's crown is held by a
 //!     volunteer.
@@ -46,7 +48,7 @@
 //!   a tie gives nobody). The truce freezes everything for 200 ticks, so every player gets those
 //!   SCORES at least 5 times. There is no ROUND_END frame.
 
-use crate::game::{paint_cell, Paint, CROWNS_TO_WIN, LOADS_TO_WIN, PASS_SUITS, PAINT, ROUND_LEN, ROUND_OFFSET, STOCKING_TARGET, TEAMS};
+use crate::game::{paint_cell, Paint, CROWNS_TO_WIN, LOADS_TO_WIN, PASS_SUITS, PAINT, ROUND_LEN, ROUND_OFFSET, STOCKING_MIN, TEAMS};
 use tide::proto::{begin, end, Put};
 
 pub const GAME_HELLO: u8 = 0xA0;
@@ -79,7 +81,7 @@ pub struct Event {
 
 pub fn game_hello(out: &mut Vec<u8>, seed: u64, your_team: u8) {
     let at = begin(out, GAME_HELLO);
-    out.u8(VERSION).u64(seed).u32(ROUND_LEN).u32(ROUND_OFFSET).u8(STOCKING_TARGET as u8).u8(CROWNS_TO_WIN as u8).u8(LOADS_TO_WIN as u8).u8(PASS_SUITS).u8(TEAMS as u8).u8(your_team);
+    out.u8(VERSION).u64(seed).u32(ROUND_LEN).u32(ROUND_OFFSET).u8(STOCKING_MIN as u8).u8(CROWNS_TO_WIN as u8).u8(LOADS_TO_WIN as u8).u8(PASS_SUITS).u8(TEAMS as u8).u8(your_team);
     end(out, at);
 }
 
@@ -89,7 +91,10 @@ pub struct ScoresFrame<'a> {
     pub territory: &'a [u32; 4],
     /// Live players per team; sent as u16, saturating.
     pub players: &'a [u32; 4],
-    pub stocking: [u8; 4],
+    /// Per team; sent as u16, saturating.
+    pub stocking: &'a [u32; 4],
+    /// The live stocking target; sent as u16, saturating.
+    pub target: u32,
     pub crowns_loads: u16,
     pub pass: u8,
     pub win: u8,
@@ -106,11 +111,9 @@ pub fn scores(out: &mut Vec<u8>, f: &ScoresFrame, events: &[Event]) {
     for &v in f.territory {
         out.u32(v);
     }
-    for &v in f.players {
+    // team players, stocking, then the target: each a u16, saturating
+    for &v in f.players.iter().chain(f.stocking).chain([&f.target]) {
         out.u16(v.min(u16::MAX as u32) as u16);
-    }
-    for v in f.stocking {
-        out.u8(v);
     }
     out.u16(f.crowns_loads).u8(f.pass).u8(f.win).u16(f.queen.0).u16(f.queen.1);
     out.u32(f.points).u16(f.rank).u8(events.len() as u8);
@@ -220,7 +223,7 @@ mod tests {
         let mut o = vec![];
         game_hello(&mut o, 42, 3);
         let mut r = Rd::new(payload(&o, GAME_HELLO));
-        assert_eq!((r.u8(), r.u64(), r.u32(), r.u32(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8()), (Some(2), Some(42), Some(6000), Some(600), Some(80), Some(3), Some(3), Some(12), Some(4), Some(3)));
+        assert_eq!((r.u8(), r.u64(), r.u32(), r.u32(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8()), (Some(2), Some(42), Some(6000), Some(600), Some(30), Some(3), Some(3), Some(12), Some(4), Some(3)));
         assert!(r.done());
 
         o.clear();
@@ -250,19 +253,20 @@ mod tests {
             Event { id: 1, kind: 5, team: 0, x: 10, y: 20 },
             Event { id: 2, kind: TOPPLE, team: 0x31, x: 10_000, y: 0 },
         ];
-        let f = ScoresFrame { tick: 8, territory: &[1, 2, 3, 4], players: &[5, 70_000, 7, 8], stocking: [9, 10, 11, 255], crowns_loads: 0xB61C, pass: 0x87, win: 0x86, queen: (5000, 0xFFFF), points: 12, rank: 13 };
+        let f = ScoresFrame { tick: 8, territory: &[1, 2, 3, 4], players: &[5, 70_000, 7, 8], stocking: &[9, 10, 11, 70_000], target: 166, crowns_loads: 0xB61C, pass: 0x87, win: 0x86, queen: (5000, 0xFFFF), points: 12, rank: 13 };
         let mut o = vec![];
         scores(&mut o, &f, &[]);
-        assert_eq!(payload(&o, SCORES).len(), 47);
+        assert_eq!((o.len(), payload(&o, SCORES).len()), (3 + 53, 53));
         o.clear();
         scores(&mut o, &f, &ev);
         let b = payload(&o, SCORES);
-        assert_eq!(b.len(), 47 + 20);
+        assert_eq!(o.len(), 3 + 53 + 20);
         let mut r = Rd::new(b);
         assert_eq!(r.u32(), Some(8));
         assert_eq!([r.u32(), r.u32(), r.u32(), r.u32()], [Some(1), Some(2), Some(3), Some(4)]);
         assert_eq!([r.u16(), r.u16(), r.u16(), r.u16()], [Some(5), Some(u16::MAX), Some(7), Some(8)], "players saturate");
-        assert_eq!([r.u8(), r.u8(), r.u8(), r.u8()], [Some(9), Some(10), Some(11), Some(255)]);
+        assert_eq!([r.u16(), r.u16(), r.u16(), r.u16()], [Some(9), Some(10), Some(11), Some(u16::MAX)], "stocking saturates");
+        assert_eq!(r.u16(), Some(166), "the stocking target");
         assert_eq!((r.u16(), r.u8(), r.u8(), r.u16(), r.u16()), (Some(0xB61C), Some(0x87), Some(0x86), Some(5000), Some(0xFFFF)));
         assert_eq!((r.u32(), r.u16(), r.u8()), (Some(12), Some(13), Some(2)));
         for e in ev {

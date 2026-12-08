@@ -3,9 +3,9 @@
 use crate::actions::{apply_layer, apply_move, apply_use, step, UseReply};
 use crate::ext::{self, due, Event, BOARD, MAX_EVENTS, SLEIGH, TOPPLE, WIN, MINIMAP, PAINT_WINDOW, ROUND_BOARD, SCORES, SCORES_EVERY};
 use crate::game::{
-    assign_team, beats, for_each_near, in_truce, is_round_end, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, ring_leader, round_of, team_pick_allowed, throw_flags, Paint, Queen,
+    assign_team, beats, for_each_near, in_truce, is_round_end, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, ring_leader, round_of, stocking_target, team_pick_allowed, throw_flags, Paint, Queen,
     Royal, Scores, Win, Zone, AIM_FRESH, CONSCRIPT_EVERY, DELIVER_RANGE, EFFECT_RANGE, FREEZE_TICKS, MELT_TICKS, MERIT_DELIVER, MERIT_FREEZE, MERIT_SUIT, MERIT_TOPPLE, MERIT_WRAP, PAINT_CELL,
-    PASS_RANGE, SNOW_DAY, SPLAT_R, STOCKING_TARGET, TEAMS, THROW_HOLD,
+    PASS_RANGE, SNOW_DAY, SPLAT_R, TEAMS, THROW_HOLD,
 };
 use crate::grid::Grid;
 use crate::names;
@@ -280,12 +280,14 @@ impl Game {
         }
     }
 
-    /// After the messages: movement; on a round's first tick, the winner, Fresh Snowfall and the role
-    /// reset; the conscript; on a jump tick the pass moves and refills; footprints on the post-move
-    /// cells, pickups and suits (not in the truce, and not for players who are out); spawn occupancy, the
-    /// grid sort, this tick's landings and hits (they need the sorted grid and set flags); deliveries (not
-    /// in the truce); the sleigh load and drop zone; ranks; then the records.
+    /// After the messages: the stocking target from the live players; movement; on a round's first tick,
+    /// the winner, Fresh Snowfall and the role reset; the conscript; on a jump tick the pass moves and
+    /// refills; footprints on the post-move cells, pickups and suits (not in the truce, and not for players
+    /// who are out); spawn occupancy, the grid sort, this tick's landings and hits (they need the sorted
+    /// grid and set flags); deliveries (not in the truce); the sleigh load and drop zone; ranks; then the
+    /// records.
     fn advance(&mut self, tick: u32) {
+        self.royal.target = stocking_target(self.live);
         let n = self.players.alive.len();
         step(&mut self.players, 0..n);
         if is_round_end(tick) {
@@ -313,7 +315,7 @@ impl Game {
         let truce = in_truce(tick);
         if !truce {
             // this tick's ring: on a jump tick `self.zone` is still the ring being left
-            let (ring, period) = (Zone::new(self.hot.x, self.hot.y), tick / core().hotspot.every_ticks);
+            let (ring, period) = (Zone::new(self.hot.x, self.hot.y), tick / every);
             for s in 0..n {
                 if !self.players.alive[s] || self.players.is_out(s, tick) {
                     continue;
@@ -407,9 +409,10 @@ impl Game {
     }
 
     /// Spec 14.3: each Queen who is not out collects the presents of her own team's carriers (not out)
-    /// within 30 units: +1 stocking and +2 to the carrier. The present that fills the stocking wins for its
-    /// carrier.
+    /// within 30 units: +1 stocking and +2 to the carrier. The first present at or over the live target
+    /// wins for its carrier (`>=`, since the target falls when players leave).
     fn deliver(&mut self, tick: u32) {
+        let target = self.royal.target;
         for team in 0..TEAMS as u8 {
             let Some(q) = self.queen_of(team).filter(|&q| !self.players.is_out(q, tick)) else { continue };
             let (p, stocking, mut by) = (&mut self.players, &mut self.royal.stocking[team as usize], None);
@@ -418,8 +421,8 @@ impl Game {
                     p.gift[c] = false;
                     p.merit[c] += MERIT_DELIVER;
                     *stocking += 1;
-                    if *stocking == STOCKING_TARGET {
-                        by = Some(p.id[c]);
+                    if *stocking >= target {
+                        by = by.or(Some(p.id[c]));
                     }
                 }
             });
@@ -430,7 +433,8 @@ impl Game {
     }
 
     /// The `[game]` telemetry line: roles, carriers and players out, counted in one pass over the slots,
-    /// then the royal meters, this round's win and the last round's winner (Snow Day included).
+    /// then the royal meters with the stocking target, this round's win and the last round's winner (Snow Day
+    /// included).
     fn game_line(&self, tick: u32) -> String {
         let p = &self.players;
         let (mut queens, mut yetis, mut carriers, mut out) = (0, 0, 0, 0);
@@ -444,9 +448,10 @@ impl Game {
         let list = |a: [u32; TEAMS]| a.map(|v| v.to_string()).join(",");
         let win = |w: Option<Win>| w.map_or("-".into(), |w| format!("{}:{}", w.team, ["snowdown", "stocking", "sleigh", "snowday"][w.path as usize]));
         format!(
-            "[game] tick={tick} round={} queens={queens} yetis={yetis} carriers={carriers} out={out} stocking={} crowns={} loads={} suits={} won={} last={}",
+            "[game] tick={tick} round={} queens={queens} yetis={yetis} carriers={carriers} out={out} stocking={} target={} crowns={} loads={} suits={} won={} last={}",
             round_of(tick),
             list(r.stocking),
+            r.target,
             list(r.crowns),
             list(r.loads),
             r.suits,
@@ -533,8 +538,8 @@ impl Game {
 
 /// Phase 2 (worker 0 alone): the hotspot period of `tick` first, so a join on a period's first tick gets
 /// the new HOTSPOT; then every worker's leaves and client messages in arrival order; then `advance`; and
-/// every 100 ticks the `[game]` line on stderr.
-pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32) {
+/// every 100 ticks the `[game]` line, handed to the stats thread to print.
+pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32, stats: &Stats) {
     g.hot.seek((tick / core().hotspot.every_ticks) as u64, &g.map);
     let mut out = Vec::new();
     for (w, sess) in workers.iter_mut().enumerate() {
@@ -564,7 +569,7 @@ pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32) 
     }
     g.advance(tick);
     if tick % 100 == 0 {
-        eprintln!("{}", g.game_line(tick));
+        stats.push_game_line(&g.game_line(tick));
     }
 }
 
@@ -615,7 +620,8 @@ pub(crate) fn send(net: &mut Net, g: &Game, sess: &mut [Session], rows: &mut [u6
                 tick,
                 territory: &g.scores.team,
                 players: &g.team_n,
-                stocking: r.stocking.map(|v| v.min(255) as u8),
+                stocking: &r.stocking,
+                target: r.target,
                 crowns_loads: r.crowns_loads(),
                 pass: r.pass_byte(team),
                 win: r.win_byte(),
@@ -786,7 +792,7 @@ mod tests {
         // a leaver frees its team's place for the next join
         let mut sess = vec![Session::new(St::Closing, 0, ([127, 0, 0, 1], 1).into(), 0, 0, 111)];
         sess[0].slot = Some(s[1]);
-        apply(&mut g, &mut [&mut sess], 111);
+        apply(&mut g, &mut [&mut sess], 111, &Stats::default());
         assert_eq!(g.team_n, [1, 0, 1, 2]);
         let next = join(&mut g, 112, (0.0, 0.0));
         assert_eq!(g.players.team[next], 1);
@@ -798,7 +804,8 @@ mod tests {
 
     /// Phase 2 for `ticks`, with no sessions.
     fn run(g: &mut Game, ticks: std::ops::Range<u32>) {
-        ticks.for_each(|t| apply(g, &mut [], t));
+        let stats = Stats::default();
+        ticks.for_each(|t| apply(g, &mut [], t, &stats));
     }
 
     /// Paint counts before the truce; in the truce nothing paints and scores and Fresh Tracks freeze,
@@ -947,7 +954,7 @@ mod tests {
     fn leave(g: &mut Game, s: usize, tick: u32) {
         let mut sess = vec![Session::new(St::Closing, 0, ([127, 0, 0, 1], 1).into(), 0, 0, tick)];
         sess[0].slot = Some(s);
-        apply(g, &mut [&mut sess], tick);
+        apply(g, &mut [&mut sess], tick, &Stats::default());
     }
 
     #[test]
@@ -1050,6 +1057,7 @@ mod tests {
         let won = Win { team: 1, path: STOCKING, id: g.players.id[y] };
         let r = &mut g.royal;
         (r.stocking, r.crowns, r.loads, r.won) = ([80, 1, 2, 3], [0, 3, 0, 1], [1, 0, 2, 0], Some(won));
+        g.live = 1200;
         run(&mut g, 6590..6601);
         assert_eq!(g.winner, Some(won));
         let mut ev = Vec::new();
@@ -1059,7 +1067,7 @@ mod tests {
         assert!(p.gift.iter().all(|&x| !x) && p.out_until.iter().all(|&t| t == 0));
         assert!(p.picked.iter().all(|&t| t == NEVER) && p.merit.iter().all(|&m| m == 0));
         let r = &g.royal;
-        assert_eq!((r.stocking, r.crowns, r.loads, r.won), ([0; 4], [0; 4], [0; 4], None));
+        assert_eq!((r.stocking, r.crowns, r.loads, r.won, r.target), ([0; 4], [0; 4], [0; 4], None, 200), "the target follows live players, not the reset");
         for s in [q, y, c, f] {
             let fresh = Some(Queen { slot: s, id: p.id[s], volunteer: false });
             assert!(p.role[s] == ELF || p.role[s] == QUEEN && r.queen[p.team[s] as usize] == fresh, "slot {s}");
@@ -1319,14 +1327,32 @@ mod tests {
         (g.players.out_until[q], g.players.y[b]) = (100, 5020.0);
         run(&mut g, 2..3);
         assert_eq!((g.players.gift[b], g.royal.stocking[0]), (true, 1));
-        // thawed, at 79 the next present fills the stocking and wins for its carrier
-        (g.players.out_until[q], g.royal.stocking[0]) = (0, 79);
+        // thawed, at 29 the next present fills the stocking (4 live players: the target is the floor, 30)
+        // and wins for its carrier
+        (g.players.out_until[q], g.royal.stocking[0]) = (0, 29);
         run(&mut g, 3..4);
         let id = g.players.id[b];
-        assert_eq!((g.royal.stocking[0], g.royal.won), (80, Some(Win { team: 0, path: STOCKING, id })));
+        assert_eq!((g.royal.stocking[0], g.royal.won), (30, Some(Win { team: 0, path: STOCKING, id })));
         let mut ev = Vec::new();
         g.events(3, &mut ev);
         assert_eq!(ev, [Event { id, kind: WIN, team: 0, x: STOCKING as u16, y: 0 }]);
+    }
+
+    /// The stocking target follows the live players: at 600 (target 100) the present that takes the
+    /// stocking from 99 to 100 wins; at 1,200 (target 200) the same present does not. When players leave
+    /// and the target falls below a stocking, its next present wins.
+    #[test]
+    fn stocking_win_uses_live_target() {
+        for (live, before, won) in [(600, 99, true), (1200, 99, false), (600, 150, true)] {
+            let mut g = game();
+            let q = put(&mut g, 1, (5000.0, 5000.0), 0, ELF);
+            g.make_queen(q, true);
+            let c = put(&mut g, 1, (5020.0, 5000.0), 0, ELF);
+            (g.players.gift[c], g.royal.stocking[0], g.live) = (true, before, live);
+            run(&mut g, 1..2);
+            let win = won.then_some(Win { team: 0, path: STOCKING, id: g.players.id[c] });
+            assert_eq!((g.royal.stocking[0], g.royal.target, g.royal.won), (before + 1, live as u32 / 6, win), "live {live}, from {before}");
+        }
     }
 
     /// A Queen's hit, a pickup, a suit and a delivery: all four happen just before the truce, and none of
@@ -1396,7 +1422,7 @@ mod tests {
         (g.players.gift[c], g.players.out_until[f]) = (true, 61);
         (g.royal.stocking[2], g.royal.won) = (7, Some(Win { team: 2, path: STOCKING, id: 9 }));
         let l = g.game_line(1);
-        assert!(l.starts_with("[game] tick=1 round=0 queens=1 yetis=1 carriers=1 out=1 stocking=0,0,7,0 "), "{l}");
+        assert!(l.starts_with("[game] tick=1 round=0 queens=1 yetis=1 carriers=1 out=1 stocking=0,0,7,0 target=30 "), "{l}");
         assert!(l.ends_with(" suits=0 won=2:stocking last=-"), "{l}");
     }
 }

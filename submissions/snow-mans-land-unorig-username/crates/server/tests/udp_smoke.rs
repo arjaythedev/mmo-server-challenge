@@ -475,7 +475,7 @@ fn frames(body: &[u8]) -> Vec<(u8, Vec<u8>)> {
     out
 }
 
-/// (version, seed, round_len, round_offset, stocking, crowns, loads, suits, teams, your_team) of a GAME_HELLO.
+/// (version, seed, round_len, round_offset, stocking_min, crowns, loads, suits, teams, your_team) of a GAME_HELLO.
 fn game_hello(b: &[u8]) -> (u8, u64, u32, u32, u8, u8, u8, u8, u8, u8) {
     let mut r = Rd::new(b);
     let g = (r.u8().unwrap(), r.u64().unwrap(), r.u32().unwrap(), r.u32().unwrap(), r.u8().unwrap(), r.u8().unwrap(), r.u8().unwrap(), r.u8().unwrap(), r.u8().unwrap(), r.u8().unwrap());
@@ -493,12 +493,12 @@ fn game_hello_follows_welcome_in_seq1() {
     let seq1 = &c.rel.iter().find(|r| r.0 == 1).expect("WELCOME came in seq 1").1;
     let f = frames(seq1);
     assert_eq!(f.iter().map(|f| f.0).collect::<Vec<_>>(), [p::S_WELCOME, GAME_HELLO, p::S_HOTSPOT]);
-    assert_eq!(game_hello(&f[1].1), (2, SEED, 6000, 600, 80, 3, 3, 12, 4, 0));
+    assert_eq!(game_hello(&f[1].1), (2, SEED, 6000, 600, 30, 3, 3, 12, 4, 0));
     assert_eq!(c.next().0, GAME_HELLO, "the join bundle's, already checked");
 
     c.send(TEAM_PICK, &[2]);
     let (_, b) = c.next_of(&[GAME_HELLO]);
-    assert_eq!(game_hello(&b), (2, SEED, 6000, 600, 80, 3, 3, 12, 4, 2));
+    assert_eq!(game_hello(&b), (2, SEED, 6000, 600, 30, 3, 3, 12, 4, 2));
 
     // everything below was pushed on or after the pick's tick
     let (_, b) = c.next_of(&[SCORES]);
@@ -508,8 +508,8 @@ fn game_hello_follows_welcome_in_seq1() {
     let team: Vec<u32> = (0..4).map(|_| r.u32().unwrap()).collect();
     let players: Vec<u16> = (0..4).map(|_| r.u16().unwrap()).collect();
     assert_eq!(players, [0, 0, 1, 0]);
-    let stocking: Vec<u8> = (0..4).map(|_| r.u8().unwrap()).collect();
-    assert_eq!(stocking, [0; 4]);
+    let stocking: Vec<u16> = (0..4).map(|_| r.u16().unwrap()).collect();
+    assert_eq!((stocking, r.u16().unwrap()), (vec![0; 4], 30), "one live player: the target is the floor");
     let (crowns_loads, pass, win) = (r.u16().unwrap(), r.u8().unwrap(), r.u8().unwrap());
     assert_eq!((crowns_loads, pass & 0x1F, win), (0, 0, 0), "period 0: no pass, no win yet");
     let _queen = (r.u16().unwrap(), r.u16().unwrap());

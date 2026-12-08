@@ -10,7 +10,8 @@ pub const EFFECT_RANGE: f32 = 80.0;
 pub const DELIVER_RANGE: f32 = 30.0;
 pub const PASS_RANGE: f32 = 50.0;
 pub const PASS_SUITS: u8 = 12;
-pub const STOCKING_TARGET: u32 = 80;
+pub const STOCKING_MIN: u32 = 30;
+pub const STOCKING_PER: u32 = 6;
 pub const CROWNS_TO_WIN: u32 = 3;
 pub const LOADS_TO_WIN: u32 = 3;
 pub const CONSCRIPT_EVERY: u32 = 20;
@@ -44,6 +45,11 @@ pub struct Win {
     pub id: u32,
 }
 
+/// Spec 14.4: the Stuffed Stocking target is max(30, live players / 6), rounded down.
+pub fn stocking_target(live: u64) -> u32 {
+    STOCKING_MIN.max((live / STOCKING_PER as u64) as u32)
+}
+
 pub struct Royal {
     pub queen: [Option<Queen>; TEAMS],
     pub stocking: [u32; TEAMS],
@@ -53,16 +59,18 @@ pub struct Royal {
     pub suits: u8,
     pub pass: Option<(f32, f32)>,
     pub won: Option<Win>,
+    /// This tick's stocking target, set from the live players before anything is delivered.
+    pub target: u32,
 }
 
 impl Royal {
     pub fn new() -> Self {
-        Royal { queen: [None; TEAMS], stocking: [0; TEAMS], crowns: [0; TEAMS], loads: [0; TEAMS], suits: 0, pass: None, won: None }
+        Royal { queen: [None; TEAMS], stocking: [0; TEAMS], crowns: [0; TEAMS], loads: [0; TEAMS], suits: 0, pass: None, won: None, target: STOCKING_MIN }
     }
 
-    /// Round end: the pass and its suits carry on with the drop clock.
+    /// Round end: the pass and its suits carry on with the drop clock, and the target with the live players.
     pub fn reset_round(&mut self) {
-        *self = Royal { pass: self.pass, suits: self.suits, ..Royal::new() };
+        *self = Royal { pass: self.pass, suits: self.suits, target: self.target, ..Royal::new() };
     }
 
     /// The pass sits at the midpoint of the drops and is refilled.
@@ -79,7 +87,7 @@ impl Royal {
         }
         let path = if self.crowns[t] >= CROWNS_TO_WIN {
             SNOWDOWN
-        } else if self.stocking[t] >= STOCKING_TARGET {
+        } else if self.stocking[t] >= self.target {
             STOCKING
         } else if self.loads[t] >= LOADS_TO_WIN {
             SLEIGH_RIDE
@@ -131,11 +139,17 @@ mod tests {
     }
 
     #[test]
+    fn stocking_target_scales() {
+        assert_eq!([0, 180, 1000, 19_000].map(stocking_target), [30, 30, 166, 3166]);
+    }
+
+    #[test]
     fn thresholds() {
         let mut r = Royal::new();
-        r.stocking[0] = 79;
+        r.target = 166;
+        r.stocking[0] = 165;
         assert_eq!(r.check_win(0, 0), None);
-        r.stocking[0] = 80;
+        r.stocking[0] = 166;
         assert_eq!(r.check_win(0, 0).map(|w| w.path), Some(STOCKING));
     }
 

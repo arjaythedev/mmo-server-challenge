@@ -141,13 +141,13 @@ fn scores_v2() -> Value {
         ext::Event { id: 7, kind: ext::TOPPLE, team: 0x21, x: 5000, y: 4000 },
         ext::Event { id: 3, kind: 6, team: 3, x: 10_000, y: 0 },
     ];
-    let f = ext::ScoresFrame { tick: 1240, territory: &[100, 200, 0, 4_000_000_000], players: &[5, 0, 300, 70_000], stocking: [0, 80, 12, 255], crowns_loads: 0xB61C, pass: 0x87, win: 0x86, queen: (5000, 0xFFFF), points: 123, rank: 9 };
+    let f = ext::ScoresFrame { tick: 1240, territory: &[100, 200, 0, 4_000_000_000], players: &[5, 0, 300, 70_000], stocking: &[0, 80, 300, 70_000], target: 166, crowns_loads: 0xB61C, pass: 0x87, win: 0x86, queen: (5000, 0xFFFF), points: 123, rank: 9 };
     let mut out = Vec::new();
     ext::scores(&mut out, &f, &events);
     let ev: Vec<Value> = events.iter().map(|e| json!({ "id": e.id, "kind": e.kind, "team": e.team, "x": e.x, "y": e.y })).collect();
     json!({
         "frame": frame_json(&out),
-        "tick": 1240, "territory": [100, 200, 0, 4_000_000_000u32], "players": [5, 0, 300, 65535], "stocking": [0, 80, 12, 255],
+        "tick": 1240, "territory": [100, 200, 0, 4_000_000_000u32], "players": [5, 0, 300, 65535], "stocking": [0, 80, 300, 65535], "stocking_target": 166,
         "crowns_loads": 0xB61C, "pass": 0x87, "win": 0x86, "queen": [5000, 0xFFFF], "points": 123, "rank": 9, "events": ev,
     })
 }

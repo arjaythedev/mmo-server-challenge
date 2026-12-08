@@ -62,7 +62,7 @@ The first win of a round stands. Later ones in the same round are a victory lap.
 | Path | Rule |
 |---|---|
 | Snowdown | Your Yetis topple enemy Queens 3 times |
-| Stuffed Stocking | Your stocking reaches 80 presents |
+| Stuffed Stocking | Your stocking reaches the target: max(30, players online / 6) presents, rounded down, so 166 at 1,000 players. It is checked at each delivery and sent in SCORES |
 | Sleigh Ride | At each drop jump, the team with the most paint in the ring Santa is leaving gets a sleigh load (a tie gives nobody one). 3 loads win, and a round holds 5 jumps |
 | Snow Day | Nobody has won by round end: the team with the most painted cells wins (a tie, nobody) |
 
@@ -92,7 +92,7 @@ dev/play.sh           # then open http://localhost:8080
 
 It starts our server, the challenge's browser bridge and 1,000 bots in one container (`BOT_SECS` sets how long the bots stay, 3,600 by default). Other helpers: `dev/run.sh <cmd>` runs a command in the dev container (for example `dev/run.sh cargo test -p snow-mans-land-server` or `dev/run.sh node --test web/test/`), `dev/ci-replica.sh` mirrors the CI conformance job (about 5 minutes), and `dev/build-tools.sh` builds the challenge's bot tools.
 
-The server logs two kinds of line to stderr. Every 5 s, a stats line: players, the p50/p99/max milliseconds of each tick phase (ingest, apply, send), egress and the extension share of it. Every 100 ticks, a `[game]` line: Queens, Yetis, carriers and players out, then each team's stocking, crowns and loads, the suits left, this round's win and the last round's winner.
+The server logs two kinds of line to stderr. Every 5 s, a stats line: players, the p50/p99/max milliseconds of each tick phase (ingest, apply, send), egress and the extension share of it. Every 100 ticks the apply phase also records a `[game]` line, and the stats thread prints it after its own line, so the tick never waits on stderr. It holds Queens, Yetis, carriers and players out, then each team's stocking, the stocking target, each team's crowns and loads, the suits left, this round's win and the last round's winner.
 
 ## Stack
 
@@ -106,7 +106,7 @@ The server logs two kinds of line to stderr. Every 5 s, a stats line: players, t
 - Batched receive and send: `recvmmsg`, then `sendmmsg` with GSO segments grouped per client.
 - A spatial grid plus phased visibility: near players every tick, far players on a phase by id, with the standard 50 / 150 / 155 view rules.
 - Each tick has three phases with barriers: ingest (all workers), apply (worker 0 alone: joins, movement, paint, throws and hits, the Chiller Queen rules, scores, rounds, the grid), then send (all workers). All player-state writes are single-threaded in the apply phase.
-- Phase 1 sends each client as soon as its packet is built. **There are no paced send slots yet.** Pacing, continuous ingest and load tuning are planned for later and are not in this version. No cloud load results exist yet; the only numbers so far are the local CI-replica runs at 200 bots.
+- Phase 1 sends each client as soon as its packet is built. **There are no paced send slots yet.** Pacing, continuous ingest and load tuning are planned for later and are not in this version. No cloud load results exist yet; the only numbers so far are local: the CI-replica runs at 200 bots, plus game and timing runs at 1,000 and 5,000 bots on Docker Desktop.
 
 ## Disclosures
 
@@ -138,14 +138,15 @@ The octant is the throw direction rounded to the nearest 45 degrees: 0 is +x, 2 
 
 | Op | Name | Payload | Cadence |
 |---|---|---|---|
-| 0xA0 | GAME_HELLO | `u8 version = 2, u64 hotspot_seed, u32 round_len, u32 round_offset, u8 stocking_target, u8 crowns_to_win, u8 loads_to_win, u8 pass_suits, u8 teams, u8 your_team` | Once after WELCOME, and again after a TEAM_PICK |
-| 0xA1 | SCORES | `u32 tick, 4 x u32 team territory, 4 x u16 team players, 4 x u8 stocking, u16 crowns_loads, u8 pass, u8 win, u16 queen_x, u16 queen_y, u32 your_points, u16 your_rank, u8 n_events` (47 B), then n x (`u32 id, u8 kind, u8 team, u16 x, u16 y`), n at most 3 | Every 40 ticks per player, phased by id |
+| 0xA0 | GAME_HELLO | `u8 version = 2, u64 hotspot_seed, u32 round_len, u32 round_offset, u8 stocking_min, u8 crowns_to_win, u8 loads_to_win, u8 pass_suits, u8 teams, u8 your_team` | Once after WELCOME, and again after a TEAM_PICK |
+| 0xA1 | SCORES | `u32 tick, 4 x u32 team territory, 4 x u16 team players, 4 x u16 stocking, u16 stocking_target, u16 crowns_loads, u8 pass, u8 win, u16 queen_x, u16 queen_y, u32 your_points, u16 your_rank, u8 n_events` (53 B), then n x (`u32 id, u8 kind, u8 team, u16 x, u16 y`), n at most 3 | Every 40 ticks per player, phased by id |
 | 0xA2 | PAINT_WINDOW | `u32 tick, u16 cx, u16 cy, u8 w, u8 h`, then 3-bit cells (32 x 24 = 288 B) | Every 40 ticks per player, phased by id |
 | 0xA3 | MINIMAP | `u32 tick`, then 50 x 50 regions, 3 bits each (938 B) | Every 400 ticks per player, phased by id |
 | 0xA4 | ROUND_BOARD | `u32 round, u8 n`, then n x (`str name, u8 team, u32 points`), n at most 10 | Every 200 ticks per player, phased by id |
 
 **SCORES fields**
-- `team territory` is painted cells. `team players` and `stocking` saturate.
+- `team territory` is painted cells. `team players`, `stocking` and `stocking_target` saturate.
+- `stocking_target` is the live Stuffed Stocking target, max(30, players online / 6). GAME_HELLO's `stocking_min` is its floor, 30.
 - `crowns_loads`: team t's crowns in bits 4t to 4t+1 and its sleigh loads in bits 4t+2 to 4t+3, each capped at 3.
 - `pass`: bits 0-4 are the suits left at the Yeti Pass; bit 7 is set when your team's crown is held by a volunteer. Clients compute the pass position from the hotspot seed.
 - `win`: 0 while nobody has won this round, else `0x80 | path << 2 | team`, with path 0 Snowdown, 1 Stocking, 2 Sleigh.

@@ -264,7 +264,7 @@ fn worker(w: usize, sh: &Shared, socks: Vec<UdpSocket>, rows: &mut [u64], wpr: u
             // SAFETY: phase 2: worker 0 alone; every other worker waits at `after_apply`, and none
             // touches the game or any session table until then.
             let (g, mut all) = unsafe { (sh.game.get_mut(), sh.sessions.iter().map(|s| s.get_mut()).collect::<Vec<_>>()) };
-            tick::apply(g, &mut all, tick);
+            tick::apply(g, &mut all, tick, &sh.stats);
             sh.stats.players.store(g.live, std::sync::atomic::Ordering::Relaxed);
             sh.stats.ext_bytes.fetch_add(std::mem::take(&mut g.ext_bytes), std::sync::atomic::Ordering::Relaxed);
             tick::lap(&sh.stats, 1, t);

@@ -18,11 +18,20 @@ pub struct Stats {
     pub resends: AtomicU64,
     /// Microseconds per tick for ingest, apply, send.
     phase_us: Mutex<[Vec<u32>; 3]>,
+    /// `[game]` lines from phase 2 not yet printed, each after a newline; the side thread prints them after
+    /// its own line, so the tick never waits on stderr.
+    game_line: Mutex<String>,
 }
 
 impl Stats {
     pub fn phase(&self, i: usize, us: u32) {
         self.phase_us.lock().unwrap()[i].push(us);
+    }
+
+    pub fn push_game_line(&self, line: &str) {
+        let mut g = self.game_line.lock().unwrap();
+        g.push('\n');
+        g.push_str(line);
     }
 
     pub fn print_forever(&self) {
@@ -32,9 +41,11 @@ impl Stats {
         }
     }
 
-    /// One report covering the last `secs`; interval counters restart.
+    /// One report covering the last `secs`, then the `[game]` lines pushed since the last one; interval
+    /// counters restart.
     fn line(&self, secs: f64) -> String {
         let mut ph = std::mem::take(&mut *self.phase_us.lock().unwrap());
+        let game = std::mem::take(&mut *self.game_line.lock().unwrap());
         let ms = |v: &mut Vec<u32>| {
             if v.is_empty() {
                 return "-".to_string();
@@ -46,7 +57,7 @@ impl Stats {
         let tx = self.tx_bytes.swap(0, Relaxed);
         let ext = self.ext_bytes.swap(0, Relaxed);
         format!(
-            "players {} | ms p50/p99/max ingest {} apply {} send {} | tx {:.2} MB/s {:.0} pkt/s | eagain {} other_err {} | resends {} | ext {:.1}%",
+            "players {} | ms p50/p99/max ingest {} apply {} send {} | tx {:.2} MB/s {:.0} pkt/s | eagain {} other_err {} | resends {} | ext {:.1}%{game}",
             self.players.load(Relaxed),
             ms(&mut ph[0]),
             ms(&mut ph[1]),
@@ -80,5 +91,14 @@ mod tests {
         assert!(l.contains("ingest - apply 0.50/0.99/1.00 send -"), "{l}");
         assert!(l.contains("tx 2.00 MB/s 100 pkt/s") && l.contains("resends 3") && l.contains("ext 0.0%"), "{l}");
         assert!(s.line(5.0).contains("apply - "), "samples restart each report");
+    }
+
+    #[test]
+    fn line_appends_game_line() {
+        let s = Stats::default();
+        assert!(!s.line(5.0).contains('\n'), "no game line yet");
+        s.push_game_line("x");
+        assert!(s.line(5.0).ends_with("\nx"));
+        assert!(!s.line(5.0).contains('\n'), "each game line is printed once");
     }
 }
