@@ -60,8 +60,9 @@ test('frames_roundtrip: every server opcode', () => {
 
 test('frames_roundtrip: extension opcodes', () => {
   const seed = (1n << 63n) + 7n;
-  assert.deepEqual(one(frame(0xa0, ['u8', 2], ['u64', seed], ['u32', 18000], ['u32', 600], ['u8', 30], ['u8', 2], ['u8', 3], ['u8', 5], ['u8', 4], ['u8', 2])), {
-    op: 0xa0, version: 2, seed, roundLen: 18000, roundOffset: 600, targets: { stockingMin: 30, crowns: 2, loads: 3, suits: 5 }, teams: 4, yourTeam: 2,
+  // the current round started at 70,000 and a win at 72,400 cut it to 2,600 ticks: the wipe is at 72,600
+  assert.deepEqual(one(frame(0xa0, ['u8', 2], ['u64', seed], ['u32', 2600], ['u32', 70_000], ['u8', 30], ['u8', 2], ['u8', 3], ['u8', 5], ['u8', 4], ['u8', 2])), {
+    op: 0xa0, version: 2, seed, roundLen: 2600, roundOffset: 70_000, targets: { stockingMin: 30, crowns: 2, loads: 3, suits: 5 }, teams: 4, yourTeam: 2,
   });
   assert.deepEqual([...enc.crown()], [1, 0, 0xb4]);
   // 3-bit packing is pinned by [1..7,0] -> D1 58 1F (ext.rs)

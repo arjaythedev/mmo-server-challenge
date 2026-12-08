@@ -3,8 +3,8 @@
 use crate::actions::{apply_layer, apply_move, apply_use, step, UseReply};
 use crate::ext::{self, due, Event, BOARD, MAX_EVENTS, SLEIGH, TOPPLE, WIN, MINIMAP, PAINT_WINDOW, ROUND_BOARD, SCORES, SCORES_EVERY};
 use crate::game::{
-    assign_team, beats, for_each_near, in_truce, is_round_end, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, ring_leader, round_of, stocking_target, team_pick_allowed, throw_flags, Paint, Queen,
-    Royal, Scores, Win, Zone, AIM_FRESH, CONSCRIPT_EVERY, DELIVER_RANGE, EFFECT_RANGE, FREEZE_TICKS, MELT_TICKS, MERIT_COLLECT, MERIT_DELIVER, MERIT_FREEZE, MERIT_FREEZE_CARRIER, MERIT_SUIT, MERIT_TOPPLE, MERIT_WIN, MERIT_WRAP, PAINT_CELL,
+    assign_team, beats, for_each_near, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, ring_leader, stocking_target, team_pick_allowed, throw_flags, Paint, Queen,
+    Round, Royal, Scores, Win, Zone, AIM_FRESH, CONSCRIPT_EVERY, DELIVER_RANGE, EFFECT_RANGE, FREEZE_TICKS, MELT_TICKS, MERIT_COLLECT, MERIT_DELIVER, MERIT_FREEZE, MERIT_FREEZE_CARRIER, MERIT_SUIT, MERIT_TOPPLE, MERIT_WIN, MERIT_WRAP, PAINT_CELL,
     PASS_RANGE, SNOW_DAY, SPLAT_R, TEAMS, THROW_HOLD,
 };
 use crate::grid::Grid;
@@ -109,6 +109,7 @@ pub(crate) struct Game {
     top: Vec<usize>,
     /// The last round's winner: its first instant win, else Snow Day from its frozen scores.
     winner: Option<Win>,
+    round: Round,
     /// Scratch: the players in an aimed throw's splat.
     near: Vec<usize>,
     /// Extension bytes queued in phase 2 (GAME_HELLO), for the stats.
@@ -145,6 +146,7 @@ impl Game {
             sorted_pts: Vec::new(),
             top: Vec::new(),
             winner: None,
+            round: Round::new(),
             near: Vec::new(),
             ext_bytes: 0,
         }
@@ -152,7 +154,8 @@ impl Game {
 
     fn game_hello(&mut self, out: &mut Vec<u8>, team: u8) {
         let at = out.len();
-        ext::game_hello(out, self.seed, team);
+        let r = self.round;
+        ext::game_hello(out, self.seed, r.end - r.start, r.start, team);
         self.ext_bytes += (out.len() - at) as u64;
     }
 
@@ -291,21 +294,22 @@ impl Game {
         }
     }
 
-    /// After the messages: the stocking target from the live players; movement; on a round's first tick,
-    /// the winner, Fresh Snowfall and the role reset; the conscript; on a jump tick the pass moves and
-    /// refills; footprints on the post-move cells, pickups and suits (not in the truce, and not for players
-    /// who are out); spawn occupancy, the grid sort, this tick's landings and hits (they need the sorted
-    /// grid and set flags); deliveries (not in the truce); the sleigh load and drop zone; ranks; then the
-    /// records.
+    /// After the messages: the stocking target from the live players; movement; on the wipe tick, the
+    /// winner, Fresh Snowfall, the role reset and the next round; the conscript; on a jump tick the pass
+    /// moves and refills; footprints on the post-move cells, pickups and suits (not in the truce, and not for
+    /// players who are out); spawn occupancy, the grid sort, this tick's landings and hits (they need the
+    /// sorted grid and set flags); deliveries (not in the truce); the sleigh load and drop zone; ranks; then
+    /// the records.
     fn advance(&mut self, tick: u32) {
         self.royal.target = stocking_target(self.live);
         let n = self.players.alive.len();
         step(&mut self.players, 0..n);
-        if is_round_end(tick) {
+        let wipe = self.round.is_end(tick);
+        if wipe {
             // the truce froze the scores every client saw last; this tick's footprints open the new round
             self.winner = self.royal.won.or_else(|| leader(&self.scores.team).map(|team| Win { team, path: SNOW_DAY, id: 0 }));
             if let Some(w) = self.winner.filter(|w| w.path == SNOW_DAY) {
-                self.push_royal(tick, Event { id: 0, kind: WIN, team: w.team, x: SNOW_DAY as u16, y: 0 });
+                self.push_royal(tick, Event { id: 0, kind: WIN, team: w.team, x: SNOW_DAY as u16, y: tick as u16 });
             }
             self.paint.wipe();
             self.scores.reset();
@@ -313,6 +317,7 @@ impl Game {
             self.players.merit.fill(0);
             self.reset_roles();
             self.royal.reset_round();
+            self.round.next();
         }
         if tick % CONSCRIPT_EVERY == 0 {
             self.conscript(tick);
@@ -323,7 +328,7 @@ impl Game {
             // the pass moves first, so this tick's suits use the new one; `self.zone` is still the ring left
             self.royal.on_jump(self.zone.centre(), (self.hot.x, self.hot.y));
         }
-        let truce = in_truce(tick);
+        let truce = self.round.in_truce(tick);
         if !truce {
             // this tick's ring: on a jump tick `self.zone` is still the ring being left
             let ring = Zone::new(self.hot.x, self.hot.y);
@@ -350,9 +355,9 @@ impl Game {
         if !truce {
             self.deliver(tick);
         }
-        // a jump tick is never in the truce: the ring Santa leaves loads the sleigh, then the zone follows `hot`
-        if jump {
-            debug_assert!(!truce);
+        // the ring Santa leaves loads the sleigh, except in a truce (a win earlier this tick starts one) or in
+        // a round's first 600 ticks; then the zone follows `hot`
+        if jump && self.round.loads(tick) {
             if let Some(team) = ring_leader(&self.paint, &self.zone) {
                 let (old, prev) = (self.zone.centre(), self.royal.loads);
                 // 3 in a row: a load for one team zeroes every rival's streak
@@ -363,8 +368,8 @@ impl Game {
             }
         }
         self.zone = Zone::new(self.hot.x, self.hot.y);
-        if tick % SCORES_EVERY == 0 || self.board.is_empty() {
-            self.rank(tick);
+        if wipe || tick % SCORES_EVERY == 0 || self.board.is_empty() {
+            self.rank();
         }
         self.grid.encode(&self.players, tick);
     }
@@ -374,13 +379,15 @@ impl Game {
         self.royal_events.push((tick, e));
     }
 
-    /// After `id`'s action (0 for a sleigh load) moved `team`'s meters: the round's first win pushes a WIN.
+    /// After `id`'s action (0 for a sleigh load) moved `team`'s meters: the round's first win ends the round
+    /// 200 ticks later and pushes a WIN carrying that wipe tick.
     fn check_win(&mut self, tick: u32, team: u8, id: u32, winner: Option<usize>) {
         if let Some(w) = self.royal.check_win(team, id) {
             if let Some(s) = winner {
                 self.players.merit[s] = self.players.merit[s].saturating_add(MERIT_WIN);
             }
-            self.push_royal(tick, Event { id: w.id, kind: WIN, team: w.team, x: w.path as u16, y: 0 });
+            self.round.on_win(tick);
+            self.push_royal(tick, Event { id: w.id, kind: WIN, team: w.team, x: w.path as u16, y: self.round.end as u16 });
         }
     }
 
@@ -474,7 +481,7 @@ impl Game {
         let win = |w: Option<Win>| w.map_or("-".into(), |w| format!("{}:{}", w.team, ["snowdown", "stocking", "sleigh", "snowday"][w.path as usize]));
         format!(
             "[game] tick={tick} round={} queens={queens} yetis={yetis} carriers={carriers} out={out} stocking={} target={} crowns={} loads={} suits={} won={} last={}",
-            round_of(tick),
+            self.round.n,
             list(r.stocking),
             r.target,
             list(r.crowns),
@@ -486,7 +493,7 @@ impl Game {
     }
 
     /// Ranks by points (Fresh Tracks / 10 plus merit), and the ROUND_BOARD of the top 10 (ties to the lower id).
-    fn rank(&mut self, tick: u32) {
+    fn rank(&mut self) {
         let (p, pts, top) = (&self.players, &mut self.pts, &mut self.top);
         pts.clear();
         pts.extend((0..p.alive.len()).map(|s| p.points(s)));
@@ -501,7 +508,7 @@ impl Game {
         top.sort_unstable_by_key(key);
         let rows: Vec<(&str, u8, u32)> = top.iter().map(|&s| (self.names[s].as_str(), p.team[s], pts[s])).collect();
         self.board.clear();
-        ext::round_board(&mut self.board, round_of(tick), &rows);
+        ext::round_board(&mut self.board, self.round.n, &rows);
     }
 
     /// Lands the throws due at `tick`, in USE order, so a landing sees the hits of the ones before it.
@@ -717,12 +724,21 @@ fn flush(net: &mut Net, stats: &Stats) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{land_tick, paint_cell, throw_flags, Queen, Win, PAINT, SLEIGH_RIDE, SNOWDOWN, STOCKING};
+    use crate::game::{land_tick, paint_cell, throw_flags, Queen, Round, Win, PAINT, SLEIGH_RIDE, SNOWDOWN, STOCKING};
     use crate::grid::cell_of;
     use crate::players::YETI;
 
     fn game() -> Game {
         Game::new(Players::new(1), 42, 7)
+    }
+
+    /// A game whose round holds `tick` on the schedule with no wins: warm-up 0..600, then 6,000 ticks each.
+    fn game_at(tick: u32) -> Game {
+        let mut g = game();
+        while g.round.end <= tick {
+            g.round.next();
+        }
+        g
     }
 
     /// Applies one message as phase 2 would; returns the reply frames.
@@ -813,7 +829,7 @@ mod tests {
         }
         // an accepted pick is answered with a GAME_HELLO naming the new team
         let mut want = Vec::new();
-        crate::ext::game_hello(&mut want, 42, 3);
+        crate::ext::game_hello(&mut want, 42, 600, 0, 3);
         assert_eq!(msg(&mut g, s[0], Msg::TeamPick(3), 110), want);
         assert_eq!((g.players.team[s[0]], g.team_n), (3, [1, 1, 1, 2]));
         // a leaver frees its team's place for the next join
@@ -839,7 +855,7 @@ mod tests {
     /// while USE still answers and throws still show; at 6600 the frozen leader wins, then Fresh Snowfall.
     #[test]
     fn wipe_at_round_end_resets_paint_scores_fresh() {
-        let mut g = game();
+        let mut g = game_at(6300);
         let a = join(&mut g, 6300, (2012.5, 2012.5));
         let b = join(&mut g, 6300, (8012.5, 8012.5));
         assert_eq!((g.players.team[a], g.players.team[b]), (0, 1));
@@ -866,7 +882,7 @@ mod tests {
         assert_eq!(g.winner, Some(Win { team: 0, path: SNOW_DAY, id: 0 }), "the frozen leader wins Snow Day");
         let mut ev = Vec::new();
         g.events(6600, &mut ev);
-        assert_eq!(ev, [Event { id: 0, kind: WIN, team: 0, x: SNOW_DAY as u16, y: 0 }]);
+        assert_eq!(ev, [Event { id: 0, kind: WIN, team: 0, x: SNOW_DAY as u16, y: 6600 }]);
         let (ca, cb) = (paint_cell(g.players.x[a], g.players.y[a]), paint_cell(g.players.x[b], g.players.y[b]));
         // only tick 6600's own footprints, the first paint of round 2
         assert_eq!(painted_cells(&g), [ca.min(cb), ca.max(cb)]);
@@ -879,7 +895,7 @@ mod tests {
     /// after it), and the pass moves to the midpoint of the two drops.
     #[test]
     fn sleigh_scores_departing_ring() {
-        let mut g = game();
+        let mut g = game_at(1190);
         let (mut h0, mut h1) = (HotspotPath::new(42, &g.map), HotspotPath::new(42, &g.map));
         h0.seek(0, &g.map);
         h1.seek(1, &g.map);
@@ -909,7 +925,7 @@ mod tests {
 
     #[test]
     fn sleigh_win_on_third_load() {
-        let mut g = game();
+        let mut g = game_at(1190);
         g.royal.loads[1] = 1; // a rival's load before the streak starts
         for k in 0..3 {
             paint_ring(&mut g, k, 0, 3, 0.0);
@@ -924,12 +940,12 @@ mod tests {
         assert_eq!(g.royal.won, Some(Win { team: 0, path: SLEIGH_RIDE, id: 0 }));
         let mut ev = Vec::new();
         g.events(3639, &mut ev);
-        assert!(ev.contains(&Event { id: 0, kind: WIN, team: 0, x: 2, y: 0 }), "{ev:?}");
+        assert!(ev.contains(&Event { id: 0, kind: WIN, team: 0, x: 2, y: 3800 }), "{ev:?}");
     }
 
     #[test]
     fn sleigh_tie_keeps_streak() {
-        let mut g = game();
+        let mut g = game_at(1190);
         g.royal.loads = [2, 1, 0, 0];
         run(&mut g, 1190..1201);
         assert_eq!(g.royal.loads, [2, 1, 0, 0], "an empty ring loads nobody and resets nobody");
@@ -942,7 +958,7 @@ mod tests {
 
     #[test]
     fn sleigh_rival_resets_streak() {
-        let mut g = game();
+        let mut g = game_at(1190);
         let mut h0 = HotspotPath::new(42, &g.map);
         h0.seek(0, &g.map);
         let b = join_team(&mut g, 1190, (h0.x as f32, h0.y as f32), 1);
@@ -987,7 +1003,7 @@ mod tests {
         let mut g = game();
         let (a, b) = (join(&mut g, 0, (100.0, 100.0)), join(&mut g, 0, (200.0, 200.0)));
         (g.players.fresh[a], g.players.fresh[b], g.players.merit[b]) = (50, 30, 10);
-        g.rank(40);
+        g.rank();
         assert_eq!((g.ranks[a], g.ranks[b]), (2, 1));
         assert_eq!(g.players.points(b), 13);
         let mut r = tide::proto::Rd::new(&g.board[3..]);
@@ -1115,7 +1131,7 @@ mod tests {
     /// empty; tick 6600 is also a conscript tick, so the only Queens left are fresh conscripts.
     #[test]
     fn round_end_resets_roles_and_status() {
-        let mut g = game();
+        let mut g = game_at(6590);
         let [q, y, c, f] = [0.0, 1.0, 2.0, 3.0].map(|i| join(&mut g, 6590, (1000.0 + 100.0 * i, 1000.0)));
         msg(&mut g, q, Msg::Crown, 6590);
         g.players.role[y] = YETI;
@@ -1235,7 +1251,7 @@ mod tests {
         let id = g.players.id[y[2]];
         assert_eq!((g.royal.crowns[1], g.royal.won), (3, Some(Win { team: 1, path: SNOWDOWN, id })));
         g.events(l4, &mut ev);
-        assert_eq!(ev[0], Event { id, kind: WIN, team: 1, x: SNOWDOWN as u16, y: 0 });
+        assert_eq!(ev[0], Event { id, kind: WIN, team: 1, x: SNOWDOWN as u16, y: (l4 + 200) as u16 });
     }
 
     /// Reverse-edge, same-role and same-team hits only paint.
@@ -1383,18 +1399,18 @@ mod tests {
     /// An undelivered present is gone at pickup + 1200, flags code back to 0, even for a frozen carrier.
     #[test]
     fn present_melts_after_1200_ticks() {
-        let mut g = game();
+        let mut g = game_at(601);
         let (hx, hy) = drop_at(&g, 0);
-        let q = put(&mut g, 1, (100.0, 100.0), 0, ELF);
-        g.make_queen(q, true); // a held crown, so tick 1200 conscripts nobody
-        let e = put(&mut g, 1, (hx, hy), 0, ELF);
-        run(&mut g, 1..2);
+        let q = put(&mut g, 601, (100.0, 100.0), 0, ELF);
+        g.make_queen(q, true); // a held crown, so tick 1800 conscripts nobody
+        let e = put(&mut g, 601, (hx, hy), 0, ELF);
+        run(&mut g, 601..602);
         assert!(g.players.gift[e]);
         (g.players.x[e], g.players.y[e]) = (hx + 5000.0, hy); // out of the ring
-        run(&mut g, 1200..1201);
+        run(&mut g, 1800..1801);
         assert!(g.players.gift[e], "pickup + 1199");
-        run(&mut g, 1201..1202);
-        assert_eq!((g.players.gift[e], g.players.flags(e, 1)), (false, 0));
+        run(&mut g, 1801..1802);
+        assert_eq!((g.players.gift[e], g.players.flags(e, 1801)), (false, 0));
         // frozen carrier melts too
         g.players.out_until[e] = 5000;
         (g.players.gift[e], g.players.picked[e]) = (true, 1300);
@@ -1449,7 +1465,7 @@ mod tests {
         assert_eq!((g.royal.stocking[0], g.royal.won), (30, Some(Win { team: 0, path: STOCKING, id })));
         let mut ev = Vec::new();
         g.events(3, &mut ev);
-        assert_eq!(ev, [Event { id, kind: WIN, team: 0, x: STOCKING as u16, y: 0 }]);
+        assert_eq!(ev, [Event { id, kind: WIN, team: 0, x: STOCKING as u16, y: 203 }]);
     }
 
     #[test]
@@ -1531,7 +1547,7 @@ mod tests {
     #[test]
     fn truce_freezes_game() {
         for (t, truce) in [(6381, false), (6401, true)] {
-            let mut g = game();
+            let mut g = game_at(t);
             let ring = drop_at(&g, 5);
             let q = put(&mut g, t, (5000.0, 5000.0), 0, ELF);
             g.make_queen(q, true);
@@ -1562,7 +1578,7 @@ mod tests {
     /// pass and the old one suits nobody.
     #[test]
     fn jump_tick_suits_at_new_pass() {
-        let mut g = game();
+        let mut g = game_at(2390);
         let mid = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
         let (old, new) = (mid(drop_at(&g, 0), drop_at(&g, 1)), mid(drop_at(&g, 1), drop_at(&g, 2)));
         assert!((old.0 - new.0).hypot(old.1 - new.1) > 2.0 * PASS_RANGE);
@@ -1581,6 +1597,141 @@ mod tests {
         let p = &g.players;
         assert_eq!([a, b].map(|s| (p.role[s], p.gift[s])), [(YETI, false), (ELF, true)]);
         assert_eq!(g.royal.suits, 11);
+    }
+
+    /// Team 0 wins Stuffed Stocking at `tick`: its Queen collects the present that fills the stocking (the
+    /// target is the floor, 30, with few players), well away from the early drop rings. Returns the carrier.
+    fn win_stocking(g: &mut Game, tick: u32) -> usize {
+        let q = put(g, tick, (5000.0, 5000.0), 0, ELF);
+        g.make_queen(q, true);
+        let c = put(g, tick, (5020.0, 5000.0), 0, ELF);
+        (g.players.gift[c], g.players.picked[c], g.royal.stocking[0]) = (true, tick, 29);
+        run(g, tick..tick + 1);
+        assert_eq!(g.royal.won.map(|w| w.path), Some(STOCKING));
+        c
+    }
+
+    /// The midpoint of drops k and k + 1: the pass jump k + 1 sets.
+    fn pass_at(g: &Game, k: u64) -> (f32, f32) {
+        let (mut a, mut b) = (HotspotPath::new(42, &g.map), HotspotPath::new(42, &g.map));
+        a.seek(k, &g.map);
+        b.seek(k + 1, &g.map);
+        (((a.x + b.x) / 2.0) as f32, ((a.y + b.y) / 2.0) as f32)
+    }
+
+    /// A Stocking win at 3010 starts a 200-tick celebration truce, so nothing paints; at 3210 the wipe runs
+    /// and round 2 starts there, capped at 6,000 ticks.
+    #[test]
+    fn win_sets_round_end_to_win_plus_200() {
+        let mut g = game_at(3010);
+        let c = win_stocking(&mut g, 3010);
+        assert_eq!(g.round, Round { n: 1, start: 600, end: 3210 });
+        let fresh = g.players.fresh[c];
+        msg(&mut g, c, Msg::Move(1, 1.0, 0.0), 3011);
+        run(&mut g, 3011..3210);
+        assert_eq!((g.round.n, g.players.fresh[c]), (1, fresh), "the celebration is a truce: no footprints");
+        run(&mut g, 3210..3211);
+        assert_eq!(g.round, Round { n: 2, start: 3210, end: 9210 });
+        assert_eq!(g.winner, Some(Win { team: 0, path: STOCKING, id: g.players.id[c] }));
+        assert_eq!((g.royal.won, g.royal.stocking, g.players.fresh[c]), (None, [0; 4], 1), "wiped; this tick's footprint opens round 2");
+        let mut r = tide::proto::Rd::new(&g.board[3..]);
+        assert_eq!(r.u32(), Some(2), "the board is ranked on the wipe tick, not only every 40");
+    }
+
+    /// A win at 1000 puts the wipe on the jump tick 1200. That tick's footprints count for the new round,
+    /// but the ring Santa leaves loads nobody: the jump is within 600 ticks of the round's start.
+    #[test]
+    fn wipe_on_jump_tick_loads_no_sleigh() {
+        let mut g = game_at(1000);
+        win_stocking(&mut g, 1000);
+        let ring = drop_at(&g, 0);
+        let b = put(&mut g, 1001, ring, 1, ELF);
+        run(&mut g, 1001..1201);
+        assert_eq!(g.round, Round { n: 2, start: 1200, end: 7200 });
+        assert_eq!(g.paint.get(paint_cell(g.players.x[b], g.players.y[b])), 2, "b's footprint in the ring left");
+        let mut ev = Vec::new();
+        g.events(1239, &mut ev);
+        assert_eq!((g.royal.loads, ev.iter().any(|e| e.kind == SLEIGH)), ([0; 4], false));
+    }
+
+    /// A win at 2300 holds the jump at 2400 inside its celebration: team 0's paint in the ring Santa leaves
+    /// loads nothing, but the pass still moves to the new midpoint and refills.
+    #[test]
+    fn jump_inside_celebration_loads_nothing_but_moves_pass() {
+        let mut g = game_at(2300);
+        paint_ring(&mut g, 1, 0, 3, 0.0);
+        (g.royal.pass, g.royal.suits) = (None, 0);
+        win_stocking(&mut g, 2300);
+        run(&mut g, 2301..2401);
+        assert_eq!((g.royal.loads, g.royal.pass, g.royal.suits), ([0; 4], Some(pass_at(&g, 1)), 12));
+    }
+
+    /// A win at 1700 wipes at 1900, so the jump at 2400 comes 500 ticks into round 2 and loads nothing (the
+    /// pass still refills); the jump at 3600 loads as usual.
+    #[test]
+    fn jump_within_600_of_round_start_loads_nothing() {
+        let mut g = game_at(1700);
+        win_stocking(&mut g, 1700);
+        run(&mut g, 1701..1901);
+        assert_eq!(g.round.start, 1900);
+        paint_ring(&mut g, 1, 0, 3, 0.0);
+        g.royal.suits = 0;
+        run(&mut g, 1901..2401);
+        assert_eq!((g.royal.loads, g.royal.pass, g.royal.suits), ([0; 4], Some(pass_at(&g, 1)), 12));
+        paint_ring(&mut g, 2, 0, 3, 0.0);
+        run(&mut g, 2401..3601);
+        assert_eq!(g.royal.loads, [1, 0, 0, 0]);
+    }
+
+    /// A win in the warm-up ends round 0 200 ticks later and round 1 starts there; 600 is no longer a round end.
+    #[test]
+    fn win_in_warmup_round_0() {
+        let mut g = game();
+        win_stocking(&mut g, 100);
+        assert_eq!(g.round, Round { n: 0, start: 0, end: 300 });
+        run(&mut g, 101..301);
+        assert_eq!((g.round, g.winner.map(|w| w.path)), (Round { n: 1, start: 300, end: 6300 }, Some(STOCKING)));
+        run(&mut g, 301..601);
+        assert_eq!(g.round.n, 1, "no wipe at 600");
+    }
+
+    /// A joiner during the celebration learns the real wipe tick: GAME_HELLO's round_offset is the round's
+    /// start, and its round_len runs to win + 200.
+    #[test]
+    fn game_hello_round_len_after_win() {
+        let mut g = game_at(3000);
+        let hello = |g: &mut Game, tick: u32| {
+            let (mut out, mut slot) = (Vec::new(), None);
+            g.handle(0, &mut slot, Msg::Hello(b"late".to_vec()), tick, &mut out);
+            (out, g.players.team[slot.unwrap()])
+        };
+        let (out, team) = hello(&mut g, 3000);
+        let mut want = Vec::new();
+        crate::ext::game_hello(&mut want, 42, 6000, 600, team);
+        assert!(out.windows(want.len()).any(|w| w == want), "before the win: start 600, length 6000");
+        win_stocking(&mut g, 3000);
+        let (out, team) = hello(&mut g, 3100);
+        want.clear();
+        crate::ext::game_hello(&mut want, 42, 2600, 600, team);
+        assert!(out.windows(want.len()).any(|w| w == want), "in the celebration: start 600, length 3200 - 600");
+    }
+
+    /// WIN.y is the wipe tick's low 16 bits: win + 200 for an instant win, the wipe tick itself for Snow Day.
+    #[test]
+    fn win_event_y_carries_wipe_tick_low16() {
+        let mut g = game();
+        g.round = Round { n: 11, start: 65_000, end: 71_000 };
+        g.royal.loads[2] = 3;
+        g.check_win(70_000, 2, 0, None);
+        let mut ev = Vec::new();
+        g.events(70_000, &mut ev);
+        assert_eq!(ev, [Event { id: 0, kind: WIN, team: 2, x: SLEIGH_RIDE as u16, y: (70_200 - 65_536) as u16 }]);
+        let mut g = game();
+        g.round = Round { n: 11, start: 65_000, end: 71_000 };
+        g.scores.team = [0, 0, 0, 9];
+        run(&mut g, 71_000..71_001);
+        g.events(71_000, &mut ev);
+        assert_eq!(ev, [Event { id: 0, kind: WIN, team: 3, x: SNOW_DAY as u16, y: (71_000 - 65_536) as u16 }]);
     }
 
     /// The telemetry line counts each role and status once, then prints the royal meters.

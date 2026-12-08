@@ -55,28 +55,29 @@ test('wipe_clears_paint_and_ops', () => {
   assert.equal(p.get(1, 1), 0);
 });
 
-test('clock_and_banners_from_tick_and_game_hello_values', () => {
-  const [len, off] = [6000, 600];
-  assert.deepEqual(clock(0, len, off), { round: 0, left: 600, truce: false });
-  assert.equal(clock(400, len, off).truce, true);
-  assert.deepEqual(clock(600, len, off), { round: 1, left: 6000, truce: false });
-  assert.deepEqual(clock(6399, len, off), { round: 1, left: 201, truce: false });
-  assert.deepEqual(clock(6400, len, off), { round: 1, left: 200, truce: true }); // 4:50 into the round
-  assert.equal(clock(6599, len, off).truce, true);
-  assert.equal(clock(6600, len, off).round, 2);
+test('clock_and_banners_from_round_start_and_end', () => {
+  assert.deepEqual(clock(0, 600), { left: 600, truce: false });
+  assert.equal(clock(400, 600).truce, true);
+  assert.deepEqual(clock(6399, 6600), { left: 201, truce: false });
+  assert.deepEqual(clock(6400, 6600), { left: 200, truce: true }); // 4:50 into a full round
+  assert.deepEqual(clock(3010, 3210), { left: 200, truce: true }, "a win at 3010 starts its celebration");
   const sc = (territory, win = null) => ({ territory, win });
-  const scores = new Map([[1, sc([10, 20, 30, 5])]]);
-  assert.equal(banner(6399, len, off, scores), null);
-  assert.deepEqual(banner(6400, len, off, scores), { kind: 'truce', team: 2, path: 3 }); // the frozen leader is shown too
-  assert.deepEqual(banner(6600, len, off, scores), { kind: 'winner', team: 2, path: 3 });
-  assert.equal(banner(6600 + 400, len, off, scores), null);
-  const warm = new Map([[0, sc([0, 0, 0, 0])]]); // warm-up with no scores, or a tie at the top: no winner banner
-  assert.equal(banner(600, len, off, warm), null);
-  assert.equal(banner(600, len, off, new Map([[0, sc([7, 9, 9, 1])]])), null);
-  assert.deepEqual(banner(6400, len, off, new Map([[1, sc([7, 9, 9, 1])]])), { kind: 'truce' }); // a tie: no team
-  // an instant win beats the territory leader; a Snow Day WIN event fills in when the byte is missing
-  assert.deepEqual(banner(6600, len, off, new Map([[1, sc([10, 20, 30, 5], { team: 0, path: 2 })]])), { kind: 'winner', team: 0, path: 2 });
-  assert.deepEqual(banner(6600, len, off, new Map(), new Map([[1, { team: 3, path: 3, id: 0 }]])), { kind: 'winner', team: 3, path: 3 });
+  const h = { start: 600, end: 6600, s: sc([10, 20, 30, 5]), win: null, last: null, lastWin: null };
+  assert.equal(banner(6399, h), null);
+  assert.deepEqual(banner(6400, h), { kind: 'truce', team: 2, path: 3 }); // the frozen leader is shown too
+  assert.deepEqual(banner(500, { start: 0, end: 600, s: null }), { kind: 'truce' }, 'no SCORES yet');
+  const next = { start: 6600, end: 12_600, s: null, win: null, last: h.s, lastWin: null };
+  assert.deepEqual(banner(6600, next), { kind: 'winner', team: 2, path: 3 });
+  assert.equal(banner(6600 + 160, next), null);
+  // warm-up with no scores, or a tie at the top: no winner banner
+  assert.equal(banner(600, { ...next, start: 600, last: sc([0, 0, 0, 0]) }), null);
+  assert.equal(banner(600, { ...next, start: 600, last: sc([7, 9, 9, 1]) }), null);
+  assert.deepEqual(banner(6400, { ...h, s: sc([7, 9, 9, 1]) }), { kind: 'truce' }); // a tie: no team
+  // an instant win beats the territory leader and names its player; a Snow Day WIN event fills in when the byte is missing
+  const won = { start: 600, end: 3210, s: sc([10, 20, 30, 5], { team: 0, path: 1 }), win: { team: 0, path: 1, id: 7 }, last: null, lastWin: null };
+  assert.deepEqual(banner(3011, won), { kind: 'truce', team: 0, path: 1, id: 7 });
+  assert.deepEqual(banner(3210, { ...next, start: 3210, last: won.s, lastWin: won.win }), { kind: 'winner', team: 0, path: 1, id: 7 });
+  assert.deepEqual(banner(6600, { ...next, last: null, lastWin: { team: 3, path: 3, id: 0 } }), { kind: 'winner', team: 3, path: 3 });
 });
 
 test('ringShare_counts_cells_inside', () => {

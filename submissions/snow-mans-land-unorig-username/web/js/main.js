@@ -11,7 +11,7 @@ import { draw, pxPerUnit } from './render.js';
 import { titleScreen, toast, TEAMS } from './ui.js';
 import { PaintCanvas } from './paint.js';
 import { Throws, SPLAT_R, landing } from './throws.js';
-import { Hud, roundOf, selfPopups, leavesTracks, pickedAtNext, meltWarnDue } from './hud.js';
+import { Hud, selfPopups, leavesTracks, pickedAtNext, meltWarnDue } from './hud.js';
 import { sound } from './audio.js';
 import { ROLE, RULES, decodeFlags, passAt, inEffectRange } from './roles.js';
 
@@ -46,7 +46,7 @@ const paintCv = Object.assign(document.createElement('canvas'), { width: 400, he
 const paint = new PaintCanvas(paintCv.getContext('2d'));
 const hud = new Hud((id) => (id === ctx.self.id ? ctx.self.name : ctx.world.players.get(id)?.name || ''));
 const estTick = () => ctx.serverTick + (performance.now() - ctx.serverTickAt) / TICK_MS;
-let useSeq = 0, shakeUntil = 0, curRound = null, holding = false, mouse = null, aimWorld = null;
+let useSeq = 0, shakeUntil = 0, curStart = null, holding = false, mouse = null, aimWorld = null; // curStart: the round's start at the last TICK_END
 let selfWas = null; // your {role, gift, out} at the previous TICK_END, for pop-ups
 const throws = new Throws({
   send: (...f) => ctx.net.send(...f), now: estTick, seq: () => ++useSeq,
@@ -65,12 +65,15 @@ const throws = new Throws({
   },
 });
 const last = new Map(); // id -> [x, y, tick] of the previous STATE sample, to fill footprints between samples
+// Fresh Snowfall, from whichever frame first shows the round changed (see Hud.roll)
+const wiped = (changed) => { if (changed) { paint.wipe(); ctx.scores = null; } };
 Object.assign(ctx.handlers, {
   0xa0: (m) => hud.hello(m),
   0x82: (m) => {
+    wiped(hud.roll(m.tick));
     for (const r of m.recs) {
       const prev = last.get(r.id);
-      if (leavesTracks(((r.flags >> 2) & 7) === 7, m.tick, hud.len, hud.off)) paint.footprint(r.x, r.y, r.flags & 3, m.tick, prev && m.tick - prev[2] <= 8 ? prev : null);
+      if (leavesTracks(((r.flags >> 2) & 7) === 7, m.tick, hud.end)) paint.footprint(r.x, r.y, r.flags & 3, m.tick, prev && m.tick - prev[2] <= 8 ? prev : null);
       last.set(r.id, [r.x, r.y, m.tick]);
       throws.onFlags(r.id, r.flags, m.tick);
     }
@@ -79,28 +82,29 @@ Object.assign(ctx.handlers, {
   0x85: (m) => { throws.onResult(ctx.serverTick + 1); hud.onResult(m); }, // RESULT comes before that tick's TICK_END
   0x87: (m) => {
     throws.onFlags(ctx.self.id, m.flags, m.tick);
-    const r = roundOf(m.tick, hud.len, hud.off), s = ctx.self, cur = { role: s.role, gift: s.gift, out: s.out };
-    if (curRound !== null && r !== curRound) { paint.wipe(); hud.reset(); ctx.scores = null; } // Fresh Snowfall: every role resets, so no pop-ups
-    else for (const t of selfPopups(selfWas, cur)) hud.popup(t, performance.now());
+    wiped(hud.roll(m.tick));
+    const s = ctx.self, cur = { role: s.role, gift: s.gift, out: s.out };
+    if (curStart === null || hud.start === curStart) for (const t of selfPopups(selfWas, cur)) hud.popup(t, performance.now()); // the wipe resets every role: no pop-ups
     if (selfWas && cur.gift && !selfWas.gift) s.meltWarned = false;
     s.pickedAt = pickedAtNext(selfWas, cur, m.tick, s.pickedAt ?? null); // Task 7's director line reads this
     if (!s.meltWarned && meltWarnDue(s.pickedAt, m.tick)) { s.meltWarned = true; hud.popup('Present melts 0:15', performance.now()); }
-    selfWas = cur; curRound = r;
+    selfWas = cur; curStart = hud.start;
   },
   0xa1: (m) => {
     const near = (id) => { const p = ctx.world.players.get(id)?.s?.at(-1); return p && Math.hypot(p.x - ctx.self.x, p.y - ctx.self.y) <= 150; };
-    ctx.scores = m; hud.onScores(m, performance.now(), ctx.self.id, new Set(m.events.map((e) => e.id).filter(near)));
+    wiped(hud.onScores(m, performance.now(), ctx.self.id, new Set(m.events.map((e) => e.id).filter(near))));
+    ctx.scores = m;
     if (m.events.some((e) => e.kind === 8 && e.id === ctx.self.id)) hud.popup('TOPPLED!', performance.now());
   },
   // a window or minimap from before the wipe would repaint the old round
-  0xa2: (m) => { if (roundOf(m.tick, hud.len, hud.off) === curRound) paint.applyWindow(m); },
-  0xa3: (m) => { if (roundOf(m.tick, hud.len, hud.off) === curRound) paint.applyMinimap(m); },
-  0xa4: (m) => hud.onBoard(m),
+  0xa2: (m) => { wiped(hud.roll(m.tick)); if (m.tick >= hud.start) paint.applyWindow(m); },
+  0xa3: (m) => { wiped(hud.roll(m.tick)); if (m.tick >= hud.start) paint.applyMinimap(m); },
+  0xa4: (m) => wiped(hud.onBoard(m, ctx.serverTick + 1)), // reliable frames come before their tick's TICK_END
 });
 let prevSelf = null;
 ctx.onTick.push((t) => {
   const [x, y] = ctx.predictor.position();
-  if (leavesTracks(ctx.self.out, t, hud.len, hud.off)) paint.footprint(x, y, ctx.self.team, t, prevSelf);
+  if (leavesTracks(ctx.self.out, t, hud.end)) paint.footprint(x, y, ctx.self.team, t, prevSelf);
   prevSelf = [x, y];
 });
 // overlays: throw arcs and splats, the cursor with its cooldown ring, then the HUD

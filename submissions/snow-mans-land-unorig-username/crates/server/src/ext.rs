@@ -38,17 +38,21 @@
 //!   - TOPPLE (8): id = the Yeti's player id, team = the Yeti's team in bits 0-1 and the toppled
 //!     Queen's team in bits 4-5, x and y = the Queen's position.
 //!   - WIN (9): id = the player whose action won (0 for a sleigh or Snow Day win), team = the winning
-//!     team, x = the path (0 Snowdown, 1 Stocking, 2 Sleigh, 3 Snow Day, sent on the wipe tick), y = 0.
+//!     team, x = the path (0 Snowdown, 1 Stocking, 2 Sleigh, 3 Snow Day, sent on the wipe tick), y = the
+//!     wipe tick's low 16 bits: win + 200 for an instant win, the wipe tick itself for Snow Day.
 //!
-//!   x and y are whole world units (fraction dropped, clamped to 0..=65535; the world is 0..=10000).
+//!   Positions are whole world units (fraction dropped, clamped to 0..=65535; the world is 0..=10000).
+//! - **GAME_HELLO round fields:** `round_offset` is the current round's first tick and `round_len` its
+//!   real length, so `round_offset + round_len` is the wipe tick. The length is 600 for the warm-up and
+//!   6,000 for a later round, until a win cuts it to win + 200 - start.
 //! - **ROUND_BOARD:** the top 10 by points (Fresh Tracks / 10 plus merit; ties go to the lower id), refreshed
-//!   on ticks that are multiples of 40.
+//!   on ticks that are multiples of 40 and on each wipe tick.
 //! - **The round winner:** the `win` byte of the last SCORES when it is set (the first win of a round
 //!   stands); otherwise the team with the most territory in the last SCORES before the wipe (Snow Day;
 //!   a tie gives nobody). The truce freezes everything for 200 ticks, so every player gets those
-//!   SCORES at least 5 times. There is no ROUND_END frame.
+//!   SCORES at least 5 times. There is no ROUND_END frame: the wipe tick comes from GAME_HELLO and WIN.y.
 
-use crate::game::{paint_cell, Paint, CROWNS_TO_WIN, LOADS_TO_WIN, PASS_SUITS, PAINT, ROUND_LEN, ROUND_OFFSET, STOCKING_MIN, TEAMS};
+use crate::game::{paint_cell, Paint, CROWNS_TO_WIN, LOADS_TO_WIN, PASS_SUITS, PAINT, STOCKING_MIN, TEAMS};
 use tide::proto::{begin, end, Put};
 
 pub const GAME_HELLO: u8 = 0xA0;
@@ -79,9 +83,10 @@ pub struct Event {
     pub y: u16,
 }
 
-pub fn game_hello(out: &mut Vec<u8>, seed: u64, your_team: u8) {
+/// `round_len` and `round_offset` are the current round's real length and first tick (see the module doc).
+pub fn game_hello(out: &mut Vec<u8>, seed: u64, round_len: u32, round_offset: u32, your_team: u8) {
     let at = begin(out, GAME_HELLO);
-    out.u8(VERSION).u64(seed).u32(ROUND_LEN).u32(ROUND_OFFSET).u8(STOCKING_MIN as u8).u8(CROWNS_TO_WIN as u8).u8(LOADS_TO_WIN as u8).u8(PASS_SUITS).u8(TEAMS as u8).u8(your_team);
+    out.u8(VERSION).u64(seed).u32(round_len).u32(round_offset).u8(STOCKING_MIN as u8).u8(CROWNS_TO_WIN as u8).u8(LOADS_TO_WIN as u8).u8(PASS_SUITS).u8(TEAMS as u8).u8(your_team);
     end(out, at);
 }
 
@@ -221,9 +226,9 @@ mod tests {
     #[test]
     fn ext_sizes() {
         let mut o = vec![];
-        game_hello(&mut o, 42, 3);
+        game_hello(&mut o, 42, 2600, 70_000, 3);
         let mut r = Rd::new(payload(&o, GAME_HELLO));
-        assert_eq!((r.u8(), r.u64(), r.u32(), r.u32(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8()), (Some(2), Some(42), Some(6000), Some(600), Some(30), Some(3), Some(3), Some(12), Some(4), Some(3)));
+        assert_eq!((r.u8(), r.u64(), r.u32(), r.u32(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8()), (Some(2), Some(42), Some(2600), Some(70_000), Some(30), Some(3), Some(3), Some(12), Some(4), Some(3)));
         assert!(r.done());
 
         o.clear();

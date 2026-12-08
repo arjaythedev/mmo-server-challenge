@@ -493,12 +493,12 @@ fn game_hello_follows_welcome_in_seq1() {
     let seq1 = &c.rel.iter().find(|r| r.0 == 1).expect("WELCOME came in seq 1").1;
     let f = frames(seq1);
     assert_eq!(f.iter().map(|f| f.0).collect::<Vec<_>>(), [p::S_WELCOME, GAME_HELLO, p::S_HOTSPOT]);
-    assert_eq!(game_hello(&f[1].1), (2, SEED, 6000, 600, 30, 3, 3, 12, 4, 0));
+    assert_eq!(game_hello(&f[1].1), (2, SEED, 600, 0, 30, 3, 3, 12, 4, 0));
     assert_eq!(c.next().0, GAME_HELLO, "the join bundle's, already checked");
 
     c.send(TEAM_PICK, &[2]);
     let (_, b) = c.next_of(&[GAME_HELLO]);
-    assert_eq!(game_hello(&b), (2, SEED, 6000, 600, 30, 3, 3, 12, 4, 2));
+    assert_eq!(game_hello(&b), (2, SEED, 600, 0, 30, 3, 3, 12, 4, 2));
 
     // everything below was pushed on or after the pick's tick
     let (_, b) = c.next_of(&[SCORES]);

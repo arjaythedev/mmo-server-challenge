@@ -57,18 +57,19 @@ Nobody can be stopped, slowed or moved in this game, so a "kill" is a status. Yo
 
 **Four ways to win a round**
 
-The first win of a round stands. Later ones in the same round are a victory lap.
+The first win of a round ends it.
 
 | Path | Rule |
 |---|---|
 | Snowdown | Your Yetis topple enemy Queens 3 times |
 | Stuffed Stocking | Your stocking reaches the target: max(30, players online / 4) presents, rounded down, so 250 at 1,000 players. It is checked at each delivery and sent in SCORES |
-| Sleigh Ride | At each drop jump, the team with the most paint in the ring Santa is leaving gets a sleigh load (a tie gives nobody one). 3 loads in a row win (a load for one team sends every rival back to 0; a tie or an empty ring changes nothing), and a round holds 5 jumps |
-| Snow Day | Nobody has won by round end: the team with the most painted cells wins (a tie, nobody) |
+| Sleigh Ride | At each drop jump, the team with the most paint in the ring Santa is leaving gets a sleigh load (a tie gives nobody one). 3 loads in a row win (a load for one team sends every rival back to 0; a tie or an empty ring changes nothing). A jump in a truce or in a round's first 30 s loads nobody, so a full round has at most 5 that count |
+| Snow Day | Nobody has won by the 5-minute cap: the team with the most painted cells wins (a tie, nobody) |
 
 **Rounds**
-- A round is 5 minutes (6,000 ticks, 5 drops). The last 200 ticks are the Christmas Truce: scoring freezes (no paint, hits, pickups, deliveries, suits, loads or wins), but you can still throw things at people, and crowns can still change hands (C, and the conscript run every 20 ticks).
-- A banner names the winning team and its path, for example "Team Candy Cane win by Sleigh Ride!". Then everyone goes back to being an Elf with no present, every crown empties, stockings, crowns and loads reset, and Fresh Snowfall wipes the map.
+- A round lasts at most 5 minutes (6,000 ticks, 5 drops). The first win ends it: a 10-second celebration (200 ticks), then Fresh Snowfall and the next round at once, so rounds start at any point of the drop clock. Ticks 0-599 are a 30-second warm-up round.
+- The last 200 ticks of a round are the Christmas Truce, or after a win its celebration: scoring freezes (no paint, hits, pickups, deliveries, suits, loads or wins), but you can still throw things at people, and crowns can still change hands (C, and the conscript run every 20 ticks).
+- A banner names the winning team, its path and who sealed it, for example "Team Candy Cane win by Stuffed Stocking, sealed by Lee88 · Fresh Snowfall in 0:07". Then everyone goes back to being an Elf with no present, every crown empties, stockings, crowns and loads reset, and Fresh Snowfall wipes the map.
 - Your points for the round are Fresh Tracks / 10 (the cells you converted to your team) plus merit: topple +500, wrap +100, freeze +10 (+30 if the Elf was carrying), suiting up +50, +20 for each present you deliver, +5 to the Queen for each present she receives, and +500 for the action that wins the round. The round board ranks the top 10 by points. Frost points (your core USE balance) are never reset.
 
 ## Run it locally
@@ -144,6 +145,8 @@ The octant is the throw direction rounded to the nearest 45 degrees: 0 is +x, 2 
 | 0xA3 | MINIMAP | `u32 tick`, then 50 x 50 regions, 3 bits each (938 B) | Every 400 ticks per player, phased by id |
 | 0xA4 | ROUND_BOARD | `u32 round, u8 n`, then n x (`str name, u8 team, u32 points`), n at most 10 | Every 200 ticks per player, phased by id |
 
+**GAME_HELLO round fields:** `round_offset` is the current round's first tick and `round_len` its real length, so `round_offset + round_len` is the wipe tick. That is 600 for the warm-up and 6,000 for a later round, until a win cuts it to win + 200 - `round_offset`. A player who joins during a celebration learns the wipe tick from these alone. `round` in ROUND_BOARD counts rounds from 0 (the warm-up); the board is refreshed every 40 ticks and on each wipe tick.
+
 **SCORES fields**
 - `team territory` is painted cells. `team players`, `stocking` and `stocking_target` saturate.
 - `stocking_target` is the live Stuffed Stocking target, max(30, players online / 4). GAME_HELLO's `stocking_min` is its floor, 30.
@@ -160,7 +163,9 @@ The octant is the throw direction rounded to the nearest 45 degrees: 0 is +x, 2 
 | 5, 6 | Avalanche, Snowmageddon | the thrower | the thrower's team | the landing point |
 | 7 | SLEIGH | the departing period (tick / 1200 - 1) | the team that got the load | the departing ring's centre |
 | 8 | TOPPLE | the Yeti's player id | the Yeti's team in bits 0-1, the toppled Queen's team in bits 4-5 | the Queen's position |
-| 9 | WIN | the player whose action won (0 for a sleigh or Snow Day win) | the winning team | x = path (0 Snowdown, 1 Stocking, 2 Sleigh, 3 Snow Day, sent on the wipe tick), y = 0 |
+| 9 | WIN | the player whose action won (0 for a sleigh or Snow Day win) | the winning team | x = path (0 Snowdown, 1 Stocking, 2 Sleigh, 3 Snow Day, sent on the wipe tick), y = the wipe tick's low 16 bits |
+
+WIN's `y` is win + 200 for an instant win and the wipe tick itself for Snow Day. To recover the whole tick, take the nearest tick to the SCORES tick `t` with those low bits: `wipe = t + (((y - (t & 0xFFFF) + 0x8000) & 0xFFFF) - 0x8000)`. An instant win's wipe is ahead of `t`; a Snow Day wipe is up to 39 ticks behind it.
 
 ### Client to server (human inputs; bots never send them)
 
@@ -170,7 +175,7 @@ The octant is the throw direction rounded to the nearest 45 degrees: 0 is +x, 2 
 | 0xB3 | TEAM_PICK | `u8 team` | Accepted within 100 ticks of WELCOME, ignored after |
 | 0xB4 | CROWN | empty | Takes your team's crown when it is empty or held by a conscript and you are not out. A CROWN with any payload is ignored |
 
-Unknown or malformed extension frames from a client are ignored. There is no ROUND_END frame. The round's winner is the `win` byte of the last SCORES when it is set (the first win of a round stands), otherwise the team with the most territory in the last SCORES before the wipe (Snow Day). The truce freezes everything for 200 ticks, so every player gets those final SCORES at least 5 times.
+Unknown or malformed extension frames from a client are ignored. There is no ROUND_END frame: the wipe tick comes from GAME_HELLO and WIN's `y`. The round's winner is the `win` byte of the last SCORES when it is set (the first win of a round stands), otherwise the team with the most territory in the last SCORES before the wipe (Snow Day). The truce freezes everything for 200 ticks, so every player gets those final SCORES at least 5 times.
 
 ### Conventions
 
