@@ -1,7 +1,7 @@
 //! The running server (spec 6.2, 6.3, 6.6): 16 sockets, pinned workers, a 20 Hz tick on absolute
 //! deadlines. Each tick runs three phases with a barrier after the first two:
 //! 1. ingest, every worker on its own sockets and sessions: handshakes, acks, strict frame parsing;
-//! 2. apply, worker 0 alone: joins, MOVE/USE/LAYER, leaves, movement, hotspot, spatial grid;
+//! 2. apply, worker 0 alone: joins, client messages, leaves, movement, paint and throws, hotspot, spatial grid;
 //! 3. send, every worker on its own sessions and membership rows: visibility, reliable lane, packing.
 //!
 //! Players are written only in phase 2: several workers writing their own slot ranges at once would
@@ -75,6 +75,8 @@ pub(crate) enum Msg {
     Move(u32, f32, f32),
     Use(u32),
     Layer(u8),
+    Aim(i16, i16),
+    TeamPick(u8),
 }
 
 pub(crate) struct Session {
@@ -94,7 +96,7 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    fn new(st: St, sid: u32, addr: SocketAddr, sock: usize, nonce: u64, tick: u32) -> Self {
+    pub(crate) fn new(st: St, sid: u32, addr: SocketAddr, sock: usize, nonce: u64, tick: u32) -> Self {
         Session { st, sid, addr, sock, nonce, last_rx: tick, slot: None, out: RelOut::new(), inp: RelIn::new(), inbox: Vec::new(), max_sent: 0 }
     }
 }
@@ -204,7 +206,9 @@ impl Net {
                                 ClientMsg::Move { seq, dx, dy } => s.inbox.push(Msg::Move(seq, dx, dy)),
                                 ClientMsg::Use { seq } => s.inbox.push(Msg::Use(seq)),
                                 ClientMsg::Layer { layer, .. } => s.inbox.push(Msg::Layer(layer)),
-                                ClientMsg::Aim { .. } | ClientMsg::TeamPick(_) | ClientMsg::IgnoredExt => {}
+                                ClientMsg::Aim { dx, dy } => s.inbox.push(Msg::Aim(dx, dy)),
+                                ClientMsg::TeamPick(team) => s.inbox.push(Msg::TeamPick(team)),
+                                ClientMsg::IgnoredExt => {}
                             })
                             .is_err();
                     });

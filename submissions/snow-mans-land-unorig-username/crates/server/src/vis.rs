@@ -65,7 +65,7 @@ pub struct ViewOut {
 
 /// Cells along one axis that can hold a point within `r` of `v`; the 0.01 pad keeps f32 rounding at
 /// a cell edge from hiding a player the distance test would accept.
-fn span(v: f32, r: f32) -> std::ops::RangeInclusive<usize> {
+pub(crate) fn span(v: f32, r: f32) -> std::ops::RangeInclusive<usize> {
     axis(v - r - 0.01)..=axis(v + r + 0.01)
 }
 

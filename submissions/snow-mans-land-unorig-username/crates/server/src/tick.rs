@@ -1,10 +1,11 @@
 //! One tick's apply phase (worker 0) and send phase (each worker), and the absolute-deadline clock.
 
 use crate::actions::{apply_layer, apply_move, apply_use, step, UseReply};
+use crate::game::{assign_team, land_tick, landing, nearest_enemy, paint_cell, team_pick_allowed, throw_flags, Paint, AIM_FRESH, SPLAT_R, TEAMS, THROW_HOLD};
 use crate::grid::Grid;
 use crate::names;
 use crate::packer::{pack_tick, Hdr};
-use crate::players::{Players, SLOTS_PER_WORKER};
+use crate::players::{Players, NEVER, SLOTS_PER_WORKER};
 use crate::server::{Msg, Net, Session, St};
 use crate::spawn::{spawn, Occupancy};
 use crate::stats::Stats;
@@ -49,6 +50,19 @@ pub fn lap(stats: &Stats, phase: usize, t0: u64) -> u64 {
     t
 }
 
+/// A USE's snowball, waiting for its landing tick.
+struct Throw {
+    slot: usize,
+    id: u32,
+    use_tick: u32,
+    land: u32,
+    outcome: u8,
+}
+
+/// The one place every paint change surfaces: (cell, old and new stored values, painter's slot).
+/// Nothing listens yet; team scores and Fresh Tracks will.
+fn painted(_cell: usize, _old: u8, _new: u8, _slot: usize) {}
+
 pub(crate) struct Game {
     pub players: Players,
     grid: Grid,
@@ -56,10 +70,15 @@ pub(crate) struct Game {
     names: Vec<String>,
     hot: HotspotPath,
     map: TerrainMap,
-    /// USE rolls and spawn draws.
+    /// USE rolls, spawn draws and unaimed throw directions.
     rng: SplitMix64,
     next_id: u32,
     pub live: u64,
+    paint: Paint,
+    /// Live players per team.
+    team_n: [u32; TEAMS],
+    /// In USE order.
+    throws: Vec<Throw>,
 }
 
 impl Game {
@@ -76,6 +95,9 @@ impl Game {
             rng: SplitMix64(entropy),
             next_id: 1,
             live: 0,
+            paint: Paint::new(),
+            team_n: [0; TEAMS],
+            throws: Vec::new(),
         }
     }
 
@@ -97,28 +119,87 @@ impl Game {
                 let (x, y) = spawn(&mut self.rng, (self.hot.x, self.hot.y), &self.occ);
                 (self.players.x[s], self.players.y[s]) = (x, y);
                 self.names[s] = names::sanitize(&raw, id);
+                let team = assign_team(&self.team_n);
+                self.players.team[s] = team;
+                self.team_n[team as usize] += 1;
                 *slot = Some(s);
                 wire::welcome(out, id, tick, x, y, &self.names[s]);
                 self.hotspot(out, tick);
             }
             (Msg::Move(seq, dx, dy), Some(s)) => apply_move(&mut self.players, s, seq, dx, dy),
             (Msg::Use(seq), Some(s)) => match apply_use(&mut self.players, s, tick, self.rng.f64()) {
-                UseReply::Result { outcome, balance } => wire::result(out, seq, outcome, balance),
+                UseReply::Result { outcome, balance } => {
+                    wire::result(out, seq, outcome, balance);
+                    let id = self.players.id[s];
+                    self.throws.push(Throw { slot: s, id, use_tick: tick, land: land_tick(tick, id), outcome: outcome as u8 });
+                }
                 UseReply::TooSoon => wire::reject(out, C_USE, 15),
             },
+            (Msg::Aim(dx, dy), Some(s)) => self.players.aim[s] = (dx, dy, tick),
+            (Msg::TeamPick(team), Some(s)) if team_pick_allowed(self.players.joined[s], tick, team) => {
+                self.team_n[self.players.team[s] as usize] -= 1;
+                self.team_n[team as usize] += 1;
+                self.players.team[s] = team;
+            }
             (Msg::Layer(layer), Some(_)) => {
                 if let Some((op, reason)) = apply_layer(layer) {
                     wire::reject(out, op, reason);
                 }
             }
-            _ => {} // nothing counts before HELLO, and only the first HELLO does
+            _ => {} // nothing counts before HELLO, only the first HELLO does, and a bad TEAM_PICK is ignored
         }
+    }
+
+    /// After the messages: movement, footprints on the post-move cells, spawn occupancy, the grid sort,
+    /// this tick's landings (they need the sorted grid and set flags), then the records.
+    fn advance(&mut self, tick: u32) {
+        let n = self.players.alive.len();
+        step(&mut self.players, 0..n);
+        // shortcut: no rounds yet, so never a truce; the round clock replaces this
+        let truce = false;
+        if !truce {
+            let p = &self.players;
+            for s in (0..n).filter(|&s| p.alive[s]) {
+                let team = p.team[s];
+                self.paint.set(paint_cell(p.x[s], p.y[s]), team, |c, old| painted(c, old, team + 1, s));
+            }
+        }
+        self.occ.rebuild(&self.players);
+        self.grid.sort(&self.players);
+        self.land_throws(tick, truce);
+        self.grid.encode(&self.players, tick);
+    }
+
+    /// Lands the throws due at `tick`, in USE order, from the thrower's current position.
+    fn land_throws(&mut self, tick: u32, truce: bool) {
+        let mut q = std::mem::take(&mut self.throws);
+        q.retain(|t| {
+            if t.land > tick {
+                return true;
+            }
+            let (p, s) = (&mut self.players, t.slot);
+            if !p.alive[s] || p.id[s] != t.id {
+                return false; // the thrower left
+            }
+            // freshness counts from the USE; an AIM after it (say later in the same message) is age 0
+            let (ax, ay, at) = p.aim[s];
+            let aim = (at != NEVER && t.use_tick.saturating_sub(at) <= AIM_FRESH).then_some((ax, ay));
+            let enemy = nearest_enemy(&self.grid, p, s).map(|e| (p.x[e], p.y[e]));
+            let ((x, y), octant) = landing((p.x[s], p.y[s]), aim, enemy, self.rng.f64() as f32);
+            let team = p.team[s];
+            p.throw_flags[s] = throw_flags(team, t.outcome + 1, octant);
+            p.throw_until[s] = tick + THROW_HOLD;
+            if !truce {
+                self.paint.splat(x, y, SPLAT_R[t.outcome as usize], team, |c, old| painted(c, old, team + 1, s));
+            }
+            false
+        });
+        self.throws = q;
     }
 }
 
 /// Phase 2 (worker 0 alone): the hotspot period of `tick` first, so a join on a period's first tick gets
-/// the new HOTSPOT; then every worker's leaves and client messages in arrival order; then movement,
-/// spawn occupancy and the grid.
+/// the new HOTSPOT; then every worker's leaves and client messages in arrival order; then `advance`.
 pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32) {
     g.hot.seek((tick / core().hotspot.every_ticks) as u64, &g.map);
     let mut out = Vec::new();
@@ -127,6 +208,7 @@ pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32) 
             match s.st {
                 St::Closing => {
                     if let Some(slot) = s.slot.take() {
+                        g.team_n[g.players.team[slot] as usize] -= 1;
                         g.players.free(slot, tick);
                         g.live -= 1;
                     }
@@ -145,10 +227,7 @@ pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32) 
             }
         }
     }
-    let n = g.players.alive.len();
-    step(&mut g.players, 0..n);
-    g.occ.rebuild(&g.players);
-    g.grid.build(&g.players, tick);
+    g.advance(tick);
 }
 
 #[derive(Default)]
@@ -220,5 +299,112 @@ fn flush(net: &mut Net, stats: &Stats) {
         let r = b.flush(s);
         stats.eagain.fetch_add(r.eagain as u64, Relaxed);
         stats.other_err.fetch_add(r.other_err as u64, Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::{land_tick, paint_cell, throw_flags};
+    use crate::grid::cell_of;
+
+    fn game() -> Game {
+        Game::new(Players::new(1), 42, 7)
+    }
+
+    /// Applies one message as phase 2 would; returns the reply frames.
+    fn msg(g: &mut Game, s: usize, m: Msg, tick: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        g.handle(0, &mut Some(s), m, tick, &mut out);
+        out
+    }
+
+    fn join(g: &mut Game, tick: u32, at: (f32, f32)) -> usize {
+        let mut slot = None;
+        g.handle(0, &mut slot, Msg::Hello(b"t".to_vec()), tick, &mut Vec::new());
+        let s = slot.unwrap();
+        (g.players.x[s], g.players.y[s]) = at;
+        s
+    }
+
+    /// The flags byte of `s` in this tick's encoded STATE records.
+    fn rec_flags(g: &Game, s: usize) -> u8 {
+        let p = &g.players;
+        let i = g.grid.run(cell_of(p.x[s], p.y[s]), s % 4).find(|&i| g.grid.slot(i) == s).unwrap();
+        g.grid.rec(i)[12]
+    }
+
+    #[test]
+    fn footprint_paints_post_move_cell() {
+        let mut g = game();
+        let a = join(&mut g, 0, (5020.0, 5012.5));
+        msg(&mut g, a, Msg::Move(1, 1.0, 0.0), 0);
+        g.advance(0);
+        assert_eq!(g.players.x[a], 5025.0);
+        assert_eq!(g.paint.get(paint_cell(5025.0, 5012.5)), g.players.team[a] + 1);
+        assert_eq!(g.paint.get(paint_cell(5020.0, 5012.5)), 0, "the pre-move cell stays snow");
+    }
+
+    #[test]
+    fn flags_layout_and_hold() {
+        let mut g = game();
+        join(&mut g, 0, (1000.0, 1000.0));
+        let a = join(&mut g, 0, (5000.0, 5000.0));
+        assert_eq!(g.players.team[a], 1);
+        msg(&mut g, a, Msg::Aim(0, -50), 0); // octant 6
+        let out = msg(&mut g, a, Msg::Use(1), 0);
+        let outcome = u16::from_le_bytes([out[7], out[8]]) as u8; // RESULT: u16 len, op, u32 seq, u16 outcome
+        let land = land_tick(0, g.players.id[a]);
+        assert_eq!(land, 2);
+        let thrown = throw_flags(1, outcome + 1, 6);
+        assert_eq!(thrown & 3, 1);
+        for t in 0..=land + 4 {
+            g.advance(t);
+            let want = if (land..land + 4).contains(&t) { thrown } else { 1 };
+            assert_eq!((g.players.flags(a, t), rec_flags(&g, a)), (want, want), "tick {t}");
+        }
+    }
+
+    #[test]
+    fn landing_rules_aim_older_than_20_ticks_ignored() {
+        let mut g = game();
+        let a = join(&mut g, 0, (5000.0, 5000.0));
+        let b = join(&mut g, 0, (5000.0, 5040.0)); // an enemy 40 units toward +y
+        assert_eq!((g.players.team[a], g.players.team[b]), (0, 1));
+        let throw = |g: &mut Game, seq: u32, use_tick: u32| {
+            msg(g, a, Msg::Use(seq), use_tick);
+            let land = land_tick(use_tick, g.players.id[a]);
+            (use_tick..=land).for_each(|t| g.advance(t));
+            g.players.flags(a, land) >> 5
+        };
+        // aimed 20 ticks before the USE: lands 120 along +x
+        msg(&mut g, a, Msg::Aim(120, 0), 0);
+        assert_eq!(throw(&mut g, 1, 20), 0);
+        assert_eq!(g.paint.get(paint_cell(5120.0, 5000.0)), 1);
+        // aimed 21 ticks before: ignored, so onto the enemy, over its own footprint
+        msg(&mut g, a, Msg::Aim(120, 0), 20);
+        assert_eq!(throw(&mut g, 2, 41), 2);
+        assert_eq!(g.paint.get(paint_cell(5000.0, 5040.0)), 1);
+    }
+
+    #[test]
+    fn teams_auto_assign_pick_window_and_leave() {
+        let mut g = game();
+        let s: Vec<usize> = (0..5).map(|_| join(&mut g, 10, (0.0, 0.0))).collect();
+        assert_eq!(s.iter().map(|&s| g.players.team[s]).collect::<Vec<_>>(), [0, 1, 2, 3, 0]);
+        // a bad team or a pick after the window is ignored silently, and nothing panics
+        for (team, tick) in [(4, 10), (255, 50), (2, 111)] {
+            assert!(msg(&mut g, s[0], Msg::TeamPick(team), tick).is_empty());
+            assert_eq!(g.players.team[s[0]], 0);
+        }
+        assert!(msg(&mut g, s[0], Msg::TeamPick(3), 110).is_empty());
+        assert_eq!((g.players.team[s[0]], g.team_n), (3, [1, 1, 1, 2]));
+        // a leaver frees its team's place for the next join
+        let mut sess = vec![Session::new(St::Closing, 0, ([127, 0, 0, 1], 1).into(), 0, 0, 111)];
+        sess[0].slot = Some(s[1]);
+        apply(&mut g, &mut [&mut sess], 111);
+        assert_eq!(g.team_n, [1, 0, 1, 2]);
+        let next = join(&mut g, 112, (0.0, 0.0));
+        assert_eq!(g.players.team[next], 1);
     }
 }

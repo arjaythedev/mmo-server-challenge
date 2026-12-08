@@ -94,12 +94,13 @@ struct TickEnd {
     seq: u32,
     x: f32,
     y: f32,
+    flags: u8,
 }
 
 fn tick_end(b: &[u8]) -> TickEnd {
     let mut r = Rd::new(b);
-    let t = TickEnd { tick: r.u32().unwrap(), seq: r.u32().unwrap(), x: r.f32().unwrap(), y: r.f32().unwrap() };
-    assert_eq!((r.u8(), r.u8(), r.done()), (Some(0), Some(0), true), "TICK_END flags, layer");
+    let t = TickEnd { tick: r.u32().unwrap(), seq: r.u32().unwrap(), x: r.f32().unwrap(), y: r.f32().unwrap(), flags: r.u8().unwrap() };
+    assert_eq!((r.u8(), r.done()), (Some(0), true), "TICK_END layer");
     t
 }
 
@@ -268,6 +269,33 @@ fn use_result_then_reject15() {
     c.send(p::C_USE, &2u32.to_le_bytes());
     let (op, b) = c.next_of(&[p::S_RESULT, p::S_REJECT]);
     assert_eq!((op, b), (p::S_REJECT, vec![p::C_USE, 15]));
+}
+
+/// An out-of-range TEAM_PICK and the most extreme AIM neither panic the server nor drop the client; the
+/// throw still lands along the aim (octant 3) and shows for exactly 4 ticks, on team 0.
+#[test]
+fn hostile_team_pick_and_aim_keep_the_client() {
+    const AIM: u8 = 0xB2;
+    const TEAM_PICK: u8 = 0xB3;
+    let port = server(0);
+    let (mut c, _) = Client::join(port, "rogue");
+    c.send(TEAM_PICK, &[255]);
+    c.send(TEAM_PICK, &[4]);
+    c.send(AIM, &[i16::MIN.to_le_bytes(), i16::MAX.to_le_bytes()].concat());
+    c.send(p::C_USE, &1u32.to_le_bytes());
+    let (op, _) = c.next_of(&[p::S_RESULT, p::S_REJECT]);
+    assert_eq!(op, p::S_RESULT);
+    let mut shown = Vec::new();
+    for _ in 0..20 {
+        let t = tick_end(&c.next_of(&[p::S_TICK_END]).1);
+        assert_eq!(t.flags & 3, 0, "team");
+        if t.flags >> 2 & 7 != 0 {
+            assert_eq!(t.flags >> 5, 3, "octant");
+            shown.push(t.tick);
+        }
+    }
+    assert!(shown.len() == 4 && shown[3] == shown[0] + 3, "throw bits on ticks {shown:?}");
+    assert!(c.conn.is_open());
 }
 
 #[test]

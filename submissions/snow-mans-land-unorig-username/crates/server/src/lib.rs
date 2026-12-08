@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod game;
 pub mod names;
 pub mod players;
 pub mod spawn;

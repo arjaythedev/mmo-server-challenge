@@ -17,6 +17,7 @@ pub struct Players {
     pub team: Vec<u8>,
     pub throw_flags: Vec<u8>,
     pub throw_until: Vec<u32>,
+    /// (dx, dy, tick of the AIM); NEVER before the first.
     pub aim: Vec<(i16, i16, u32)>,
     pub fresh: Vec<u32>,
     pub joined: Vec<u32>,
@@ -39,7 +40,7 @@ impl Players {
             team: vec![0; n],
             throw_flags: vec![0; n],
             throw_until: vec![0; n],
-            aim: vec![(0, 0, 0); n],
+            aim: vec![(0, 0, NEVER); n],
             fresh: vec![0; n],
             joined: vec![0; n],
             freed_at: vec![NEVER; n],
@@ -67,7 +68,7 @@ impl Players {
         self.team[slot] = 0;
         self.throw_flags[slot] = 0;
         self.throw_until[slot] = 0;
-        self.aim[slot] = (0, 0, 0);
+        self.aim[slot] = (0, 0, NEVER);
         self.fresh[slot] = 0;
         self.joined[slot] = tick;
         self.freed_at[slot] = NEVER;
@@ -79,10 +80,10 @@ impl Players {
         self.freed_at[slot] = tick;
     }
 
-    /// team | throw bits while the throw is showing.
+    /// team | throw bits while the throw is showing (the current team, not the one stored with the throw).
     pub fn flags(&self, slot: usize, tick: u32) -> u8 {
         if tick < self.throw_until[slot] {
-            self.team[slot] | self.throw_flags[slot]
+            self.team[slot] | self.throw_flags[slot] & !3
         } else {
             self.team[slot]
         }
@@ -135,7 +136,7 @@ mod tests {
         assert_eq!(p.move_seq[s], 0);
         assert_eq!(p.last_use[s], NEVER);
         assert_eq!((p.balance[s], p.team[s], p.throw_flags[s], p.throw_until[s]), (0, 0, 0, 0));
-        assert_eq!((p.aim[s], p.fresh[s], p.joined[s], p.freed_at[s]), ((0, 0, 0), 0, 13, NEVER));
+        assert_eq!((p.aim[s], p.fresh[s], p.joined[s], p.freed_at[s]), ((0, 0, NEVER), 0, 13, NEVER));
         assert_eq!(p.flags(s, 0), 0);
     }
 
