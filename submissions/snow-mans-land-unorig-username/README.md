@@ -23,7 +23,7 @@ Pick one on the title screen. Anyone who doesn't pick, including every bot, is p
 
 **Painting**
 - Every tick, you paint the cell under your feet in your team's colour (the map is 400 x 400 cells of 25 units).
-- A snowball splats your colour where it lands. The size is the USE roll: Flurry, Snowball, Packed Snowball, Boulder, Avalanche, and the 1-in-1,000 Snowmageddon, which repaints a 400-unit circle and shakes the screen.
+- A snowball splats your colour where it lands. The size is the USE roll: Flurry, Snowball, Packed Snowball, Boulder, Avalanche, and the 1-in-1,000 Snowmageddon, which repaints a 400-unit radius and shakes the screen.
 - A throw lands at your aim (up to 120 units), else on the nearest enemy within 60 units, else 60 units away in a random direction.
 - Stand still for 5 seconds and you become a snowman. Move to thaw.
 
@@ -47,6 +47,8 @@ You need Docker for the easy path, or Ubuntu 24.04 for the real one.
 ./build.sh            # release build of the server
 ./run.sh              # UDP server on port 7000 (PORT and HOTSPOT_SEED override)
 ```
+
+Run these from this folder. `dev/ci-replica.sh` needs `dev/build-tools.sh` run first.
 
 To play in a browser:
 
@@ -77,7 +79,7 @@ It starts our server, the challenge's browser bridge and 1,000 bots in one conta
 - **Pushes.** Every extension push (0xA0 to 0xA4) goes to every player, on one code path, whether human or bot. In a 200-player local run the extension frames were about 21% of egress (19.5 bytes per player per tick out of about 92). That is high because per-player traffic is small at 200 players. Computed at about 3 KB per player per tick, the roughly 19k-player regime, it is about 0.65%, which is over our own 0.5% target; we may halve PAINT_WINDOW's rate. AIM and TEAM_PICK are player inputs. If a player doesn't send them, the server falls back to nearest-enemy targeting and auto-balance.
 - **Pacing.** Not implemented in this version. The plan is a fixed send slot per client within the tick, to spread egress evenly. Today each client is sent as soon as it is built.
 - **LEAVE radius.** 155, the standard. Nothing non-standard has shipped.
-- **sysctls.** `setup.sh` sets one: `net.core.rmem_max=67108864` (64 MB socket receive buffers).
+- **sysctls.** `setup.sh` sets one: `net.core.rmem_max=67108864`, which raises the kernel's receive-buffer cap to 64 MB. The server asks for 16 MiB receive and 1 MiB send per socket.
 - **Reuse.** `crates/common` is copied from the challenge repo under its MIT notice (see `LICENSE` in this folder; copyright Arjay McCandless). The server in `crates/server` is new code.
 
 ## Wire format for the game
