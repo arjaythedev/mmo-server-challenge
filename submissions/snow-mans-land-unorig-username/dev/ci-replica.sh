@@ -2,25 +2,30 @@
 # Local replica of the "submission" job in .github/workflows/ci.yml, on a 4-CPU slice
 # (CI runners have 4 vCPUs). Run dev/build-tools.sh first: tide-bot comes from the sml-target volume.
 #   dev/ci-replica.sh [extra tide-bot args, e.g. --churn 0.3]
+#   dev/ci-replica.sh --parse-only <saved bot.log>   (dev only: no box, just the checklist on that log)
 # Exit 0 only if every checklist row is PASS. Logs go to $LOG_DIR (default: a new temp dir).
-# Dev only: BOT_LOG=<saved bot.log> skips the box and just runs the checklist on that log.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 sub="$(dirname "$here")"
 WT="$(cd "$sub/../.." && pwd)"
 ENTRY="submissions/$(basename "$sub")"
-[ -z "${BOT_LOG:-}" ] || LOG_DIR="${LOG_DIR:-$(dirname "$BOT_LOG")}"
-LOG_DIR="${LOG_DIR:-$(mktemp -d)}"
-mkdir -p "$LOG_DIR"
-srv_log="$LOG_DIR/server.log" bot_log="${BOT_LOG:-$LOG_DIR/bot.log}"
-box="sml-ci-box-$$" srv_pid=""
+# parse-only is opt-in by flag only; parse_log is always reset, so no inherited variable can turn it on
+box="sml-ci-box-$$" srv_pid="" parse_log=""
 cleanup() {
   local rc=$?
   if [ -n "$srv_pid" ]; then kill "$srv_pid" 2>/dev/null || true; fi
-  [ -n "${BOT_LOG:-}" ] || docker rm -f "$box" >/dev/null 2>&1 || true
+  [ -n "$parse_log" ] || docker rm -f "$box" >/dev/null 2>&1 || true
   echo "rc=$rc"
 }
 trap cleanup EXIT
+if [ "${1:-}" = "--parse-only" ]; then
+  parse_log="${2:?--parse-only needs a saved bot.log}"
+  shift 2
+  LOG_DIR="${LOG_DIR:-$(dirname "$parse_log")}"
+fi
+LOG_DIR="${LOG_DIR:-$(mktemp -d)}"
+mkdir -p "$LOG_DIR"
+srv_log="$LOG_DIR/server.log" bot_log="${parse_log:-$LOG_DIR/bot.log}"
 tail_log() { [ ! -s "$srv_log" ] || { echo "--- submission server log ---"; tail -n 100 "$srv_log"; }; }
 fail() { echo "ERROR: $*"; tail_log; exit 1; }
 
@@ -62,8 +67,8 @@ checklist() {
   echo "CI REPLICA: PASS"
 }
 echo "logs: $LOG_DIR"
-if [ -n "${BOT_LOG:-}" ]; then
-  echo "parse only: $BOT_LOG (tide-bot exit code not checked)"
+if [ -n "$parse_log" ]; then
+  echo "parse only: $parse_log (tide-bot exit code not checked)"
   bot_rc=0
   checklist "$@"
   exit 0
@@ -73,6 +78,7 @@ docker run --rm -v sml-target:/t:ro ubuntu:24.04 test -x /t/release/tide-bot ||
 
 # "Start a clean Ubuntu 24.04 box". CI mounts the checkout writable at /repo; we copy in the files a
 # commit would hold instead, so no build output lands in the worktree. tide-bot stays outside /repo.
+echo "starting a clean ubuntu:24.04 box: $box"
 docker run -d --name "$box" --cpuset-cpus=0-3 --network host --ulimit nofile=1000000:1000000 \
   -v sml-target:/tools:ro ubuntu:24.04 sleep infinity >/dev/null
 docker exec "$box" bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl wget git gnupg xz-utils python3 iproute2 procps sudo lsb-release >/dev/null'
