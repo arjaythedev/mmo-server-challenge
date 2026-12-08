@@ -6,14 +6,14 @@ import { decode, enc } from './proto.js';
 import { connect } from './net.js';
 import { Predictor, creditTicks } from './predict.js';
 import { HotspotForecast } from './forecast.js';
-import { World, observe, isSnowman } from './world.js';
+import { World, observe, isSnowman, matchHits, ROLE_WINDOW } from './world.js';
 import { draw, pxPerUnit } from './render.js';
 import { titleScreen, toast, TEAMS } from './ui.js';
 import { PaintCanvas } from './paint.js';
 import { Throws, SPLAT_R, landing } from './throws.js';
 import { Hud, selfPopups, leavesTracks, pickedAtNext, meltWarnDue } from './hud.js';
 import { sound } from './audio.js';
-import { ROLE, RULES, decodeFlags, passAt, inEffectRange } from './roles.js';
+import { ROLE, RULES, THREAT, decodeFlags, passAt, inEffectRange } from './roles.js';
 
 const TICK_MS = 50, HOTSPOT_EVERY = 1200, DIRS = 64, MAX_CATCHUP = 200;
 
@@ -48,6 +48,37 @@ const hud = new Hud((id) => (id === ctx.self.id ? ctx.self.name : ctx.world.play
 const estTick = () => ctx.serverTick + (performance.now() - ctx.serverTickAt) / TICK_MS;
 let useSeq = 0, shakeUntil = 0, curStart = null, holding = false, mouse = null, aimWorld = null; // curStart: the round's start at the last TICK_END
 let selfWas = null; // your {role, gift, out} at the previous TICK_END, for pop-ups
+// Your latest landing that can still confirm hits: one is enough, since the 20-tick cooldown outlasts the 8-tick window.
+let mine = null, hitSoundTick = -1, toppleAt = -Infinity;
+// TOPPLED! from local detection or your TOPPLE event, whichever comes first (a SCORES covers 40 ticks)
+const toppled = (tick) => { if (tick - toppleAt > 40) { toppleAt = tick; hud.popup('TOPPLED!', performance.now()); } };
+function landed(tick, tier, from, to, aimed) {
+  mine = null;
+  if (aimed && Math.hypot(to[0] - from[0], to[1] - from[1]) > RULES.effect) return; // beyond 80 units it only paints
+  let target, best = THREAT;
+  if (!aimed) { // the server lands an unaimed throw on the nearest enemy within 60 units
+    for (const p of ctx.world.players.values()) {
+      const q = p.s?.at(-1), d = q && p.team !== ctx.self.team ? Math.hypot(q.x - from[0], q.y - from[1]) : Infinity;
+      if (d <= best) { best = d; target = p.id; }
+    }
+    if (target === undefined) return;
+  }
+  mine = { tick, x: to[0], y: to[1], r: SPLAT_R[tier - 1] * 25 + 8, role: ctx.self.role, target };
+  confirmHits(tick);
+}
+// Runs on your landing's TICK_END and on every STATE after it: a victim's STATE can come before or after it.
+function confirmHits(tick) {
+  if (mine && tick > mine.tick + ROLE_WINDOW) mine = null;
+  if (!mine) return;
+  const hits = matchHits(mine, ctx.world.transitions, ctx.self.team), now = performance.now();
+  for (const h of hits) {
+    const e = ctx.world.players.get(h.id);
+    if (e) e.flashAt = now;
+    hud.hit(mine.tick, h, now);
+    if (h.kind === 'topple') toppled(mine.tick);
+  }
+  if (hits.length && tick !== hitSoundTick) { hitSoundTick = tick; sound(hits[0].kind); } // one per tick, whatever the victim count
+}
 const throws = new Throws({
   send: (...f) => ctx.net.send(...f), now: estTick, seq: () => ++useSeq,
   pos: () => (ctx.predictor ? ctx.predictor.position() : [NaN, NaN]),
@@ -56,6 +87,7 @@ const throws = new Throws({
     if (!p) return;
     const from = Array.isArray(p) ? p : [p.x, p.y], aim = isSelf && throws.lastAim && estTick() - throws.lastAim.t < 12 ? [throws.lastAim.x, throws.lastAim.y] : null;
     const to = landing(from, e.octant, aim), now = performance.now();
+    if (isSelf) landed(e.tick, e.tier, from, to, !!aim);
     paint.splat(to[0], to[1], SPLAT_R[e.tier - 1], e.team, e.tick);
     throws.addFx({ from, to, team: e.team, tier: e.tier, name: ctx.world.players.get(e.id)?.name }, now);
     const vol = Math.max(0, 1 - Math.hypot(to[0] - ctx.self.x, to[1] - ctx.self.y) / 300);
@@ -66,17 +98,17 @@ const throws = new Throws({
 });
 const last = new Map(); // id -> [x, y, tick] of the previous STATE sample, to fill footprints between samples
 // Fresh Snowfall, from whichever frame first shows the round changed (see Hud.roll)
-const wiped = (changed) => { if (changed) { paint.wipe(); ctx.scores = null; } };
+const wiped = (changed) => { if (changed) { paint.wipe(); ctx.scores = null; mine = null; } };
 Object.assign(ctx.handlers, {
   0xa0: (m) => hud.hello(m),
-  0x82: (m) => {
-    wiped(hud.roll(m.tick));
+  0x82: (m) => { // dispatch already rolled the round, before the World update
     for (const r of m.recs) {
       const prev = last.get(r.id);
       if (leavesTracks(((r.flags >> 2) & 7) === 7, m.tick, hud.end)) paint.footprint(r.x, r.y, r.flags & 3, m.tick, prev && m.tick - prev[2] <= 8 ? prev : null);
       last.set(r.id, [r.x, r.y, m.tick]);
       throws.onFlags(r.id, r.flags, m.tick);
     }
+    confirmHits(m.tick);
   },
   0x83: (m) => { for (const id of m.ids) last.delete(id); throws.onLeave(m.ids); },
   0x85: (m) => { throws.onResult(ctx.serverTick + 1); hud.onResult(m); }, // RESULT comes before that tick's TICK_END
@@ -94,7 +126,7 @@ Object.assign(ctx.handlers, {
     const near = (id) => { const p = ctx.world.players.get(id)?.s?.at(-1); return p && Math.hypot(p.x - ctx.self.x, p.y - ctx.self.y) <= 150; };
     wiped(hud.onScores(m, performance.now(), ctx.self.id, new Set(m.events.map((e) => e.id).filter(near))));
     if (m.tick >= hud.start) ctx.scores = m; // not a late one from before the wipe
-    if (m.events.some((e) => e.kind === 8 && e.id === ctx.self.id)) hud.popup('TOPPLED!', performance.now());
+    if (m.events.some((e) => e.kind === 8 && e.id === ctx.self.id)) toppled(m.tick); // shown already if detected locally
   },
   // a window or minimap from before the wipe would repaint the old round
   0xa2: (m) => { wiped(hud.roll(m.tick)); if (m.tick >= hud.start) paint.applyWindow(m); },
@@ -161,7 +193,10 @@ function dispatch(op, view) {
       ctx.forecast = new HotspotForecast(m.seed);
       s.team = m.yourTeam & 3;
       break;
-    case 0x82: w.onState(m.tick, m.recs); break;
+    case 0x82: // the round first: its wipe resets every role, and far players (a record every 4th tick) show it up to 3 ticks late
+      wiped(hud.roll(m.tick));
+      w.onState(m.tick, m.recs, m.tick >= hud.start + 4);
+      break;
     case 0x83: w.onLeave(m.ids); break;
     case 0x84: w.onInfo(m.id, m.name); break;
     case 0x86: ctx.drop = { x: m.x, y: m.y, r: m.radius }; break;

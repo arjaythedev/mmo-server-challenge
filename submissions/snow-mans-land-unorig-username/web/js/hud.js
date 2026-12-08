@@ -1,6 +1,6 @@
 // HUD (spec 14.7): the team panel (Snow Day territory, stocking to the live target, Snowdown crowns, sleigh loads,
 // MATCH POINT), the Snow Day clock, points and rank, frost points, the event ticker, the round board, the minimap,
-// your role badge, pop-ups over your player, and the truce and winner banners. The pure parts are exported for tests.
+// your role badge, pop-ups over your player, hit labels over your victims, and the truce and winner banners. The pure parts are exported for tests.
 // Rounds (game/rounds.rs): each starts where the last ended and runs at most 6,000 ticks; the first win ends it 200
 // ticks later. The HUD learns the round's start and wipe tick from GAME_HELLO, then from each WIN.
 import { TEAMS } from './ui.js';
@@ -82,6 +82,21 @@ export function eventText(e, names) {
   return `${who} triggered ${(TIER_NAMES[e.kind - 1] || 'a throw').toUpperCase()}!`;
 }
 
+// Hit labels over your victims (spec 14.9 hit-confirm): a pop from 1.4x to 1x in 180 ms, then a 20-px rise and fade over 900 ms.
+const LABELS = 8, POP_IN = 180, POP_OUT = 900;
+const LABEL = { freeze: ['FROZEN', 'FROZE', '#6cc4ff', 22], wrap: ['WRAPPED', 'WRAPPED', null, 22], topple: ['TOPPLED', 'TOPPLED', '#ffd23f', 32] }; // one hit, merged, colour (null: your team's), px
+const easeOutBack = (t) => 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2;
+// One confirmed hit h {kind, merit, x, y} into labels: hits with the same key (your landing's tick) merge into one label
+// and restart its pop; at most 8 live, the oldest dropped.
+export function addLabel(labels, key, h, time) {
+  const l = labels.find((q) => q.key === key);
+  if (l) { l.n++; l.merit += h.merit; l.at = time; return labels; }
+  labels.push({ key, kind: h.kind, n: 1, merit: h.merit, x: h.x, y: h.y, at: time });
+  if (labels.length > LABELS) labels.shift();
+  return labels;
+}
+export const labelText = (l) => `${l.n > 1 ? `${LABEL[l.kind][1]} x${l.n}` : LABEL[l.kind][0]} +${l.merit}`;
+
 // Big throws (kinds 5, 6) reach the ticker only when they are yours or the thrower is in near (ids); SLEIGH, TOPPLE and WIN always.
 export const tickerKeeps = (e, selfId, near) => e.kind >= 7 || e.id === selfId || near.has(e.id);
 
@@ -94,6 +109,7 @@ export class Hud {
     this.s = null; this.win = null; this.last = null; this.lastWin = null; // this round's latest SCORES and WIN event, then the last round's
     this.shown = [0, 0, 0, 0]; // animated territory values
     this.frost = 0; this.board = []; this.ticker = []; this.pops = [];
+    this.labels = []; this.bonus = 0; this.bonusTick = 0; // hit labels, and merit shown before a SCORES from its tick has it
   }
   hello(m) {
     if (m.roundOffset + m.roundLen <= this.start) return; // a late one from before the wipe (a TEAM_PICK reply)
@@ -116,6 +132,7 @@ export class Hud {
   // A late SCORES from before the wipe is ignored: newer snapshots can pass a reliable gap and roll the round first.
   onScores(m, time, selfId, near) {
     if (m.tick < this.start) return false;
+    if (m.tick >= this.bonusTick) this.bonus = 0; // its points now include the merit
     let fresh = this.roll(m.tick);
     for (const e of m.events) {
       if (e.kind === 9) { // an instant win's wipe is ahead; a Snow Day WIN comes on the wipe tick, for the round it ended
@@ -146,6 +163,8 @@ export class Hud {
   }
   onResult(m) { this.frost = m.balance; }
   popup(text, time) { this.pops.push({ text, at: time }); }
+  // A hit your landing at server tick `tick` caused: its label, and its merit on the Points line at once.
+  hit(tick, h, time) { addLabel(this.labels, tick, h, time); this.bonus += h.merit; this.bonusTick = tick; }
   // overlay: g, view {w, h, k, sx, sy}, ctx2 {tick, time, paint (canvas), self, next}
   draw(g, v, o) {
     const u = Math.max(0.8, v.h / 1080), tick = o.tick, c = clock(tick, this.end), s = this.s, me = o.self;
@@ -180,7 +199,7 @@ export class Hud {
     // personal stats, top right
     const rx = v.w - m - 200 * u;
     plate(rx, m, 200 * u, 108 * u);
-    font(15, 700); text(`Points ${s?.points ?? 0}`, rx + 10 * u, m + 24 * u);
+    font(15, 700); text(`Points ${(s?.points ?? 0) + this.bonus}`, rx + 10 * u, m + 24 * u);
     font(13); text(`Rank ${s?.rank || '-'}`, rx + 10 * u, m + 44 * u);
     text(`Frost points ${this.frost}`, rx + 10 * u, m + 62 * u, '#46606f');
     text(`${s ? s.players.reduce((a, b) => a + b, 0) : 0} players`, rx + 10 * u, m + 80 * u, '#46606f');
@@ -214,6 +233,16 @@ export class Hud {
         g.globalAlpha = 1 - a * a; g.strokeText(p.text, x, y); g.fillStyle = '#12202b'; g.fillText(p.text, x, y);
       });
       g.globalAlpha = 1;
+    }
+    // hit labels over your victims, haloed with strokeText (no shadowBlur)
+    for (let i = this.labels.length - 1; i >= 0; i--) if (o.time - this.labels[i].at >= POP_IN + POP_OUT) this.labels.splice(i, 1);
+    for (const l of this.labels) {
+      const t = o.time - l.at, f = Math.max(0, (t - POP_IN) / POP_OUT), [, , col, px] = LABEL[l.kind], str = labelText(l), sc = t < POP_IN ? 1.4 - 0.4 * easeOutBack(t / POP_IN) : 1;
+      g.save(); g.translate(v.sx(l.x), v.sy(l.y) - 24 * v.k - 20 * u * f); g.scale(sc, sc);
+      font(px, 800); g.textAlign = 'center'; g.lineJoin = 'round'; g.globalAlpha = 1 - f;
+      g.lineWidth = 5 * u; g.strokeStyle = '#12202b'; g.strokeText(str, 0, 0);
+      g.fillStyle = col || TEAMS[(me?.team ?? 0) & 3].color; g.fillText(str, 0, 0);
+      g.restore();
     }
     // minimap: the paint canvas, enlarged for the territory reveal during the truce
     const ms = c.truce ? Math.min(v.w, v.h) * 0.6 : 150 * u, mx = c.truce ? (v.w - ms) / 2 : v.w - m - ms, my = c.truce ? (v.h - ms) / 2 : v.h - m - ms;

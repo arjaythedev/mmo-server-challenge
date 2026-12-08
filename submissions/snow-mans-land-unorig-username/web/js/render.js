@@ -7,6 +7,7 @@ export const pxPerUnit = (h) => PX_PER_UNIT * (h / 1080);
 const FOG_NEAR = 120, FOG_FAR = 150; // units
 const SIZE = 10000;
 const R = 8; // player radius in units
+const FLASH_MS = 80; // a victim of your hit fills white this long (main.js sets flashAt)
 const PASS_COLOR = '#7b4fc9'; // purple: no team, ring or threat colour is near it
 const SHAG = Array.from({ length: 18 }, (_, i) => { const a = (i / 18) * 2 * Math.PI, m = i % 2 ? 0.8 : 1; return [Math.cos(a) * m, Math.sin(a) * m]; });
 const size = (e) => R * (e.role === ROLE.YETI ? 1.6 : 1);
@@ -35,9 +36,9 @@ function crown(g, x, y, r) {
 
 // One player at screen (x, y), k px per unit. Looks (spec 14.7): Elf hat, Queen crown, Yeti 1.6x shaggy with a team
 // scarf, gift box over a carrier, ice block over a frozen Elf, a puddle for a melted Queen, a snow cap on an idle player.
-// The name shows only when named. Returns the top of what it drew.
-function person(g, x, y, k, e, named) {
-  const team = TEAMS[e.team & 3].color, r = size(e) * k, lw = Math.max(1.5, k * 0.6);
+// The name shows only when named; flash: your hit just landed on them, so the team colour turns white. Returns the top of what it drew.
+function person(g, x, y, k, e, named, flash = false) {
+  const team = flash ? '#fff' : TEAMS[e.team & 3].color, r = size(e) * k, lw = Math.max(1.5, k * 0.6);
   g.fillStyle = 'rgba(0,0,0,0.15)';
   g.beginPath(); g.ellipse(x, y + r * 0.8, r, r * 0.45, 0, 0, 7); g.fill();
   let top = y - r; // top of the look so far: headgear, then the gift box and the name go above it
@@ -176,7 +177,7 @@ export function draw(g, s) {
   }
 
   const all = [...s.ents, s.self].filter(Boolean).sort((a, b) => a.y - b.y), me = s.self, named = me ? namedIds(me, s.ents) : new Set();
-  for (const e of all) if (e !== me) person(g, sx(e.x), sy(e.y), k, e, named.has(e.id));
+  for (const e of all) if (e !== me) person(g, sx(e.x), sy(e.y), k, e, named.has(e.id), s.time - e.flashAt < FLASH_MS);
   if (me) { // you after the crowd, so it can't hide you: a white ring at your feet and YOU over your name
     const X = sx(me.x), Y = sy(me.y), r = size(me) * k;
     g.beginPath(); g.ellipse(X, Y + r * 0.8, r * 1.6, r * 0.75, 0, 0, 7);

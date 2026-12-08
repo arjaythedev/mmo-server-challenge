@@ -1,4 +1,4 @@
-import { decodeFlags, ROLE } from './roles.js';
+import { decodeFlags, beats, ROLE } from './roles.js';
 // Other players on the server tick timeline (20 ticks/s). Pure logic, no canvas: world.test.mjs runs it in Node.
 export const IDLE_TICKS = 100; // 5 s without moving makes a snowman (spec 7.4)
 export const THAW_TICKS = 40; // a snowman thaws only after 2 s of continuous motion
@@ -7,6 +7,9 @@ const FAR_DELAY = 5; // 250 ms behind for far players (one record every ~4 ticks
 const EXTRAP_MAX = 4;
 const KEEP_SAMPLES = 16;
 const MOVED = 0.01; // units
+const RING = 64; // transitions kept for hit confirmation
+export const OUT_WINDOW = 4, ROLE_WINDOW = 8; // ticks after your landing (spec 14.9): out shows at once (it beats a throw), a role change can hide behind a showing throw
+const MERIT = { freeze: 10, carrier: 30, wrap: 100, topple: 500 }; // the server's merit (spec 14.9 score-roles)
 
 // e: {stillSince, runStart, snow}. stillSince = tick the player came to rest (null while moving),
 // runStart = tick the current unbroken run of motion began (null while still), snow = latched snowman.
@@ -54,16 +57,42 @@ function position(e, t) {
   return [a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u];
 }
 
+// Your hits from one landing l {tick, x, y, r, role, target?} among World transitions: an enemy whose role you beat,
+// inside r of the landing (or, for an unaimed throw, the nearest enemy `target`), going out at l.tick..+4 or wrapped
+// (Yeti to Elf) at l.tick..+8. Each transition matches once, so it can run on every STATE and on your TICK_END in
+// either order. A bot's hit in the same ticks looks the same: a best guess, and SCORES stays the truth.
+export function matchHits(l, transitions, selfTeam) {
+  const hits = [];
+  for (const t of transitions) {
+    const dt = t.tick - l.tick, role = t.out ? t.after : t.role; // the role hit: out flags carry it, a wrap changes it
+    if (t.hit || t.team === selfTeam || dt < 0 || dt > (t.out ? OUT_WINDOW : ROLE_WINDOW) || !beats(l.role, role)) continue;
+    if (l.target != null ? t.id !== l.target : Math.hypot(t.x - l.x, t.y - l.y) > l.r) continue;
+    const kind = t.out ? (role === ROLE.QUEEN ? 'topple' : 'freeze') : role === ROLE.YETI && t.after === ROLE.ELF ? 'wrap' : null;
+    if (!kind) continue; // a crown changing hands is no hit
+    t.hit = true;
+    hits.push({ id: t.id, kind, merit: kind === 'freeze' && t.gift ? MERIT.carrier : MERIT[kind], x: t.x, y: t.y });
+  }
+  return hits;
+}
+
 export class World {
   constructor() {
     this.players = new Map(); // id -> entity
     this.tick = 0; // latest TICK_END tick
+    // {id, tick, team, x, y, role, gift (before), out (went out), after (role), hit}: a fixed ring, oldest tick overwritten first
+    this.transitions = Array.from({ length: RING }, () => ({ id: 0, tick: -Infinity, team: 0, x: 0, y: 0, role: 0, gift: false, out: false, after: 0, hit: true }));
+    this.ringAt = 0;
   }
-  onState(tick, recs) {
+  // track: false on the round's wipe, where every Queen and Yeti changes role.
+  onState(tick, recs, track = true) {
     for (const r of recs) {
       let e = this.players.get(r.id);
-      if (!e) this.players.set(r.id, (e = { id: r.id, name: '', team: 0, flags: 0, role: ROLE.ELF, gift: false, out: false }));
+      if (!e) this.players.set(r.id, (e = { id: r.id, name: '', team: 0, flags: 0, role: ROLE.ELF, gift: false, out: false, flashAt: -Infinity }));
       const d = decodeFlags(r.flags, e.role);
+      if (track && e.s && tick > e.s[e.s.length - 1].t && ((d.out && !e.out) || d.role !== e.role)) {
+        const t = this.transitions[this.ringAt++ % RING];
+        Object.assign(t, { id: e.id, tick, team: d.team, x: r.x, y: r.y, role: e.role, gift: e.gift, out: d.out && !e.out, after: d.role, hit: false });
+      }
       Object.assign(e, { team: d.team, flags: r.flags, role: d.role, out: d.out, gift: d.throwing ? e.gift : d.gift });
       observe(e, tick, r.x, r.y);
     }
@@ -75,7 +104,7 @@ export class World {
     else this.names = { ...(this.names || {}), [id]: name }; // INFO can beat the first STATE
   }
   onTickEnd(te) { this.tick = te.tick; }
-  // Everyone drawable at (fractional) server tick renderTick: {id, name, team, flags, x, y, snowman}.
+  // Everyone drawable at (fractional) server tick renderTick: {id, name, team, flags, role, gift, out, x, y, snowman, flashAt}.
   entities(renderTick) {
     const out = [];
     for (const e of this.players.values()) {
@@ -83,7 +112,7 @@ export class World {
       const n = e.s.length, far = n > 1 && e.s[n - 1].t - e.s[n - 2].t >= 2;
       const [x, y] = position(e, renderTick - (far ? FAR_DELAY : NEAR_DELAY));
       if (!e.name && this.names && this.names[e.id]) e.name = this.names[e.id];
-      out.push({ id: e.id, name: e.name, team: e.team, flags: e.flags, role: e.role, gift: e.gift, out: e.out, x, y, snowman: isSnowman(e, renderTick) });
+      out.push({ id: e.id, name: e.name, team: e.team, flags: e.flags, role: e.role, gift: e.gift, out: e.out, x, y, snowman: isSnowman(e, renderTick), flashAt: e.flashAt });
     }
     return out;
   }

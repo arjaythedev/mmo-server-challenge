@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventText, winBanner, matchPoint, selfPopups, pickedAtNext, meltWarnDue, tickerKeeps, leavesTracks, unwrapWipe, banner, bannerText, clockLine, Hud } from '../js/hud.js';
+import { eventText, winBanner, matchPoint, selfPopups, pickedAtNext, meltWarnDue, tickerKeeps, leavesTracks, unwrapWipe, banner, bannerText, clockLine, addLabel, labelText, Hud } from '../js/hud.js';
 import { decodeFlags } from '../js/roles.js';
 
 const names = (id) => ({ 7: 'Kai' })[id] || '';
@@ -189,4 +189,36 @@ test('Hud.onScores: a SLEIGH that resets a team on 2 puts "Streak broken!" in th
   assert.deepEqual(h.ticker.map((e) => e.text), ["Santa's sleigh loads up for Team Yellow Snow!", 'Streak broken! The Evergreens are back to 0']);
   h.onScores(sc(780, [0, 0, 1, 0]), 2000, 3, new Set());
   assert.equal(h.ticker.length, 2, 'no repeat');
+});
+
+const hitOf = (kind, merit) => ({ id: 1, kind, merit, x: 5, y: 6 });
+
+test('label merge: 4 freezes from one splat give one "FROZE x4 +40" label', () => {
+  const ls = [];
+  for (let i = 0; i < 4; i++) addLabel(ls, 100, hitOf('freeze', 10), i);
+  assert.equal(ls.length, 1);
+  assert.equal(labelText(ls[0]), 'FROZE x4 +40');
+  assert.equal(ls[0].at, 3, 'a merge restarts the pop');
+  addLabel(ls, 120, hitOf('freeze', 30), 9);
+  assert.deepEqual(ls.map(labelText), ['FROZE x4 +40', 'FROZEN +30']);
+  assert.equal(labelText(addLabel([], 1, hitOf('wrap', 100), 0)[0]), 'WRAPPED +100');
+  assert.equal(labelText(addLabel([], 1, hitOf('topple', 500), 0)[0]), 'TOPPLED +500');
+});
+
+test('at most 8 live labels', () => {
+  const ls = [];
+  for (let k = 0; k < 12; k++) addLabel(ls, k, hitOf('freeze', 10), k);
+  assert.deepEqual(ls.map((l) => l.key), [4, 5, 6, 7, 8, 9, 10, 11], 'the oldest go first');
+});
+
+test('Hud.hit: merit on the Points line until a SCORES from the hit tick or later', () => {
+  const h = new Hud(names), sc = (tick) => ({ tick, win: null, events: [] });
+  h.hit(700, hitOf('topple', 500), 0);
+  h.hit(700, hitOf('topple', 500), 1);
+  assert.equal(h.bonus, 1000);
+  assert.equal(h.labels.length, 1);
+  h.onScores(sc(680), 0, 3, new Set());
+  assert.equal(h.bonus, 1000, 'an older SCORES does not have it yet');
+  h.onScores(sc(720), 0, 3, new Set());
+  assert.equal(h.bonus, 0);
 });

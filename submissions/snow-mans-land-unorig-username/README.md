@@ -45,6 +45,7 @@ Nobody can be stopped, slowed or moved in this game, so a "kill" is a status. Yo
 - While you are out you paint nothing, and a throw of yours that lands while you are out does nothing at all. Your USE still rolls and is still answered.
 - **Unaimed throws** (every bot throw) hit the nearest enemy within 60 units, if your role beats theirs. A throw in a random direction hits nobody.
 - **Aimed throws** that land within 80 units of you hit every enemy you beat inside the splat. One that lands further away only paints, so nobody can snipe from beyond a bot's reach. The browser client sends every throw aimed, so the 80-unit cap applies to every human throw: a faint ring around you marks the range, and past it the cursor ring turns dashed with a "too far" hint.
+- **Your hits show.** When your throw freezes, wraps or topples someone, the browser flashes them white and floats a label over them: "FROZEN +10" (+30 on a carrier), "WRAPPED +100" or "TOPPLED +500", one label per splat ("FROZE x4 +40"). It also plays a sound and adds the merit to your Points at once. The browser works this out from the flags byte, so it costs no wire bytes. In a crowd, a bot's hit in the same ticks can pass for yours, and the next SCORES sets your points straight. Players beyond 155 units are out of sight, so hits on them are not shown.
 
 **Presents, the Yeti Pass and Queens**
 - **Santa's drop** jumps somewhere new every minute. The next spot is shown early, with a countdown.
