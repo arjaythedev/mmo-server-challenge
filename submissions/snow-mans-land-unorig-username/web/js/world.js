@@ -15,7 +15,8 @@ export function isSnowman(e, now) {
 }
 
 // Feeds one position observation into the motion state of e (shared by World and the own player).
-export function observe(e, tick, x, y) {
+// self: the own player, who is not a snowman on first sight (only after 5 s idle).
+export function observe(e, tick, x, y, self = false) {
   if (!e.s) e.s = [];
   const prev = e.s[e.s.length - 1];
   if (prev && tick <= prev.t) return;
@@ -31,7 +32,7 @@ export function observe(e, tick, x, y) {
     if (e.stillSince === null) e.stillSince = prev.t;
   }
   e.n++;
-  if (e.n === 2 && !e.everMoved) e.snow = true; // static across the first two updates: a snowman on first sight
+  if (e.n === 2 && !e.everMoved && !self) e.snow = true; // static across the first two updates: a snowman on first sight
   if (e.runStart !== null && tick - e.runStart >= THAW_TICKS) e.snow = false;
   e.s.push({ t: tick, x, y });
   if (e.s.length > KEEP_SAMPLES) e.s.shift();

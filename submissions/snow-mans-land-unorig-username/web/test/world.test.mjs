@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { World, isSnowman } from '../js/world.js';
+import { World, isSnowman, observe } from '../js/world.js';
 
 // Ticks are 50 ms: 5 s idle = 100 ticks, 2 s of motion = 40 ticks.
 const rec = (id, x, y = 0, flags = 1) => ({ id, x, y, flags });
@@ -62,4 +62,13 @@ test('far_players_interpolate_between_samples', () => {
   assert.equal(w.entities(107)[0].name, 'Kai');
   w.onLeave([9]);
   assert.equal(w.entities(107).length, 0);
+});
+
+test('self_not_snowman_on_first_sight_but_after_5s_idle', () => {
+  const e = {};
+  observe(e, 0, 5, 5, true);
+  observe(e, 1, 5, 5, true);
+  assert.equal(isSnowman(e, 1), false);
+  assert.equal(isSnowman(e, 99), false);
+  assert.equal(isSnowman(e, 101), true); // still since tick 0 + 100
 });

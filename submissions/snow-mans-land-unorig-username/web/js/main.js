@@ -23,7 +23,8 @@ const canvas = document.getElementById('game');
 const g = canvas.getContext('2d');
 const keys = new Set();
 const KEYMAP = { w: 'u', arrowup: 'u', s: 'd', arrowdown: 'd', a: 'l', arrowleft: 'l', d: 'r', arrowright: 'r' };
-addEventListener('keydown', (e) => { const k = KEYMAP[e.key.toLowerCase()]; if (k) { keys.add(k); e.preventDefault(); } });
+const typing = (e) => !ctx.predictor || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName) || e.ctrlKey || e.metaKey;
+addEventListener('keydown', (e) => { const k = KEYMAP[e.key.toLowerCase()]; if (k && !typing(e)) { keys.add(k); e.preventDefault(); } });
 addEventListener('keyup', (e) => { const k = KEYMAP[e.key.toLowerCase()]; if (k) keys.delete(k); });
 addEventListener('blur', () => keys.clear());
 
@@ -37,8 +38,11 @@ const dirVec = (i) => (i < 0 ? [0, 0] : [Math.cos((i * 2 * Math.PI) / DIRS), Mat
 let seq = 0, sentDir = -1, localTick = 0, lastTickAt = 0, disp = null, firstSnowmanShown = false;
 
 function onFrame({ op, view }) {
-  let m;
-  try { m = decode(op, view); } catch (e) { return; }
+  try { dispatch(op, view); } catch (e) { console.error(`frame 0x${op.toString(16)} failed`, e); } // one bad frame must not close the socket
+}
+
+function dispatch(op, view) {
+  const m = decode(op, view);
   if (!m) return;
   const w = ctx.world, s = ctx.self;
   switch (op) {
@@ -85,7 +89,7 @@ function pumpTicks(now) {
     localTick++;
     lastTickAt += TICK_MS;
     const [x, y] = ctx.predictor.position();
-    observe(ctx.self.e, localTick, x, y);
+    observe(ctx.self.e, localTick, x, y, true);
     for (const fn of ctx.onTick) fn(localTick);
   }
 }
@@ -103,7 +107,7 @@ function frame(now) {
     else { const a = 1 - Math.exp(-dt / 0.04); disp.x += (x - disp.x) * a; disp.y += (y - disp.y) * a; } // ~100 ms to settle a correction
     disp.at = now;
     s.x = disp.x; s.y = disp.y;
-    s.snowman = !!s.e.everMoved && isSnowman(s.e, localTick); // not at join: you have not been idle yet
+    s.snowman = isSnowman(s.e, localTick);
     if (s.snowman && !firstSnowmanShown) { firstSnowmanShown = true; toast("You're a snowman. Move to thaw."); }
   }
   const renderTick = ctx.serverTick + (now - ctx.serverTickAt) / TICK_MS;
