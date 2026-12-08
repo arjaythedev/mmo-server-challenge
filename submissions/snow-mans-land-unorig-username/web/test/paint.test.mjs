@@ -74,3 +74,12 @@ test('clock_and_banners_from_tick_and_game_hello_values', () => {
   assert.equal(banner(600, len, off, warm), null);
   assert.equal(banner(600, len, off, new Map([[0, [7, 9, 9, 1]]])), null);
 });
+
+test('ringShare_counts_cells_inside', () => {
+  const p = new PaintCanvas();
+  [0, 0, 0, 1, 1].forEach((team, i) => p.footprint(5000 + i * 25, 5000, team, 1)); // inside the 200-unit circle
+  // team 2 outside: two in the circle's bounding box (cell centres 212.9 units out), two far away
+  for (const [x, y] of [[5200, 5000], [5000, 5200], [1000, 1000], [9990, 9990]]) p.footprint(x, y, 2, 1);
+  assert.deepEqual(p.ringShare(5000, 5000, 200), [3, 2, 0, 0]);
+  assert.deepEqual(p.ringShare(9990, 9990, 200), [0, 0, 1, 0], 'a ring at the map edge stays in bounds');
+});

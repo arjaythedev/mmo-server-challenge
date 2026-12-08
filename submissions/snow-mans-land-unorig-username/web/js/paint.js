@@ -84,6 +84,17 @@ export class PaintCanvas {
     }
     this._replay(m.tick);
   }
+  // Painted cells per team whose centre is inside the circle (the server's Zone::contains), for the ring share bar.
+  ringShare(x, y, r) {
+    const out = [0, 0, 0, 0], lo = (u) => Math.min(N - 1, Math.max(0, Math.floor(u / CELL)));
+    for (let cy = lo(y - r); cy <= lo(y + r); cy++) {
+      for (let cx = lo(x - r); cx <= lo(x + r); cx++) {
+        const v = this.cells[cy * N + cx], dx = (cx + 0.5) * CELL - x, dy = (cy + 0.5) * CELL - y;
+        if (v && dx * dx + dy * dy <= r * r) out[v - 1]++;
+      }
+    }
+    return out;
+  }
   wipe() {
     this.cells.fill(0); this.seen.fill(0); this.ops = []; this.top = 0;
     this.dirty = [0, 0, N - 1, N - 1];

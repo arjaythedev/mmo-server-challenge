@@ -13,13 +13,15 @@ import { PaintCanvas } from './paint.js';
 import { Throws, SPLAT_R, landing } from './throws.js';
 import { Hud, roundOf } from './hud.js';
 import { sound } from './audio.js';
+import { ROLE, decodeFlags, passAt } from './roles.js';
 
 const TICK_MS = 50, HOTSPOT_EVERY = 1200, DIRS = 64, MAX_CATCHUP = 200;
 
 export const ctx = {
   net: null, world: new World(), predictor: null, forecast: null,
-  self: { id: 0, name: '', team: 0, x: 0, y: 0, snowman: false, e: {} },
+  self: { id: 0, name: '', team: 0, role: ROLE.ELF, gift: false, out: false, x: 0, y: 0, snowman: false, e: {} },
   drop: null, serverTick: 0, serverTickAt: 0, // latest TICK_END and the local time it arrived
+  scores: null, // the latest decoded SCORES
   handlers: {}, onTick: [], overlays: [],
 };
 
@@ -80,7 +82,7 @@ Object.assign(ctx.handlers, {
     if (curRound !== null && r !== curRound) { paint.wipe(); hud.reset(); } // Fresh Snowfall
     curRound = r;
   },
-  0xa1: (m) => hud.onScores(m, performance.now()),
+  0xa1: (m) => { ctx.scores = m; hud.onScores(m, performance.now()); },
   // a window or minimap from before the wipe would repaint the old round
   0xa2: (m) => { if (roundOf(m.tick, hud.len, hud.off) === curRound) paint.applyWindow(m); },
   0xa3: (m) => { if (roundOf(m.tick, hud.len, hud.off) === curRound) paint.applyMinimap(m); },
@@ -112,6 +114,7 @@ addEventListener('keydown', (e) => { if (e.code === 'Space' && !typing(e)) { hol
 addEventListener('keyup', (e) => { if (e.code === 'Space') holding = false; });
 
 let seq = 0, sentDir = -1, localTick = 0, lastTickAt = 0, disp = null, firstSnowmanShown = false;
+let frameNo = 0, share = [0, 0, 0, 0]; // the ring share scans ~200 cells: every 10th frame is enough
 
 function onFrame({ op, view }) {
   try { dispatch(op, view); } catch (e) { console.error(`frame 0x${op.toString(16)} failed`, e); } // one bad frame must not close the socket
@@ -143,7 +146,8 @@ function dispatch(op, view) {
       if (ctx.predictor) {
         const n = ctx.predictor.reconcile(m); // ticks the clock was behind; see predict.js
         lastTickAt = creditTicks(lastTickAt, n, performance.now()); localTick += n;
-        s.team = m.flags & 3;
+        const d = decodeFlags(m.flags, s.role); // a throw showing keeps the role and the present, as in world.js
+        Object.assign(s, { team: d.team, role: d.role, out: d.out, gift: d.throwing ? s.gift : d.gift });
       }
       break;
   }
@@ -199,11 +203,15 @@ function frame(now) {
   const shake = performance.now() < shakeUntil ? 6 : 0;
   const renderTick = ctx.serverTick + (now - ctx.serverTickAt) / TICK_MS;
   const period = Math.floor(renderTick / HOTSPOT_EVERY);
-  const next = ctx.forecast && ctx.drop ? { ...ctx.forecast.at(period + 1), r: ctx.drop.r, secs: ((period + 1) * HOTSPOT_EVERY - renderTick) / 20 } : null;
+  const next = ctx.forecast && ctx.drop ? { ...ctx.forecast.at(period + 1), r: ctx.drop.r } : null;
+  if (ctx.drop && frameNo++ % 10 === 0) share = paint.ringShare(ctx.drop.x, ctx.drop.y, ctx.drop.r);
+  const pass = ctx.forecast && ctx.scores ? passAt(ctx.forecast, period) : null;
   draw(g, {
     w: canvas.width, h: canvas.height, cam: [s.x + (Math.random() - 0.5) * shake, s.y + (Math.random() - 0.5) * shake], time: now, paint: paintCv,
     self: ctx.predictor ? { ...s, name: s.name } : null,
     ents: ctx.world.entities(renderTick), drop: ctx.drop, next, overlays: ctx.overlays,
+    ring: ctx.drop ? { share, liftSecs: ((period + 1) * HOTSPOT_EVERY - renderTick) / 20 } : null,
+    pass: pass && { ...pass, suits: ctx.scores.suits }, queen: ctx.scores?.queen ?? null,
   });
 }
 
