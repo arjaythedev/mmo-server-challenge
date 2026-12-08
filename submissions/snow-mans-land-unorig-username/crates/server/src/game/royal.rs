@@ -15,6 +15,8 @@ pub const STOCKING_PER: u32 = 4;
 pub const CROWNS_TO_WIN: u32 = 3;
 pub const LOADS_TO_WIN: u32 = 3;
 pub const CONSCRIPT_EVERY: u32 = 20;
+/// A conscript Queen this far from Santa's ring, once the chasers are there, hands the crown on.
+pub const STRAY: f32 = 400.0;
 pub const MERIT_TOPPLE: u32 = 500;
 pub const MERIT_WRAP: u32 = 100;
 pub const MERIT_FREEZE: u32 = 10;

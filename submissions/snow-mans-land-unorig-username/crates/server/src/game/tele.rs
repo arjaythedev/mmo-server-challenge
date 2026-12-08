@@ -46,6 +46,8 @@ pub struct Tele {
     pub vol: [u32; TEAMS],
     pub picks: u32,
     pub melts: u32,
+    /// Conscript crowns handed on for straying from the ring.
+    pub recrown: u32,
     cycles: [u32; 5],
     n_cycles: u8,
     /// The last loaded jump: leader (None for a tie), its share and the runner-up's, in percent of painted ring cells.
@@ -99,6 +101,6 @@ impl Tele {
     pub fn fields(&self) -> String {
         let ring = self.ring.map_or("-".into(), |(l, a, b)| format!("{}:{a}%/{b}%", l.map_or("-".into(), |t| t.to_string())));
         let empty = self.suits_empty_after.map_or("-".into(), |t| t.to_string());
-        format!(" ring={ring} suits_out_last={empty} topples={}/{} vol={} picks={} melts={}", self.topples, self.n_yetis, self.vol.map(|v| v.to_string()).join(","), self.picks, self.melts)
+        format!(" ring={ring} suits_out_last={empty} topples={}/{} vol={} picks={} melts={} recrown={}", self.topples, self.n_yetis, self.vol.map(|v| v.to_string()).join(","), self.picks, self.melts, self.recrown)
     }
 }

@@ -53,7 +53,7 @@ Nobody can be stopped, slowed or moved in this game, so a "kill" is a status. Yo
 - **Delivery:** your Queen, while she is not out, collects the presents of her team's carriers within 30 units. Each one adds 1 to your team's stocking.
 - **The Yeti Pass:** from Santa's second ring on, the pass sits halfway between the previous ring and the current one, on the stampede lane. It holds 12 suits and refills at every jump. So a present is the one currency: deliver it to the stocking, or spend it on a suit.
 - **Crowning (C):** a player who is not out takes their team's crown when it is empty or held by a conscript. The conscript goes back to being an Elf. A volunteer's crown can't be taken. You lose a carried present or a Yeti suit when you are crowned. Fresh Snowfall empties every crown, so a volunteer Queen must press C again after each round's wipe.
-- **Conscripts:** every 20 ticks, each team with an empty crown crowns its Elf (not out) nearest the centre of Santa's ring. Bots never press C, so with bots alone every Queen is a conscript.
+- **Conscripts:** every 20 ticks, each team with an empty crown crowns its Elf (not out) nearest the centre of Santa's ring. A conscript who is not out and has strayed more than 400 units from Santa's ring, in the second half of a hotspot period (once the chasers have arrived), hands the crown on to the Elf nearest the ring. Volunteers are never handed on. Bots never press C, so with bots alone every Queen is a conscript.
 - A Queen who leaves or changes team empties the crown. A toppled Queen keeps it; she just melts for 10 s.
 
 **Four ways to win a round**

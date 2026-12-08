@@ -4,7 +4,7 @@ use crate::actions::{apply_layer, apply_move, apply_use, step, UseReply};
 use crate::ext::{self, due, Event, BOARD, MAX_EVENTS, SLEIGH, TOPPLE, WIN, MINIMAP, PAINT_WINDOW, ROUND_BOARD, SCORES, SCORES_EVERY};
 use crate::game::{
     assign_team, beats, for_each_near, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, ring_leader, stocking_target, team_pick_allowed, throw_flags, Paint, Queen,
-    Round, Royal, Scores, Tele, Win, Zone, AIM_FRESH, CONSCRIPT_EVERY, DELIVER_RANGE, EFFECT_RANGE, FREEZE_TICKS, MELT_TICKS, MERIT_COLLECT, MERIT_DELIVER, MERIT_FREEZE, MERIT_FREEZE_CARRIER, MERIT_SUIT, MERIT_TOPPLE, MERIT_WIN, MERIT_WRAP, PAINT_CELL,
+    Round, Royal, Scores, Tele, Win, Zone, AIM_FRESH, CONSCRIPT_EVERY, STRAY, DELIVER_RANGE, EFFECT_RANGE, FREEZE_TICKS, MELT_TICKS, MERIT_COLLECT, MERIT_DELIVER, MERIT_FREEZE, MERIT_FREEZE_CARRIER, MERIT_SUIT, MERIT_TOPPLE, MERIT_WIN, MERIT_WRAP, PAINT_CELL,
     PASS_RANGE, SNOW_DAY, SPLAT_R, TEAMS, THROW_HOLD,
 };
 use crate::grid::Grid;
@@ -208,6 +208,17 @@ impl Game {
     /// Each team with an empty crown crowns its live Elf (not out) nearest the drop, ties to the lower id:
     /// one pass over the slots, and none while every crown is held.
     fn conscript(&mut self, tick: u32) {
+        // A conscript who is not out and has strayed from the ring once the chasers are there hands the crown on.
+        if tick % core().hotspot.every_ticks >= 600 {
+            for t in 0..TEAMS as u8 {
+                let Some(s) = self.queen_of(t).filter(|&s| self.royal.queen[t as usize].is_some_and(|q| !q.volunteer) && !self.players.is_out(s, tick)) else { continue };
+                let (dx, dy) = (self.players.x[s] as f64 - self.hot.x, self.players.y[s] as f64 - self.hot.y);
+                if dx * dx + dy * dy > (STRAY as f64).powi(2) {
+                    self.vacate(s);
+                    self.tele.recrown += 1;
+                }
+            }
+        }
         let empty: [bool; TEAMS] = std::array::from_fn(|t| self.queen_of(t as u8).is_none());
         if !empty.contains(&true) {
             return;
@@ -1769,7 +1780,7 @@ mod tests {
         let l = g.game_line(1);
         assert!(l.starts_with("[game] tick=1 round=0 rt=1 queens=1 yetis=1 carriers=1 out=1 stocking=0,0,7,0 target=30 "), "{l}");
         assert!(l.contains(" suits=0 won=2:stocking last=- ring=-"), "{l}");
-        assert!(l.ends_with(" suits_out_last=- topples=0/0 vol=0,0,0,0 picks=0 melts=0"), "{l}");
+        assert!(l.ends_with(" suits_out_last=- topples=0/0 vol=0,0,0,0 picks=0 melts=0 recrown=0"), "{l}");
     }
 
     /// Event sites bump fixed counters: pickups, melts, suits running out, volunteer deliveries, topples
@@ -1827,5 +1838,47 @@ mod tests {
         let e = g.tele.ended.take().unwrap();
         assert_eq!(e.line(), format!("[round] n=1 len=2610 path=stocking team=0 winner={} stocking=30,0,0,0 target=30 topples=1/1 vol=1,0,0,0 picks=0 melts=0 suits_out=-", g.players.id[c]));
         assert_eq!((g.tele.topples, g.tele.vol, g.tele.ended), (0, [0; 4], None), "the next round counts afresh");
+    }
+
+    /// A team-0 Queen 900 units from the drop with a plain Elf beside it; `phase` is the tick's place in the
+    /// hotspot period. Runs through the conscript tick at `tick`, returns (game, queen slot, near Elf slot).
+    fn stray(volunteer: bool, phase: u32, out: bool) -> (Game, usize, usize) {
+        let tick = core().hotspot.every_ticks + phase; // tick 20 mod 20 holds, as every is a multiple of 20
+        let mut g = game_at(tick);
+        let (hx, hy) = (g.hot.x as f32, g.hot.y as f32);
+        let q = put(&mut g, tick - 19, (hx + 900.0, hy), 0, ELF);
+        let near = put(&mut g, tick - 19, (hx + 50.0, hy), 0, ELF);
+        g.make_queen(q, volunteer);
+        if out {
+            g.players.out_until[q] = tick + 500;
+        }
+        run(&mut g, tick - 19..tick + 1);
+        (g, q, near)
+    }
+
+    #[test]
+    fn stray_conscript_hands_crown_on() {
+        let (g, q, near) = stray(false, 620, false);
+        assert_eq!(g.royal.queen[0], Some(Queen { slot: near, id: g.players.id[near], volunteer: false }));
+        assert_eq!((g.players.role[q], g.players.role[near]), (ELF, QUEEN));
+    }
+
+    #[test]
+    fn stray_check_waits_for_standing_phase() {
+        let (g, q, _) = stray(false, 580, false);
+        assert_eq!(g.royal.queen[0].map(|r| r.slot), Some(q));
+        assert_eq!(g.players.role[q], QUEEN);
+    }
+
+    #[test]
+    fn volunteer_never_handed_on() {
+        let (g, q, _) = stray(true, 620, false);
+        assert_eq!(g.royal.queen[0], Some(Queen { slot: q, id: g.players.id[q], volunteer: true }));
+    }
+
+    #[test]
+    fn melted_conscript_kept() {
+        let (g, q, _) = stray(false, 620, true);
+        assert_eq!(g.royal.queen[0].map(|r| r.slot), Some(q));
     }
 }
