@@ -3,13 +3,13 @@
 use crate::actions::{apply_layer, apply_move, apply_use, step, UseReply};
 use crate::ext::{self, due, Event, BOARD, MAX_EVENTS, SLEIGH, TOPPLE, WIN, MINIMAP, PAINT_WINDOW, ROUND_BOARD, SCORES, SCORES_EVERY};
 use crate::game::{
-    assign_team, in_truce, is_round_end, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, ring_leader, round_of, team_pick_allowed, throw_flags, Paint, Royal, Scores, Zone, AIM_FRESH, SPLAT_R,
-    TEAMS, THROW_HOLD,
+    assign_team, in_truce, is_round_end, land_tick, landing, leader, nearest_enemy, paint_cell, ranks, ring_leader, round_of, team_pick_allowed, throw_flags, Paint, Queen, Royal, Scores, Win, Zone,
+    AIM_FRESH, CONSCRIPT_EVERY, SNOW_DAY, SPLAT_R, TEAMS, THROW_HOLD,
 };
 use crate::grid::Grid;
 use crate::names;
 use crate::packer::{pack_tick, Hdr};
-use crate::players::{Players, NEVER, SLOTS_PER_WORKER};
+use crate::players::{Players, ELF, NEVER, QUEEN, SLOTS_PER_WORKER};
 use crate::server::{Msg, Net, Session, St};
 use crate::spawn::{spawn, Occupancy};
 use crate::stats::Stats;
@@ -98,8 +98,8 @@ pub(crate) struct Game {
     /// Points (Fresh Tracks plus merit) ranks by slot, and the ROUND_BOARD frame, both from the last tick that is a multiple of 40.
     ranks: Vec<u16>,
     board: Vec<u8>,
-    /// The last round's winner, from its frozen scores.
-    winner: Option<u8>,
+    /// The last round's winner: its first instant win, else Snow Day from its frozen scores.
+    winner: Option<Win>,
     /// Extension bytes queued in phase 2 (GAME_HELLO), for the stats.
     pub ext_bytes: u64,
 }
@@ -155,11 +155,63 @@ impl Game {
 
     /// The live Queen of `team` in whole units, else (0xFFFF, 0xFFFF).
     pub fn queen_xy(&self, team: u8) -> (u16, u16) {
+        self.queen_of(team).map_or((0xFFFF, 0xFFFF), |s| (self.players.x[s] as u16, self.players.y[s] as u16))
+    }
+
+    /// The slot of `team`'s Queen while it is alive with her id.
+    fn queen_of(&self, team: u8) -> Option<usize> {
         let p = &self.players;
-        match self.royal.queen[team as usize] {
-            Some(q) if p.alive[q.slot] && p.id[q.slot] == q.id => (p.x[q.slot] as u16, p.y[q.slot] as u16),
-            _ => (0xFFFF, 0xFFFF),
+        self.royal.queen[team as usize].filter(|q| p.alive[q.slot] && p.id[q.slot] == q.id).map(|q| q.slot)
+    }
+
+    /// `s` takes her team's crown, losing a present or a suit; a conscript she replaces is a thawed Elf.
+    fn make_queen(&mut self, s: usize, volunteer: bool) {
+        let team = self.players.team[s];
+        if let Some(old) = self.queen_of(team) {
+            (self.players.role[old], self.players.out_until[old]) = (ELF, 0);
         }
+        let p = &mut self.players;
+        (p.role[s], p.gift[s]) = (QUEEN, false);
+        self.royal.queen[team as usize] = Some(Queen { slot: s, id: p.id[s], volunteer });
+    }
+
+    /// `s` leaves or changes team: a crown she holds empties, and she is an Elf.
+    fn vacate(&mut self, s: usize) {
+        let team = self.players.team[s];
+        if self.queen_of(team) == Some(s) {
+            self.royal.queen[team as usize] = None;
+            self.players.role[s] = ELF;
+        }
+    }
+
+    /// Each team with an empty crown crowns its live Elf (not out) nearest the drop, ties to the lower id:
+    /// one pass over the slots, and none while every crown is held.
+    fn conscript(&mut self, tick: u32) {
+        let empty: [bool; TEAMS] = std::array::from_fn(|t| self.queen_of(t as u8).is_none());
+        if !empty.contains(&true) {
+            return;
+        }
+        let (p, (hx, hy)) = (&self.players, (self.hot.x, self.hot.y));
+        let mut best = [None::<(f64, u32, usize)>; TEAMS];
+        for s in (0..p.alive.len()).filter(|&s| p.alive[s] && p.role[s] == ELF && empty[p.team[s] as usize] && !p.is_out(s, tick)) {
+            let key = ((p.x[s] as f64 - hx).powi(2) + (p.y[s] as f64 - hy).powi(2), p.id[s]);
+            let b = &mut best[p.team[s] as usize];
+            if b.map_or(true, |(d, id, _)| key < (d, id)) {
+                *b = Some((key.0, key.1, s));
+            }
+        }
+        for (_, _, s) in best.into_iter().flatten() {
+            self.make_queen(s, false);
+        }
+    }
+
+    /// Round end: everyone an Elf again, with no present, not out, and free to pick up.
+    fn reset_roles(&mut self) {
+        let p = &mut self.players;
+        p.role.fill(ELF);
+        p.gift.fill(false);
+        p.out_until.fill(0);
+        p.picked.fill(NEVER);
     }
 
     fn hotspot(&self, out: &mut Vec<u8>, tick: u32) {
@@ -200,12 +252,19 @@ impl Game {
             },
             (Msg::Aim(dx, dy), Some(s)) => self.players.aim[s] = (dx, dy, tick),
             (Msg::TeamPick(team), Some(s)) if team_pick_allowed(self.players.joined[s], tick, team) => {
+                self.vacate(s);
                 self.team_n[self.players.team[s] as usize] -= 1;
                 self.team_n[team as usize] += 1;
                 self.players.team[s] = team;
                 self.game_hello(out, team);
             }
-            (Msg::Crown, _) => {} // Task 4
+            (Msg::Crown, Some(s)) => {
+                // spec 14.3: an empty or conscript crown, to a player who is neither out nor Queen
+                let held = self.royal.queen[self.players.team[s] as usize].is_some_and(|q| q.volunteer);
+                if !held && self.players.role[s] != QUEEN && !self.players.is_out(s, tick) {
+                    self.make_queen(s, true);
+                }
+            }
             (Msg::Layer(layer), Some(_)) => {
                 if let Some((op, reason)) = apply_layer(layer) {
                     wire::reject(out, op, reason);
@@ -215,18 +274,28 @@ impl Game {
         }
     }
 
-    /// After the messages: movement; on a round's first tick, the winner and Fresh Snowfall; footprints on
-    /// the post-move cells (not in the truce); spawn occupancy, the grid sort, this tick's landings (they
-    /// need the sorted grid and set flags); the sleigh load and drop zone; ranks; then the records.
+    /// After the messages: movement; on a round's first tick, the winner, Fresh Snowfall and the role
+    /// reset; the conscript; footprints on the post-move cells (not in the truce); spawn occupancy, the
+    /// grid sort, this tick's landings (they need the sorted grid and set flags); the sleigh load and drop
+    /// zone; ranks; then the records.
     fn advance(&mut self, tick: u32) {
         let n = self.players.alive.len();
         step(&mut self.players, 0..n);
         if is_round_end(tick) {
             // the truce froze the scores every client saw last; this tick's footprints open the new round
-            self.winner = leader(&self.scores.team);
+            self.winner = self.royal.won.or_else(|| leader(&self.scores.team).map(|team| Win { team, path: SNOW_DAY, id: 0 }));
+            if let Some(w) = self.winner.filter(|w| w.path == SNOW_DAY) {
+                self.push_royal(tick, Event { id: 0, kind: WIN, team: w.team, x: SNOW_DAY as u16, y: 0 });
+            }
             self.paint.wipe();
             self.scores.reset();
             self.players.fresh.fill(0);
+            self.players.merit.fill(0);
+            self.reset_roles();
+            self.royal.reset_round();
+        }
+        if tick % CONSCRIPT_EVERY == 0 {
+            self.conscript(tick);
         }
         let truce = in_truce(tick);
         if !truce {
@@ -265,7 +334,7 @@ impl Game {
         self.royal_events.push((tick, e));
     }
 
-    /// Fresh Tracks ranks, and the ROUND_BOARD of the top 10 (ties to the lower id).
+    /// Ranks by points (Fresh Tracks plus merit), and the ROUND_BOARD of the top 10 (ties to the lower id).
     fn rank(&mut self, tick: u32) {
         let p = &self.players;
         let pts: Vec<u32> = (0..p.alive.len()).map(|s| p.points(s)).collect();
@@ -328,6 +397,7 @@ pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32) 
             match s.st {
                 St::Closing => {
                     if let Some(slot) = s.slot.take() {
+                        g.vacate(slot);
                         g.team_n[g.players.team[slot] as usize] -= 1;
                         g.players.free(slot, tick);
                         g.live -= 1;
@@ -519,9 +589,10 @@ mod tests {
         assert_eq!(land, 2);
         let thrown = throw_flags(1, outcome + 1, 6);
         assert_eq!(thrown & 3, 1);
+        let queen = 1 | 3 << 5; // a, alone on team 1, is conscripted on tick 0
         for t in 0..=land + 4 {
             g.advance(t);
-            let want = if (land..land + 4).contains(&t) { thrown } else { 1 };
+            let want = if (land..land + 4).contains(&t) { thrown } else { queen };
             assert_eq!((g.players.flags(a, t), rec_flags(&g, a)), (want, want), "tick {t}");
         }
     }
@@ -609,7 +680,10 @@ mod tests {
         assert_eq!((painted_cells(&g), g.scores.team, &g.players.fresh), (cells, frozen, &fresh), "truce froze it all");
 
         run(&mut g, 6600..6601);
-        assert_eq!(g.winner, Some(0), "the frozen leader wins");
+        assert_eq!(g.winner, Some(Win { team: 0, path: SNOW_DAY, id: 0 }), "the frozen leader wins Snow Day");
+        let mut ev = Vec::new();
+        g.events(6600, &mut ev);
+        assert_eq!(ev, [Event { id: 0, kind: WIN, team: 0, x: SNOW_DAY as u16, y: 0 }]);
         let (ca, cb) = (paint_cell(g.players.x[a], g.players.y[a]), paint_cell(g.players.x[b], g.players.y[b]));
         // only tick 6600's own footprints, the first paint of round 2
         assert_eq!(painted_cells(&g), [ca.min(cb), ca.max(cb)]);
@@ -700,13 +774,159 @@ mod tests {
     }
 
     #[test]
-    fn crown_is_ignored() {
+    fn crown_before_hello_is_ignored() {
         let mut g = game();
         let (mut out, mut slot) = (Vec::new(), None);
         g.handle(0, &mut slot, Msg::Crown, 5, &mut out);
-        assert!(slot.is_none() && out.is_empty(), "before HELLO");
-        let a = join(&mut g, 5, (100.0, 100.0));
-        assert!(msg(&mut g, a, Msg::Crown, 6).is_empty());
-        assert!(g.royal.queen.iter().all(|q| q.is_none()));
+        assert!(slot.is_none() && out.is_empty() && g.royal.queen == [None; 4]);
+    }
+
+    /// Period 0's drop centre.
+    fn drop0(g: &Game) -> (f32, f32) {
+        let mut h = HotspotPath::new(42, &g.map);
+        h.seek(0, &g.map);
+        (h.x as f32, h.y as f32)
+    }
+
+    fn join_team(g: &mut Game, tick: u32, at: (f32, f32), team: u8) -> usize {
+        let s = join(g, tick, at);
+        msg(g, s, Msg::TeamPick(team), tick);
+        s
+    }
+
+    /// `s` leaves at `tick`, as a closing session through phase 2.
+    fn leave(g: &mut Game, s: usize, tick: u32) {
+        let mut sess = vec![Session::new(St::Closing, 0, ([127, 0, 0, 1], 1).into(), 0, 0, tick)];
+        sess[0].slot = Some(s);
+        apply(g, &mut [&mut sess], tick);
+    }
+
+    #[test]
+    fn conscript_nearest_live_elf_to_drop() {
+        let mut g = game();
+        let (hx, hy) = drop0(&g);
+        let far = join_team(&mut g, 1, (hx + 300.0, hy), 0);
+        let out = join_team(&mut g, 1, (hx, hy + 100.0), 0);
+        let near = join_team(&mut g, 1, (hx - 150.0, hy), 0);
+        let twin = join_team(&mut g, 1, (hx - 150.0, hy), 0); // the same spot: the tie goes to the lower id
+        assert!(twin < near && g.players.id[twin] > g.players.id[near], "the higher id sits in the lower slot");
+        g.players.out_until[out] = 1000;
+        run(&mut g, 1..20);
+        assert_eq!(g.royal.queen, [None; 4], "no Queen at tick 19");
+        run(&mut g, 20..21);
+        assert_eq!(g.royal.queen[0], Some(Queen { slot: near, id: g.players.id[near], volunteer: false }));
+        assert_eq!([far, out, near, twin].map(|s| g.players.role[s]), [ELF, ELF, QUEEN, ELF]);
+        assert_eq!((g.players.flags(near, 20), rec_flags(&g, near)), (3 << 5, 3 << 5), "team 0, role code 3");
+        assert_eq!(g.royal.queen[1..], [None; 3], "a team with no players has no Queen");
+    }
+
+    /// CROWN takes an empty or conscript crown, and the conscript goes back to a thawed Elf. It is ignored
+    /// from a Queen, from a player who is out, and against a volunteer's crown.
+    #[test]
+    fn crown_takes_conscript_not_volunteer() {
+        let mut g = game();
+        let (hx, hy) = drop0(&g);
+        let a = join_team(&mut g, 1, (hx, hy), 0);
+        let [b, c, d] = [1.0, 2.0, 3.0].map(|i| join_team(&mut g, 1, (hx, hy + 100.0 * i), 0));
+        run(&mut g, 1..21);
+        let conscript = g.royal.queen;
+        assert_eq!(conscript[0], Some(Queen { slot: a, id: g.players.id[a], volunteer: false }));
+        msg(&mut g, a, Msg::Crown, 21);
+        g.players.out_until[d] = 100;
+        msg(&mut g, d, Msg::Crown, 21);
+        assert_eq!((g.royal.queen, g.players.role[d]), (conscript, ELF), "a Queen's or an out Elf's CROWN");
+        // a carrier takes the crown of a melted conscript: the present is lost, and the conscript thaws as an Elf
+        (g.players.gift[b], g.players.out_until[a]) = (true, 200);
+        msg(&mut g, b, Msg::Crown, 21);
+        let held = [Some(Queen { slot: b, id: g.players.id[b], volunteer: true }), None, None, None];
+        assert_eq!(g.royal.queen, held);
+        assert_eq!((g.players.role[b], g.players.gift[b]), (QUEEN, false));
+        assert_eq!((g.players.role[a], g.players.out_until[a]), (ELF, 0));
+        msg(&mut g, c, Msg::Crown, 22);
+        msg(&mut g, b, Msg::Crown, 22);
+        assert_eq!((g.royal.queen, g.players.role[c], g.players.role[b]), (held, ELF, QUEEN));
+    }
+
+    #[test]
+    fn leave_and_team_pick_vacate_crown() {
+        let mut g = game();
+        let (hx, hy) = drop0(&g);
+        let a = join_team(&mut g, 1, (hx, hy), 0);
+        let b = join_team(&mut g, 1, (hx + 50.0, hy), 0);
+        run(&mut g, 1..21);
+        assert_eq!(g.queen_of(0), Some(a));
+        leave(&mut g, a, 21);
+        assert_eq!(g.royal.queen[0], None);
+        run(&mut g, 22..40);
+        assert_eq!(g.royal.queen[0], None, "empty until the next multiple of 20");
+        run(&mut g, 40..41);
+        assert_eq!(g.queen_of(0), Some(b));
+        msg(&mut g, b, Msg::TeamPick(2), 41); // inside b's window (joined at 1)
+        assert_eq!(g.royal.queen, [None; 4]);
+        assert_eq!((g.players.team[b], g.players.role[b]), (2, ELF));
+    }
+
+    /// A volunteer Queen leaves and id 5 takes her slot after the quarantine: her crown names nobody (no
+    /// volunteer bit, no position) and the newcomer is an Elf.
+    #[test]
+    fn queen_slot_reused_is_not_queen() {
+        let mut g = game();
+        let a = join(&mut g, 1, (100.0, 100.0));
+        msg(&mut g, a, Msg::Crown, 1);
+        assert_eq!(g.royal.pass_byte(0) >> 7, 1);
+        leave(&mut g, a, 2);
+        for _ in 0..3 {
+            join(&mut g, 3, (100.0, 100.0)); // ids 2-4 take the other residues
+        }
+        let reuse = 2 + crate::players::QUARANTINE_TICKS;
+        let n = join(&mut g, reuse, (100.0, 100.0));
+        assert_eq!(n, a);
+        run(&mut g, reuse..20);
+        assert_eq!((g.queen_of(0), g.royal.queen[0]), (None, None));
+        assert_eq!((g.royal.pass_byte(0) >> 7, g.queen_xy(0)), (0, (0xFFFF, 0xFFFF)));
+        assert_eq!(g.players.role[n], ELF);
+    }
+
+    /// The instant win stands over Snow Day, then every role, present and status resets and the meters
+    /// empty; tick 6600 is also a conscript tick, so the only Queens left are fresh conscripts.
+    #[test]
+    fn round_end_resets_roles_and_status() {
+        use crate::game::STOCKING;
+        use crate::players::YETI;
+        let mut g = game();
+        let [q, y, c, f] = [0.0, 1.0, 2.0, 3.0].map(|i| join(&mut g, 6590, (1000.0 + 100.0 * i, 1000.0)));
+        msg(&mut g, q, Msg::Crown, 6590);
+        g.players.role[y] = YETI;
+        (g.players.gift[c], g.players.picked[c]) = (true, 5);
+        g.players.out_until[f] = 7000;
+        g.players.merit[y] = 50;
+        let won = Win { team: 1, path: STOCKING, id: g.players.id[y] };
+        let r = &mut g.royal;
+        (r.stocking, r.crowns, r.loads, r.won) = ([80, 1, 2, 3], [0, 3, 0, 1], [1, 0, 2, 0], Some(won));
+        run(&mut g, 6590..6601);
+        assert_eq!(g.winner, Some(won));
+        let mut ev = Vec::new();
+        g.events(6600, &mut ev);
+        assert!(ev.is_empty(), "no Snow Day WIN on top of an instant win: {ev:?}");
+        let p = &g.players;
+        assert!(p.gift.iter().all(|&x| !x) && p.out_until.iter().all(|&t| t == 0));
+        assert!(p.picked.iter().all(|&t| t == NEVER) && p.merit.iter().all(|&m| m == 0));
+        let r = &g.royal;
+        assert_eq!((r.stocking, r.crowns, r.loads, r.won), ([0; 4], [0; 4], [0; 4], None));
+        for s in [q, y, c, f] {
+            let fresh = Some(Queen { slot: s, id: p.id[s], volunteer: false });
+            assert!(p.role[s] == ELF || p.role[s] == QUEEN && r.queen[p.team[s] as usize] == fresh, "slot {s}");
+        }
+        assert!(r.queen.iter().flatten().all(|q| !q.volunteer));
+    }
+
+    #[test]
+    fn empty_team_crown_stays_empty() {
+        let mut g = game();
+        let a = join(&mut g, 0, (100.0, 100.0));
+        run(&mut g, 0..100);
+        assert_eq!(g.queen_of(0), Some(a));
+        assert_eq!(g.royal.queen[1..], [None; 3]);
+        assert_eq!(g.queen_xy(3), (0xFFFF, 0xFFFF));
     }
 }

@@ -35,8 +35,8 @@
 //!     x and y = the departing ring's centre.
 //!   - TOPPLE (8): id = the Yeti's player id, team = the Yeti's team in bits 0-1 and the toppled
 //!     Queen's team in bits 4-5, x and y = the Queen's position.
-//!   - WIN (9): id = the player whose action won (0 for a sleigh win), team = the winning team,
-//!     x = the path (0 Snowdown, 1 Stocking, 2 Sleigh), y = 0.
+//!   - WIN (9): id = the player whose action won (0 for a sleigh or Snow Day win), team = the winning
+//!     team, x = the path (0 Snowdown, 1 Stocking, 2 Sleigh, 3 Snow Day, sent on the wipe tick), y = 0.
 //!
 //!   x and y are whole world units (fraction dropped, clamped to 0..=65535; the world is 0..=10000).
 //! - **ROUND_BOARD:** the top 10 by points (Fresh Tracks plus merit; ties go to the lower id), refreshed
