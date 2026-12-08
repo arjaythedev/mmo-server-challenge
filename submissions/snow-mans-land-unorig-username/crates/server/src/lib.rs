@@ -6,6 +6,8 @@ pub mod handshake;
 pub mod packer;
 pub mod reliable;
 pub mod wire;
+pub mod grid;
+pub mod vis;
 use std::net::IpAddr;
 
 pub struct Config {
