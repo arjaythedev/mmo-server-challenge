@@ -39,7 +39,14 @@ impl Grid {
         }
     }
 
+    /// `sort` then `encode`.
     pub fn build(&mut self, p: &Players, tick: u32) {
+        self.sort(p);
+        self.encode(p, tick);
+    }
+
+    /// Counting-sorts the live players: positions, slots and the (cell, phase) runs.
+    pub fn sort(&mut self, p: &Players) {
         self.start.fill(0);
         for s in 0..p.alive.len() {
             if p.alive[s] {
@@ -59,8 +66,16 @@ impl Grid {
                 let i = self.start[k] as usize;
                 self.slot[i] = s as u32;
                 (self.x[i], self.y[i]) = (p.x[s], p.y[s]);
-                self.rec[i] = record(p.id[s], p.x[s], p.y[s], p.flags(s, tick));
             }
+        }
+    }
+
+    /// Pre-encodes each sorted player's 13-byte record with its `flags` at `tick`.
+    pub fn encode(&mut self, p: &Players, tick: u32) {
+        // the end sentinel bucket holds the member count after the sort
+        for i in 0..self.start[GRID * GRID * 4] as usize {
+            let s = self.slot[i] as usize;
+            self.rec[i] = record(p.id[s], self.x[i], self.y[i], p.flags(s, tick));
         }
     }
 
