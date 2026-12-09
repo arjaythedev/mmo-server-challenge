@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="FantasyPilotMike/FantasyPilotMike.csproj"/>
+  <Project Path="FantasyPilotMikeBenchmarks/FantasyPilotMikeBenchmarks.csproj"/>
+  <Project Path="FantasyPilotMikeTests/FantasyPilotMikeTests.csproj"/>
+  <Folder Name="/docs/">
+    <File Path="Plan.md"/>
+  </Folder>
+</Solution>

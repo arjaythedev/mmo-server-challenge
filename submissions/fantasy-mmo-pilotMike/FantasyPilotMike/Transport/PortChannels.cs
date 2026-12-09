@@ -1,0 +1,50 @@
+using System.Threading.Channels;
+using FantasyPilotMike.Contracts;
+
+namespace FantasyPilotMike.Transport;
+
+/// <summary>
+/// One pair of lanes per UDP port. The ingress actor is the only writer.
+/// The tick thread is the only reader. Callers use <c>TryWrite</c> and never <c>WriteAsync</c>.
+/// A failed reliable write means stop reading that socket. A failed move write is a counted drop.
+/// Acks and reliable frames are not placed on the move lane, so a dropped direction cannot drop an ack.
+/// </summary>
+public static class PortChannels
+{
+    public const int MoveCapacity = 1_024;
+    public const int ReliableCapacity = 16_384;
+
+    public static Channel<MoveInput>[] CreateMoveLanes() => Create<MoveInput>(MoveCapacity);
+
+    public static Channel<ReliableInput>[] CreateReliableLanes() => Create<ReliableInput>(ReliableCapacity);
+
+    private static Channel<T>[] Create<T>(int capacity)
+    {
+        var lanes = new Channel<T>[ProtocolConstants.PortCount];
+        for (int i = 0; i < lanes.Length; i++)
+        {
+            lanes[i] = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity)
+            {
+                SingleReader = true,
+                SingleWriter = true,
+                FullMode = BoundedChannelFullMode.DropWrite,
+                AllowSynchronousContinuations = false,
+            });
+        }
+        return lanes;
+    }
+}
+
+public readonly record struct MoveInput(int SessionId, uint Seq, float Dx, float Dy);
+
+public readonly record struct ReliableInput(int SessionId, ReliableKind Kind, uint Seq, uint Ack, byte Layer);
+
+public enum ReliableKind
+{
+    Ack = 0,
+    Use = 1,
+    Layer = 2,
+    GameHello = 3,
+    Bye = 4,
+    Malformed = 5,
+}

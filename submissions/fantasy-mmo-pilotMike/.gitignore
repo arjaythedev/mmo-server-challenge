@@ -1,0 +1,16 @@
+# Build
+bin/
+obj/
+
+# IDE
+.idea/
+.vs/
+*.user
+*.suo
+
+# OS
+.DS_Store
+
+# Tests and benchmarks
+TestResults/
+BenchmarkDotNet.Artifacts/

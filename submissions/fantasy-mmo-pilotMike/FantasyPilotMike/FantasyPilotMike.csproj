@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <ServerGarbageCollection>true</ServerGarbageCollection>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Akka" Version="1.5.76" />
+        <PackageReference Include="Akka.Hosting" Version="1.5.76" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Content Include="..\data\core.json" Link="data\core.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+</Project>
