@@ -6,6 +6,7 @@
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <ServerGarbageCollection>true</ServerGarbageCollection>
+        <PublishReadyToRun>true</PublishReadyToRun>
     </PropertyGroup>
 
     <ItemGroup>
@@ -18,6 +19,7 @@
 
     <ItemGroup>
         <Content Include="..\data\core.json" Link="data\core.json" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="..\terrain.txt" Link="terrain.txt" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
     <ItemGroup>

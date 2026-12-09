@@ -52,6 +52,7 @@ AppendFloat(sb, "HOTSPOT_JUMP", ProtocolConstants.HotspotJump);
 AppendInt(sb, "USE_COOLDOWN", ProtocolConstants.UseCooldownTicks);
 AppendInt(sb, "REJECT_USE_SOON", ProtocolConstants.RejectUseTooSoon);
 AppendInt(sb, "REJECT_LAYER", ProtocolConstants.RejectLayerNotAllowed);
+AppendInt(sb, "REJECT_LAYER_LOCKED", ProtocolConstants.RejectLayerLocked);
 AppendHex(sb, "EXT_FIRST", Opcodes.ExtFirst);
 FinishObject(sb);
 

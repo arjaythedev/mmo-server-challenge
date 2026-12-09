@@ -3,6 +3,8 @@ using Akka.Actor;
 using Akka.Hosting;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Hosting;
+using FantasyPilotMike.Simulation;
+using FantasyPilotMike.Terrain;
 using FantasyPilotMike.Transport;
 using TickTelemetry = FantasyPilotMike.Hosting.TickTelemetry;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,11 +18,13 @@ var seed = ulong.TryParse(Environment.GetEnvironmentVariable("HOTSPOT_SEED"), ou
 Console.WriteLine(
     $"FantasyPilotMike .NET {Environment.Version} UDP {port}-{port + ProtocolConstants.PortCount - 1} seed {seed}");
 
+var terrain = LoadTerrain();
 var moveLanes = PortChannels.CreateMoveLanes();
 var reliableLanes = PortChannels.CreateReliableLanes();
 var laneStats = new LaneStats();
 var telemetry = new TickTelemetry();
-var world = new SimWorld(seed, moveLanes, reliableLanes);
+var world = new SimWorld(seed, moveLanes, reliableLanes, terrain);
+TickWarmup.Run(terrain);
 var cookies = new CookieJar();
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -61,6 +65,29 @@ builder.Services.AddAkka("FantasyPilotMike", (akka, _) =>
 });
 
 using var host = builder.Build();
+
+static TerrainMap? LoadTerrain()
+{
+    var terrainEnv = Environment.GetEnvironmentVariable("TERRAIN");
+    var terrainPath = string.IsNullOrWhiteSpace(terrainEnv)
+        ? Path.Combine(AppContext.BaseDirectory, "terrain.txt")
+        : terrainEnv;
+    if (!File.Exists(terrainPath))
+    {
+        if (!string.IsNullOrWhiteSpace(terrainEnv))
+            throw new FileNotFoundException($"TERRAIN file not found: {terrainPath}", terrainPath);
+        Console.WriteLine("terrain open map");
+        return null;
+    }
+
+    var map = TerrainMap.Parse(File.ReadAllText(terrainPath));
+    var errors = TerrainValidator.Validate(map);
+    if (errors.Count > 0)
+        throw new InvalidOperationException(
+            $"Terrain map {terrainPath} is invalid: {string.Join("; ", errors)}");
+    Console.WriteLine($"terrain {terrainPath} free 0x{map.FreeMask:X} hotspot 0x{map.HotspotMask:X}");
+    return map;
+}
 
 Console.CancelKeyPress += (_, eventArgs) =>
 {

@@ -1,17 +1,18 @@
 using System.Net;
 using System.Threading.Channels;
 using FantasyPilotMike.Simulation;
+using FantasyPilotMike.Terrain;
 using FantasyPilotMike.Transport;
 
 namespace FantasyPilotMikeTests;
 
 internal sealed class WorldTestContext
 {
-    public WorldTestContext(ulong seed = 1)
+    public WorldTestContext(ulong seed = 1, TerrainMap? terrain = null)
     {
         MoveLanes = PortChannels.CreateMoveLanes();
         ReliableLanes = PortChannels.CreateReliableLanes();
-        World = new World(seed, MoveLanes, ReliableLanes);
+        World = new World(seed, MoveLanes, ReliableLanes, terrain);
     }
 
     public World World { get; }

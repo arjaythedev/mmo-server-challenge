@@ -23,4 +23,8 @@
         <ProjectReference Include="..\FantasyPilotMike\FantasyPilotMike.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <Content Include="..\terrain.txt" Link="terrain.txt" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>

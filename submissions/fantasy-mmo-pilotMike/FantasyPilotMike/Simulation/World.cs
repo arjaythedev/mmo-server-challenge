@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Net;
+using FantasyPilotMike.Terrain;
 using FantasyPilotMike.Transport;
 using FantasyPilotMike.World;
 
@@ -19,7 +20,7 @@ namespace FantasyPilotMike.Simulation;
 public sealed class World
 {
     private const int InitialCapacity = 64;
-    private const ulong SpawnSeedXor = 0xA5A5_5A5A_C3C3_3C3CUL;
+    internal const ulong SpawnSeedXor = 0xA5A5_5A5A_C3C3_3C3CUL;
     private const ulong UseSeedXor = 0x0F0F_F0F0_A5C3_3C5AUL;
     private const float EnterR2 = ProtocolConstants.EnterRadius * ProtocolConstants.EnterRadius;
     private const float KeepR2 = ProtocolConstants.KeepRadius * ProtocolConstants.KeepRadius;
@@ -31,6 +32,7 @@ public sealed class World
 
     private readonly Channel<MoveInput>[] _moveLanes;
     private readonly Channel<ReliableInput>[] _reliableLanes;
+    private readonly TerrainMap? _terrain;
     private readonly HotspotPath _hotspot;
     private SplitMix64 _spawnRng;
     private SplitMix64 _useRng;
@@ -83,7 +85,11 @@ public sealed class World
     private readonly List<byte[]> _reliableFree = new(256);
     private readonly List<byte> _hotspotScratch = new(32);
 
-    public World(ulong hotspotSeed, Channel<MoveInput>[] moveLanes, Channel<ReliableInput>[] reliableLanes)
+    public World(
+        ulong hotspotSeed,
+        Channel<MoveInput>[] moveLanes,
+        Channel<ReliableInput>[] reliableLanes,
+        TerrainMap? terrain = null)
     {
         if (moveLanes.Length != ProtocolConstants.PortCount)
             throw new ArgumentException("Expected 16 move lanes.", nameof(moveLanes));
@@ -92,7 +98,8 @@ public sealed class World
 
         _moveLanes = moveLanes;
         _reliableLanes = reliableLanes;
-        _hotspot = new HotspotPath(hotspotSeed);
+        _terrain = terrain;
+        _hotspot = new HotspotPath(hotspotSeed, terrain);
         _spawnRng = new SplitMix64(hotspotSeed ^ SpawnSeedXor);
         _useRng = new SplitMix64(hotspotSeed ^ UseSeedXor);
         _batchA = CreateBatches();
@@ -455,6 +462,7 @@ public sealed class World
             _dy[i] = 0f;
             _lastMoveSeq[i] = 0;
             _layer[i] = 0;
+            row.Unlocked = _terrain?.FreeMask ?? TerrainMap.OpenFreeMask;
             _flags[i] = 0;
             _playerId[i] = row.PlayerId;
             _slotOf[row.PlayerId] = i;
@@ -519,7 +527,9 @@ public sealed class World
             if (_sessions[i].Phase != SessionPhase.Welcomed)
                 continue;
 
-            var (nx, ny) = Movement.StepPos(_x[i], _y[i], _dx[i], _dy[i]);
+            var (nx, ny) = _terrain is null
+                ? Movement.StepPos(_x[i], _y[i], _dx[i], _dy[i])
+                : Movement.StepTerrain(_x[i], _y[i], _dx[i], _dy[i], _layer[i], _terrain);
             _x[i] = nx;
             _y[i] = ny;
         }
@@ -529,16 +539,30 @@ public sealed class World
     {
         foreach (var layer in row.ParkedLayers)
         {
-            // Open map: only layer 0 is allowed. Same layer again is a no-op.
-            if (layer == 0)
+            if (layer == _layer[slot])
             {
-                _layer[slot] = 0;
                 _stepMetrics.LayerApplied++;
                 continue;
             }
 
-            Wire.AppendReject(row.PendingReply, Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed);
-            _stepMetrics.RejectQueued++;
+            // Map first: layer >= 4, or a cell that does not allow it, is reason 16.
+            // Allowed but locked is 17. Both is 16.
+            if (layer >= TerrainMap.LayerCount || !CellAllows(slot, layer))
+            {
+                Wire.AppendReject(row.PendingReply, Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed);
+                _stepMetrics.RejectQueued++;
+                continue;
+            }
+
+            if ((row.Unlocked & (1 << layer)) == 0)
+            {
+                Wire.AppendReject(row.PendingReply, Opcodes.Layer, ProtocolConstants.RejectLayerLocked);
+                _stepMetrics.RejectQueued++;
+                continue;
+            }
+
+            _layer[slot] = layer;
+            _stepMetrics.LayerApplied++;
         }
 
         row.ParkedLayers.Clear();
@@ -566,10 +590,30 @@ public sealed class World
     private void DrawUniformSpawn(int slot)
     {
         var size = (float)ProtocolConstants.WorldSize;
-        var u = _spawnRng.NextF64();
-        var v = _spawnRng.NextF64();
-        _x[slot] = Math.Clamp((float)(u * size), 0f, size);
-        _y[slot] = Math.Clamp((float)(v * size), 0f, size);
+        for (var attempt = 0; attempt < 100_000; attempt++)
+        {
+            var u = _spawnRng.NextF64();
+            var v = _spawnRng.NextF64();
+            var x = Math.Clamp((float)(u * size), 0f, size);
+            var y = Math.Clamp((float)(v * size), 0f, size);
+            if (_terrain is null || _terrain.Allows(x, y, 0))
+            {
+                _x[slot] = x;
+                _y[slot] = y;
+                return;
+            }
+        }
+
+        throw new InvalidOperationException("No layer-0 cell accepted a spawn draw.");
+    }
+
+    private bool CellAllows(int slot, byte layer)
+    {
+        if (layer >= TerrainMap.LayerCount)
+            return false;
+        if (_terrain is null)
+            return layer == 0;
+        return _terrain.Allows(_x[slot], _y[slot], layer);
     }
 
     /// <summary>Plan §7.1. Internal for benchmarks.</summary>
@@ -1332,6 +1376,7 @@ public sealed class World
         public bool NeedsHotspot;
         public ulong Balance;
         public uint NextUseTick;
+        public byte Unlocked = TerrainMap.OpenFreeMask;
         public Dictionary<uint, ReliableInput> Ooo { get; } = new(8);
         public List<byte> ParkedLayers { get; } = new(2);
         public List<uint> ParkedUses { get; } = new(2);
