@@ -10,17 +10,20 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
+	"xenofauna/internal/obs"
 	"xenofauna/internal/proto"
 )
 
 // Config configures a Server. New binds Port through Port+Ports-1 on Host.
 type Config struct {
-	Host  string // bind address, for example "0.0.0.0"
-	Port  uint16 // first port
-	Ports int    // number of sockets, 16 in production
-	Seed  uint64 // reserved for tests; cookies always use crypto randomness
+	Host  string        // bind address, for example "0.0.0.0"
+	Port  uint16        // first port
+	Ports int           // number of sockets, 16 in production
+	Seed  uint64        // reserved for tests; cookies always use crypto randomness
+	Obs   *obs.Recorder // optional telemetry recorder
 }
 
 // Handler is the engine side of the transport. All methods are called from the
@@ -45,6 +48,7 @@ type handlerBox struct{ h Handler }
 type Server struct {
 	cfg Config
 	now func() time.Time
+	obs *obs.Recorder
 
 	handler atomic.Value // *handlerBox
 	key     [cookieKeySize]byte
@@ -85,9 +89,13 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Host == "" {
 		cfg.Host = "0.0.0.0"
 	}
+	if cfg.Obs == nil {
+		cfg.Obs = obs.New(false)
+	}
 	s := &Server{
 		cfg:      cfg,
 		now:      time.Now,
+		obs:      cfg.Obs,
 		sessions: make(map[uint32]*session),
 		byAddr:   make(map[string]*session),
 	}
@@ -170,6 +178,7 @@ func (s *Server) readLoop(ctx context.Context, sock *socket) {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
 			}
+			s.obs.Add(obs.CounterReadErrors, 1)
 			select {
 			case <-ctx.Done():
 				return
@@ -180,6 +189,8 @@ func (s *Server) readLoop(ctx context.Context, sock *socket) {
 		if n == 0 {
 			continue
 		}
+		s.obs.Add(obs.CounterDatagramsIn, 1)
+		s.obs.Add(obs.CounterBytesIn, uint64(n))
 		pkt := make([]byte, n)
 		copy(pkt, buf[:n])
 		s.handleDatagram(sock, addr, pkt)
@@ -194,7 +205,16 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 		case pkt := <-sock.out:
 			// A dropped datagram is fine: reliable traffic is retransmitted
 			// and handshake traffic is retried by the client.
-			sock.conn.WriteToUDP(pkt.data, pkt.addr)
+			n, err := sock.conn.WriteToUDP(pkt.data, pkt.addr)
+			if err != nil {
+				s.obs.Add(obs.CounterWriteErrors, 1)
+				if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
+					s.obs.Add(obs.CounterWouldBlock, 1)
+				}
+				continue
+			}
+			s.obs.Add(obs.CounterDatagramsOut, 1)
+			s.obs.Add(obs.CounterBytesOut, uint64(n))
 		}
 	}
 }
@@ -224,8 +244,11 @@ func (s *Server) schedule(now time.Time) {
 	}
 	s.mu.Unlock()
 
+	backlogBytes := int64(0)
+	oldestMs := int64(0)
 	for _, sess := range sessions {
 		if sess.timedOut(now) {
+			s.obs.Add(obs.CounterReliableTimeouts, 1)
 			s.closeSession(sess, false)
 			continue
 		}
@@ -234,12 +257,20 @@ func (s *Server) schedule(now time.Time) {
 			sess.mu.Unlock()
 			continue
 		}
+		backlogBytes += int64(sess.backlog)
+		for _, msg := range sess.inflight {
+			if d := now.Sub(msg.sentAt); d > time.Duration(oldestMs)*time.Millisecond {
+				oldestMs = d.Milliseconds()
+			}
+		}
 		dgrams := sess.flushStandalone(now, tick)
 		sess.mu.Unlock()
 		for _, d := range dgrams {
 			sess.sock.send(sess.addr, d)
 		}
 	}
+	s.obs.SetGauge(obs.GaugeReliableBacklogBytes, backlogBytes)
+	s.obs.SetGauge(obs.GaugeReliableOldestMs, oldestMs)
 }
 
 func (s *Server) closeAll() {
@@ -366,6 +397,7 @@ func (s *Server) closeSession(sess *session, sayBye bool) {
 	if s.byAddr[sess.addrKey] == sess {
 		delete(s.byAddr, sess.addrKey)
 	}
+	s.obs.SetGauge(obs.GaugeSessions, int64(len(s.sessions)))
 	s.mu.Unlock()
 
 	if sayBye && sess.sock != nil {
@@ -401,12 +433,15 @@ func (s *Server) handleDatagram(sock *socket, addr *net.UDPAddr, d []byte) {
 		s.handleData(addr, d)
 	case proto.KBye:
 		s.handleBye(addr, d)
+	default:
+		s.obs.Add(obs.CounterMalformedFrames, 1)
 	}
 }
 
 // handleHello answers a HELLO with a smaller CHALLENGE and allocates nothing.
 func (s *Server) handleHello(sock *socket, addr *net.UDPAddr, d []byte) {
 	if len(d) < proto.HelloMin {
+		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
 	}
 	nonce := binary.LittleEndian.Uint64(d[1:])
@@ -417,12 +452,14 @@ func (s *Server) handleHello(sock *socket, addr *net.UDPAddr, d []byte) {
 // same nonce resends the existing ACCEPT; a different nonce replaces it.
 func (s *Server) handleConnect(sock *socket, addr *net.UDPAddr, d []byte) {
 	if len(d) < 17 {
+		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
 	}
 	nonce := binary.LittleEndian.Uint64(d[1:])
 	cookie := binary.LittleEndian.Uint64(d[9:])
 	id, ok := s.connect(sock, addr, nonce, cookie, s.now())
 	if !ok {
+		s.obs.Add(obs.CounterHandshakeRejects, 1)
 		return
 	}
 	sock.send(addr, proto.AppendAccept(nil, nonce, id))
@@ -452,8 +489,10 @@ func (s *Server) connect(sock *socket, addr *net.UDPAddr, nonce, cookie uint64, 
 	}
 	id := s.allocIDLocked()
 	sess := newSession(id, addr, sock, nonce, now)
+	sess.obs = s.obs
 	s.sessions[id] = sess
 	s.byAddr[key] = sess
+	s.obs.SetGauge(obs.GaugeSessions, int64(len(s.sessions)))
 	s.mu.Unlock()
 
 	if cur != nil {
@@ -473,10 +512,12 @@ func (s *Server) connect(sock *socket, addr *net.UDPAddr, nonce, cookie uint64, 
 // lane and dispatches released frames.
 func (s *Server) handleData(addr *net.UDPAddr, d []byte) {
 	if len(d) < proto.DataHdr || len(d) > proto.DgramMax {
+		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
 	}
 	h, ok := proto.ParseDataHeader(d)
 	if !ok || h.Session == 0 {
+		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
 	}
 	sess := s.lookup(h.Session)
@@ -485,6 +526,7 @@ func (s *Server) handleData(addr *net.UDPAddr, d []byte) {
 	}
 	released, ok := sess.receive(d, s.now())
 	if !ok {
+		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
 	}
 	for _, body := range released {
@@ -495,6 +537,7 @@ func (s *Server) handleData(addr *net.UDPAddr, d []byte) {
 // handleBye closes the session named in a BYE from its own address.
 func (s *Server) handleBye(addr *net.UDPAddr, d []byte) {
 	if len(d) < 5 {
+		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
 	}
 	id := binary.LittleEndian.Uint32(d[1:])
@@ -511,10 +554,12 @@ func (s *Server) dispatch(sess *session, body []byte) {
 	for p := 0; p+2 <= len(body); {
 		n := int(binary.LittleEndian.Uint16(body[p:]))
 		if n == 0 {
+			s.obs.Add(obs.CounterMalformedFrames, 1)
 			return
 		}
 		end := p + 2 + n
 		if end > len(body) {
+			s.obs.Add(obs.CounterMalformedFrames, 1)
 			return
 		}
 		op := body[p+2]
@@ -523,6 +568,7 @@ func (s *Server) dispatch(sess *session, body []byte) {
 
 		msg, err := proto.ParseClient(op, payload)
 		if err != nil {
+			s.obs.Add(obs.CounterMalformedFrames, 1)
 			continue
 		}
 		if msg.Kind == proto.KindHello {

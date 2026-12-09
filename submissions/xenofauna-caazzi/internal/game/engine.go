@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"xenofauna/internal/net"
+	"xenofauna/internal/obs"
 	"xenofauna/internal/proto"
 	"xenofauna/internal/sim"
 )
@@ -34,10 +35,11 @@ const (
 
 // Config is the engine configuration.
 type Config struct {
-	Host  string // bind address, normally "0.0.0.0"
-	Port  uint16 // first UDP port
-	Ports int    // sockets to bind, 16 in production
-	Seed  uint64 // hotspot and USE seed
+	Host  string        // bind address, normally "0.0.0.0"
+	Port  uint16        // first UDP port
+	Ports int           // sockets to bind, 16 in production
+	Seed  uint64        // hotspot and USE seed
+	Obs   *obs.Recorder // optional telemetry recorder
 }
 
 // Engine implements net.Handler. World and viewer state are owned by the tick
@@ -46,6 +48,7 @@ type Engine struct {
 	cfg   Config
 	world *sim.World
 	srv   *net.Server
+	obs   *obs.Recorder
 
 	nextID  atomic.Uint32
 	tickNow atomic.Uint32
@@ -125,7 +128,10 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.Ports == 0 {
 		cfg.Ports = 16
 	}
-	srv, err := net.New(net.Config{Host: cfg.Host, Port: cfg.Port, Ports: cfg.Ports, Seed: cfg.Seed})
+	if cfg.Obs == nil {
+		cfg.Obs = obs.New(false)
+	}
+	srv, err := net.New(net.Config{Host: cfg.Host, Port: cfg.Port, Ports: cfg.Ports, Seed: cfg.Seed, Obs: cfg.Obs})
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +139,7 @@ func New(cfg Config) (*Engine, error) {
 		cfg:        cfg,
 		world:      sim.NewWorld(sim.Config{Seed: cfg.Seed}),
 		srv:        srv,
+		obs:        cfg.Obs,
 		inputs:     make(chan inputReq, 1<<16),
 		lefts:      make(chan uint32, 1<<12),
 		viewers:    make(map[uint32]*viewer),
@@ -218,25 +225,35 @@ func (e *Engine) Left(id uint32) {
 // ---------------------------------------------------------------------- tick
 
 func (e *Engine) tick() {
+	e.obs.BeginTick(time.Now())
 	e.drainJoins()
 	e.drainInputs()
 	e.drainLefts()
 
+	e.obs.Mark(obs.PhaseMovement)
 	tick := e.world.Step()
 	e.tickNow.Store(e.world.Tick())
 
+	e.obs.Mark(obs.PhaseSnapshot)
 	e.buildSnapshot()
+
+	e.obs.Mark(obs.PhaseHotspot)
 	hx, hy, _ := e.world.Hotspot()
+
+	e.obs.Mark(obs.PhaseSpecies)
 	e.stepSpecies(tick, hx, hy)
 
 	moved := e.world.HotspotMoved()
 	sendBeacon, beaconFlags := e.beaconUpdate(tick)
 
+	e.obs.Mark(obs.PhaseSend)
 	e.srv.BeginTick(tick)
 	for _, v := range e.viewers {
 		e.sendView(v, tick, moved, hx, hy, sendBeacon, beaconFlags)
 	}
 	e.srv.EndTick()
+	e.obs.SetGauge(obs.GaugePlayers, int64(len(e.viewers)))
+	e.obs.EndTick()
 	if beaconFlags&1 != 0 {
 		e.contact = false
 	}
@@ -289,18 +306,21 @@ func (e *Engine) applyInput(in inputReq) {
 	switch in.msg.Kind {
 	case proto.KindMove:
 		e.world.Move(v.playerID, in.msg.Seq, in.msg.DX, in.msg.DY)
+		e.obs.Add(obs.CounterMoves, 1)
 	case proto.KindUse:
 		outcome, balance, ok := e.world.Use(v.playerID, in.msg.Seq)
 		if !ok {
-			e.srv.SendReliable(v.session, proto.AppendReject(nil, proto.CUse, sim.ReasonUseCooldown))
+			e.obs.Add(obs.CounterUsesRejected, 1)
+			e.sendReliable(v.session, proto.AppendReject(nil, proto.CUse, sim.ReasonUseCooldown))
 			return
 		}
-		e.srv.SendReliable(v.session, proto.AppendResult(nil, in.msg.Seq, uint16(outcome), balance))
+		e.obs.Add(obs.CounterUses, 1)
+		e.sendReliable(v.session, proto.AppendResult(nil, in.msg.Seq, uint16(outcome), balance))
 		e.scanSpecies(v, in.msg.Seq)
 	case proto.KindLayer:
 		reason, ok := e.world.SetLayer(v.playerID, in.msg.Seq, in.msg.Layer)
 		if !ok {
-			e.srv.SendReliable(v.session, proto.AppendReject(nil, proto.CLayer, reason))
+			e.sendReliable(v.session, proto.AppendReject(nil, proto.CLayer, reason))
 		}
 	case proto.KindExt:
 		// Extensions are ignored by the core engine.
@@ -321,9 +341,10 @@ func (e *Engine) drainLefts() {
 
 			e.relBuf = e.relBuf[:0]
 			e.relBuf = proto.AppendLeave(e.relBuf, e.world.Tick(), []uint32{id})
+			e.obs.Add(obs.CounterLeaveFrames, 1)
 			for _, other := range e.viewers {
 				delete(other.seen, id)
-				e.srv.SendReliable(other.session, e.relBuf)
+				e.sendReliable(other.session, e.relBuf)
 			}
 		default:
 			return
@@ -449,6 +470,7 @@ func (e *Engine) sendView(v *viewer, tick uint32, hotspotMoved bool, hx, hy floa
 			v.seen[id] = tick
 			if !was {
 				e.relBuf = proto.AppendInfo(e.relBuf, id, e.names[q])
+				e.obs.Add(obs.CounterInfoFrames, 1)
 				e.appendRecord(tick, id, e.xs[q], e.ys[q])
 				continue
 			}
@@ -468,6 +490,7 @@ func (e *Engine) sendView(v *viewer, tick uint32, hotspotMoved bool, hx, hy floa
 	for len(e.leaveIDs) > 0 {
 		n := min(len(e.leaveIDs), leavePerMsg)
 		e.relBuf = proto.AppendLeave(e.relBuf, tick, e.leaveIDs[:n])
+		e.obs.Add(obs.CounterLeaveFrames, 1)
 		e.leaveIDs = e.leaveIDs[n:]
 	}
 
@@ -478,8 +501,14 @@ func (e *Engine) sendView(v *viewer, tick uint32, hotspotMoved bool, hx, hy floa
 
 	e.unrelBuf = proto.AppendTickEnd(e.unrelBuf, tick, p.MoveSeq, p.X, p.Y, p.Flags, p.Layer)
 
-	e.srv.SendReliable(v.session, e.relBuf)
+	e.sendReliable(v.session, e.relBuf)
 	e.srv.SendUnreliable(v.session, e.unrelBuf)
+}
+
+// sendReliable counts one reliable submission and forwards it to the transport.
+func (e *Engine) sendReliable(session uint32, frames []byte) {
+	e.obs.Add(obs.CounterReliableFrames, 1)
+	e.srv.SendReliable(session, frames)
 }
 
 func (e *Engine) appendRecord(tick uint32, id uint32, x, y float32) {
@@ -487,6 +516,7 @@ func (e *Engine) appendRecord(tick uint32, id uint32, x, y float32) {
 	e.chunk = proto.AppendF32(e.chunk, x)
 	e.chunk = proto.AppendF32(e.chunk, y)
 	e.chunk = append(e.chunk, 0)
+	e.obs.Add(obs.CounterStateRecords, 1)
 	if len(e.chunk)/proto.StateRecord >= statePerMsg {
 		e.flushChunk(tick)
 	}
@@ -498,6 +528,7 @@ func (e *Engine) flushChunk(tick uint32) {
 	}
 	e.unrelBuf = proto.AppendState(e.unrelBuf, tick, e.chunk)
 	e.chunk = e.chunk[:0]
+	e.obs.Add(obs.CounterStateFrames, 1)
 }
 
 // appendSpecies adds the creatures within 200 units of v to the unreliable
@@ -521,15 +552,18 @@ func (e *Engine) appendSpecies(v *viewer, tick uint32) {
 		e.speciesBuf = proto.AppendF32(e.speciesBuf, c.x)
 		e.speciesBuf = proto.AppendF32(e.speciesBuf, c.y)
 		e.speciesBuf = append(e.speciesBuf, c.state, c.face)
+		e.obs.Add(obs.CounterSpeciesRecords, 1)
 		n++
 		if n == speciesPerFrame {
 			e.unrelBuf = appendSpeciesFrame(e.unrelBuf, tick, e.speciesBuf)
+			e.obs.Add(obs.CounterSpeciesFrames, 1)
 			e.speciesBuf = e.speciesBuf[:0]
 			n = 0
 		}
 	}
 	if n > 0 {
 		e.unrelBuf = appendSpeciesFrame(e.unrelBuf, tick, e.speciesBuf)
+		e.obs.Add(obs.CounterSpeciesFrames, 1)
 	}
 }
 

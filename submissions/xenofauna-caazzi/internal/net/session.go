@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"xenofauna/internal/obs"
 	"xenofauna/internal/proto"
 )
 
@@ -43,6 +44,7 @@ type session struct {
 	addrKey string
 	sock    *socket
 	nonce   uint64
+	obs     *obs.Recorder
 
 	mu       sync.Mutex
 	closed   bool
@@ -242,6 +244,7 @@ func (s *session) applyAck(ack uint32) {
 		}
 		delete(s.inflight, seq)
 		s.backlog -= len(msg.body)
+		s.obs.Add(obs.CounterReliableAcks, 1)
 	}
 	if s.backlog < 0 {
 		s.backlog = 0
@@ -349,6 +352,7 @@ func (s *session) flushStandalone(now time.Time, tick uint32) [][]byte {
 		cur.body = proto.AppendRel(cur.body, msg.seq, msg.body)
 		cur.nrel++
 		msg.sentAt = now
+		s.obs.Add(obs.CounterReliableResends, 1)
 	}
 
 	// Then any newly queued reliable messages.
