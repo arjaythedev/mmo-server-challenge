@@ -1,14 +1,14 @@
 //! DOORBUSTER game world, simulation, and per-socket lock-free parallel fan-out.
 
 use crate::core_spec::{
-    core, near_checkout, step_terrain, unit_dir, HotspotPath, SplitMix64, TerrainMap, GRID_DIM, TICK_HZ,
+    core, near_checkout, step_terrain, unit_dir, HotspotPath, SplitMix64, TerrainMap, CELL_SIZE, GRID_DIM, TICK_HZ,
 };
 use crate::grid::{
-    cell_xy, FlatIdSet, SpatialGrid, CELL_CLASS, CLASS_FAR_EDGE, CLASS_FAR_INSIDE, CLASS_MIXED, CLASS_SAME, FL_FRESH,
+    axis_bounds, cell_xy, morton2d, HistPoint, PositionHistory, SpatialGrid, NONE_IDX, RET_DIM,
 };
 use crate::pool::Pool;
 use crate::proto::*;
-use crate::udp::{self, chunk_broadcast, IoHandle, NetEv, NetStats, Session, UdpTxState, WorkerTx};
+use crate::udp::{self, chunk_broadcast, AsyncTx, IoHandle, NetEv, NetStats, Session, UdpTxState, WorkerTx};
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -17,9 +17,11 @@ use std::time::{Duration, Instant};
 
 pub const TICK: Duration = Duration::from_millis(50);
 const AOI: f32 = 150.0;
-const AOI_KEEP: f32 = 150.25;
+const AOI2: f32 = AOI * AOI;
 const NEAR: f32 = 50.0;
+const NEAR2: f32 = NEAR * NEAR;
 const NONE: u32 = u32::MAX;
+const VISIT_INC: u64 = 1u64 << 32;
 
 // DOORBUSTER game constants
 const SNATCH_RANGE: f32 = 35.0;
@@ -59,9 +61,11 @@ struct Player {
 }
 
 pub struct View {
-    /// Visible (slot, id) partitioned by `(id & 3)` for 5 Hz phase-partitioned LEAVE sweeps.
-    vis: [Vec<(u32, u32)>; 4],
-    known: FlatIdSet,
+    /// Players born AFTER `survey_tick` who entered within 50u during `nearby()` ticks.
+    /// Typically 0-2 entries! Eliminates ~64 MB of per-viewer `FlatIdSet` + `vis` L3 thrashing.
+    fresh_seen: Vec<(u32, u32)>,
+    /// Tick of the last full 150u survey (`NONE` before first survey on join tick).
+    survey_tick: u32,
     rel_out: Vec<u8>,
     events: Vec<u8>,
     tx: UdpTxState,
@@ -70,8 +74,8 @@ pub struct View {
 impl Default for View {
     fn default() -> Self {
         View {
-            vis: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
-            known: FlatIdSet::default(),
+            fresh_seen: Vec::new(),
+            survey_tick: NONE,
             rel_out: Vec::with_capacity(256),
             events: Vec::with_capacity(256),
             tx: UdpTxState::default(),
@@ -81,119 +85,107 @@ impl Default for View {
 
 impl View {
     fn clear(&mut self) {
-        for v in &mut self.vis {
-            v.clear();
-        }
-        self.known.clear();
+        self.fresh_seen.clear();
+        self.survey_tick = NONE;
         self.rel_out.clear();
         self.events.clear();
         self.tx.reset();
     }
 }
 
-/// Per-tile shared pre-framed `S_STATE` cache (Render-Engine Tile Instancing):
-/// built ONCE for any 25x25 cell occupied by >= 2 viewers in a socket, then
-/// instanced across viewers with zero `memcpy` via Linux `sendmmsg` `iovec`.
-struct TileFarCache {
-    cell: u32,
-    shared_segs: Option<Arc<Vec<u8>>>,
-    tail_raw: Vec<u8>,
-    active_items: Vec<(u32, u32)>,
-    stage_raw: Vec<u8>,
-}
-
-impl Default for TileFarCache {
-    fn default() -> Self {
-        TileFarCache {
-            cell: u32::MAX,
-            shared_segs: None,
-            tail_raw: Vec::new(),
-            active_items: Vec::new(),
-            stage_raw: Vec::new(),
-        }
-    }
-}
-
-impl TileFarCache {
-    fn reset(&mut self) {
-        self.cell = u32::MAX;
-        self.shared_segs = None;
-        self.tail_raw.clear();
-        self.active_items.clear();
-    }
-
-    /// Build shared pre-framed `1,379B` `S_STATE` segments for all `CLASS_FAR_INSIDE`
-    /// `active_phase` records visible from cell `(vcx, vcy)`.
-    fn build(&mut self, cell: u32, vcx: usize, vcy: usize, tick: u32, g: &SpatialGrid) {
-        self.cell = cell;
-        self.tail_raw.clear();
-        self.active_items.clear();
-        self.stage_raw.clear();
-
-        let active_phase = (tick & 3) as usize;
-        let y0 = vcy.saturating_sub(7);
-        let y1 = (vcy + 7).min(GRID_DIM - 1);
-        let x0 = vcx.saturating_sub(7);
-        let x1 = (vcx + 7).min(GRID_DIM - 1);
-
-        for gy in y0..=y1 {
-            let dr = gy.abs_diff(vcy);
-            let row_off = gy * GRID_DIM;
-            g.for_each_occupied_in_row(gy, x0, x1, |gx| {
-                let dc = gx.abs_diff(vcx);
-                if CELL_CLASS[dc][dr] != CLASS_FAR_INSIDE {
-                    return;
-                }
-                let meta = g.meta[row_off + gx];
-                let (ps, pe) = meta.phase_range(active_phase);
-                if ps < pe {
-                    for k in ps..pe {
-                        self.active_items.push((g.items[k], g.gid[k]));
-                    }
-                    self.stage_raw
-                        .extend_from_slice(&g.recs_bytes[ps * STATE_RECORD..pe * STATE_RECORD]);
-                }
-            });
-        }
-
-        let seg_bytes = udp::TILE_SEG_RECS * STATE_RECORD;
-        let full_segs = self.stage_raw.len() / seg_bytes;
-        if full_segs > 0 {
-            let mut framed = self
-                .shared_segs
-                .take()
-                .and_then(|a| Arc::try_unwrap(a).ok())
-                .unwrap_or_else(|| Vec::with_capacity(full_segs * udp::TILE_SEG_BYTES));
-            framed.clear();
-            for j in 0..full_segs {
-                udp::frame_tile_segment(&mut framed, tick, &self.stage_raw[j * seg_bytes..(j + 1) * seg_bytes]);
-            }
-            self.shared_segs = Some(Arc::new(framed));
-        } else {
-            self.shared_segs = None;
-        }
-        let rem_off = full_segs * seg_bytes;
-        if rem_off < self.stage_raw.len() {
-            self.tail_raw.extend_from_slice(&self.stage_raw[rem_off..]);
-        }
-    }
-}
-
-#[derive(Default)]
 struct WorkerScratch {
-    /// Contiguous raw 13-byte STATE records assembled directly from `grid.recs_bytes` / `slot_recs`.
-    raw_state: Vec<u8>,
-    /// Spatially sorted `(cell_id, idx_in_slice)` viewer traversal order (L1/L2 cache locality).
+    /// Coalesced contiguous `(first, stop)` index spans into `grid.recs_bytes` (zero intermediate copy!).
+    spans: Vec<(u32, u32)>,
+    row_count: usize,
+    /// Pending departing IDs batched into 256-ID `S_LEAVE` frames.
+    departed: Vec<u32>,
+    /// Generation-stamped slot table (`visit | id`, ~128 KB fits in L2!) for zero-alloc `fresh_seen` dedup.
+    known: Vec<u64>,
+    visit: u64,
+    /// Morton 2D Z-order sorted `(morton_key, idx_in_slice)` viewer traversal order.
     order: Vec<(u32, u32)>,
-    tile: TileFarCache,
     tx: WorkerTx,
+}
+
+impl Default for WorkerScratch {
+    fn default() -> Self {
+        WorkerScratch {
+            spans: Vec::with_capacity(512),
+            row_count: 0,
+            departed: Vec::with_capacity(LEAVE_UDP_IDS),
+            known: Vec::new(),
+            visit: 0,
+            order: Vec::with_capacity(2048),
+            tx: WorkerTx::default(),
+        }
+    }
+}
+
+impl WorkerScratch {
+    #[inline]
+    fn begin_viewer(&mut self, n_slots: usize) {
+        if self.known.len() < n_slots {
+            self.known.resize(n_slots, 0);
+        }
+        self.visit = self.visit.wrapping_add(VISIT_INC);
+        if self.visit == 0 {
+            self.known.fill(0);
+            self.visit = VISIT_INC;
+        }
+        self.spans.clear();
+        self.row_count = 0;
+        self.departed.clear();
+    }
+
+    #[inline(always)]
+    fn push_span(&mut self, first: u32, stop: u32) {
+        if first >= stop {
+            return;
+        }
+        if let Some(last) = self.spans.last_mut() {
+            if last.1 == first {
+                last.1 = stop;
+                self.row_count += (stop - first) as usize;
+                return;
+            }
+        }
+        self.spans.push((first, stop));
+        self.row_count += (stop - first) as usize;
+    }
+
+    #[inline(always)]
+    fn push_span_except(&mut self, first: u32, stop: u32, own: u32) {
+        if own >= first && own < stop {
+            self.push_span(first, own);
+            self.push_span(own + 1, stop);
+        } else {
+            self.push_span(first, stop);
+        }
+    }
+
+    #[inline(always)]
+    fn queue_leave(&mut self, rel_out: &mut Vec<u8>, tick: u32, id: u32) {
+        self.departed.push(id);
+        if self.departed.len() == LEAVE_UDP_IDS {
+            emit_leave_batch(rel_out, tick, &self.departed);
+            self.departed.clear();
+        }
+    }
+
+    #[inline(always)]
+    fn flush_leaves(&mut self, rel_out: &mut Vec<u8>, tick: u32) {
+        if !self.departed.is_empty() {
+            emit_leave_batch(rel_out, tick, &self.departed);
+            self.departed.clear();
+        }
+    }
 }
 
 /// Sync wrapper for per-worker scratch owned by `World` (each worker `w` accesses only index `w`).
 struct SyncCell<T>(UnsafeCell<T>);
 unsafe impl<T: Send> Sync for SyncCell<T> {}
 
-/// Raw slice pointer wrapper for strictly disjoint `(sock_idx, start..end)` chunk processing.
+/// Raw slice pointer wrapper for strictly disjoint whole-socket processing.
 struct ViewListsPtr(*mut Vec<(usize, View)>);
 unsafe impl Sync for ViewListsPtr {}
 impl ViewListsPtr {
@@ -214,11 +206,11 @@ struct FanCtx<'a> {
     layers: &'a [u8],
     move_seq: &'a [u32],
     join_tick: &'a [u32],
-    slot_recs: &'a [[u8; STATE_RECORD]],
     names: &'a [String],
     chats: &'a [String],
     chat_speakers: &'a [(usize, usize)],
     grid: &'a SpatialGrid,
+    history: &'a PositionHistory,
     players: &'a [Option<Player>],
     bchunks: &'a [Arc<Vec<u8>>],
 }
@@ -236,12 +228,11 @@ pub struct World {
     dirs: Vec<(f32, f32)>,
     move_seq: Vec<u32>,
     join_tick: Vec<u32>,
-    slot_recs: Vec<[u8; STATE_RECORD]>,
     names: Vec<String>,
     chat_idx: Vec<u32>,
     // Cold player state + per-socket views
     players: Vec<Option<Player>>,
-    /// Per-UDP-socket contiguous list of `(slot, View)` for socket-coherent chunked fan-out.
+    /// Per-UDP-socket contiguous list of `(slot, View)` for whole-socket exclusive fan-out.
     sock_views: Vec<Vec<(usize, View)>>,
     /// Maps `slot -> (sock_idx, index_in_sock_views)`
     view_loc: Vec<(usize, usize)>,
@@ -250,28 +241,32 @@ pub struct World {
     conn_slot: HashMap<u32, usize>,
     id_slot: HashMap<u32, usize>,
     pending: HashMap<u32, (Arc<Session>, u32)>,
-    // Map, hotspot, spatial grid, custom thread pool
+    // Map, hotspot, spatial grid, 5-tick history, custom thread pool & async UDP sender pool
     map: TerrainMap,
     spawn_cells: Vec<u32>,
     grid: SpatialGrid,
+    history: PositionHistory,
     hotspot: HotspotPath,
     hotspot_k: u64,
     chats: Vec<String>,
     chat_speakers: Vec<(usize, usize)>,
     bcast: Vec<u8>,
     pool: Pool,
+    tx_pool: AsyncTx,
     worker_scratch: Vec<SyncCell<WorkerScratch>>,
     pub online: usize,
 }
 
 impl World {
-    pub fn new(seed: u64, map: TerrainMap, nports: usize, workers: usize, pin: bool) -> Self {
+    pub fn new(seed: u64, map: TerrainMap, nports: usize, workers: usize, pin: bool, stats: Arc<NetStats>) -> Self {
         let hotspot = HotspotPath::new(seed, &map);
         let spawn_cells = map.layer0_cells();
         assert!(!spawn_cells.is_empty(), "terrain map has no layer 0 spawn cells");
         let rng = SplitMix64(seed ^ 0xD00B_057E_DEAD_BEEF ^ now_nanos());
         let pool = Pool::new(workers, pin);
         let n_workers = pool.size();
+        let n_ports = nports.max(1);
+        let tx_pool = AsyncTx::new(n_ports, n_ports, stats);
         let worker_scratch = (0..n_workers)
             .map(|_| SyncCell(UnsafeCell::new(WorkerScratch::default())))
             .collect();
@@ -287,7 +282,6 @@ impl World {
             dirs: Vec::with_capacity(4096),
             move_seq: Vec::with_capacity(4096),
             join_tick: Vec::with_capacity(4096),
-            slot_recs: Vec::with_capacity(4096),
             names: Vec::with_capacity(4096),
             chat_idx: Vec::with_capacity(4096),
             players: Vec::with_capacity(4096),
@@ -301,12 +295,14 @@ impl World {
             map,
             spawn_cells,
             grid: SpatialGrid::new(),
+            history: PositionHistory::new(),
             hotspot,
             hotspot_k: 0,
             chats: Vec::new(),
             chat_speakers: Vec::new(),
             bcast: Vec::new(),
             pool,
+            tx_pool,
             worker_scratch,
             online: 0,
         }
@@ -352,7 +348,6 @@ impl World {
             self.dirs.push((0.0, 0.0));
             self.move_seq.push(0);
             self.join_tick.push(0);
-            self.slot_recs.push([0u8; STATE_RECORD]);
             self.names.push(String::new());
             self.chat_idx.push(NONE);
             self.players.push(None);
@@ -428,6 +423,7 @@ impl World {
         let id = self.ids[slot];
         if id != 0 {
             self.id_slot.remove(&id);
+            self.history.record_retire(slot, id, self.xs[slot], self.ys[slot]);
         }
         self.alive[slot] = false;
         self.ids[slot] = 0;
@@ -799,12 +795,12 @@ impl World {
             &self.ys,
             &self.flags,
             &self.join_tick,
-            &mut self.slot_recs,
         );
+        self.history.record_frame(&self.alive, &self.ids, &self.xs, &self.ys);
     }
 
-    /// Exclusive whole-socket atomic work-stealing fan-out on custom spin-then-park `Pool`.
-    /// Each UDP socket is driven by strictly one worker per tick -> zero kernel `sk_lock` contention!
+    /// Exclusive whole-socket atomic work-stealing fan-out on custom spin-then-park `Pool`
+    /// feeding the decoupled `AsyncTx` per-port GSO sender pool.
     pub fn fanout(&mut self, stats: &NetStats) -> u64 {
         let bcast = std::mem::take(&mut self.bcast);
         let bchunks = chunk_broadcast(&bcast);
@@ -823,17 +819,18 @@ impl World {
             layers: &self.layers,
             move_seq: &self.move_seq,
             join_tick: &self.join_tick,
-            slot_recs: &self.slot_recs,
             names: &self.names,
             chats: &self.chats,
             chat_speakers: &self.chat_speakers,
             grid: &self.grid,
+            history: &self.history,
             players: &self.players,
             bchunks: &bchunks,
         };
 
         let views_ptr = ViewListsPtr(self.sock_views.as_mut_ptr());
         let worker_scratch = &self.worker_scratch;
+        let tx_pool = &self.tx_pool;
         let next_sock = AtomicUsize::new(0);
         let total_bytes = AtomicU64::new(0);
 
@@ -851,61 +848,42 @@ impl World {
                 if slice.is_empty() {
                     continue;
                 }
-                ws.tx.set_sock(sock_idx, stats);
-                ws.tile.reset();
+                ws.tx.begin_port(sock_idx, tx_pool);
 
-                // Weapon #2 (Spatial Viewer Ordering): sort this socket's viewers by 25x25 cell
-                // so viewers standing in cell A (then A+1) run back-to-back with warm L1/L2 grid rows!
+                // Morton 2D Z-order spatial viewer sorting: keeps adjacent 2D neighborhoods
+                // hot in L1/L2 cache across consecutive viewers!
                 ws.order.clear();
                 for (idx, &(slot, _)) in slice.iter().enumerate() {
-                    ws.order.push((ctx.grid.slot_cell[slot], idx as u32));
+                    let cell = ctx.grid.slot_cell[slot] as usize;
+                    let cx = (cell % GRID_DIM) as u32;
+                    let cy = (cell / GRID_DIM) as u32;
+                    ws.order.push((morton2d(cx, cy), idx as u32));
                 }
-                ws.order.sort_unstable_by_key(|&(cell, _)| cell);
+                ws.order.sort_unstable_by_key(|&(m, _)| m);
 
                 let n_ord = ws.order.len();
-                let mut oi = 0usize;
-                while oi < n_ord {
-                    let (cell, idx_u32) = ws.order[oi];
-                    let has_cell_peer = (oi + 1 < n_ord && ws.order[oi + 1].0 == cell)
-                        || (oi > 0 && ws.order[oi - 1].0 == cell);
-                    let (slot, view) = &mut slice[idx_u32 as usize];
+                for oi in 0..n_ord {
+                    let idx = ws.order[oi].1 as usize;
+                    let (slot, view) = &mut slice[idx];
                     let v = *slot;
                     let p = ctx.players[v].as_ref().unwrap();
                     if p.session.kill.load(Ordering::Relaxed) {
                         view.events.clear();
                         view.rel_out.clear();
-                        oi += 1;
                         continue;
                     }
-                    let full_scan =
-                        (ctx.tick.wrapping_add(v as u32) & 3) == 0 || ctx.tick.wrapping_sub(ctx.join_tick[v]) < 4;
-                    // On Linux, `sendmmsg` + `UDP_SEGMENT` GSO reads `TileFarCache` directly via
-                    // scatter-gather `iovec` with zero `memcpy`. Reuse the `Arc` buffer cleanly by
-                    // flushing any prior tile's batch before rebuilding for a new cell.
-                    let tile_opt = if cfg!(target_os = "linux") && full_scan && has_cell_peer {
-                        if ws.tile.cell != cell {
-                            if ws.tile.shared_segs.is_some() {
-                                ws.tx.flush(stats);
-                            }
-                            let vcx = (cell as usize) % GRID_DIM;
-                            let vcy = (cell as usize) / GRID_DIM;
-                            ws.tile.build(cell, vcx, vcy, ctx.tick, ctx.grid);
-                        }
-                        Some(&ws.tile)
-                    } else {
-                        None
-                    };
-                    build_view(v, view, &ctx, tile_opt, &mut ws.raw_state);
-                    let shared_segs = tile_opt.and_then(|t| t.shared_segs.as_ref());
+                    build_view(v, view, &ctx, ws);
                     local_bytes += udp::send_tick(
                         &p.session,
                         &mut view.tx,
                         &mut ws.tx,
+                        tx_pool,
                         &view.events,
                         ctx.bchunks,
                         &view.rel_out,
-                        shared_segs,
-                        &ws.raw_state,
+                        &ws.spans,
+                        ws.row_count,
+                        &ctx.grid.recs_bytes,
                         ctx.tick,
                         ctx.move_seq[v],
                         ctx.xs[v],
@@ -916,9 +894,8 @@ impl World {
                     );
                     view.events.clear();
                     view.rel_out.clear();
-                    oi += 1;
                 }
-                ws.tx.flush(stats);
+                ws.tx.end_port(tx_pool);
             }
             total_bytes.fetch_add(local_bytes, Ordering::Relaxed);
         });
@@ -936,6 +913,7 @@ impl World {
         }
         self.bcast.clear();
         self.tick += 1;
+        self.history.begin_tick();
     }
 }
 
@@ -956,460 +934,291 @@ fn tier_for_unbanked(val: u64) -> u8 {
     }
 }
 
-/// Branchless 8-wide SIMD frustum culling (Weapon #3): evaluates 8 `(dx*dx + dy*dy <= r2)`
-/// comparisons into an 8-bit bitmask. With `-C target-cpu=native`, LLVM lowers this to
-/// ARM NEON vector compares on Apple Silicon and AVX2/AVX-512 on AWS Ice Lake (`c6in.2xlarge`).
 #[inline(always)]
-fn cull_8_le(px: &[f32; 8], py: &[f32; 8], vx: f32, vy: f32, r2: f32) -> u8 {
-    let mut mask = 0u8;
-    for j in 0..8 {
-        let dx = px[j] - vx;
-        let dy = py[j] - vy;
-        let hit = (dx * dx + dy * dy <= r2) as u8;
-        mask |= hit << j;
+fn inside_previous_radius(prev_hist: &[HistPoint], center: HistPoint, slot: usize, id: u32) -> bool {
+    if slot >= prev_hist.len() {
+        return false;
     }
-    mask
+    let old = prev_hist[slot];
+    if old.id != id {
+        return false;
+    }
+    let dx = old.x - center.x;
+    let dy = old.y - center.y;
+    dx * dx + dy * dy <= AOI2
 }
 
-/// Hybrid 4-tick staggered view builder + Render-Engine Tile Instancing + Branchless SIMD Culling:
-/// - 1 of 4 ticks (`full_scan`): L1 row-bitmask + `CELL_CLASS` scan. When `tile` is provided
-///   (>= 2 viewers in the same 25x25 cell), reuses pre-framed `1,379B` `S_STATE` segments
-///   for `CLASS_FAR_INSIDE` active-phase records (zero `memcpy` via Linux `iovec`!) and uses
-///   branchless 8-wide SIMD culling on the 50/50 `CLASS_FAR_EDGE` boundary.
-/// - 3 of 4 ticks (fast path): scans ONLY the 5x5 near ring with 8-wide SIMD culling and
-///   walks ONLY `view.vis[active_phase]` (1/4 of known neighbors) with zero hash lookups!
-fn build_view(v: usize, view: &mut View, c: &FanCtx, tile: Option<&TileFarCache>, raw_state: &mut Vec<u8>) {
-    raw_state.clear();
-
-    let (vx, vy) = (c.xs[v], c.ys[v]);
+/// Zero-Set 5-Tick Temporal Coherence AOI + Occupied Cell AABB + Span Coalescing:
+/// - 1 of 4 ticks (`survey`): scans up to `151 + 10*age` using occupied cell AABBs.
+///   Any cell whose occupied box fits inside `AOI` now AND `149 - 5*age` at `survey_tick`
+///   is proven 100% previously visible -> zero hash lookups, single bulk span push!
+///   Uses `history[5]` to compute exact enter (`S_INFO`) and exit (`S_LEAVE`) with ZERO per-viewer sets!
+/// - 3 of 4 ticks (`nearby`): scans ONLY `50u` (`5x5` cells) using occupied cell AABBs.
+///   Any player alive at `survey_tick` and now `<= 50u` was `<= 80u <= 150u` at `survey_tick`
+///   (already has `S_INFO`!). Only players born after `survey_tick` (`fresh_head`) need `S_INFO`!
+fn build_view(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch) {
+    ws.begin_viewer(c.alive.len());
     let tick = c.tick;
-    let active_phase = (tick & 3) as usize;
-    let (vcx, vcy) = cell_xy(vx, vy);
-    let g = c.grid;
-    let old_vis_len = view.vis[active_phase].len();
-    let rel_out = &mut view.rel_out;
-    let full_scan = (tick.wrapping_add(v as u32) & 3) == 0 || tick.wrapping_sub(c.join_tick[v]) < 4;
+    let is_survey = view.survey_tick == NONE
+        || tick.wrapping_sub(view.survey_tick) >= 4
+        || (tick.wrapping_add(v as u32) & 3) == 0;
 
-    if full_scan {
-        // Weapon #1: if this cell's `CLASS_FAR_INSIDE` active-phase records were pre-framed into
-        // `TileFarCache`, check `known` once on its flat item list and append only its `<105`-rec tail
-        // (`tile.shared_segs` goes straight to `send_tick` with zero `memcpy`!).
-        if let Some(t) = tile {
-            for &(q_u32, id) in &t.active_items {
-                if view.known.insert(id) {
-                    view.vis[active_phase].push((q_u32, id));
-                    emit_info(rel_out, id, &c.names[q_u32 as usize]);
-                }
-            }
-            if !t.tail_raw.is_empty() {
-                raw_state.extend_from_slice(&t.tail_raw);
-            }
-        }
-        let has_tile = tile.is_some();
-
-        let y0 = vcy.saturating_sub(7);
-        let y1 = (vcy + 7).min(GRID_DIM - 1);
-        let x0 = vcx.saturating_sub(7);
-        let x1 = (vcx + 7).min(GRID_DIM - 1);
-
-        for gy in y0..=y1 {
-            let dr = gy.abs_diff(vcy);
-            let row_off = gy * GRID_DIM;
-            g.for_each_occupied_in_row(gy, x0, x1, |gx| {
-                let dc = gx.abs_diff(vcx);
-                let cls = CELL_CLASS[dc][dr];
-                if cls == 0 {
-                    return;
-                }
-                let meta = g.meta[row_off + gx];
-                match cls {
-                    CLASS_SAME => {
-                        let start = meta.p[0] as usize;
-                        let end = meta.p[4] as usize;
-                        let mut self_k = end;
-                        for k in start..end {
-                            let q = g.items[k] as usize;
-                            if q == v {
-                                self_k = k;
-                                continue;
-                            }
-                            let id = g.gid[k];
-                            if view.known.insert(id) {
-                                view.vis[(id & 3) as usize].push((q as u32, id));
-                                emit_info(rel_out, id, &c.names[q]);
-                            }
-                        }
-                        if self_k < end {
-                            if self_k > start {
-                                raw_state.extend_from_slice(&g.recs_bytes[start * STATE_RECORD..self_k * STATE_RECORD]);
-                            }
-                            if self_k + 1 < end {
-                                raw_state.extend_from_slice(&g.recs_bytes[(self_k + 1) * STATE_RECORD..end * STATE_RECORD]);
-                            }
-                        } else {
-                            raw_state.extend_from_slice(&g.recs_bytes[start * STATE_RECORD..end * STATE_RECORD]);
-                        }
-                    }
-                    CLASS_MIXED => {
-                        // Active phase: guaranteed <= 111.8u <= 150u -> ZERO distance math, bulk memcpy!
-                        let (ps, pe) = meta.phase_range(active_phase);
-                        if ps < pe {
-                            for k in ps..pe {
-                                let id = g.gid[k];
-                                if view.known.insert(id) {
-                                    let q = g.items[k] as usize;
-                                    view.vis[active_phase].push((q as u32, id));
-                                    emit_info(rel_out, id, &c.names[q]);
-                                }
-                            }
-                            raw_state.extend_from_slice(&g.recs_bytes[ps * STATE_RECORD..pe * STATE_RECORD]);
-                        }
-                        // Off-phase: emit if near (<= 50u) OR brand-new far entry inside <= 111.8u!
-                        for ph in 0..4 {
-                            if ph == active_phase {
-                                continue;
-                            }
-                            let (s, e) = meta.phase_range(ph);
-                            for k in s..e {
-                                let id = g.gid[k];
-                                let is_new = view.known.insert(id);
-                                if is_new {
-                                    let q = g.items[k] as usize;
-                                    view.vis[ph].push((q as u32, id));
-                                    emit_info(rel_out, id, &c.names[q]);
-                                    let off = k * STATE_RECORD;
-                                    raw_state.extend_from_slice(&g.recs_bytes[off..off + STATE_RECORD]);
-                                } else {
-                                    let dx = g.px[k] - vx;
-                                    let dy = g.py[k] - vy;
-                                    if dx * dx + dy * dy <= NEAR * NEAR {
-                                        let off = k * STATE_RECORD;
-                                        raw_state.extend_from_slice(&g.recs_bytes[off..off + STATE_RECORD]);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    CLASS_FAR_INSIDE => {
-                        // Guaranteed > 50u AND <= 150u: skip active phase if already served by TileFarCache!
-                        if !has_tile {
-                            let (ps, pe) = meta.phase_range(active_phase);
-                            if ps < pe {
-                                for k in ps..pe {
-                                    let id = g.gid[k];
-                                    if view.known.insert(id) {
-                                        let q = g.items[k] as usize;
-                                        view.vis[active_phase].push((q as u32, id));
-                                        emit_info(rel_out, id, &c.names[q]);
-                                    }
-                                }
-                                raw_state.extend_from_slice(&g.recs_bytes[ps * STATE_RECORD..pe * STATE_RECORD]);
-                            }
-                        }
-                        // Discover off-phase far newcomers (emit once on entry, then 5 Hz on their phase)
-                        for ph in 0..4 {
-                            if ph == active_phase {
-                                continue;
-                            }
-                            let (s, e) = meta.phase_range(ph);
-                            for k in s..e {
-                                let id = g.gid[k];
-                                if view.known.insert(id) {
-                                    let q = g.items[k] as usize;
-                                    view.vis[ph].push((q as u32, id));
-                                    emit_info(rel_out, id, &c.names[q]);
-                                    let off = k * STATE_RECORD;
-                                    raw_state.extend_from_slice(&g.recs_bytes[off..off + STATE_RECORD]);
-                                }
-                            }
-                        }
-                    }
-                    CLASS_FAR_EDGE => {
-                        // Weapon #3: branchless 8-wide SIMD culling on the 50/50 boundary!
-                        let aoi2 = AOI * AOI;
-                        let keep2 = AOI_KEEP * AOI_KEEP;
-                        let (ps, pe) = meta.phase_range(active_phase);
-                        let mut k = ps;
-                        while k + 8 <= pe {
-                            let px8: &[f32; 8] = g.px[k..k + 8].try_into().unwrap();
-                            let py8: &[f32; 8] = g.py[k..k + 8].try_into().unwrap();
-                            let mut mask = cull_8_le(px8, py8, vx, vy, keep2);
-                            while mask != 0 {
-                                let j = mask.trailing_zeros() as usize;
-                                mask &= mask - 1;
-                                let idx = k + j;
-                                let dx = g.px[idx] - vx;
-                                let dy = g.py[idx] - vy;
-                                let id = g.gid[idx];
-                                if dx * dx + dy * dy <= aoi2 {
-                                    if view.known.insert(id) {
-                                        let q = g.items[idx] as usize;
-                                        view.vis[active_phase].push((q as u32, id));
-                                        emit_info(rel_out, id, &c.names[q]);
-                                    }
-                                    let off = idx * STATE_RECORD;
-                                    raw_state.extend_from_slice(&g.recs_bytes[off..off + STATE_RECORD]);
-                                } else if view.known.contains(id) {
-                                    let off = idx * STATE_RECORD;
-                                    raw_state.extend_from_slice(&g.recs_bytes[off..off + STATE_RECORD]);
-                                }
-                            }
-                            k += 8;
-                        }
-                        while k < pe {
-                            let dx = g.px[k] - vx;
-                            let dy = g.py[k] - vy;
-                            let d2 = dx * dx + dy * dy;
-                            if d2 <= keep2 {
-                                let id = g.gid[k];
-                                if d2 <= aoi2 {
-                                    if view.known.insert(id) {
-                                        let q = g.items[k] as usize;
-                                        view.vis[active_phase].push((q as u32, id));
-                                        emit_info(rel_out, id, &c.names[q]);
-                                    }
-                                    let off = k * STATE_RECORD;
-                                    raw_state.extend_from_slice(&g.recs_bytes[off..off + STATE_RECORD]);
-                                } else if view.known.contains(id) {
-                                    let off = k * STATE_RECORD;
-                                    raw_state.extend_from_slice(&g.recs_bytes[off..off + STATE_RECORD]);
-                                }
-                            }
-                            k += 1;
-                        }
-                        for ph in 0..4 {
-                            if ph == active_phase {
-                                continue;
-                            }
-                            let (s, e) = meta.phase_range(ph);
-                            let mut k = s;
-                            while k + 8 <= e {
-                                let px8: &[f32; 8] = g.px[k..k + 8].try_into().unwrap();
-                                let py8: &[f32; 8] = g.py[k..k + 8].try_into().unwrap();
-                                let mut mask = cull_8_le(px8, py8, vx, vy, aoi2);
-                                while mask != 0 {
-                                    let j = mask.trailing_zeros() as usize;
-                                    mask &= mask - 1;
-                                    let idx = k + j;
-                                    let id = g.gid[idx];
-                                    if view.known.insert(id) {
-                                        let q = g.items[idx] as usize;
-                                        view.vis[ph].push((q as u32, id));
-                                        emit_info(rel_out, id, &c.names[q]);
-                                        let off = idx * STATE_RECORD;
-                                        raw_state.extend_from_slice(&g.recs_bytes[off..off + STATE_RECORD]);
-                                    }
-                                }
-                                k += 8;
-                            }
-                            while k < e {
-                                let dx = g.px[k] - vx;
-                                let dy = g.py[k] - vy;
-                                if dx * dx + dy * dy <= aoi2 {
-                                    let id = g.gid[k];
-                                    if view.known.insert(id) {
-                                        let q = g.items[k] as usize;
-                                        view.vis[ph].push((q as u32, id));
-                                        emit_info(rel_out, id, &c.names[q]);
-                                        let off = k * STATE_RECORD;
-                                        raw_state.extend_from_slice(&g.recs_bytes[off..off + STATE_RECORD]);
-                                    }
-                                }
-                                k += 1;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            });
-        }
-
-        // Sweep `view.vis[active_phase]` for LEAVE (5 Hz cadence)
-        let mut leaves_at = usize::MAX;
-        let mut nleave = 0usize;
-        let vis_p = &mut view.vis[active_phase];
-        let mut i = 0;
-        let mut limit = old_vis_len;
-        while i < limit {
-            let (slot_u32, id) = vis_p[i];
-            let s = slot_u32 as usize;
-            let keep = c.alive[s] && c.ids[s] == id && {
-                let dx = c.xs[s] - vx;
-                let dy = c.ys[s] - vy;
-                dx * dx + dy * dy <= AOI_KEEP * AOI_KEEP
-            };
-            if keep {
-                i += 1;
-            } else {
-                view.known.remove(id);
-                if leaves_at == usize::MAX || nleave == LEAVE_UDP_IDS {
-                    if leaves_at != usize::MAX {
-                        patch_leave_count(rel_out, leaves_at, nleave);
-                        end(rel_out, leaves_at);
-                    }
-                    leaves_at = begin(rel_out, S_LEAVE);
-                    rel_out.u32(tick).u16(0);
-                    nleave = 0;
-                }
-                rel_out.u32(id);
-                nleave += 1;
-                limit -= 1;
-                vis_p.swap(i, limit);
-                let last = vis_p.len() - 1;
-                vis_p.swap(limit, last);
-                vis_p.pop();
-            }
-        }
-        if leaves_at != usize::MAX {
-            patch_leave_count(rel_out, leaves_at, nleave);
-            end(rel_out, leaves_at);
-        }
+    if is_survey {
+        survey(v, view, c, ws);
     } else {
-        // FAST PATH (3 of 4 ticks):
-        // 1. Scan ONLY the 5x5 near ring (<= 25 cells) using branchless 8-wide SIMD culling!
-        let near2 = NEAR * NEAR;
-        let y0 = vcy.saturating_sub(2);
-        let y1 = (vcy + 2).min(GRID_DIM - 1);
-        let x0 = vcx.saturating_sub(2);
-        let x1 = (vcx + 2).min(GRID_DIM - 1);
-        for gy in y0..=y1 {
-            let row_off = gy * GRID_DIM;
-            g.for_each_occupied_in_row(gy, x0, x1, |gx| {
-                let meta = g.meta[row_off + gx];
-                let start = meta.p[0] as usize;
-                let end = meta.p[4] as usize;
-                if gx == vcx && gy == vcy {
-                    let mut self_k = end;
-                    let has_fresh = meta.special & FL_FRESH != 0;
-                    for k in start..end {
-                        let q = g.items[k] as usize;
-                        if q == v {
-                            self_k = k;
-                            continue;
-                        }
-                        if has_fresh && g.fl[k] & FL_FRESH != 0 {
-                            let id = g.gid[k];
-                            if view.known.insert(id) {
-                                view.vis[(id & 3) as usize].push((q as u32, id));
-                                emit_info(rel_out, id, &c.names[q]);
-                            }
-                        }
-                    }
-                    if self_k < end {
-                        if self_k > start {
-                            raw_state.extend_from_slice(&g.recs_bytes[start * STATE_RECORD..self_k * STATE_RECORD]);
-                        }
-                        if self_k + 1 < end {
-                            raw_state.extend_from_slice(&g.recs_bytes[(self_k + 1) * STATE_RECORD..end * STATE_RECORD]);
-                        }
-                    } else {
-                        raw_state.extend_from_slice(&g.recs_bytes[start * STATE_RECORD..end * STATE_RECORD]);
-                    }
-                } else {
-                    let has_fresh = meta.special & FL_FRESH != 0;
-                    let mut k = start;
-                    while k + 8 <= end {
-                        let px8: &[f32; 8] = g.px[k..k + 8].try_into().unwrap();
-                        let py8: &[f32; 8] = g.py[k..k + 8].try_into().unwrap();
-                        let mut mask = cull_8_le(px8, py8, vx, vy, near2);
-                        while mask != 0 {
-                            let j = mask.trailing_zeros() as usize;
-                            mask &= mask - 1;
-                            let idx = k + j;
-                            if has_fresh && g.fl[idx] & FL_FRESH != 0 {
-                                let id = g.gid[idx];
-                                if view.known.insert(id) {
-                                    let q = g.items[idx] as usize;
-                                    view.vis[(id & 3) as usize].push((q as u32, id));
-                                    emit_info(rel_out, id, &c.names[q]);
-                                }
-                            }
-                            let off = idx * STATE_RECORD;
-                            raw_state.extend_from_slice(&g.recs_bytes[off..off + STATE_RECORD]);
-                        }
-                        k += 8;
-                    }
-                    while k < end {
-                        let dx = g.px[k] - vx;
-                        let dy = g.py[k] - vy;
-                        if dx * dx + dy * dy <= near2 {
-                            if has_fresh && g.fl[k] & FL_FRESH != 0 {
-                                let id = g.gid[k];
-                                if view.known.insert(id) {
-                                    let q = g.items[k] as usize;
-                                    view.vis[(id & 3) as usize].push((q as u32, id));
-                                    emit_info(rel_out, id, &c.names[q]);
-                                }
-                            }
-                            let off = k * STATE_RECORD;
-                            raw_state.extend_from_slice(&g.recs_bytes[off..off + STATE_RECORD]);
-                        }
-                        k += 1;
-                    }
-                }
-            });
-        }
-
-        // 2. Walk ONLY `view.vis[active_phase]` (1/4 of known neighbors):
-        //    emit pre-encoded `slot_recs[s]` if in (50u..=AOI_KEEP], or emit LEAVE if gone/out!
-        //    Zero hash table lookups unless removing a leaving player!
-        let mut leaves_at = usize::MAX;
-        let mut nleave = 0usize;
-        let vis_p = &mut view.vis[active_phase];
-        let mut i = 0;
-        let mut limit = old_vis_len;
-        while i < limit {
-            let (slot_u32, id) = vis_p[i];
-            let s = slot_u32 as usize;
-            if c.alive[s] && c.ids[s] == id {
-                let dx = c.xs[s] - vx;
-                let dy = c.ys[s] - vy;
-                let d2 = dx * dx + dy * dy;
-                if d2 <= AOI_KEEP * AOI_KEEP {
-                    if d2 > NEAR * NEAR {
-                        raw_state.extend_from_slice(&c.slot_recs[s]);
-                    }
-                    i += 1;
-                    continue;
-                }
-            }
-            view.known.remove(id);
-            if leaves_at == usize::MAX || nleave == LEAVE_UDP_IDS {
-                if leaves_at != usize::MAX {
-                    patch_leave_count(rel_out, leaves_at, nleave);
-                    end(rel_out, leaves_at);
-                }
-                leaves_at = begin(rel_out, S_LEAVE);
-                rel_out.u32(tick).u16(0);
-                nleave = 0;
-            }
-            rel_out.u32(id);
-            nleave += 1;
-            limit -= 1;
-            vis_p.swap(i, limit);
-            let last = vis_p.len() - 1;
-            vis_p.swap(limit, last);
-            vis_p.pop();
-        }
-        if leaves_at != usize::MAX {
-            patch_leave_count(rel_out, leaves_at, nleave);
-            end(rel_out, leaves_at);
-        }
+        nearby(v, view, c, ws);
     }
 
     // O(speakers) local proximity chat delivery (zero overhead when nobody chatted this tick!)
     if !c.chat_speakers.is_empty() {
+        let (vx, vy) = (c.xs[v], c.ys[v]);
         for &(sp, ci) in c.chat_speakers {
             if sp == v || {
                 let dx = c.xs[sp] - vx;
                 let dy = c.ys[sp] - vy;
-                dx * dx + dy * dy <= AOI * AOI
+                dx * dx + dy * dy <= AOI2
             } {
-                let a = begin(rel_out, S_CHAT);
-                rel_out.u32(c.ids[sp]).str(&c.chats[ci]);
-                end(rel_out, a);
+                let a = begin(&mut view.rel_out, S_CHAT);
+                view.rel_out.u32(c.ids[sp]).str(&c.chats[ci]);
+                end(&mut view.rel_out, a);
             }
         }
+    }
+}
+
+fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch) {
+    let tick = c.tick;
+    let (vx, vy) = (c.xs[v], c.ys[v]);
+    let g = c.grid;
+    let own = g.slot_order[v];
+    let first_view = view.survey_tick == NONE;
+    let age = if first_view { 0usize } else { tick.wrapping_sub(view.survey_tick) as usize };
+    let prev_hist = if first_view { &[][..] } else { c.history.frame_age(age) };
+    let center = if first_view || v >= prev_hist.len() {
+        HistPoint::default()
+    } else {
+        prev_hist[v]
+    };
+
+    // 1. Reconcile players born after `survey_tick` that were seen during `nearby()` ticks
+    //    plus all disconnects (`retired`) since `survey_tick`.
+    if !first_view {
+        for &(slot_u32, id) in &view.fresh_seen {
+            let s = slot_u32 as usize;
+            if s < c.alive.len() && c.alive[s] && c.ids[s] == id {
+                ws.known[s] = ws.visit | (id as u64);
+                let dx = c.xs[s] - vx;
+                let dy = c.ys[s] - vy;
+                if dx * dx + dy * dy > AOI2 {
+                    ws.queue_leave(&mut view.rel_out, tick, id);
+                }
+            } else {
+                ws.queue_leave(&mut view.rel_out, tick, id);
+            }
+        }
+        for dt in 0..age {
+            let rb = c.history.retired_ago(dt);
+            if rb.list.is_empty() {
+                continue;
+            }
+            if rb.list.len() <= 16 {
+                for e in &rb.list {
+                    let s = e.slot as usize;
+                    if inside_previous_radius(prev_hist, center, s, e.id) {
+                        ws.queue_leave(&mut view.rel_out, tick, e.id);
+                    }
+                }
+            } else {
+                let r_pad = AOI + 1.0 + 5.0 * (age as f32);
+                let bx0 = (((center.x - r_pad).max(0.0)) / 256.0) as usize;
+                let bx1 = (((center.x + r_pad).min(10_000.0)) / 256.0).min((RET_DIM - 1) as f32) as usize;
+                let by0 = (((center.y - r_pad).max(0.0)) / 256.0) as usize;
+                let by1 = (((center.y + r_pad).min(10_000.0)) / 256.0).min((RET_DIM - 1) as f32) as usize;
+                for by in by0..=by1 {
+                    let row = by * RET_DIM;
+                    for bx in bx0..=bx1 {
+                        let mut cur = rb.head[row + bx];
+                        while cur != NONE_IDX {
+                            let e = rb.list[cur as usize];
+                            if inside_previous_radius(prev_hist, center, e.slot as usize, e.id) {
+                                ws.queue_leave(&mut view.rel_out, tick, e.id);
+                            }
+                            cur = e.next;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Scan occupied cells within `reach = AOI + 1 + 10*age` using tight occupied AABBs.
+    let reach = if first_view { AOI } else { AOI + 1.0 + 10.0 * (age as f32) };
+    let reach2 = reach * reach;
+    let safe = AOI - 1.0 - 5.0 * (age as f32);
+    let safe2 = if safe > 0.0 { safe * safe } else { -1.0 };
+    let possible = AOI + 1.0 + 5.0 * (age as f32);
+    let possible2 = possible * possible;
+
+    let x0 = (((vx - reach).max(0.0)) / CELL_SIZE) as usize;
+    let x1 = (((vx + reach).min(10_000.0)) / CELL_SIZE).min((GRID_DIM - 1) as f32) as usize;
+    let y0 = (((vy - reach).max(0.0)) / CELL_SIZE) as usize;
+    let y1 = (((vy + reach).min(10_000.0)) / CELL_SIZE).min((GRID_DIM - 1) as f32) as usize;
+
+    for gy in y0..=y1 {
+        let row_off = gy * GRID_DIM;
+        g.for_each_occupied_in_row(gy, x0, x1, |gx| {
+            let m = g.meta[row_off + gx];
+            let (first, stop) = (m.start, m.end);
+            if first == stop {
+                return;
+            }
+            let (xlo, xhi) = axis_bounds(vx, m.x0, m.x1);
+            let (ylo, yhi) = axis_bounds(vy, m.y0, m.y1);
+            let cur_min2 = xlo + ylo;
+            if cur_min2 > reach2 {
+                return;
+            }
+            let (prev_min2, prev_max2) = if first_view {
+                (f32::INFINITY, f32::INFINITY)
+            } else {
+                let (pxlo, pxhi) = axis_bounds(center.x, m.x0, m.x1);
+                let (pylo, pyhi) = axis_bounds(center.y, m.y0, m.y1);
+                (pxlo + pylo, pxhi + pyhi)
+            };
+            if cur_min2 > AOI2 && (first_view || prev_min2 > possible2) {
+                return;
+            }
+
+            // FASTEST INTERIOR PATH: whole cell fits inside AOI now AND inside `safe` at `survey_tick`!
+            // Zero per-player loops or distance checks — one span push + check only fresh spawns!
+            if !first_view && (xhi + yhi) <= AOI2 && prev_max2 <= safe2 {
+                ws.push_span_except(first, stop, own);
+                let mut fslot = m.fresh_head;
+                while fslot != NONE_IDX {
+                    let s = fslot as usize;
+                    if s != v && tick.wrapping_sub(c.join_tick[s]) < age as u32 {
+                        let id = c.ids[s];
+                        if ws.known[s] != (ws.visit | (id as u64)) {
+                            emit_info(&mut view.rel_out, id, &c.names[s]);
+                        }
+                    }
+                    fslot = g.fresh_next[s];
+                }
+                return;
+            }
+
+            // PERIMETER / MIXED CELL PATH: classify cell's prior visibility once, coalesce visible runs!
+            let previously_full = !first_view && prev_max2 <= safe2 && m.fresh_head == NONE_IDX;
+            let previously_possible = !first_view && prev_min2 <= possible2;
+            let cur_all_in = (xhi + yhi) <= AOI2;
+
+            let mut run = first;
+            for k in first..stop {
+                let ku = k as usize;
+                let mut show = false;
+                if k != own {
+                    let inside = cur_all_in || {
+                        let dx = g.px[ku] - vx;
+                        let dy = g.py[ku] - vy;
+                        dx * dx + dy * dy <= AOI2
+                    };
+                    let s = g.items[ku] as usize;
+                    let id = g.gid[ku];
+                    let marked = ws.known[s] == (ws.visit | (id as u64));
+                    let old_core = previously_full
+                        || (previously_possible && inside_previous_radius(prev_hist, center, s, id));
+                    if inside {
+                        show = true;
+                        if !(marked || old_core) {
+                            emit_info(&mut view.rel_out, id, &c.names[s]);
+                        }
+                    } else if old_core {
+                        ws.queue_leave(&mut view.rel_out, tick, id);
+                    }
+                }
+                if !show {
+                    ws.push_span(run, k);
+                    run = k + 1;
+                }
+            }
+            ws.push_span(run, stop);
+        });
+    }
+
+    ws.flush_leaves(&mut view.rel_out, tick);
+    view.fresh_seen.clear();
+    view.survey_tick = tick;
+}
+
+fn nearby(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch) {
+    let (vx, vy) = (c.xs[v], c.ys[v]);
+    let g = c.grid;
+    let own = g.slot_order[v];
+    let survey_tick = view.survey_tick;
+
+    // Stamp any fresh spawns already announced since `survey_tick` so we don't duplicate S_INFO
+    for &(slot_u32, id) in &view.fresh_seen {
+        ws.known[slot_u32 as usize] = ws.visit | (id as u64);
+    }
+
+    let (vcx, vcy) = cell_xy(vx, vy);
+    let x0 = vcx.saturating_sub(2);
+    let x1 = (vcx + 2).min(GRID_DIM - 1);
+    let y0 = vcy.saturating_sub(2);
+    let y1 = (vcy + 2).min(GRID_DIM - 1);
+
+    for gy in y0..=y1 {
+        let row_off = gy * GRID_DIM;
+        g.for_each_occupied_in_row(gy, x0, x1, |gx| {
+            let m = g.meta[row_off + gx];
+            let (first, stop) = (m.start, m.end);
+            if first == stop {
+                return;
+            }
+            let (xlo, xhi) = axis_bounds(vx, m.x0, m.x1);
+            let (ylo, yhi) = axis_bounds(vy, m.y0, m.y1);
+            if xlo + ylo > NEAR2 {
+                return;
+            }
+            if xhi + yhi <= NEAR2 {
+                ws.push_span_except(first, stop, own);
+            } else {
+                let mut run = first;
+                for k in first..stop {
+                    let ku = k as usize;
+                    if k == own || {
+                        let dx = g.px[ku] - vx;
+                        let dy = g.py[ku] - vy;
+                        dx * dx + dy * dy > NEAR2
+                    } {
+                        ws.push_span(run, k);
+                        run = k + 1;
+                    }
+                }
+                ws.push_span(run, stop);
+            }
+
+            // Only players born AFTER `survey_tick` could enter within 50u without prior S_INFO!
+            let mut fslot = m.fresh_head;
+            let age_u32 = c.tick.wrapping_sub(survey_tick);
+            while fslot != NONE_IDX {
+                let s = fslot as usize;
+                if s != v && c.tick.wrapping_sub(c.join_tick[s]) < age_u32 {
+                    let id = c.ids[s];
+                    let tag = ws.visit | (id as u64);
+                    if ws.known[s] != tag {
+                        let dx = c.xs[s] - vx;
+                        let dy = c.ys[s] - vy;
+                        if dx * dx + dy * dy <= NEAR2 {
+                            ws.known[s] = tag;
+                            emit_info(&mut view.rel_out, id, &c.names[s]);
+                            view.fresh_seen.push((s as u32, id));
+                        }
+                    }
+                }
+                fslot = g.fresh_next[s];
+            }
+        });
     }
 }
 
@@ -1421,8 +1230,16 @@ fn emit_info(out: &mut Vec<u8>, id: u32, name: &str) {
 }
 
 #[inline]
-fn patch_leave_count(out: &mut [u8], at: usize, n: usize) {
-    out[at + 7..at + 9].copy_from_slice(&(n as u16).to_le_bytes());
+fn emit_leave_batch(out: &mut Vec<u8>, tick: u32, ids: &[u32]) {
+    if ids.is_empty() {
+        return;
+    }
+    let a = begin(out, S_LEAVE);
+    out.u32(tick).u16(ids.len() as u16);
+    for &id in ids {
+        out.u32(id);
+    }
+    end(out, a);
 }
 
 fn clean_name(name: &str, id: u32) -> String {
@@ -1541,10 +1358,28 @@ mod tests {
         })
     }
 
+    fn dummy_stats() -> Arc<NetStats> {
+        Arc::new(NetStats::default())
+    }
+
+    fn collect_span_recs(ws: &WorkerScratch, grid: &SpatialGrid) -> Vec<[u8; STATE_RECORD]> {
+        let mut out = Vec::with_capacity(ws.row_count);
+        for &(first, stop) in &ws.spans {
+            for k in first..stop {
+                let off = (k as usize) * STATE_RECORD;
+                let mut rec = [0u8; STATE_RECORD];
+                rec.copy_from_slice(&grid.recs_bytes[off..off + STATE_RECORD]);
+                out.push(rec);
+            }
+        }
+        assert_eq!(out.len(), ws.row_count);
+        out
+    }
+
     #[test]
     fn visibility_invariants_exact_across_4_ticks() {
         let map = TerrainMap::open();
-        let mut w = World::new(42, map, 4, 1, false);
+        let mut w = World::new(42, map, 4, 1, false, dummy_stats());
         // Spawn 200 players in a dense cluster around (5000, 5000) spanning 0..200u
         let mut rng = SplitMix64(999);
         for i in 0..200u32 {
@@ -1555,9 +1390,8 @@ mod tests {
         }
 
         let mut seen_masks: HashMap<(u32, u32), u8> = HashMap::new();
-        let mut raw_state = Vec::new();
+        let mut ws = WorkerScratch::default();
         for t in 0..4u32 {
-            w.tick = t;
             w.rebuild_grid();
             let bchunks = Vec::new();
             let ctx = FanCtx {
@@ -1570,35 +1404,35 @@ mod tests {
                 layers: &w.layers,
                 move_seq: &w.move_seq,
                 join_tick: &w.join_tick,
-                slot_recs: &w.slot_recs,
                 names: &w.names,
                 chats: &w.chats,
                 chat_speakers: &w.chat_speakers,
                 grid: &w.grid,
+                history: &w.history,
                 players: &w.players,
                 bchunks: &bchunks,
             };
             for list in &mut w.sock_views {
                 for (slot, view) in list.iter_mut() {
                     let v = *slot;
-                    build_view(v, view, &ctx, None, &mut raw_state);
+                    build_view(v, view, &ctx, &mut ws);
                     let vid = ctx.ids[v];
                     let (vx, vy) = (ctx.xs[v], ctx.ys[v]);
-                    // Verify no self, no duplicates, no over-sharing > 155u
                     let mut got_this_tick = std::collections::HashSet::new();
-                    for rec in raw_state.chunks_exact(STATE_RECORD) {
+                    for rec in collect_span_recs(&ws, ctx.grid) {
                         let tid = u32::from_le_bytes(rec[0..4].try_into().unwrap());
                         let tx = f32::from_le_bytes(rec[4..8].try_into().unwrap());
                         let ty = f32::from_le_bytes(rec[8..12].try_into().unwrap());
                         assert_ne!(tid, vid, "viewer saw self");
                         assert!(got_this_tick.insert(tid), "duplicate STATE record for {tid}");
                         let d = ((tx - vx).powi(2) + (ty - vy).powi(2)).sqrt();
-                        assert!(d <= 155.001, "over-shared player at d={d}");
+                        assert!(d <= 150.001, "over-shared player at d={d}");
                         *seen_masks.entry((vid, tid)).or_insert(0) |= 1 << t;
                     }
                     view.rel_out.clear();
                 }
             }
+            w.end_tick();
         }
         // Check EVERY pair: near (<=50u) must be seen ALL 4 ticks (0b1111); far (<=150u) at least once (!= 0)
         for a in 0..w.alive.len() {
@@ -1623,7 +1457,7 @@ mod tests {
     #[test]
     fn doorbuster_heist_whistle_checkout_badge_flow() {
         let map = generate_warehouse_map();
-        let mut w = World::new(42, map, 2, 1, false);
+        let mut w = World::new(42, map, 2, 1, false, dummy_stats());
         w.add_player(1, dummy_session(1, 0), "Victim");
         w.add_player(2, dummy_session(2, 1), "Thief");
         w.add_player(3, dummy_session(3, 0), "Cop");
@@ -1662,7 +1496,7 @@ mod tests {
         let mut expected = HotspotPath::new(42, &map);
         expected.seek(1, &map);
 
-        let mut w = World::new(42, map, 2, 1, false);
+        let mut w = World::new(42, map, 2, 1, false, dummy_stats());
         w.tick = 1200;
         w.advance_hotspot();
         w.add_player(1, dummy_session(1, 0), "BoundaryJoiner");
@@ -1691,7 +1525,7 @@ mod tests {
     #[test]
     fn cart_tier_monotonic_and_thief_contraband_distinct() {
         let map = generate_warehouse_map();
-        let mut w = World::new(42, map, 2, 1, false);
+        let mut w = World::new(42, map, 2, 1, false, dummy_stats());
         w.add_player(1, dummy_session(1, 0), "SocksHoarder");
         w.add_player(2, dummy_session(2, 1), "Pickpocket");
         let s1 = *w.conn_slot.get(&1).unwrap();
@@ -1700,7 +1534,6 @@ mod tests {
         w.ys[s1] = 1250.0;
         w.xs[s2] = 1255.0;
         w.ys[s2] = 1250.0;
-        // Simulate hoarding $100 unbanked -> cart_tier must be 3 (Epic) BEFORE snatch
         {
             let p1 = w.players[s1].as_mut().unwrap();
             p1.unbanked = 100;
@@ -1708,10 +1541,8 @@ mod tests {
         }
         w.refresh_flags(s1);
         assert_eq!(w.flags[s1] & 7, 3);
-        // Snatching 50% drops victim to $50 -> tier drops to 2 (never increases!)
         w.on_snatch(s2, w.ids[s1]);
         assert_eq!(w.flags[s1] & 7, 2);
-        // Thief has $0 unbanked + $50 stolen -> contraband bit set, snatchable cart_tier stays 0!
         assert_eq!(w.flags[s2] & 7, 0);
         assert_ne!(w.flags[s2] & FLAG_CONTRABAND, 0);
     }
@@ -1719,11 +1550,11 @@ mod tests {
     #[test]
     fn moving_and_churning_visibility_info_before_state_and_leave_timing() {
         let map = TerrainMap::open();
-        let mut w = World::new(42, map, 4, 1, false);
+        let mut w = World::new(42, map, 4, 1, false, dummy_stats());
         let mut rng = SplitMix64(7777);
         let mut next_conn = 1u32;
 
-        for _ in 0..80 {
+        for _ in 0..120 {
             let c = next_conn;
             next_conn += 1;
             w.add_player(c, dummy_session(c, (c as usize) % 4), &format!("m{c}"));
@@ -1737,16 +1568,17 @@ mod tests {
         // Track client-side known set (via S_INFO / S_LEAVE) per viewer ID
         let mut client_known: HashMap<u32, std::collections::HashSet<u32>> = HashMap::new();
         let mut last_seen: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut ws = WorkerScratch::default();
 
-        for t in 0..32u32 {
-            w.tick = t;
-            // Churn: disconnect 2 players and add 2 new players every 4 ticks
+        for t in 0..64u32 {
+            // Exercise BOTH small churn (3 players) AND mass departure (>16 players -> spatial retired index!)
             if t > 0 && t % 4 == 0 {
-                let victims: Vec<usize> = w.conn_slot.values().copied().take(2).collect();
+                let drop_n = if t == 20 { 32 } else { 3 };
+                let victims: Vec<usize> = w.conn_slot.values().copied().take(drop_n).collect();
                 for s in victims {
                     w.remove_player(s);
                 }
-                for _ in 0..2 {
+                for _ in 0..drop_n {
                     let c = next_conn;
                     next_conn += 1;
                     w.add_player(c, dummy_session(c, (c as usize) % 4), &format!("m{c}"));
@@ -1757,7 +1589,20 @@ mod tests {
                     w.dirs[s] = unit_dir(ang.cos(), ang.sin());
                 }
             }
-            // Flip flags on a few players each tick to exercise FL_CHANGED paths
+            // Spawn 2 newcomers on non-multiple-of-4 ticks too (exercises `nearby()` fresh_seen path!)
+            if t % 4 == 2 {
+                for _ in 0..2 {
+                    let c = next_conn;
+                    next_conn += 1;
+                    w.add_player(c, dummy_session(c, (c as usize) % 4), &format!("f{c}"));
+                    let s = *w.conn_slot.get(&c).unwrap();
+                    w.xs[s] = 5000.0 + (rng.f64() as f32 - 0.5) * 160.0;
+                    w.ys[s] = 5000.0 + (rng.f64() as f32 - 0.5) * 160.0;
+                    let ang = rng.f64() as f32 * std::f32::consts::TAU;
+                    w.dirs[s] = unit_dir(ang.cos(), ang.sin());
+                }
+            }
+            // Flip flags on a few players each tick
             for s in 0..w.alive.len() {
                 if w.alive[s] && (s as u32 + t).is_multiple_of(17) {
                     w.flags[s] ^= FLAG_CONTRABAND;
@@ -1778,19 +1623,18 @@ mod tests {
                 layers: &w.layers,
                 move_seq: &w.move_seq,
                 join_tick: &w.join_tick,
-                slot_recs: &w.slot_recs,
                 names: &w.names,
                 chats: &w.chats,
                 chat_speakers: &w.chat_speakers,
                 grid: &w.grid,
+                history: &w.history,
                 players: &w.players,
                 bchunks: &bchunks,
             };
-            let mut raw_state = Vec::new();
             for list in &mut w.sock_views {
                 for (slot, view) in list.iter_mut() {
                     let v = *slot;
-                    build_view(v, view, &ctx, None, &mut raw_state);
+                    build_view(v, view, &ctx, &mut ws);
                     let vid = ctx.ids[v];
                     let known = client_known.entry(vid).or_default();
 
@@ -1800,13 +1644,13 @@ mod tests {
                         if op == S_INFO {
                             let id = r.u32().unwrap();
                             let _ = r.str().unwrap();
-                            known.insert(id);
+                            assert!(known.insert(id), "duplicate S_INFO for already-known id {id} on tick {t}");
                         } else if op == S_LEAVE {
                             let _tick = r.u32().unwrap();
                             let n = u16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]);
                             for _ in 0..n {
                                 let id = r.u32().unwrap();
-                                assert!(known.remove(&id), "S_LEAVE for unknown id {id}");
+                                assert!(known.remove(&id), "S_LEAVE for unknown id {id} on tick {t}");
                             }
                         }
                         true
@@ -1815,7 +1659,7 @@ mod tests {
 
                     let (vx, vy) = (ctx.xs[v], ctx.ys[v]);
                     let mut this_tick = std::collections::HashSet::new();
-                    for rec in raw_state.chunks_exact(STATE_RECORD) {
+                    for rec in collect_span_recs(&ws, ctx.grid) {
                         let tid = u32::from_le_bytes(rec[0..4].try_into().unwrap());
                         let tx = f32::from_le_bytes(rec[4..8].try_into().unwrap());
                         let ty = f32::from_le_bytes(rec[8..12].try_into().unwrap());
@@ -1823,7 +1667,7 @@ mod tests {
                         assert!(this_tick.insert(tid), "duplicate STATE for {tid} on tick {t}");
                         assert!(known.contains(&tid), "STATE for {tid} before S_INFO on tick {t}!");
                         let d = ((tx - vx).powi(2) + (ty - vy).powi(2)).sqrt();
-                        assert!(d <= 155.001, "over-shared {tid} at d={d}");
+                        assert!(d <= 150.001, "over-shared {tid} at d={d}");
                         last_seen.insert((vid, tid), t);
                     }
                     view.rel_out.clear();
@@ -1850,109 +1694,7 @@ mod tests {
                     }
                 }
             }
+            w.end_tick();
         }
-    }
-
-    #[test]
-    fn tile_shared_instancing_matches_direct_path() {
-        let map = TerrainMap::open();
-        let mut w = World::new(42, map, 2, 1, false);
-        // Place 2 viewers in cell (200, 200) -> (5012, 5012) and 500 targets in CLASS_FAR_INSIDE cells
-        // (cell (203, 200) = dc=3, dr=0 -> min_d=50u, max_d=100u; wait dc=4, dr=0 -> min_d=75u, max_d=125u -> FAR_INSIDE!)
-        w.add_player(1, dummy_session(1, 0), "v0");
-        w.add_player(2, dummy_session(2, 0), "v1");
-        let s0 = *w.conn_slot.get(&1).unwrap();
-        let s1 = *w.conn_slot.get(&2).unwrap();
-        w.xs[s0] = 5010.0;
-        w.ys[s0] = 5010.0;
-        w.xs[s1] = 5015.0;
-        w.ys[s1] = 5015.0;
-        for i in 0..500u32 {
-            let cid = i + 10;
-            w.add_player(cid, dummy_session(cid, 1), &format!("t{i}"));
-            let s = *w.conn_slot.get(&cid).unwrap();
-            // Spread across FAR_INSIDE cell (204, 200) -> x in [5100, 5125), y in [5000, 5025)
-            w.xs[s] = 5105.0 + (i % 15) as f32;
-            w.ys[s] = 5005.0 + ((i / 15) % 15) as f32;
-        }
-        w.tick = 0;
-        w.rebuild_grid();
-
-        let bchunks = Vec::new();
-        let ctx = FanCtx {
-            tick: w.tick,
-            alive: &w.alive,
-            ids: &w.ids,
-            xs: &w.xs,
-            ys: &w.ys,
-            flags: &w.flags,
-            layers: &w.layers,
-            move_seq: &w.move_seq,
-            join_tick: &w.join_tick,
-            slot_recs: &w.slot_recs,
-            names: &w.names,
-            chats: &w.chats,
-            chat_speakers: &w.chat_speakers,
-            grid: &w.grid,
-            players: &w.players,
-            bchunks: &bchunks,
-        };
-
-        let mut tile = TileFarCache::default();
-        let cell = w.grid.slot_cell[s0];
-        tile.build(cell, (cell as usize) % GRID_DIM, (cell as usize) / GRID_DIM, 0, &w.grid);
-        assert!(tile.shared_segs.is_some(), "500 far-inside targets (125 active phase) must build >= 1 pre-framed 1379B tile segment");
-
-        let mut v_direct = View::default();
-        let mut raw_direct = Vec::new();
-        build_view(s0, &mut v_direct, &ctx, None, &mut raw_direct);
-
-        let mut v_tiled = View::default();
-        let mut raw_tiled = Vec::new();
-        build_view(s0, &mut v_tiled, &ctx, Some(&tile), &mut raw_tiled);
-
-        // Collect all STATE target IDs from direct vs tiled (shared_segs + raw_tiled)
-        let mut ids_direct: Vec<u32> = raw_direct
-            .chunks_exact(STATE_RECORD)
-            .map(|r| u32::from_le_bytes(r[0..4].try_into().unwrap()))
-            .collect();
-        let mut ids_tiled: Vec<u32> = raw_tiled
-            .chunks_exact(STATE_RECORD)
-            .map(|r| u32::from_le_bytes(r[0..4].try_into().unwrap()))
-            .collect();
-        if let Some(sh) = &tile.shared_segs {
-            for seg in sh.chunks_exact(udp::TILE_SEG_BYTES) {
-                let frame_len = u16::from_le_bytes([seg[0], seg[1]]) as usize;
-                let frame_end = 2 + frame_len;
-                assert!(frame_end <= seg.len());
-                assert!(seg[frame_end..].iter().all(|&b| b == 0), "trailing GSO padding must be zero bytes");
-                let mut got_state = false;
-                for_each_frame(&seg[..frame_end], |op, p| {
-                    if op == S_STATE {
-                        got_state = true;
-                        let mut r = Rd::new(p);
-                        assert_eq!(r.u32().unwrap(), 0);
-                        let n = u16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]) as usize;
-                        assert_eq!(n, udp::TILE_SEG_RECS);
-                        for _ in 0..n {
-                            ids_tiled.push(r.u32().unwrap());
-                            let _ = r.f32().unwrap();
-                            let _ = r.f32().unwrap();
-                            let _ = r.u8().unwrap();
-                        }
-                    }
-                    true
-                })
-                .unwrap();
-                assert!(got_state);
-            }
-        }
-        ids_direct.sort_unstable();
-        ids_tiled.sort_unstable();
-        assert_eq!(ids_direct, ids_tiled, "tiled instancing must produce exact same STATE records as direct path");
-        // Verify zero duplicate IDs
-        let pre_len = ids_tiled.len();
-        ids_tiled.dedup();
-        assert_eq!(ids_tiled.len(), pre_len, "zero duplicate IDs");
     }
 }

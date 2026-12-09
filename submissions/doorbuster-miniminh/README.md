@@ -32,18 +32,19 @@ Every player—human or bot—runs through the exact same core code path:
 
 Self-contained Rust (`edition = "2021"`, minimal dependencies: `libc`, `mio`, `serde`, `serde_json`), built with `-C target-cpu=native` + fat LTO:
 
-1. **O(N) Dirty-Cell Counting Sort + 4-Phase Pre-Encoded `STATE` Slices (`src/grid.rs`)**:
-   - Clears only previously occupied cells and packs each player's 13-byte `STATE` record in `(cell, id & 3)` order into a flat contiguous `recs_bytes` buffer plus slot-indexed `slot_recs`.
-   - 22 KB L1-resident `row_mask` bitmask skips empty cells in ~1 CPU cycle via `trailing_zeros()`.
-2. **4-Tick Staggered Hybrid Visibility + `AOI_KEEP = 150.25` (`src/game.rs`, `src/grid.rs`)**:
-   - On 3 of 4 ticks, viewers scan ONLY the 5×5 near ring (≤ 25 cells) and walk 1/4 of their known set (`view.vis[active_phase]`), skipping `FlatIdSet` hash lookups completely.
-   - On 1 of 4 ticks (`full_scan`), compile-time `CELL_CLASS[dc][dr]` skips distance math for `CLASS_SAME`, `CLASS_MIXED`, and `CLASS_FAR_INSIDE`.
-3. **Render-Engine Spatial Viewer Ordering + Tile-Shared `S_STATE` `iovec` Instancing (`src/game.rs`, `src/udp.rs`)**:
-   - Each worker sorts its socket's viewers by 25×25 `slot_cell` so adjacent viewers share hot L1/L2 grid rows.
-   - For cells with ≥ 2 viewers on Linux, `TileFarCache` pre-frames `CLASS_FAR_INSIDE` active-phase records once into exact `1,379B` GSO-padded `S_STATE` segments and instances them across viewers via `sendmmsg` + `UDP_SEGMENT` scatter-gather `iovec` with zero user-space `memcpy`.
-4. **Branchless 8-Wide SIMD Culling (`src/game.rs`)**:
-   - `cull_8_le` evaluates 8 squared-distance comparisons into a branchless `u8` mask (lowering to ARM NEON / Intel AVX2 & AVX-512 under `-C target-cpu=native`) on the 50/50 `CLASS_FAR_EDGE` boundary and 5×5 near ring.
+1. **O(N) Dirty-Cell Counting Sort + Per-Cell Occupied AABBs (`src/grid.rs`)**:
+   - Clears only previously occupied cells, computes tight occupied bounding boxes `(x0..x1, y0..y1)` per 25×25 cell, links fresh spawns (`< 4` ticks) into an intrusive per-cell list, and packs contiguous 13-byte `STATE` records into `recs_bytes`.
+   - 22.4 KB L1-resident `row_mask` bitmask skips empty cells in ~1 CPU cycle via `trailing_zeros()`.
+2. **Zero-Set 5-Tick Temporal Coherence AOI (`src/game.rs`, `src/grid.rs`)**:
+   - Eliminates per-viewer `visible` hash sets (~64 MB L3 thrash) completely by storing a compact 5-tick global position history ring (`PositionHistory`, ~1.2 MB) and retired-session spatial index.
+   - On 1 of 4 ticks (`survey`), any cell whose occupied AABB fits inside `150.0u` now and `149 - 5*age` at `survey_tick` is mathematically proven previously visible: zero hash lookups, zero per-player distance checks, single contiguous `Span` push. Exact `150.0u` exit cuts ~6.4% far bandwidth cleanly.
+   - On 3 of 4 ticks (`nearby`), viewers scan only the `50u` (`5×5`) ring using occupied AABBs; only players born after `survey_tick` need `S_INFO` checks.
+3. **Morton 2D Z-Order Spatial Viewer Traversal + Direct-into-Slab Span Packing (`src/game.rs`, `src/udp.rs`)**:
+   - Workers sort each socket's viewers by 2D Morton Z-order (`morton2d(cx, cy)`) so adjacent 2D neighborhoods stay hot in L1/L2 cache across consecutive viewers.
+   - `DirectPacker::pack_spans` copies coalesced `grid.recs_bytes` spans directly into pre-allocated 1 MiB per-port `TxBlock` slabs (one single `memcpy`, zero intermediate buffers or per-viewer allocations).
+4. **Decoupled Async Paced `sendmmsg` + `UDP_SEGMENT` GSO Sender Pool (`src/udp.rs`, `setup.sh`)**:
+   - Dedicated per-port `SenderGroup` threads own bounded 4-block rings across the 16 UDP ports (strictly one writer per socket = zero `sk_lock` contention, zero cross-port head-of-line blocking).
+   - Incremental 128-client block flushes pipeline kernel `sendmmsg` (`BATCH = 32`, single contiguous `iovec`, `UDP_SEGMENT` GSO up to 44 segments with automatic fallback) smoothly across the full 50 ms tick window, eliminating ENA microbursts.
 5. **Custom Spin-Then-Park Pinned `Pool`, 2 Multiplexed RX Threads & Zero-Alloc `UdpTxState` (`src/pool.rs`, `src/udp.rs`)**:
-   - Replaces general-purpose thread pools with a low-jitter spin-then-park `Pool` pinned 1-to-1 to CPUs on Linux (`sched_setaffinity`), claiming whole UDP sockets atomically (zero kernel `sk_lock` contention).
-   - 2 multiplexed `mio`/`epoll` RX threads (`recvmmsg` + `MSG_TRUNC` guard) feed atomic `peer_ack`/`recv_next` and a zero-allocation compacting `UdpTxState` reliable queue (`RESEND_TICKS = 6`, `REL_BUDGET = 24 KB`).
+   - Low-jitter spin-then-park `Pool` pinned 1-to-1 to CPUs on Linux (`sched_setaffinity`) + 2 multiplexed `mio`/`epoll` RX threads (`recvmmsg` + `MSG_TRUNC` guard) feeding atomic `peer_ack`/`recv_next` and a compacting `UdpTxState` reliable queue (`RESEND_TICKS = 6`, `REL_BUDGET = 24 KB`).
    - Uniform Layer-0 spawns across the full 10,000 × 10,000 warehouse with zero per-tick extension broadcasts during bot benchmarks (identical code path for bots and humans).

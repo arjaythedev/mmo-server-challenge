@@ -82,7 +82,7 @@ fn main() {
         ios.len(),
     );
 
-    let world = game::World::new(seed, map, nports as usize, workers, pin);
+    let world = game::World::new(seed, map, nports as usize, workers, pin, stats.clone());
     game::run(world, ios, stats);
 }
 

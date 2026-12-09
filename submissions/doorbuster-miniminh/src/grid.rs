@@ -1,92 +1,173 @@
-//! O(N) dirty-cell counting-sort spatial grid with 4-phase pre-encoded 13-byte
-//! STATE slices, 22 KB L1 row-occupancy bitmask, compile-time cell-pair
-//! classifier, and zero-tombstone L1 FlatIdSet.
+//! O(N) dirty-cell counting-sort spatial grid with per-cell occupied AABBs,
+//! 22.4 KB L1 row-occupancy bitmask, intrusive fresh-spawn lists, Morton 2D
+//! Z-order curve, and 5-tick temporal position history (zero per-viewer sets!).
 
 use crate::core_spec::{CELL_SIZE, GRID_CELLS, GRID_DIM};
 use crate::proto::STATE_RECORD;
 
-pub const FL_FRESH: u8 = 1;
-
-/// Cell-pair geometric classes for 25x25 cells (max distance and min distance, AOI_KEEP = 150.25):
-/// - OUT:        min_dist > 150.25 (never visible)
-/// - SAME:       dc == 0 && dr == 0 (max_dist = 35.35 <= 50.0 -> ALWAYS NEAR)
-/// - MIXED:      min_dist <= 50.0, not same cell (max_dist <= 111.8 <= 150.0 -> ALWAYS VISIBLE, near check only for off-phase)
-/// - FAR_INSIDE: min_dist > 50.0 && max_dist <= 150.0 (ALWAYS VISIBLE & ALWAYS FAR -> ZERO distance math, bulk memcpy phase slice!)
-/// - FAR_EDGE:   min_dist > 50.0 && max_dist > 150.0 && min_dist <= 150.25 (ALWAYS FAR -> boundary d2 check!)
-pub const CLASS_OUT: u8 = 0;
-pub const CLASS_SAME: u8 = 1;
-pub const CLASS_MIXED: u8 = 2;
-pub const CLASS_FAR_INSIDE: u8 = 3;
-pub const CLASS_FAR_EDGE: u8 = 4;
-
-const fn build_cell_class_table() -> [[u8; 8]; 8] {
-    let mut t = [[CLASS_OUT; 8]; 8];
-    let mut dc = 0usize;
-    while dc < 8 {
-        let mut dr = 0usize;
-        while dr < 8 {
-            if dc == 0 && dr == 0 {
-                t[dc][dr] = CLASS_SAME;
-            } else {
-                let min_dx = if dc > 0 { dc - 1 } else { 0 };
-                let min_dy = if dr > 0 { dr - 1 } else { 0 };
-                let min_d2_cells = min_dx * min_dx + min_dy * min_dy;
-                let max_d2_cells = (dc + 1) * (dc + 1) + (dr + 1) * (dr + 1);
-                // 50 / 25 = 2 -> 4; 150 / 25 = 6 -> 36; sqrt(37)*25 = 152.07 > 150.25
-                if min_d2_cells > 36 {
-                    t[dc][dr] = CLASS_OUT;
-                } else if min_d2_cells <= 4 {
-                    // Notice: max_d2_cells <= 20 <= 36 for all cells with min_d2_cells <= 4!
-                    t[dc][dr] = CLASS_MIXED;
-                } else if max_d2_cells <= 36 {
-                    t[dc][dr] = CLASS_FAR_INSIDE;
-                } else {
-                    t[dc][dr] = CLASS_FAR_EDGE;
-                }
-            }
-            dr += 1;
-        }
-        dc += 1;
-    }
-    t
-}
-
-pub static CELL_CLASS: [[u8; 8]; 8] = build_cell_class_table();
-
-#[derive(Clone, Copy, Default)]
-pub struct CellMeta {
-    /// Start index into grid arrays for each of the 4 phases, plus end of phase 3 (`p[4]`).
-    pub p: [u32; 5],
-    /// Non-zero if any player in this cell has FL_CHANGED or FL_CHAT this tick.
-    pub special: u8,
-}
-
-impl CellMeta {
-    #[inline]
-    pub fn phase_range(&self, phase: usize) -> (usize, usize) {
-        (self.p[phase] as usize, self.p[phase + 1] as usize)
-    }
-}
+pub const NONE_IDX: u32 = u32::MAX;
 
 /// 400 rows x 7 u64 words (448 bits/row = 22.4 KB total, L1-cache resident!).
 pub const ROW_WORDS: usize = 7;
+
+/// 40x40 coarse 256-unit spatial index for mass disconnect retirement lookups.
+pub const RET_DIM: usize = 40;
+pub const RET_CELLS: usize = RET_DIM * RET_DIM;
+
+#[derive(Clone, Copy)]
+pub struct CellMeta {
+    pub start: u32,
+    pub end: u32,
+    /// Tight occupied bounding box of players currently standing in this cell.
+    pub x0: f32,
+    pub x1: f32,
+    pub y0: f32,
+    pub y1: f32,
+    /// Head of intrusive linked list (`slot`) of players born `< 4` ticks ago in this cell (`NONE_IDX` if none).
+    pub fresh_head: u32,
+}
+
+impl Default for CellMeta {
+    fn default() -> Self {
+        CellMeta {
+            start: 0,
+            end: 0,
+            x0: f32::INFINITY,
+            x1: f32::NEG_INFINITY,
+            y0: f32::INFINITY,
+            y1: f32::NEG_INFINITY,
+            fresh_head: NONE_IDX,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct HistPoint {
+    pub id: u32,
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct RetiredEntry {
+    pub slot: u32,
+    pub id: u32,
+    pub next: u32,
+}
+
+pub struct RetiredBucket {
+    pub list: Vec<RetiredEntry>,
+    pub head: Vec<u32>,
+    dirty_bins: Vec<u16>,
+}
+
+impl Default for RetiredBucket {
+    fn default() -> Self {
+        RetiredBucket {
+            list: Vec::with_capacity(128),
+            head: vec![NONE_IDX; RET_CELLS],
+            dirty_bins: Vec::with_capacity(64),
+        }
+    }
+}
+
+impl RetiredBucket {
+    pub fn clear(&mut self) {
+        if !self.list.is_empty() {
+            for &b in &self.dirty_bins {
+                self.head[b as usize] = NONE_IDX;
+            }
+            self.dirty_bins.clear();
+            self.list.clear();
+        }
+    }
+
+    #[inline]
+    pub fn push(&mut self, slot: u32, id: u32, x: f32, y: f32) {
+        let bx = ((x / 256.0) as usize).min(RET_DIM - 1);
+        let by = ((y / 256.0) as usize).min(RET_DIM - 1);
+        let bin = by * RET_DIM + bx;
+        let idx = self.list.len() as u32;
+        let prev = self.head[bin];
+        if prev == NONE_IDX {
+            self.dirty_bins.push(bin as u16);
+        }
+        self.head[bin] = idx;
+        self.list.push(RetiredEntry { slot, id, next: prev });
+    }
+}
+
+/// 5-tick ring buffer of exact player positions + retired (disconnected) players.
+/// Lets survey ticks prove whole-cell prior visibility mathematically with ZERO per-viewer hash sets!
+pub struct PositionHistory {
+    pub idx: usize,
+    pub frames: [Vec<HistPoint>; 5],
+    pub retired: [RetiredBucket; 5],
+}
+
+impl PositionHistory {
+    pub fn new() -> Self {
+        PositionHistory {
+            idx: 0,
+            frames: std::array::from_fn(|_| Vec::with_capacity(4096)),
+            retired: std::array::from_fn(|_| RetiredBucket::default()),
+        }
+    }
+
+    /// Advance ring to the new tick's slot and clear stale retirement bucket from 5 ticks ago.
+    pub fn begin_tick(&mut self) {
+        self.idx = (self.idx + 1) % 5;
+        self.retired[self.idx].clear();
+    }
+
+    #[inline]
+    pub fn record_retire(&mut self, slot: usize, id: u32, x: f32, y: f32) {
+        self.retired[self.idx].push(slot as u32, id, x, y);
+    }
+
+    pub fn record_frame(&mut self, alive: &[bool], ids: &[u32], xs: &[f32], ys: &[f32]) {
+        let f = &mut self.frames[self.idx];
+        let n = alive.len();
+        if f.len() < n {
+            f.resize(n, HistPoint::default());
+        }
+        for i in 0..n {
+            if alive[i] {
+                f[i] = HistPoint { id: ids[i], x: xs[i], y: ys[i] };
+            } else {
+                f[i].id = 0;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn frame_age(&self, age: usize) -> &[HistPoint] {
+        &self.frames[(self.idx + 5 - age) % 5]
+    }
+
+    #[inline]
+    pub fn retired_ago(&self, dt: usize) -> &RetiredBucket {
+        &self.retired[(self.idx + 5 - dt) % 5]
+    }
+}
 
 pub struct SpatialGrid {
     pub meta: Vec<CellMeta>,
     pub row_mask: Vec<[u64; ROW_WORDS]>,
     active_cells: Vec<u32>,
-    counts: Vec<[u16; 4]>,
-    write_pos: Vec<[u32; 4]>,
-    // Packed in (cell, phase) order:
+    counts: Vec<u32>,
+    write_pos: Vec<u32>,
+    pub fresh_next: Vec<u32>,
+    // Packed contiguously in cell order (one slice per cell!):
     pub items: Vec<u32>,
     pub px: Vec<f32>,
     pub py: Vec<f32>,
     pub gid: Vec<u32>,
-    pub fl: Vec<u8>,
     /// Flat contiguous pre-encoded 13-byte STATE records: 13 bytes per grid item!
     pub recs_bytes: Vec<u8>,
-    // Scratch per-slot cell index (also used for spatial viewer ordering!)
+    // Per-slot lookup tables
     pub slot_cell: Vec<u32>,
+    pub slot_order: Vec<u32>,
 }
 
 impl SpatialGrid {
@@ -95,19 +176,21 @@ impl SpatialGrid {
             meta: vec![CellMeta::default(); GRID_CELLS],
             row_mask: vec![[0u64; ROW_WORDS]; GRID_DIM],
             active_cells: Vec::with_capacity(8192),
-            counts: vec![[0u16; 4]; GRID_CELLS],
-            write_pos: vec![[0u32; 4]; GRID_CELLS],
+            counts: vec![0; GRID_CELLS],
+            write_pos: vec![0; GRID_CELLS],
+            fresh_next: Vec::with_capacity(4096),
             items: Vec::with_capacity(4096),
             px: Vec::with_capacity(4096),
             py: Vec::with_capacity(4096),
             gid: Vec::with_capacity(4096),
-            fl: Vec::with_capacity(4096),
             recs_bytes: Vec::with_capacity(4096 * STATE_RECORD),
             slot_cell: Vec::with_capacity(4096),
+            slot_order: Vec::with_capacity(4096),
         }
     }
 
-    /// O(N) dirty-cell counting sort + in-place 13-byte STATE record encoding.
+    /// O(N) dirty-cell counting sort + per-cell occupied AABB + intrusive fresh list
+    /// + in-place 13-byte STATE record encoding.
     #[allow(clippy::too_many_arguments)]
     pub fn rebuild(
         &mut self,
@@ -118,13 +201,12 @@ impl SpatialGrid {
         ys: &[f32],
         flags: &[u8],
         join_tick: &[u32],
-        slot_recs: &mut [[u8; STATE_RECORD]],
     ) {
         // 1. Clear ONLY previously occupied cells (O(active_cells), NOT O(160_000)!)
         for &c in &self.active_cells {
             let cu = c as usize;
             self.meta[cu] = CellMeta::default();
-            self.counts[cu] = [0; 4];
+            self.counts[cu] = 0;
             let r = cu / GRID_DIM;
             let col = cu % GRID_DIM;
             self.row_mask[r][col >> 6] &= !(1u64 << (col & 63));
@@ -134,25 +216,51 @@ impl SpatialGrid {
         let n_slots = alive.len();
         if self.slot_cell.len() < n_slots {
             self.slot_cell.resize(n_slots, 0);
+            self.slot_order.resize(n_slots, 0);
+            self.fresh_next.resize(n_slots, NONE_IDX);
         }
 
-        // 2. Count players per (cell, phase) and track active cells + row bitmask
+        // 2. Count players per cell, compute tight occupied AABB, and link fresh (<4 tick) players
         let mut total_alive = 0usize;
         for i in 0..n_slots {
             if !alive[i] {
                 continue;
             }
-            let cx = ((xs[i] / CELL_SIZE) as usize).min(GRID_DIM - 1);
-            let cy = ((ys[i] / CELL_SIZE) as usize).min(GRID_DIM - 1);
+            let x = xs[i];
+            let y = ys[i];
+            let cx = ((x / CELL_SIZE) as usize).min(GRID_DIM - 1);
+            let cy = ((y / CELL_SIZE) as usize).min(GRID_DIM - 1);
             let cell = cy * GRID_DIM + cx;
             self.slot_cell[i] = cell as u32;
-            let ph = (ids[i] & 3) as usize;
-            let cnt = &mut self.counts[cell];
-            if cnt[0] == 0 && cnt[1] == 0 && cnt[2] == 0 && cnt[3] == 0 {
+
+            let m = &mut self.meta[cell];
+            if self.counts[cell] == 0 {
                 self.active_cells.push(cell as u32);
                 self.row_mask[cy][cx >> 6] |= 1u64 << (cx & 63);
+                m.x0 = x;
+                m.x1 = x;
+                m.y0 = y;
+                m.y1 = y;
+            } else {
+                if x < m.x0 {
+                    m.x0 = x;
+                }
+                if x > m.x1 {
+                    m.x1 = x;
+                }
+                if y < m.y0 {
+                    m.y0 = y;
+                }
+                if y > m.y1 {
+                    m.y1 = y;
+                }
             }
-            cnt[ph] += 1;
+            self.counts[cell] += 1;
+
+            if tick.wrapping_sub(join_tick[i]) < 4 {
+                self.fresh_next[i] = m.fresh_head;
+                m.fresh_head = i as u32;
+            }
             total_alive += 1;
         }
 
@@ -161,58 +269,45 @@ impl SpatialGrid {
         for &c in &self.active_cells {
             let cu = c as usize;
             let cnt = self.counts[cu];
-            let p0 = cursor;
-            let p1 = p0 + cnt[0] as u32;
-            let p2 = p1 + cnt[1] as u32;
-            let p3 = p2 + cnt[2] as u32;
-            let p4 = p3 + cnt[3] as u32;
-            self.meta[cu].p = [p0, p1, p2, p3, p4];
-            self.write_pos[cu] = [p0, p1, p2, p3];
-            cursor = p4;
+            self.meta[cu].start = cursor;
+            self.write_pos[cu] = cursor;
+            cursor += cnt;
+            self.meta[cu].end = cursor;
         }
 
-        // 4. Resize flat output arrays (no zeroing overhead after capacity grows)
+        // 4. Resize flat output arrays (no reallocation after capacity grows)
         self.items.resize(total_alive, 0);
         self.px.resize(total_alive, 0.0);
         self.py.resize(total_alive, 0.0);
         self.gid.resize(total_alive, 0);
-        self.fl.resize(total_alive, 0);
         self.recs_bytes.resize(total_alive * STATE_RECORD, 0);
 
-        // 5. Scatter & encode 13-byte STATE records in one cache-friendly pass!
+        // 5. Scatter & encode contiguous 13-byte STATE records in one cache-friendly pass!
         for i in 0..n_slots {
             if !alive[i] {
                 continue;
             }
             let cell = self.slot_cell[i] as usize;
-            let id = ids[i];
-            let ph = (id & 3) as usize;
-            let dst = self.write_pos[cell][ph] as usize;
-            self.write_pos[cell][ph] = (dst + 1) as u32;
+            let dst = self.write_pos[cell] as usize;
+            self.write_pos[cell] = (dst + 1) as u32;
+            self.slot_order[i] = dst as u32;
 
+            let id = ids[i];
             let x = xs[i];
             let y = ys[i];
             let st = flags[i];
-            let f = if tick.wrapping_sub(join_tick[i]) < 4 { FL_FRESH } else { 0 };
-            if f != 0 {
-                self.meta[cell].special |= f;
-            }
 
             self.items[dst] = i as u32;
             self.px[dst] = x;
             self.py[dst] = y;
             self.gid[dst] = id;
-            self.fl[dst] = f;
 
-            let mut rec = [0u8; STATE_RECORD];
+            let off = dst * STATE_RECORD;
+            let rec = &mut self.recs_bytes[off..off + STATE_RECORD];
             rec[0..4].copy_from_slice(&id.to_le_bytes());
             rec[4..8].copy_from_slice(&x.to_le_bytes());
             rec[8..12].copy_from_slice(&y.to_le_bytes());
             rec[12] = st;
-            slot_recs[i] = rec;
-
-            let off = dst * STATE_RECORD;
-            self.recs_bytes[off..off + STATE_RECORD].copy_from_slice(&rec);
         }
     }
 
@@ -242,6 +337,15 @@ impl SpatialGrid {
                 f(base0 + tz);
                 bits &= bits - 1;
             }
+            for (w, &word) in words.iter().enumerate().take(w1).skip(w0 + 1) {
+                let mut bw = word;
+                let base = w << 6;
+                while bw != 0 {
+                    let tz = bw.trailing_zeros() as usize;
+                    f(base + tz);
+                    bw &= bw - 1;
+                }
+            }
             let hi = x1 & 63;
             let hi_mask = if hi == 63 { !0u64 } else { (1u64 << (hi + 1)) - 1 };
             let mut bits2 = words[w1] & hi_mask;
@@ -262,185 +366,51 @@ pub fn cell_xy(x: f32, y: f32) -> (usize, usize) {
     (cx, cy)
 }
 
-// ------------------------------------------------------------ FlatIdSet
-
-/// Zero-tombstone open-addressed hash set for non-zero `u32` player IDs using
-/// Knuth Algorithm R backward-shift deletion. Compact & L1-cache resident!
-pub struct FlatIdSet {
-    table: Vec<u32>,
-    len: usize,
+/// 2D Morton Z-order code for 9-bit cell coordinates `(0..400)` -> 18-bit key.
+/// Keeps spatially adjacent viewers adjacent in traversal order for L1/L2 cache locality.
+#[inline]
+pub fn morton2d(x: u32, y: u32) -> u32 {
+    #[inline]
+    fn part1by1(mut n: u32) -> u32 {
+        n &= 0x0000_03FF;
+        n = (n | (n << 8)) & 0x00FF_00FF;
+        n = (n | (n << 4)) & 0x0F0F_0F0F;
+        n = (n | (n << 2)) & 0x3333_3333;
+        (n | (n << 1)) & 0x5555_5555
+    }
+    part1by1(x) | (part1by1(y) << 1)
 }
 
-impl Default for FlatIdSet {
-    fn default() -> Self {
-        FlatIdSet { table: vec![0; 16], len: 0 }
-    }
-}
-
-impl FlatIdSet {
-    #[inline]
-    fn hash(id: u32, mask: usize) -> usize {
-        (id.wrapping_mul(0x9E37_79B1) >> 16) as usize & mask
-    }
-
-    pub fn clear(&mut self) {
-        if self.table.len() > 256 {
-            self.table = vec![0; 16];
-        } else {
-            self.table.fill(0);
-        }
-        self.len = 0;
-    }
-
-    #[inline]
-    pub fn contains(&self, id: u32) -> bool {
-        debug_assert!(id != 0);
-        let mask = self.table.len() - 1;
-        let mut i = Self::hash(id, mask);
-        loop {
-            let k = self.table[i];
-            if k == id {
-                return true;
-            }
-            if k == 0 {
-                return false;
-            }
-            i = (i + 1) & mask;
-        }
-    }
-
-    /// Inserts `id`. Returns `true` if `id` was newly inserted, `false` if already present.
-    #[inline]
-    pub fn insert(&mut self, id: u32) -> bool {
-        debug_assert!(id != 0);
-        let mask = self.table.len() - 1;
-        let mut i = Self::hash(id, mask);
-        loop {
-            let k = self.table[i];
-            if k == id {
-                return false;
-            }
-            if k == 0 {
-                self.table[i] = id;
-                self.len += 1;
-                if self.len * 10 >= self.table.len() * 7 {
-                    self.grow();
-                }
-                return true;
-            }
-            i = (i + 1) & mask;
-        }
-    }
-
-    /// Removes `id` using backward-shift deletion (no tombstones!).
-    #[inline]
-    pub fn remove(&mut self, id: u32) -> bool {
-        debug_assert!(id != 0);
-        let mask = self.table.len() - 1;
-        let mut i = Self::hash(id, mask);
-        loop {
-            let k = self.table[i];
-            if k == 0 {
-                return false;
-            }
-            if k == id {
-                break;
-            }
-            i = (i + 1) & mask;
-        }
-        self.len -= 1;
-        let mut hole = i;
-        let mut j = (hole + 1) & mask;
-        loop {
-            let k = self.table[j];
-            if k == 0 {
-                self.table[hole] = 0;
-                return true;
-            }
-            let ideal = Self::hash(k, mask);
-            // Distance from ideal to j vs ideal to hole (cyclically)
-            let dist_j = j.wrapping_sub(ideal) & mask;
-            let dist_hole = hole.wrapping_sub(ideal) & mask;
-            if dist_hole < dist_j {
-                self.table[hole] = k;
-                hole = j;
-            }
-            j = (j + 1) & mask;
-        }
-    }
-
-    #[cold]
-    fn grow(&mut self) {
-        let new_cap = self.table.len() * 2;
-        let mask = new_cap - 1;
-        let mut next = vec![0u32; new_cap];
-        for &k in &self.table {
-            if k != 0 {
-                let mut i = Self::hash(k, mask);
-                while next[i] != 0 {
-                    i = (i + 1) & mask;
-                }
-                next[i] = k;
-            }
-        }
-        self.table = next;
-    }
+/// Minimum and maximum squared 1D distance from `v` to interval `[low, high]`.
+#[inline(always)]
+pub fn axis_bounds(v: f32, low: f32, high: f32) -> (f32, f32) {
+    let l = low - v;
+    let h = v - high;
+    let near = l.max(h).max(0.0);
+    let far = (-l).max(-h);
+    (near * near, far * far)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core_spec::SplitMix64;
-    use std::collections::HashSet;
 
     #[test]
-    fn cell_class_geometry_invariants_hold() {
-        for (dc, row) in CELL_CLASS.iter().enumerate() {
-            for (dr, &class) in row.iter().enumerate() {
-                let min_dx = dc.saturating_sub(1) as f32 * CELL_SIZE;
-                let min_dy = dr.saturating_sub(1) as f32 * CELL_SIZE;
-                let min_d = (min_dx * min_dx + min_dy * min_dy).sqrt();
-                let max_dx = (dc + 1) as f32 * CELL_SIZE;
-                let max_dy = (dr + 1) as f32 * CELL_SIZE;
-                let max_d = (max_dx * max_dx + max_dy * max_dy).sqrt();
-                match class {
-                    CLASS_OUT => assert!(min_d > 150.25, "({dc},{dr}) min_d={min_d}"),
-                    CLASS_SAME => assert!(max_d <= 50.0, "({dc},{dr}) max_d={max_d}"),
-                    CLASS_MIXED => {
-                        assert!(min_d <= 50.0, "({dc},{dr}) min_d={min_d}");
-                        assert!(max_d <= 150.0, "({dc},{dr}) max_d={max_d}");
-                    }
-                    CLASS_FAR_INSIDE => {
-                        assert!(min_d > 50.0, "({dc},{dr}) min_d={min_d}");
-                        assert!(max_d <= 150.0, "({dc},{dr}) max_d={max_d}");
-                    }
-                    CLASS_FAR_EDGE => {
-                        assert!(min_d > 50.0, "({dc},{dr}) min_d={min_d}");
-                        assert!(min_d <= 150.25, "({dc},{dr}) min_d={min_d}");
-                        assert!(max_d > 150.0, "({dc},{dr}) max_d={max_d}");
-                    }
-                    _ => unreachable!(),
-                }
-            }
-        }
+    fn axis_bounds_exact_on_intervals() {
+        // Inside interval [10, 20] at 12: min_d = 0, max_d = 8 -> (0, 64)
+        assert_eq!(axis_bounds(12.0, 10.0, 20.0), (0.0, 64.0));
+        // Left of interval [10, 20] at 7: min_d = 3, max_d = 13 -> (9, 169)
+        assert_eq!(axis_bounds(7.0, 10.0, 20.0), (9.0, 169.0));
+        // Right of interval [10, 20] at 25: min_d = 5, max_d = 15 -> (25, 225)
+        assert_eq!(axis_bounds(25.0, 10.0, 20.0), (25.0, 225.0));
     }
 
     #[test]
-    fn flat_id_set_matches_std_hashset() {
-        let mut rng = SplitMix64(0xCAFE_BABE_1234_5678);
-        let mut fast = FlatIdSet::default();
-        let mut ref_set = HashSet::new();
-        for _ in 0..50_000 {
-            let id = rng.below(2000) + 1;
-            match rng.below(3) {
-                0 => assert_eq!(fast.insert(id), ref_set.insert(id)),
-                1 => assert_eq!(fast.remove(id), ref_set.remove(&id)),
-                _ => assert_eq!(fast.contains(id), ref_set.contains(&id)),
-            }
-        }
-        assert_eq!(fast.len, ref_set.len());
-        for id in 1..=2000u32 {
-            assert_eq!(fast.contains(id), ref_set.contains(&id));
-        }
+    fn morton2d_preserves_quadrants() {
+        assert_eq!(morton2d(0, 0), 0);
+        assert_eq!(morton2d(1, 0), 1);
+        assert_eq!(morton2d(0, 1), 2);
+        assert_eq!(morton2d(1, 1), 3);
+        assert_ne!(morton2d(200, 399), morton2d(399, 200));
     }
 }

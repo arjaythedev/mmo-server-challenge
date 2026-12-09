@@ -20,7 +20,7 @@ use std::hash::BuildHasher;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const K_HELLO: u8 = 1;
@@ -36,9 +36,6 @@ pub const DATA_HDR: usize = 21;
 pub const NSEG_AT: usize = 18;
 pub const REL_HDR: usize = 6;
 pub const HELLO_MIN: usize = 32;
-/// Pre-framed shared tile payload size (`DGRAM_MAX - DATA_HDR = 1379` bytes, holding 105 STATE records + 5B zero pad).
-pub const TILE_SEG_BYTES: usize = DGRAM_MAX - DATA_HDR;
-pub const TILE_SEG_RECS: usize = (TILE_SEG_BYTES - 9) / STATE_RECORD;
 
 pub const MAX_BACKLOG: usize = 512 * 1024;
 pub const MAX_MSGS_PER_TICK: u32 = 256;
@@ -49,23 +46,19 @@ const REL_BUDGET: usize = 24 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 const NEVER: u32 = u32::MAX;
 const SOCK_BUF: usize = 64 << 20;
+#[cfg(target_os = "linux")]
 const BATCH: usize = 32;
-const MAX_SEGS: usize = 40;
-
-/// Pre-frame one exact 105-record `S_STATE` segment zero-padded to `TILE_SEG_BYTES` (1,379 B)
-/// so every viewer standing in the same 25x25 cell can instance it with zero `memcpy` via `iovec`.
-#[inline]
-pub fn frame_tile_segment(out: &mut Vec<u8>, tick: u32, recs: &[u8]) {
-    debug_assert_eq!(recs.len(), TILE_SEG_RECS * STATE_RECORD);
-    let start = out.len();
-    let body_len = (1 + 4 + 2 + recs.len()) as u16;
-    out.extend_from_slice(&body_len.to_le_bytes());
-    out.push(S_STATE);
-    out.extend_from_slice(&tick.to_le_bytes());
-    out.extend_from_slice(&(TILE_SEG_RECS as u16).to_le_bytes());
-    out.extend_from_slice(recs);
-    out.resize(start + TILE_SEG_BYTES, 0);
-}
+/// Max UDP GSO segments per `sendmmsg` entry (44 * 1400 = 61,600 B < 65,507 B IPv4 UDP max).
+#[cfg(target_os = "linux")]
+const MAX_GSO_SEGS: usize = 44;
+/// Max protocol segments per snapshot (`nseg` is u8).
+const MAX_SNAP_SEGS: usize = 255;
+/// Pre-allocated contiguous payload slab per async TX block (~1.07 MiB).
+const SLAB_BYTES: usize = 768 * DGRAM_MAX;
+/// Flush threshold per TX block (keeps microbursts smooth & pipelines TX with fanout).
+const BLOCK_CLIENTS: usize = 128;
+/// Bounded ring depth per UDP port (caps memory while keeping senders fed continuously).
+const RING_DEPTH: usize = 4;
 
 static NEXT_CONN: AtomicU32 = AtomicU32::new(1);
 
@@ -757,140 +750,260 @@ impl LinuxRxBatch {
     }
 }
 
-// ------------------------------------------------------------ send side
+// ------------------------------------------------------------ send side (async paced slab GSO)
 
-struct Out {
+#[derive(Clone, Copy)]
+struct Delivery {
     addr: SocketAddr,
-    /// Optional reliable-only prefix segments (multiples of `DGRAM_MAX`) sent before shared tile segments.
-    rel_prefix: Vec<u8>,
-    /// Optional 21-byte `DATA` headers for each shared tile segment (`k * DATA_HDR`).
-    shared_hdrs: Vec<u8>,
-    /// Shared pre-framed `k * TILE_SEG_BYTES` `S_STATE` payloads instanced across viewers in the same cell.
-    shared: Option<Arc<Vec<u8>>>,
-    /// Private trailing segments (private `STATE` + `TICK_END`, or full packet when `shared` is `None`).
-    buf: Vec<u8>,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    segs: usize,
+    off: usize,
+    len: usize,
+}
+
+struct TxBlock {
+    port: usize,
+    payload: Vec<u8>,
+    deliveries: Vec<Delivery>,
+}
+
+impl TxBlock {
+    fn new(port: usize) -> Self {
+        TxBlock {
+            port,
+            payload: Vec::with_capacity(SLAB_BYTES),
+            deliveries: Vec::with_capacity(BLOCK_CLIENTS),
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.payload.clear();
+        self.deliveries.clear();
+    }
 }
 
 #[cfg(target_os = "linux")]
-#[derive(Default)]
 struct LinuxTxScratch {
     addrs: Vec<libc::sockaddr_in>,
     iovs: Vec<libc::iovec>,
-    iov_ranges: Vec<(usize, usize)>,
     cmsgs: Vec<[u64; 4]>,
     msgs: Vec<libc::mmsghdr>,
     segs: Vec<usize>,
+    fallback: Vec<(SocketAddr, *const u8, usize)>,
+    gso_ok: [bool; 64],
 }
 
-// SAFETY: `LinuxTxScratch` is owned exclusively by one `WorkerTx` and only holds
-// transient pointers populated and consumed within a single `send_batch_linux` call.
+#[cfg(target_os = "linux")]
+impl Default for LinuxTxScratch {
+    fn default() -> Self {
+        LinuxTxScratch {
+            addrs: Vec::with_capacity(BATCH),
+            iovs: Vec::with_capacity(BATCH),
+            cmsgs: vec![[0u64; 4]; BATCH],
+            msgs: Vec::with_capacity(BATCH),
+            segs: Vec::with_capacity(BATCH),
+            fallback: Vec::with_capacity(BATCH),
+            gso_ok: [true; 64],
+        }
+    }
+}
+
+// SAFETY: `LinuxTxScratch` is owned exclusively by one sender thread and its transient
+// pointers are populated and consumed within a single `flush_batch_linux` call.
 #[cfg(target_os = "linux")]
 unsafe impl Send for LinuxTxScratch {}
 
-/// Per-worker TX batcher: processes whole sockets exclusively with zero locking and
-/// reuses pooled buffers + Linux `sendmmsg` GSO scatter-gather `iovec` scratch across ticks.
-pub struct WorkerTx {
-    cur_sock: usize,
-    queue: Vec<Out>,
-    pool: Vec<Vec<u8>>,
-    #[cfg(target_os = "linux")]
-    scratch: LinuxTxScratch,
+struct SenderState {
+    ready: VecDeque<TxBlock>,
+    free_by_port: Vec<Vec<TxBlock>>,
+    shutdown: bool,
 }
 
-impl Default for WorkerTx {
-    fn default() -> Self {
-        WorkerTx {
-            cur_sock: usize::MAX,
-            queue: Vec::with_capacity(BATCH),
-            pool: Vec::with_capacity(64),
-            #[cfg(target_os = "linux")]
-            scratch: LinuxTxScratch::default(),
+struct SenderGroup {
+    st: Mutex<SenderState>,
+    cv_ready: Condvar,
+    cv_free: Condvar,
+}
+
+/// Decoupled asynchronous per-port UDP TX pool.
+/// Each port has a bounded `RING_DEPTH`-block slab ring owned strictly by one dedicated
+/// `SenderGroup` thread (zero `sk_lock` contention, strict per-port ordering, overlapped
+/// kernel `sendmmsg` + `UDP_SEGMENT` GSO transmission across the full 50 ms tick window!).
+pub struct AsyncTx {
+    n_ports: usize,
+    groups: Vec<Arc<SenderGroup>>,
+    port_group: Vec<usize>,
+    handles: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl AsyncTx {
+    pub fn new(n_ports: usize, n_senders: usize, stats: Arc<NetStats>) -> Self {
+        let n_ports = n_ports.max(1);
+        let n_groups = n_senders.clamp(1, n_ports);
+        let mut groups = Vec::with_capacity(n_groups);
+        for _ in 0..n_groups {
+            groups.push(Arc::new(SenderGroup {
+                st: Mutex::new(SenderState {
+                    ready: VecDeque::with_capacity(n_ports * RING_DEPTH),
+                    free_by_port: (0..n_ports).map(|_| Vec::with_capacity(RING_DEPTH)).collect(),
+                    shutdown: false,
+                }),
+                cv_ready: Condvar::new(),
+                cv_free: Condvar::new(),
+            }));
+        }
+        let mut port_group = Vec::with_capacity(n_ports);
+        for port in 0..n_ports {
+            let g = port % n_groups;
+            port_group.push(g);
+            let mut st = groups[g].st.lock().unwrap();
+            for _ in 0..RING_DEPTH {
+                st.free_by_port[port].push(TxBlock::new(port));
+            }
+        }
+
+        let mut handles = Vec::with_capacity(n_groups);
+        for (gi, grp) in groups.iter().enumerate() {
+            let grp = grp.clone();
+            let stats = stats.clone();
+            let h = std::thread::Builder::new()
+                .name(format!("tx-{gi}"))
+                .spawn(move || sender_loop(grp, stats))
+                .expect("spawn tx sender");
+            handles.push(h);
+        }
+
+        AsyncTx { n_ports, groups, port_group, handles }
+    }
+
+    #[inline]
+    fn take_block(&self, port: usize) -> TxBlock {
+        let p = port.min(self.n_ports - 1);
+        let grp = &self.groups[self.port_group[p]];
+        let mut st = grp.st.lock().unwrap();
+        loop {
+            if let Some(mut b) = st.free_by_port[p].pop() {
+                b.clear();
+                return b;
+            }
+            st = grp.cv_free.wait(st).unwrap();
         }
     }
+
+    #[inline]
+    fn submit_block(&self, block: TxBlock) {
+        let p = block.port.min(self.n_ports - 1);
+        let grp = &self.groups[self.port_group[p]];
+        let mut st = grp.st.lock().unwrap();
+        if block.deliveries.is_empty() {
+            st.free_by_port[p].push(block);
+            grp.cv_free.notify_all();
+        } else {
+            st.ready.push_back(block);
+            grp.cv_ready.notify_one();
+        }
+    }
+}
+
+impl Drop for AsyncTx {
+    fn drop(&mut self) {
+        for grp in &self.groups {
+            let mut st = grp.st.lock().unwrap();
+            st.shutdown = true;
+            grp.cv_ready.notify_all();
+            grp.cv_free.notify_all();
+        }
+        for h in self.handles.drain(..) {
+            let _ = h.join();
+        }
+    }
+}
+
+fn sender_loop(grp: Arc<SenderGroup>, stats: Arc<NetStats>) {
+    #[cfg(target_os = "linux")]
+    let mut scratch = LinuxTxScratch::default();
+
+    loop {
+        let mut block = {
+            let mut st = grp.st.lock().unwrap();
+            loop {
+                if let Some(b) = st.ready.pop_front() {
+                    break b;
+                }
+                if st.shutdown {
+                    return;
+                }
+                st = grp.cv_ready.wait(st).unwrap();
+            }
+        };
+
+        let port = block.port;
+        if let Some(sock) = sockets().get(port) {
+            #[cfg(target_os = "linux")]
+            let (dropped, bytes) = send_block_linux(sock, port, &block, &mut scratch);
+            #[cfg(not(target_os = "linux"))]
+            let (dropped, bytes) = send_block_portable(sock, &block);
+
+            stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
+            if dropped > 0 {
+                stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
+            }
+        }
+
+        block.clear();
+        let mut st = grp.st.lock().unwrap();
+        st.free_by_port[port].push(block);
+        grp.cv_free.notify_all();
+    }
+}
+
+/// Per-worker TX handle: packs snapshots directly into the active port's contiguous
+/// `TxBlock` slab with zero intermediate copies, flushing full blocks asynchronously
+/// to the port's dedicated `SenderGroup` thread.
+#[derive(Default)]
+pub struct WorkerTx {
+    cur: Option<TxBlock>,
 }
 
 impl WorkerTx {
     #[inline]
-    pub fn set_sock(&mut self, sock_idx: usize, stats: &NetStats) {
-        if self.cur_sock != sock_idx {
-            self.flush(stats);
-            self.cur_sock = sock_idx;
+    pub fn begin_port(&mut self, port: usize, pool: &AsyncTx) {
+        if let Some(b) = self.cur.take() {
+            pool.submit_block(b);
+        }
+        self.cur = Some(pool.take_block(port));
+    }
+
+    #[inline]
+    pub fn end_port(&mut self, pool: &AsyncTx) {
+        if let Some(b) = self.cur.take() {
+            pool.submit_block(b);
         }
     }
 
     #[inline]
-    fn take_buf(&mut self) -> Vec<u8> {
-        let mut b = self.pool.pop().unwrap_or_else(|| Vec::with_capacity(4 * DGRAM_MAX));
-        b.clear();
-        b
-    }
-
-    #[inline]
-    fn return_buf(&mut self, b: Vec<u8>) {
-        if b.capacity() > 0 && self.pool.len() < 128 {
-            self.pool.push(b);
+    fn ensure_room(&mut self, need_bytes: usize, pool: &AsyncTx) -> &mut TxBlock {
+        let need_flush = match self.cur.as_ref() {
+            Some(b) => {
+                !b.deliveries.is_empty()
+                    && (b.deliveries.len() >= BLOCK_CLIENTS || b.payload.len() + need_bytes > SLAB_BYTES)
+            }
+            None => false,
+        };
+        if need_flush {
+            let old = self.cur.take().unwrap();
+            let port = old.port;
+            pool.submit_block(old);
+            self.cur = Some(pool.take_block(port));
         }
-    }
-
-    #[inline]
-    fn push(&mut self, out: Out, stats: &NetStats) {
-        self.queue.push(out);
-        if self.queue.len() >= BATCH {
-            self.flush(stats);
-        }
-    }
-
-    pub fn flush(&mut self, stats: &NetStats) {
-        if self.queue.is_empty() || self.cur_sock >= sockets().len() {
-            return;
-        }
-        let sock = &sockets()[self.cur_sock];
-        #[cfg(target_os = "linux")]
-        let (dropped, bytes) = send_batch_linux(sock, &self.queue, &mut self.scratch);
-        #[cfg(not(target_os = "linux"))]
-        let (dropped, bytes) = send_batch_portable(sock, &self.queue);
-
-        stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
-        if dropped > 0 {
-            stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
-        }
-        let mut drained = std::mem::take(&mut self.queue);
-        for o in drained.drain(..) {
-            self.return_buf(o.buf);
-            self.return_buf(o.rel_prefix);
-            self.return_buf(o.shared_hdrs);
-        }
-        self.queue = drained;
+        self.cur.as_mut().expect("begin_port must be called before send_tick")
     }
 }
 
 #[inline]
-fn send_out_portable(sock: &UdpSocket, o: &Out) -> (usize, usize) {
+fn send_slice_portable(sock: &UdpSocket, addr: SocketAddr, data: &[u8]) -> (usize, usize) {
     let (mut dropped, mut bytes) = (0usize, 0usize);
-    if !o.rel_prefix.is_empty() {
-        for d in o.rel_prefix.chunks(DGRAM_MAX) {
-            match sock.send_to(d, o.addr) {
-                Ok(n) => bytes += n,
-                Err(_) => dropped += 1,
-            }
-        }
-    }
-    if let Some(sh) = &o.shared {
-        let k = sh.len() / TILE_SEG_BYTES;
-        let mut dgram = [0u8; DGRAM_MAX];
-        for j in 0..k {
-            dgram[..DATA_HDR].copy_from_slice(&o.shared_hdrs[j * DATA_HDR..(j + 1) * DATA_HDR]);
-            dgram[DATA_HDR..].copy_from_slice(&sh[j * TILE_SEG_BYTES..(j + 1) * TILE_SEG_BYTES]);
-            match sock.send_to(&dgram, o.addr) {
-                Ok(n) => bytes += n,
-                Err(_) => dropped += 1,
-            }
-        }
-    }
-    for d in o.buf.chunks(DGRAM_MAX) {
-        match sock.send_to(d, o.addr) {
+    for d in data.chunks(DGRAM_MAX) {
+        match sock.send_to(d, addr) {
             Ok(n) => bytes += n,
             Err(_) => dropped += 1,
         }
@@ -898,69 +1011,36 @@ fn send_out_portable(sock: &UdpSocket, o: &Out) -> (usize, usize) {
     (dropped, bytes)
 }
 
+#[cfg(not(target_os = "linux"))]
+fn send_block_portable(sock: &UdpSocket, block: &TxBlock) -> (usize, usize) {
+    let (mut dropped, mut bytes) = (0, 0);
+    for d in &block.deliveries {
+        let (dr, by) = send_slice_portable(sock, d.addr, &block.payload[d.off..d.off + d.len]);
+        dropped += dr;
+        bytes += by;
+    }
+    (dropped, bytes)
+}
+
 #[cfg(target_os = "linux")]
-fn send_batch_linux(sock: &UdpSocket, q: &[Out], sc: &mut LinuxTxScratch) -> (usize, usize) {
+fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> (usize, usize) {
     use std::os::fd::AsRawFd;
     const SOL_UDP: libc::c_int = 17;
     const UDP_SEGMENT: libc::c_int = 103;
-    sc.addrs.clear();
-    sc.iovs.clear();
-    sc.iov_ranges.clear();
+
+    let n = sc.iovs.len();
+    if n == 0 {
+        return (0, 0);
+    }
     sc.msgs.clear();
-    sc.segs.clear();
-    if sc.cmsgs.len() < q.len() {
-        sc.cmsgs.resize(q.len(), [0u64; 4]);
-    }
-    let (mut v6_dropped, mut v6_bytes) = (0usize, 0usize);
-    for o in q {
-        match o.addr {
-            SocketAddr::V4(v4) => {
-                sc.addrs.push(libc::sockaddr_in {
-                    sin_family: libc::AF_INET as libc::sa_family_t,
-                    sin_port: v4.port().to_be(),
-                    sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(v4.ip().octets()) },
-                    sin_zero: [0; 8],
-                });
-                let iov_start = sc.iovs.len();
-                if !o.rel_prefix.is_empty() {
-                    sc.iovs.push(libc::iovec {
-                        iov_base: o.rel_prefix.as_ptr() as *mut _,
-                        iov_len: o.rel_prefix.len(),
-                    });
-                }
-                if let Some(sh) = &o.shared {
-                    let k = sh.len() / TILE_SEG_BYTES;
-                    for j in 0..k {
-                        sc.iovs.push(libc::iovec {
-                            iov_base: unsafe { o.shared_hdrs.as_ptr().add(j * DATA_HDR) } as *mut _,
-                            iov_len: DATA_HDR,
-                        });
-                        sc.iovs.push(libc::iovec {
-                            iov_base: unsafe { sh.as_ptr().add(j * TILE_SEG_BYTES) } as *mut _,
-                            iov_len: TILE_SEG_BYTES,
-                        });
-                    }
-                }
-                sc.iovs.push(libc::iovec { iov_base: o.buf.as_ptr() as *mut _, iov_len: o.buf.len() });
-                sc.iov_ranges.push((iov_start, sc.iovs.len() - iov_start));
-                sc.segs.push(o.segs);
-            }
-            SocketAddr::V6(_) => {
-                let (d, b) = send_out_portable(sock, o);
-                v6_dropped += d;
-                v6_bytes += b;
-            }
-        }
-    }
-    let n = sc.iov_ranges.len();
+    let use_gso = sc.gso_ok[port & 63];
     for i in 0..n {
         let mut h: libc::msghdr = unsafe { std::mem::zeroed() };
-        let (iov_start, iov_len) = sc.iov_ranges[i];
         h.msg_name = &mut sc.addrs[i] as *mut _ as *mut _;
         h.msg_namelen = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
-        h.msg_iov = unsafe { sc.iovs.as_mut_ptr().add(iov_start) };
-        h.msg_iovlen = iov_len as _;
-        if sc.segs[i] > 1 {
+        h.msg_iov = unsafe { sc.iovs.as_mut_ptr().add(i) };
+        h.msg_iovlen = 1;
+        if use_gso && sc.segs[i] > 1 {
             sc.cmsgs[i] = [0u64; 4];
             unsafe {
                 h.msg_control = sc.cmsgs[i].as_mut_ptr() as *mut _;
@@ -974,135 +1054,251 @@ fn send_batch_linux(sock: &UdpSocket, q: &[Out], sc: &mut LinuxTxScratch) -> (us
         }
         sc.msgs.push(libc::mmsghdr { msg_hdr: h, msg_len: 0 });
     }
-    let (mut done, mut bytes) = (0usize, 0usize);
-    while done < sc.msgs.len() {
-        let r = unsafe { libc::sendmmsg(sock.as_raw_fd(), sc.msgs[done..].as_mut_ptr(), (sc.msgs.len() - done) as u32, 0) };
-        if r <= 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == ErrorKind::Interrupted {
+
+    let (mut done, mut bytes, mut dropped) = (0usize, 0usize, 0usize);
+    let mut eagain_retries = 0u8;
+    while done < n {
+        let r = unsafe {
+            libc::sendmmsg(
+                sock.as_raw_fd(),
+                sc.msgs[done..].as_mut_ptr(),
+                (n - done) as u32,
+                libc::MSG_DONTWAIT,
+            )
+        };
+        if r > 0 {
+            for m in &sc.msgs[done..done + r as usize] {
+                bytes += m.msg_len as usize;
+            }
+            done += r as usize;
+            eagain_retries = 0;
+            continue;
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() == ErrorKind::Interrupted {
+            continue;
+        }
+        if err.kind() == ErrorKind::WouldBlock || err.raw_os_error() == Some(libc::ENOBUFS) {
+            if eagain_retries < 4 {
+                eagain_retries += 1;
+                std::thread::yield_now();
                 continue;
             }
-            // If kernel/NIC rejects UDP_SEGMENT GSO (EINVAL/EIO/EPERM), fall back to plain datagrams.
-            if matches!(err.raw_os_error(), Some(libc::EINVAL | libc::EIO | libc::EPERM)) {
-                for o in q.iter().filter(|o| o.addr.is_ipv4()).skip(done) {
-                    let (d, b) = send_out_portable(sock, o);
-                    v6_dropped += d;
-                    bytes += b;
-                }
-                return (v6_dropped, v6_bytes + bytes);
+            dropped += sc.segs[done..].iter().sum::<usize>();
+            break;
+        }
+        if use_gso
+            && matches!(
+                err.raw_os_error(),
+                Some(libc::EINVAL | libc::EOPNOTSUPP | libc::ENOPROTOOPT | libc::EIO | libc::EPERM | libc::EMSGSIZE)
+            )
+        {
+            sc.gso_ok[port & 63] = false;
+            for &(addr, ptr, len) in &sc.fallback[done..] {
+                let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+                let (dr, by) = send_slice_portable(sock, addr, slice);
+                dropped += dr;
+                bytes += by;
             }
             break;
         }
-        for m in &sc.msgs[done..done + r as usize] {
-            bytes += m.msg_len as usize;
-        }
-        done += r as usize;
+        dropped += sc.segs[done];
+        done += 1;
     }
-    (v6_dropped + sc.segs[done..].iter().sum::<usize>(), v6_bytes + bytes)
-}
 
-#[cfg(not(target_os = "linux"))]
-fn send_batch_portable(sock: &UdpSocket, q: &[Out]) -> (usize, usize) {
-    let (mut dropped, mut bytes) = (0, 0);
-    for o in q {
-        let (d, b) = send_out_portable(sock, o);
-        dropped += d;
-        bytes += b;
-    }
+    sc.addrs.clear();
+    sc.iovs.clear();
+    sc.segs.clear();
+    sc.fallback.clear();
     (dropped, bytes)
 }
 
-/// Zero-copy direct datagram packer: writes reliable frames, chunks raw 13-byte
-/// STATE slices straight into S_STATE frames (no intermediate S_STATE frame build
-/// or re-parse!), and appends S_TICK_END.
-struct DirectPacker {
-    buf: Vec<u8>,
-    start: usize,
+#[cfg(target_os = "linux")]
+fn send_block_linux(sock: &UdpSocket, port: usize, block: &TxBlock, sc: &mut LinuxTxScratch) -> (usize, usize) {
+    sc.addrs.clear();
+    sc.iovs.clear();
+    sc.segs.clear();
+    sc.fallback.clear();
+    let (mut total_dropped, mut total_bytes) = (0usize, 0usize);
+    let max_chunk_bytes = MAX_GSO_SEGS * DGRAM_MAX;
+
+    for d in &block.deliveries {
+        let data = &block.payload[d.off..d.off + d.len];
+        let use_gso = sc.gso_ok[port & 63];
+        let SocketAddr::V4(v4) = d.addr else {
+            let (dr, by) = send_slice_portable(sock, d.addr, data);
+            total_dropped += dr;
+            total_bytes += by;
+            continue;
+        };
+        let sa = libc::sockaddr_in {
+            sin_family: libc::AF_INET as libc::sa_family_t,
+            sin_port: v4.port().to_be(),
+            sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(v4.ip().octets()) },
+            sin_zero: [0; 8],
+        };
+        let chunk_sz = if use_gso { max_chunk_bytes } else { DGRAM_MAX };
+        for chunk in data.chunks(chunk_sz) {
+            if sc.iovs.len() >= BATCH {
+                let (dr, by) = flush_batch_linux(sock, port, sc);
+                total_dropped += dr;
+                total_bytes += by;
+            }
+            let sgs = chunk.len().div_ceil(DGRAM_MAX);
+            sc.addrs.push(sa);
+            sc.iovs.push(libc::iovec { iov_base: chunk.as_ptr() as *mut _, iov_len: chunk.len() });
+            sc.segs.push(sgs);
+            sc.fallback.push((d.addr, chunk.as_ptr(), chunk.len()));
+        }
+    }
+    if !sc.iovs.is_empty() {
+        let (dr, by) = flush_batch_linux(sock, port, sc);
+        total_dropped += dr;
+        total_bytes += by;
+    }
+    (total_dropped, total_bytes)
+}
+
+/// Zero-copy direct-into-slab datagram packer: writes reliable frames, copies
+/// contiguous `grid.recs_bytes` spans straight into `S_STATE` frames (ONE `memcpy`!),
+/// and appends `S_TICK_END` directly inside the port's `TxBlock` payload slab.
+struct DirectPacker<'a> {
+    buf: &'a mut Vec<u8>,
+    snap_start: usize,
+    seg_start: usize,
     nrel_at: usize,
     n: u16,
     segs: usize,
-    seg_offset: usize,
+    overflow: bool,
     hdr: (u32, u32, u32, u32),
 }
 
-impl DirectPacker {
+impl<'a> DirectPacker<'a> {
     #[inline]
-    fn new(buf: Vec<u8>, hdr: (u32, u32, u32, u32)) -> Self {
-        Self::new_at(buf, hdr, 0)
-    }
-
-    #[inline]
-    fn new_at(buf: Vec<u8>, hdr: (u32, u32, u32, u32), seg_offset: usize) -> Self {
-        let mut p = DirectPacker { buf, start: 0, nrel_at: 0, n: 0, segs: 0, seg_offset, hdr };
+    fn new(buf: &'a mut Vec<u8>, hdr: (u32, u32, u32, u32)) -> Self {
+        let snap_start = buf.len();
+        let mut p = DirectPacker {
+            buf,
+            snap_start,
+            seg_start: snap_start,
+            nrel_at: 0,
+            n: 0,
+            segs: 0,
+            overflow: false,
+            hdr,
+        };
         p.open();
         p
     }
 
     #[inline]
     fn open(&mut self) {
-        self.start = self.buf.len();
+        if self.segs >= MAX_SNAP_SEGS {
+            self.overflow = true;
+            return;
+        }
+        self.seg_start = self.buf.len();
         let (s, a, t, r) = self.hdr;
-        self.nrel_at = put_data_header(&mut self.buf, s, a, t, r, (self.seg_offset + self.segs) as u8, 0);
+        self.nrel_at = put_data_header(self.buf, s, a, t, r, self.segs as u8, 0);
         self.n = 0;
         self.segs += 1;
     }
 
     #[inline]
     fn room(&self) -> usize {
-        DGRAM_MAX - (self.buf.len() - self.start)
+        DGRAM_MAX - (self.buf.len() - self.seg_start)
     }
 
     #[inline]
     fn has_content(&self) -> bool {
-        self.buf.len() - self.start > DATA_HDR
+        self.buf.len() - self.seg_start > DATA_HDR
     }
 
     #[inline]
     fn next_seg(&mut self) {
-        set_nrel(&mut self.buf, self.nrel_at, self.n);
-        self.buf.resize(self.start + DGRAM_MAX, 0);
+        if self.overflow {
+            return;
+        }
+        set_nrel(self.buf, self.nrel_at, self.n);
+        self.buf.resize(self.seg_start + DGRAM_MAX, 0);
         self.open();
     }
 
     #[inline]
     fn rel(&mut self, seq: u32, body: &[u8]) {
+        if self.overflow {
+            return;
+        }
         if REL_HDR + body.len() > self.room() && self.has_content() {
             self.next_seg();
+            if self.overflow {
+                return;
+            }
         }
-        put_rel(&mut self.buf, seq, body);
+        put_rel(self.buf, seq, body);
         self.n += 1;
     }
 
-    /// Pack contiguous raw 13-byte STATE records directly into S_STATE frames
-    /// across datagram boundaries using bulk memcpy.
+    /// Copy contiguous grid `STATE` spans directly from `grid_recs` into `S_STATE` frames
+    /// across 1,400-byte segment boundaries with ONE single `memcpy` per span chunk!
     #[inline]
-    fn raw_state(&mut self, tick: u32, mut recs: &[u8]) {
+    fn pack_spans(&mut self, tick: u32, spans: &[(u32, u32)], total_rows: usize, grid_recs: &[u8]) {
+        if total_rows == 0 || self.overflow {
+            return;
+        }
         const STATE_HDR: usize = 9; // u16 len + u8 op + u32 tick + u16 n
         let tick_le = tick.to_le_bytes();
-        while !recs.is_empty() {
+        let mut remaining = total_rows;
+        let mut sp_idx = 0usize;
+        let mut sp_off = 0usize;
+
+        while remaining > 0 && !self.overflow {
             let fit = self.room().saturating_sub(STATE_HDR) / STATE_RECORD;
             if fit == 0 {
                 self.next_seg();
                 continue;
             }
-            let k = fit.min(recs.len() / STATE_RECORD);
-            let bytes = k * STATE_RECORD;
+            let count = fit.min(remaining);
+            let bytes = count * STATE_RECORD;
             let body_len = (1 + 4 + 2 + bytes) as u16;
             self.buf.extend_from_slice(&body_len.to_le_bytes());
             self.buf.push(S_STATE);
             self.buf.extend_from_slice(&tick_le);
-            self.buf.extend_from_slice(&(k as u16).to_le_bytes());
-            self.buf.extend_from_slice(&recs[..bytes]);
-            recs = &recs[bytes..];
+            self.buf.extend_from_slice(&(count as u16).to_le_bytes());
+
+            let mut filled = 0usize;
+            while filled < count {
+                let (first, stop) = spans[sp_idx];
+                let cur = first as usize + sp_off;
+                let avail = stop as usize - cur;
+                let take = avail.min(count - filled);
+                let src_off = cur * STATE_RECORD;
+                self.buf
+                    .extend_from_slice(&grid_recs[src_off..src_off + take * STATE_RECORD]);
+                filled += take;
+                if cur + take == stop as usize {
+                    sp_idx += 1;
+                    sp_off = 0;
+                } else {
+                    sp_off += take;
+                }
+            }
+            remaining -= count;
         }
     }
 
-    /// Append the 21-byte core S_TICK_END frame directly.
+    /// Append the 21-byte core `S_TICK_END` frame directly.
     #[inline]
     fn tick_end(&mut self, tick: u32, move_seq: u32, x: f32, y: f32, flags: u8, layer: u8) {
+        if self.overflow {
+            return;
+        }
         const TICK_END_FRAME_LEN: usize = 21; // u16 len(19) + u8 op + 18 bytes payload
         if self.room() < TICK_END_FRAME_LEN && self.has_content() {
             self.next_seg();
+            if self.overflow {
+                return;
+            }
         }
         self.buf.extend_from_slice(&19u16.to_le_bytes());
         self.buf.push(S_TICK_END);
@@ -1115,36 +1311,35 @@ impl DirectPacker {
     }
 
     #[inline]
-    fn finish(mut self) -> (Vec<u8>, usize) {
-        let total = self.seg_offset + self.segs;
-        set_nrel(&mut self.buf, self.nrel_at, self.n);
-        let nseg = total as u8;
-        for k in 0..self.segs {
-            self.buf[k * DGRAM_MAX + NSEG_AT] = nseg;
+    fn finish(self) -> Option<(usize, usize, usize)> {
+        if self.overflow {
+            self.buf.truncate(self.snap_start);
+            return None;
         }
-        (self.buf, self.segs)
-    }
-
-    #[inline]
-    fn finish_padded_prefix(mut self) -> (Vec<u8>, usize) {
-        set_nrel(&mut self.buf, self.nrel_at, self.n);
-        self.buf.resize(self.start + DGRAM_MAX, 0);
-        (self.buf, self.segs)
+        set_nrel(self.buf, self.nrel_at, self.n);
+        let nseg = self.segs as u8;
+        for k in 0..self.segs {
+            self.buf[self.snap_start + k * DGRAM_MAX + NSEG_AT] = nseg;
+        }
+        let len = self.buf.len() - self.snap_start;
+        Some((self.snap_start, len, self.segs))
     }
 }
 
-/// Lock-free per-client tick send using zero-alloc compacting `UdpTxState`,
-/// optional tile-shared `S_STATE` instancing (`iovec` zero-memcpy on Linux), and `WorkerTx`.
+/// Lock-free per-client tick send: packs reliable frames, grid `STATE` spans directly
+/// into the port's contiguous `TxBlock` slab, and flushes full blocks asynchronously.
 #[allow(clippy::too_many_arguments)]
 pub fn send_tick(
     s: &Session,
     tx_st: &mut UdpTxState,
     wtx: &mut WorkerTx,
+    tx_pool: &AsyncTx,
     events: &[u8],
     bcast: &[Arc<Vec<u8>>],
     rel: &[u8],
-    shared_tile: Option<&Arc<Vec<u8>>>,
-    raw_state: &[u8],
+    spans: &[(u32, u32)],
+    total_rows: usize,
+    grid_recs: &[u8],
     tick: u32,
     move_seq: u32,
     x: f32,
@@ -1177,105 +1372,13 @@ pub fn send_tick(
     let recv_next = s.recv_next.load(Ordering::Acquire);
     let hdr = (s.id, recv_next, tick, tx_st.next_seq);
 
-    let shared_k = shared_tile.map(|sh| sh.len() / TILE_SEG_BYTES).unwrap_or(0);
-    let has_due_rel = tx_st
-        .msgs
-        .iter()
-        .any(|m| m.sent_tick == NEVER || tick.wrapping_sub(m.sent_tick) >= RESEND_TICKS);
+    // Estimate worst-case bytes needed in slab so the block never reallocates or overflows.
+    let est_state_segs = total_rows / 100 + 2;
+    let est_rel_segs = (tx_st.backlog().min(REL_BUDGET) / 600) + 4;
+    let est_bytes = ((est_state_segs + est_rel_segs + 2).min(MAX_SNAP_SEGS)) * DGRAM_MAX;
+    let block = wtx.ensure_room(est_bytes, tx_pool);
 
-    // Use scatter-gather `iovec` tile instancing whenever there are no reliable frames to prefix
-    // (zero extra datagrams!) OR >= 2 full shared segments (saves >= 2.7 KB per viewer).
-    if shared_k > 0 && (!has_due_rel || shared_k >= 2) {
-        let sh = shared_tile.unwrap();
-        // Pack reliable frames (if any due) into `rel_prefix` first so wire order stays strictly
-        // reliable -> shared STATE -> private STATE -> TICK_END.
-        let mut rel_prefix = Vec::new();
-        let mut r_segs = 0usize;
-        if has_due_rel {
-            let mut rpk = DirectPacker::new_at(wtx.take_buf(), hdr, 0);
-            let mut sent_rel = 0usize;
-            for m in tx_st.msgs.iter_mut() {
-                if m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) < RESEND_TICKS {
-                    continue;
-                }
-                if sent_rel > 0 && sent_rel + m.len as usize > REL_BUDGET {
-                    break;
-                }
-                let off = m.off as usize;
-                let len = m.len as usize;
-                rpk.rel(m.seq, &tx_st.buf[off..off + len]);
-                m.sent_tick = tick;
-                sent_rel += len;
-            }
-            let (rbuf, rcnt) = rpk.finish_padded_prefix();
-            rel_prefix = rbuf;
-            r_segs = rcnt;
-        }
-
-        // Pack private STATE + TICK_END starting at seg_offset = r_segs + shared_k
-        let mut tpk = DirectPacker::new_at(wtx.take_buf(), hdr, r_segs + shared_k);
-        tpk.raw_state(tick, raw_state);
-        tpk.tick_end(tick, move_seq, x, y, flags, layer);
-        let (tail_buf, t_segs) = tpk.finish();
-
-        let total_segs = r_segs + shared_k + t_segs;
-        let nseg = total_segs as u8;
-        for j in 0..r_segs {
-            rel_prefix[j * DGRAM_MAX + NSEG_AT] = nseg;
-        }
-        let mut shared_hdrs = wtx.take_buf();
-        shared_hdrs.reserve(shared_k * DATA_HDR);
-        let (sid, ack, tk, rnext) = hdr;
-        for j in 0..shared_k {
-            put_data_header(&mut shared_hdrs, sid, ack, tk, rnext, (r_segs + j) as u8, nseg);
-        }
-
-        let total_bytes = (rel_prefix.len() + shared_k * DGRAM_MAX + tail_buf.len()) as u64;
-        if total_segs <= MAX_SEGS {
-            wtx.push(
-                Out {
-                    addr: s.addr,
-                    rel_prefix,
-                    shared_hdrs,
-                    shared: Some(sh.clone()),
-                    buf: tail_buf,
-                    segs: total_segs,
-                },
-                stats,
-            );
-            return total_bytes;
-        }
-        // Pathological >40 segment fallback: materialize into MAX_SEGS chunks
-        let mut flat = Vec::with_capacity(total_bytes as usize);
-        flat.extend_from_slice(&rel_prefix);
-        for j in 0..shared_k {
-            flat.extend_from_slice(&shared_hdrs[j * DATA_HDR..(j + 1) * DATA_HDR]);
-            flat.extend_from_slice(&sh[j * TILE_SEG_BYTES..(j + 1) * TILE_SEG_BYTES]);
-        }
-        flat.extend_from_slice(&tail_buf);
-        wtx.return_buf(rel_prefix);
-        wtx.return_buf(shared_hdrs);
-        wtx.return_buf(tail_buf);
-        for chunk in flat.chunks(MAX_SEGS * DGRAM_MAX) {
-            let sgs = chunk.len().div_ceil(DGRAM_MAX);
-            let mut b = wtx.take_buf();
-            b.extend_from_slice(chunk);
-            wtx.push(
-                Out {
-                    addr: s.addr,
-                    rel_prefix: Vec::new(),
-                    shared_hdrs: Vec::new(),
-                    shared: None,
-                    buf: b,
-                    segs: sgs,
-                },
-                stats,
-            );
-        }
-        return total_bytes;
-    }
-
-    let mut pk = DirectPacker::new(wtx.take_buf(), hdr);
+    let mut pk = DirectPacker::new(&mut block.payload, hdr);
     let mut sent_rel = 0usize;
     for m in tx_st.msgs.iter_mut() {
         if m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) < RESEND_TICKS {
@@ -1290,50 +1393,20 @@ pub fn send_tick(
         m.sent_tick = tick;
         sent_rel += len;
     }
-    // If a single shared tile segment fell back here (to avoid wasting a padded rel_prefix datagram),
-    // append its 105 pre-collected records right after the reliable frames!
-    if shared_k > 0 {
-        let sh = shared_tile.unwrap();
-        for seg in sh.chunks_exact(TILE_SEG_BYTES) {
-            pk.raw_state(tick, &seg[9..9 + TILE_SEG_RECS * STATE_RECORD]);
-        }
-    }
-    pk.raw_state(tick, raw_state);
+    pk.pack_spans(tick, spans, total_rows, grid_recs);
     pk.tick_end(tick, move_seq, x, y, flags, layer);
-    let (buf, segs) = pk.finish();
-    let total = buf.len() as u64;
-    if segs <= MAX_SEGS {
-        wtx.push(
-            Out {
-                addr: s.addr,
-                rel_prefix: Vec::new(),
-                shared_hdrs: Vec::new(),
-                shared: None,
-                buf,
-                segs,
-            },
-            stats,
-        );
-    } else {
-        for chunk in buf.chunks(MAX_SEGS * DGRAM_MAX) {
-            let sgs = chunk.len().div_ceil(DGRAM_MAX);
-            let mut b = wtx.take_buf();
-            b.extend_from_slice(chunk);
-            wtx.push(
-                Out {
-                    addr: s.addr,
-                    rel_prefix: Vec::new(),
-                    shared_hdrs: Vec::new(),
-                    shared: None,
-                    buf: b,
-                    segs: sgs,
-                },
-                stats,
-            );
+
+    match pk.finish() {
+        Some((off, len, _segs)) => {
+            block.deliveries.push(Delivery { addr: s.addr, off, len });
+            len as u64
         }
-        wtx.return_buf(buf);
+        None => {
+            stats.slow_kicks.fetch_add(1, Ordering::Relaxed);
+            s.kill.store(true, Ordering::Relaxed);
+            0
+        }
     }
-    total
 }
 
 #[cfg(test)]
@@ -1365,13 +1438,17 @@ mod tests {
 
     #[test]
     fn direct_packer_splits_across_1400b_segments_with_exact_nseg() {
-        let mut pk = DirectPacker::new(Vec::with_capacity(4096), (99, 1, 42, 3));
+        let mut buf = Vec::with_capacity(8192);
+        let mut pk = DirectPacker::new(&mut buf, (99, 1, 42, 3));
         pk.rel(1, &[0u8; 600]);
         pk.rel(2, &[0u8; 900]); // forces segment split
-        let raw = vec![0xAAu8; 250 * STATE_RECORD]; // 3,250 bytes -> spans multiple segments
-        pk.raw_state(42, &raw);
+        let grid_recs = vec![0xAAu8; 300 * STATE_RECORD];
+        let spans = [(0u32, 120u32), (150u32, 280u32)]; // 250 records across 2 disjoint spans
+        pk.pack_spans(42, &spans, 250, &grid_recs);
         pk.tick_end(42, 10, 123.0, 456.0, 0x05, 1);
-        let (buf, segs) = pk.finish();
+        let (off, len, segs) = pk.finish().expect("must fit within 255 segments");
+        assert_eq!(off, 0);
+        assert_eq!(len, buf.len());
         assert!(segs >= 4);
         assert_eq!(buf.len().div_ceil(DGRAM_MAX), segs);
         for (i, chunk) in buf.chunks(DGRAM_MAX).enumerate() {
