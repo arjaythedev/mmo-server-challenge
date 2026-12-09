@@ -1,0 +1,375 @@
+// Lean core-loop client: HELLO / MOVE / USE over the official bridge.
+import { C, S, P } from './protocol.js';
+import { W, createSplitter } from './wire.js';
+
+const OUTCOMES = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
+const REJECT = {
+  15: 'Use needs a second to cool down',
+  16: 'Layer not allowed here',
+  17: 'Layer locked',
+};
+
+const $ = (s) => document.querySelector(s);
+const canvas = $('#scene');
+const ctx = canvas.getContext('2d');
+const posEl = $('#pos');
+const balEl = $('#bal');
+const tickEl = $('#tick');
+const toastEl = $('#toast');
+
+let ws = null;
+let CW = 0;
+let CH = 0;
+let zoom = 2.4;
+const cam = { x: P.WORLD_SIZE / 2, y: P.WORLD_SIZE / 2 };
+
+const me = {
+  id: 0,
+  x: 0,
+  y: 0,
+  rx: 0,
+  ry: 0,
+  hx: 1,
+  hy: 0,
+  name: '',
+  tick: 0,
+  layer: 0,
+  flags: 0,
+};
+const ents = new Map();
+let hotspot = null; // { x, y, r, tick }
+let balance = 0;
+let moveSeq = 0;
+let useSeq = 0;
+let dir = [0, 0];
+const keys = new Set();
+let toastTimer = 0;
+let lastHud = 0;
+
+function send(w) {
+  if (ws && ws.readyState === 1) ws.send(w.bytes());
+}
+
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2800);
+}
+
+function sanitizeName(raw) {
+  let s = '';
+  for (const ch of String(raw)) {
+    const c = ch.charCodeAt(0);
+    const ok =
+      (c >= 48 && c <= 57) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      ch === ' ' ||
+      ch === '_' ||
+      ch === '-' ||
+      ch === '.';
+    if (ok) s += ch;
+  }
+  s = s.trim().slice(0, 16);
+  return s || 'Wanderer';
+}
+
+function connect(name) {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.binaryType = 'arraybuffer';
+  const onBytes = createSplitter(handle);
+  ws.onopen = () => send(new W(C.HELLO).str(name));
+  ws.onmessage = (ev) => onBytes(new Uint8Array(ev.data));
+  ws.onclose = () => toast('Connection closed — reload to rejoin');
+  $('#join').classList.add('hidden');
+}
+
+function handle(op, r) {
+  switch (op) {
+    case S.WELCOME: {
+      me.id = r.u32();
+      me.tick = r.u32();
+      me.x = me.rx = r.f32();
+      me.y = me.ry = r.f32();
+      me.name = r.str();
+      cam.x = me.rx;
+      cam.y = me.ry;
+      toast(`Joined as ${me.name}`);
+      break;
+    }
+    case S.STATE: {
+      const tick = r.u32();
+      const n = r.u16();
+      for (let i = 0; i < n; i++) {
+        const id = r.u32();
+        const x = r.f32();
+        const y = r.f32();
+        const flags = r.u8();
+        let e = ents.get(id);
+        if (!e) {
+          e = { id, x, y, rx: x, ry: y, hx: 1, hy: 0, name: '', flags, tick };
+          ents.set(id, e);
+        } else {
+          const dx = x - e.x;
+          const dy = y - e.y;
+          if (dx * dx + dy * dy > 0.01) {
+            const l = Math.hypot(dx, dy);
+            e.hx = dx / l;
+            e.hy = dy / l;
+          }
+          e.x = x;
+          e.y = y;
+          e.flags = flags;
+          e.tick = tick;
+        }
+      }
+      break;
+    }
+    case S.LEAVE: {
+      r.u32();
+      const n = r.u16();
+      for (let i = 0; i < n; i++) ents.delete(r.u32());
+      break;
+    }
+    case S.INFO: {
+      const id = r.u32();
+      const name = r.str();
+      let e = ents.get(id);
+      if (!e) {
+        e = { id, x: 0, y: 0, rx: NaN, ry: NaN, hx: 1, hy: 0, name, flags: 0, tick: 0 };
+        ents.set(id, e);
+      } else {
+        e.name = name;
+      }
+      break;
+    }
+    case S.RESULT: {
+      r.u32();
+      const outcome = r.u16();
+      balance = r.u64();
+      toast(`Use: ${OUTCOMES[outcome] || outcome} · balance ${balance}`);
+      break;
+    }
+    case S.HOTSPOT: {
+      const tick = r.u32();
+      hotspot = { tick, x: r.f32(), y: r.f32(), r: r.f32() };
+      break;
+    }
+    case S.TICK_END: {
+      me.tick = r.u32();
+      r.u32(); // lastMoveSeq
+      const x = r.f32();
+      const y = r.f32();
+      const dx = x - me.x;
+      const dy = y - me.y;
+      if (dx * dx + dy * dy > 0.01) {
+        const l = Math.hypot(dx, dy);
+        me.hx = dx / l;
+        me.hy = dy / l;
+      }
+      me.x = x;
+      me.y = y;
+      me.flags = r.u8();
+      me.layer = r.p < r.end ? r.u8() : 0;
+      break;
+    }
+    case S.REJECT: {
+      const _rop = r.u8();
+      const reason = r.u8();
+      toast(REJECT[reason] || `Rejected (${reason})`);
+      break;
+    }
+    default:
+      // Extension opcodes (≥ 0xA0) ignored until a game exists.
+      break;
+  }
+}
+
+function updateDir() {
+  let dx = 0;
+  let dy = 0;
+  if (keys.has('w') || keys.has('arrowup')) dy -= 1;
+  if (keys.has('s') || keys.has('arrowdown')) dy += 1;
+  if (keys.has('a') || keys.has('arrowleft')) dx -= 1;
+  if (keys.has('d') || keys.has('arrowright')) dx += 1;
+  if (dx !== dir[0] || dy !== dir[1]) {
+    dir = [dx, dy];
+    send(new W(C.MOVE).u32(++moveSeq).f32(dx).f32(dy));
+  }
+}
+
+function sendUse() {
+  if (!me.id) return;
+  send(new W(C.USE).u32(++useSeq));
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || !me.id) return;
+  const k = e.key.toLowerCase();
+  if (e.code === 'Space' || k === 'e') {
+    e.preventDefault();
+    if (!e.repeat) sendUse();
+    return;
+  }
+  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+    e.preventDefault();
+    keys.add(k);
+    updateDir();
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.key.toLowerCase());
+  updateDir();
+});
+
+window.addEventListener('blur', () => {
+  keys.clear();
+  updateDir();
+});
+
+$('#join-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  connect(sanitizeName($('#join-name').value));
+});
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  CW = window.innerWidth;
+  CH = window.innerHeight;
+  canvas.width = Math.floor(CW * dpr);
+  canvas.height = Math.floor(CH * dpr);
+  canvas.style.width = CW + 'px';
+  canvas.style.height = CH + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+const sx = (x) => (x - cam.x) * zoom + CW / 2;
+const sy = (y) => (y - cam.y) * zoom + CH / 2;
+
+function lerpEntity(e, k) {
+  if (Number.isNaN(e.rx)) {
+    e.rx = e.x;
+    e.ry = e.y;
+  }
+  e.rx += (e.x - e.rx) * k;
+  e.ry += (e.y - e.ry) * k;
+  if (Math.hypot(e.x - e.rx, e.y - e.ry) > 60) {
+    e.rx = e.x;
+    e.ry = e.y;
+  }
+}
+
+function drawGrid() {
+  const cell = 100;
+  const x0 = cam.x - CW / 2 / zoom;
+  const y0 = cam.y - CH / 2 / zoom;
+  const x1 = cam.x + CW / 2 / zoom;
+  const y1 = cam.y + CH / 2 / zoom;
+  const gx0 = Math.floor(x0 / cell) * cell;
+  const gy0 = Math.floor(y0 / cell) * cell;
+  ctx.strokeStyle = 'rgba(232,238,246,0.05)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = gx0; x <= x1; x += cell) {
+    ctx.moveTo(sx(x), sy(y0));
+    ctx.lineTo(sx(x), sy(y1));
+  }
+  for (let y = gy0; y <= y1; y += cell) {
+    ctx.moveTo(sx(x0), sy(y));
+    ctx.lineTo(sx(x1), sy(y));
+  }
+  ctx.stroke();
+
+  // world border
+  ctx.strokeStyle = 'rgba(196,163,90,0.35)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(sx(0), sy(0), P.WORLD_SIZE * zoom, P.WORLD_SIZE * zoom);
+}
+
+function drawHotspot() {
+  if (!hotspot) return;
+  const x = sx(hotspot.x);
+  const y = sy(hotspot.y);
+  const r = hotspot.r * zoom;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(232,93,93,0.12)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(232,93,93,0.65)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, 4, 0, Math.PI * 2);
+  ctx.fillStyle = '#e85d5d';
+  ctx.fill();
+}
+
+function drawActor(e, isMe) {
+  const x = sx(e.rx);
+  const y = sy(e.ry);
+  const r = isMe ? 7 : 5.5;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = isMe ? '#f0a060' : '#7ec8e3';
+  ctx.fill();
+  // facing tick
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + e.hx * (r + 6), y + e.hy * (r + 6));
+  ctx.strokeStyle = isMe ? '#ffe0c0' : '#c8e8f4';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  if (e.name) {
+    ctx.font = '11px "IBM Plex Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = isMe ? '#f0a060' : 'rgba(232,238,246,0.75)';
+    ctx.fillText(e.name, x, y - r - 6);
+  }
+}
+
+let lastFrame = performance.now();
+function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, (t - lastFrame) / 1000);
+  lastFrame = t;
+  const k = 1 - Math.pow(0.0005, dt);
+
+  if (me.id) {
+    lerpEntity(me, k);
+    cam.x = me.rx;
+    cam.y = me.ry;
+  }
+
+  for (const e of ents.values()) lerpEntity(e, k);
+
+  ctx.clearRect(0, 0, CW, CH);
+  drawGrid();
+  drawHotspot();
+
+  const list = [];
+  for (const e of ents.values()) {
+    if (e.id === me.id) continue;
+    list.push(e);
+  }
+  if (me.id) list.push(me);
+  list.sort((a, b) => a.ry - b.ry);
+  for (const e of list) drawActor(e, e === me);
+
+  if (t - lastHud > 100) {
+    lastHud = t;
+    if (me.id) {
+      posEl.textContent = `${me.rx.toFixed(0)}, ${me.ry.toFixed(0)}`;
+      balEl.textContent = String(balance);
+      tickEl.textContent = String(me.tick);
+    }
+  }
+}
+requestAnimationFrame(frame);
+
+// Debug handle for manual / automated checks.
+window.__fpm = { me, ents, get hotspot() { return hotspot; }, get balance() { return balance; }, get dir() { return dir; } };

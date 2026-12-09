@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a2332">
+<title>FantasyPilotMike</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Serif:wght@600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="scene"></canvas>
+  <div id="hud">
+    <div id="hud-top">
+      <div class="brand">FantasyPilotMike</div>
+      <div class="stat">pos <b id="pos">—</b> · bal <b id="bal">0</b> · tick <b id="tick">0</b></div>
+    </div>
+    <div id="hud-bottom">
+      <div id="keys">
+        <span><kbd>WASD</kbd> move</span>
+        <span><kbd>E</kbd> / <kbd>Space</kbd> use</span>
+      </div>
+      <div id="toast" role="status"></div>
+    </div>
+  </div>
+</div>
+
+<div id="join">
+  <form id="join-form">
+    <h1>FantasyPilotMike</h1>
+    <p>Open world on the core loop. Walk the map, tap use near the hotspot.</p>
+    <input id="join-name" maxlength="16" placeholder="Your name" autocomplete="off" required aria-label="Your name">
+    <button class="btn" type="submit">Enter</button>
+    <div class="join-keys">
+      <span><kbd>WASD</kbd> move</span>
+      <span><kbd>E</kbd> or <kbd>Space</kbd> use</span>
+    </div>
+  </form>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
