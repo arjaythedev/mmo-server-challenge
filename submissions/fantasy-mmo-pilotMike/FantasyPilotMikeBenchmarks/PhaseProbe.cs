@@ -6,7 +6,8 @@ namespace FantasyPilotMikeBenchmarks;
 /// <summary>
 /// Disc world at 500 / 2,000 / 5,000 settled swarmers.
 /// Prints phase milliseconds and bytes allocated per Step. Parallel.For stays
-/// off the tick until interest + pack is a serious share of the 50 ms budget.
+/// off the tick until interest + pack is a serious share of the 50 ms budget
+/// and Step has stopped allocating.
 /// </summary>
 internal static class PhaseProbe
 {

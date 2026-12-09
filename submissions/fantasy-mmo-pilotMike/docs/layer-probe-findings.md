@@ -99,9 +99,12 @@ Keep the sample on the Release density-map ramp at 1,500 or 2,000, where the tic
 
 ## Later, not this bug
 
-- `RentReliableBody` removes from the middle of a `List`. About 6 s own time in the timeline. A side index or a size-bucketed pool removes that without touching the ack contract.
-- `BuildInterest` is about 7% of user time. `Plan.md` already says to split ports with `Parallel.For` only after `Step` stops allocating.
-- `recvfrom` / `sendto` dominate running time. That is the socket path doing its job on macOS (`sendmmsg` is the Linux path).
+Done after the reliable-lane experiment, as a scale pass rather than a fix for the probe miss:
+
+- Reliable bodies are power-of-two buckets. A rent pops the last buffer of that class. The old free list removed from the middle.
+- Each session swaps its own two visible-id lists. The shared swap was reallocating every tick on the settled disc (~400 KB/step).
+- Interest and pack run with `Parallel.For` over the 16 ports. The 5k disc step fell from about 42 ms to about 10 ms. Pair counts did not change.
+- `recvfrom` / `sendto` dominate a Debug timeline when the tick is mostly asleep. That is the socket path on macOS (`sendmmsg` is the Linux path). It was not the 5k step.
 
 ## Reproduce
 

@@ -112,7 +112,7 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 - A session is a row in `World`: slot, monotonic player id, port, stripe, position, direction, reliable cursors, visible-id list.
 - Sixteen ingress actors and sixteen egress actors, one pair per bound port. Clients stay on the port they picked.
 - Player ids are never reused. A slot is not recycled until the snapshot that emits its `LEAVE` has been packed.
-- Snapshot parallelism, if the phase timers show interest + pack is the wall, is `Parallel.For` over the 16 ports. Each port gets private scratch. Still one `Step`, still one handoff per port. The 16 egress actors already send those sockets concurrently. Region actors are not the plan: a boundary exchange delays a neighbor who just walked inside 50 units, and that appearance has to be the same tick.
+- Snapshot parallelism is `Parallel.For` over the 16 ports. Each port gets private scratch (stamp, distance list, frame buffers, reliable-body buckets). Still one `Step`, still one handoff per port. The 16 egress actors already send those sockets concurrently. Region actors are not the plan: a boundary exchange delays a neighbor who just walked inside 50 units, and that appearance has to be the same tick.
 
 ### ADR-005 — The clock calls `World.Step`
 **Status:** accepted.
@@ -254,7 +254,9 @@ for (int i = 0; i < _live; i++)
 
 ### 7.2 Snapshot, per observer
 
-`_current` and `session.Visible` are two different `List<int>` instances. Swap the references at the end so the steady state does not allocate; the next observer starts by clearing `_current`, which is then the list the previous observer gave up. `_stamp` is indexed by player id and cleared from `_touched` before the next observer. `_scratchGen` increases by 2; if it would pass `int.MaxValue - 2`, zero `_stamp` and start again at 2.
+Each session owns two `List<uint>` buffers, `Visible` and `VisibleScratch`, and swaps those two with itself at the end of its scan. A single scratch list handed from a small observer to a crowded one reallocates every tick (the 5k probe was ~400 KB/step, almost all of it in interest). `_stamp`, the distance list, and the touched list are per port, indexed by player id, and cleared from that port's touched list before the next observer on the same port. The generation increases by 2; if it would pass `int.MaxValue - 2`, zero that port's stamp and start again at 2.
+
+The 9×9 window is still the maximum. Each row is clipped to the keep-radius circle (one extra cell of slack) before the inner scan. The grid stores x, y, and id in cell order so that scan reads them sequentially. Pair counts on the settled disc did not change.
 
 ```csharp
 const float EnterR2 = 150f * 150f;
@@ -306,7 +308,8 @@ for (int n = 0; n < _current.Count; n++)
 
 foreach (var id in _touched) _stamp[id] = 0;
 _touched.Clear();
-(session.Visible, _current) = (_current, session.Visible);
+// _current is this session's VisibleScratch. Do not reuse it for the next observer.
+(session.Visible, session.VisibleScratch) = (_current, session.Visible);
 ```
 
 `QueueInfo` / `QueueLeave` append to the reliable prefix. They do not write a socket. Every new reliable chunk enqueues the same way: `REJECT` / `RESULT` first in the tick, then `INFO` / `LEAVE` / a new `HOTSPOT` (Tidepool's `events` then `view.out`). In-place `HOTSPOT` coalesce does not add a chunk. An aged resend waits 5 ticks, then every unacked chunk rides the snapshot — no per-tick aged-resend budget and no REJECT priority lane. Past 512 KB unacked, the session is dropped.
@@ -378,14 +381,14 @@ Ramp 1,000 → 2,000 → 5,000. Publish jitter, mailbox time, datagrams/s, bytes
 | 500 (ramp half-step) | 2 / 3 / 3 | ~2.0–2.6 KB | PASS; score so far |
 | 1000 (ramp) | 3 / 6 / 7 | ~1.6 KB | FAIL: LAYER probe timeouts ~3–5 / ~500–600 |
 
-**Ceiling (local):** On this laptop the conformance ceiling is **~500 bots**, and it is **not** tick jitter or snapshot CPU — p99 stays ≪ 50 ms while `World.Step` is ~0 ms and Server GC is on. The binder is **reliable-lane LAYER probe answers under load** (REJECT applied/`layer_fail=0` but bots time out waiting). Q1 and Q2 are closed on the raw socket so the steady send path does not allocate a `ByteString` per datagram. `Parallel.For` still waits on `interest_ms` and `pack_ms`. Official 8 vCPU numbers still TBD.
+**Ceiling (local):** On this laptop the conformance ceiling is **~500 bots**, and it is **not** tick jitter or snapshot CPU. The binder is **reliable-lane LAYER probe answers under load** (REJECT applied/`layer_fail=0` but bots time out waiting). Q1 and Q2 are closed on the raw socket so the steady send path does not allocate a `ByteString` per datagram. The 5k settled-disc step is about 10 ms after the port split. Official 8 vCPU numbers still TBD.
 
 ### M6 — Optimisation
 OTel on the 1,000-bot ramp did not show a send wall (`docs/layer-reject-metrics.md`). `rej_age_ms` p99 was 100–250 ms and step / mailbox / tell p99 stayed about 0–2 ms. The later 5k disc probe put interest + pack at about 44 ms of the 50 ms budget, and `Step` still allocated on every tick after the first.
 
 1. `PublishReadyToRun` is set. It applies when M7 `build.sh` publishes on the scoring box, so crossgen targets Ice Lake. Server GC is already on. Before the clock starts, a throwaway world welcomes 400 disc players and steps 100 ticks. The live world’s player ids stay empty.
 2. **Send path.** One socket per port. Linux `sendmmsg`, macOS `sendto`, retained slots, no per-datagram `ByteString`. `send_ms`, `send_calls`, and `send_dgrams` are the readout. A syscall count of one per batch is a Linux measurement.
-3. **No `Parallel.For` yet.** The 5k probe says interest + pack is the wall, and `Step` still allocates every tick. Split the 16 ports only after that allocation is gone. Still one `Step`, still one handoff per port. Probe: `dotnet run -c Release --project FantasyPilotMikeBenchmarks -- --phase-probe`.
+3. **`Parallel.For` over the 16 ports is on.** The allocation in the 5k probe was the shared visible-list swap, not the snapshot itself. After each session kept its own pair of lists, the first measured step allocated 0 B and interest + pack was still ~41 ms. Splitting ports dropped that to ~10 ms (interest ~6, pack ~4) at 5,000 swarmers on this laptop, with the same pair and record counts. `Parallel.For` itself leaves about 5 KB/step. Probe: `dotnet run -c Release --project FantasyPilotMikeBenchmarks -- --phase-probe`.
 4. Terrain, validator first. `terrain.txt` is the density lever: `free 1`, `hotspot 1`, layer 0 on cells `[160, 240)` (world `[4000, 6000)²`), row 239 is `3` so a locked layer 1 is in walking range, every other cell is `2`. Nothing is blocked. Spawn and the hotspot both stay on that square. The 50% chase hold is a bot measurement, not a static check.
 
 **Gate:** F-Slide, F-Layer17, F-SpawnCell, F-HotspotSnap, and the validator fixtures are green. Open-map fixtures stay green.
