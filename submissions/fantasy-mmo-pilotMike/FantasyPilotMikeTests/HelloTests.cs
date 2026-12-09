@@ -1,3 +1,4 @@
+using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Net;
 using FantasyPilotMike.Simulation;
 using FantasyPilotMike.Transport;
@@ -44,7 +45,7 @@ public sealed class HelloTests
         Assert.That(ctx.World.TryGetSession(9, out var snap), Is.True);
         Assert.That(snap.Phase, Is.EqualTo(SessionPhase.Welcomed));
         Assert.That(snap.Name, Is.EqualTo("Ada"));
-        Assert.That(snap.X, Is.EqualTo(World.FixedSpawnX));
-        Assert.That(snap.Y, Is.EqualTo(World.FixedSpawnY));
+        Assert.That(snap.X, Is.GreaterThanOrEqualTo(0f).And.LessThanOrEqualTo(ProtocolConstants.WorldSize));
+        Assert.That(snap.Y, Is.GreaterThanOrEqualTo(0f).And.LessThanOrEqualTo(ProtocolConstants.WorldSize));
     }
 }

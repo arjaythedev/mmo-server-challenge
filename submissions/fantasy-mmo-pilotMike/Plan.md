@@ -166,9 +166,9 @@ EgressActor × 16   copy bytes, send, return buffers
 | Q2 | Egress: `Udp.Send` or `sendmmsg`? | `Udp.Send`. Same actor API either way | M5 |
 | Q3 | Visible-set structure | **Closed.** ADR-009 | — |
 | Q4 | Reliable lane: port Rust or reimplement? | Reimplement from PROTOCOL.md, golden frames beside it | M3 |
-| Q5 | SoA or AoS? | SoA for x, y, dx, dy, layer, flags, sequences. AoS for the cold row (name, endpoint) | M1 |
+| Q5 | SoA or AoS? | **Closed.** SoA for x, y, dx, dy, layer, flags, sequences. AoS for the cold row (name, endpoint) | — |
 | Q6 | Terrain map? | Open world through M4 | M6, and only after a validator exists |
-| Q7 | Spawn policy | Uniform over the map, on a cell that allows layer 0. This thins wanderers and the travel lanes. It does not change the settled hotspot disc; the bots pick those spots | M5 |
+| Q7 | Spawn policy | **Applied at M1.** Uniform over the map, on a cell that allows layer 0. This thins wanderers and the travel lanes. It does not change the settled hotspot disc; the bots pick those spots | M5 (measure) |
 | Q8 | Web rendering | Canvas, `requestAnimationFrame`, interpolate, camera on the player | M4 |
 | Q9 | Cluster.Sharding as a learning exercise? | No | after the entry is submitted |
 | Q10 | Persistence | None. The USE balance lives in the row for the run | never in v1 |
@@ -349,7 +349,7 @@ Console host, Akka.Hosting, 16 port bindings, stateless cookie, `CONNECT`, game 
 **Gate:** `tide-bot --mode check` connects, stays connected, sees a monotonic `TICK_END`, and reports no protocol errors. The counter starts at 0 when the process starts. A bot that connects later sees the current value, and the hotspot period is computed from that same counter. F-Tick, F-Hello, F-Bye are green.
 
 ### M1 — Movement
-`unit_dir`, the 5-unit step, clamp, sequence rules, `lastMoveSeq` in `TICK_END`.
+`unit_dir`, the 5-unit step, clamp, sequence rules, `lastMoveSeq` in `TICK_END`. SoA hot layout (Q5) and uniform spawn (Q7) land here.
 **Gate:** check mode reports 0 wrong positions and 0 missed ticks at 100 bots. F-Move is green.
 
 ### M2 — Interest management

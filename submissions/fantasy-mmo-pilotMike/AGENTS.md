@@ -19,6 +19,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 - UDP `HELLO` / `CHALLENGE` / `CONNECT` is not game `HELLO` (`0x01`). The first allocates no world row. The second creates the player.
 - Visibility uses a 50-unit grid and a 9×9 window (`SpatialGrid.CellRing` is 4). Each session owns its visible-id list. A far-tier skip omits a `STATE` record and does not emit `LEAVE`.
 - Two batch buffers, flipped each tick, because the next `Step` can start before egress has copied the last one.
+- Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` (Q7).
 - Open world until M6. No terrain map yet.
 
 ## Where the code is
@@ -26,7 +27,8 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 | Path | Role |
 |---|---|
 | `FantasyPilotMike/Program.cs` | Process entry. M0 wires Akka.Hosting and the clock here |
-| `FantasyPilotMike/Simulation/World.cs` | `Step`. Phase order is fixed; bodies are empty until their milestone |
+| `FantasyPilotMike/Simulation/World.cs` | `Step`. SoA hot state + cold rows. Phase order is fixed; later milestone bodies stay stubs |
+| `FantasyPilotMike/Simulation/Movement.cs` | `UnitDir` / `StepPos` (f32, match core.rs) |
 | `FantasyPilotMike/Simulation/TickSchedule.cs` | Absolute 50 ms deadlines. The tick index never skips |
 | `FantasyPilotMike/World/SpatialGrid.cs` | Cell size and the 9×9 window |
 | `FantasyPilotMike/Transport/PortChannels.cs` | Per-port move lane and reliable lane |
@@ -47,10 +49,10 @@ Tests:
 dotnet test FantasyPilotMikeTests/FantasyPilotMikeTests.csproj
 ```
 
-F-Window, F-Tick, F-Hello, and F-Bye are green. A milestone is not done while its fixtures in `Plan.md` section 12 are red.
+F-Window, F-Tick, F-Hello, F-Bye, and F-Move are green. A milestone is not done while its fixtures in `Plan.md` section 12 are red.
 
 ## Current work
 
-M0 is implemented: Akka.Hosting host, 16-port UDP edge, tick thread, cookie handshake, game `HELLO` → `WELCOME` + `HOTSPOT` + `TICK_END` at fixed spawn `(5000,5000)`, `BYE` / 5 s silence / malformed drop. Spawn stays fixed until Q7 / M1.
+M1 is implemented: SoA hot arrays for position/direction/sequences, uniform spawn (Q7), `unit_dir` + clamped 5-unit step, MOVE coalesce/sequence rules, `lastMoveSeq` in `TICK_END`, inbound `RecvAdvance` for MOVE reliable groups. M0 handshake/clock/BYE remain.
 
-Next is M1 movement. Do not start the snapshot, the web client, or `install.sh` until M1’s fixtures are in progress. `web/`, `install.sh`, `build.sh`, and `run.sh` arrive at M4 and M7.
+Next is M2 interest management. Do not start the web client or `install.sh` until M2’s fixtures are in progress. `web/`, `install.sh`, `build.sh`, and `run.sh` arrive at M4 and M7.

@@ -59,5 +59,29 @@ internal sealed class WorldTestContext
             Is.True);
     }
 
+    /// <summary>
+    /// Enqueue a MOVE direction. Optionally also advance the inbound reliable cursor
+    /// the way IngressActor does for a MOVE reliable group.
+    /// </summary>
+    public void Move(
+        uint sessionId,
+        uint moveSeq,
+        float dx,
+        float dy,
+        int portIndex = 0,
+        uint? reliableSeq = null)
+    {
+        Assert.That(
+            MoveLanes[portIndex].Writer.TryWrite(new MoveInput(sessionId, moveSeq, dx, dy)),
+            Is.True);
+        if (reliableSeq is { } seq)
+        {
+            Assert.That(
+                ReliableLanes[portIndex].Writer.TryWrite(
+                    new ReliableInput(sessionId, ReliableKind.RecvAdvance, seq, 0, 0, null, null)),
+                Is.True);
+        }
+    }
+
     public PortBatch[] Step(uint tick) => World.Step(tick);
 }
