@@ -1,5 +1,25 @@
 ﻿using BenchmarkDotNet.Running;
+using FantasyPilotMikeBenchmarks;
 
-// WireBenchmarks: packing / str encode with MemoryDiagnoser (M0).
-// Settled-disc snapshot from Plan.md section 6 lands at M2.
-BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
+// WorldStep / RebuildGrid / PackData / Wire — MemoryDiagnoser benches.
+// WorldStepRecords — STATE records/tick (ns/record ≈ Mean/records).
+// SnapshotSegmentation — multi-nseg STATE path.
+// ReliableChunk — REL_MAX INFO splits.
+// --alloc-probe — GC.GetAllocatedBytes + records/ns smoke.
+// --counters-probe — settled Step under dotnet-counters (M2 gate wording).
+if (args is ["--alloc-probe", ..])
+{
+    AllocProbe.Run();
+    return;
+}
+
+if (args is ["--counters-probe", ..])
+{
+    var seconds = 30;
+    if (args.Length > 1 && int.TryParse(args[1], out var s) && s > 0)
+        seconds = s;
+    CountersProbe.Run(TimeSpan.FromSeconds(seconds));
+    return;
+}
+
+BenchmarkSwitcher.FromAssembly(typeof(WorldStepBenchmarks).Assembly).Run(args);

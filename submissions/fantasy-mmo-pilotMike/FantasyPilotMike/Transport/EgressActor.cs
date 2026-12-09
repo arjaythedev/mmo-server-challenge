@@ -27,7 +27,7 @@ public sealed class EgressActor : UntypedActor
                 foreach (var datagram in batch.Datagrams)
                 {
                     _udp.Tell(Udp.Send.Create(
-                        ByteString.FromBytes(datagram.Bytes),
+                        ByteString.FromBytes(datagram.Buffer, 0, datagram.Length),
                         datagram.Endpoint));
                 }
                 break;

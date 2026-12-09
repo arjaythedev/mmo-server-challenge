@@ -1,5 +1,7 @@
 using System.Net;
 using Akka.Actor;
+using FantasyPilotMike.Contracts;
+using FantasyPilotMike.Net;
 
 namespace FantasyPilotMike.Transport;
 
@@ -13,17 +15,62 @@ public sealed class DrainCredit
     }
 }
 
-/// <summary>One finished datagram for a remote endpoint.</summary>
-public readonly record struct OutboundDatagram(IPEndPoint Endpoint, byte[] Bytes);
+/// <summary>One finished datagram for a remote endpoint. Buffer may be batch-retained or ArrayPool-rented.</summary>
+public readonly struct OutboundDatagram
+{
+    public OutboundDatagram(IPEndPoint endpoint, byte[] buffer, int length, bool pooled = false)
+    {
+        Endpoint = endpoint;
+        Buffer = buffer;
+        Length = length;
+        Pooled = pooled;
+    }
 
-/// <summary>One port's finished snapshot for this tick.</summary>
+    public IPEndPoint Endpoint { get; }
+    public byte[] Buffer { get; }
+    public int Length { get; }
+    public bool Pooled { get; }
+
+    public ReadOnlySpan<byte> Span => Buffer.AsSpan(0, Length);
+}
+
+/// <summary>
+/// One port's finished snapshot for this tick.
+/// Datagram bodies are retained MTU slots (high-water); <see cref="Clear"/> resets
+/// the cursor without returning to <see cref="System.Buffers.ArrayPool{T}"/>.
+/// </summary>
 public sealed class PortBatch
 {
+    private readonly List<byte[]> _slots = new(64);
+    private int _slotCursor;
+
     public PortBatch(int portIndex) => PortIndex = portIndex;
 
     public int PortIndex { get; }
 
     public List<OutboundDatagram> Datagrams { get; } = new(64);
 
-    public void Clear() => Datagrams.Clear();
+    /// <summary>Next retained MTU buffer for packing. Grows once to high-water, then 0 alloc.</summary>
+    public byte[] TakeSlot()
+    {
+        if (_slotCursor < _slots.Count)
+            return _slots[_slotCursor++];
+
+        var buf = new byte[ProtocolConstants.DatagramMaxBytes];
+        _slots.Add(buf);
+        _slotCursor++;
+        return buf;
+    }
+
+    public void Clear()
+    {
+        foreach (var d in Datagrams)
+        {
+            if (d.Pooled)
+                Wire.ReturnPackData(d.Buffer);
+        }
+
+        Datagrams.Clear();
+        _slotCursor = 0;
+    }
 }

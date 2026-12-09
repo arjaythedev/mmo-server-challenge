@@ -1,4 +1,5 @@
 using FantasyPilotMike.Net;
+using FantasyPilotMike.Simulation;
 using FantasyPilotMike.Transport;
 
 namespace FantasyPilotMikeTests;
@@ -10,7 +11,7 @@ public sealed class ByeTests
     public void Bye_ProducesLeaveForObserver_AndNoFurtherFramesForLeaver()
     {
         var ctx = new WorldTestContext();
-        var tick = WelcomeBoth(ctx, leaver: 1, observer: 2);
+        var tick = WelcomeBothNear(ctx, leaver: 1, observer: 2);
 
         ctx.Bye(1);
         var batches = ctx.Step(tick);
@@ -27,29 +28,32 @@ public sealed class ByeTests
     public void SilenceForFiveSeconds_ClosesWelcomedSession()
     {
         var ctx = new WorldTestContext();
-        var tick = WelcomeBoth(ctx, leaver: 3, observer: 4);
+        var tick = WelcomeBothNear(ctx, leaver: 3, observer: 4);
         var leaverLastActivity = tick - 1;
 
         // Keep the observer alive with acks; let session 3 go silent for 100 ticks (5 s).
-        PortBatch[]? batches = null;
+        // LEAVE is emitted on the close tick only — capture it when it appears.
+        var sawLeave = false;
         for (var t = tick; t <= leaverLastActivity + 100; t++)
         {
             ctx.Ack(4, ack: 2);
-            batches = ctx.Step(t);
+            var batches = ctx.Step(t);
+            var bySession = IndexBySession(batches);
+            if (bySession.TryGetValue(4, out var bytes)
+                && FrameInspector.ExtractGameFrames(bytes).Any(f => f.Opcode == Opcodes.Leave))
+                sawLeave = true;
         }
 
         Assert.That(ctx.World.TryGetSession(3, out _), Is.False);
         Assert.That(ctx.World.TryGetSession(4, out _), Is.True);
-        var observerFrames = FrameInspector.ExtractGameFrames(
-            IndexBySession(batches!)[4]);
-        Assert.That(observerFrames.Any(f => f.Opcode == Opcodes.Leave), Is.True);
+        Assert.That(sawLeave, Is.True);
     }
 
     [Test]
     public void Malformed_ClosesSession_WithLeaveForObserver()
     {
         var ctx = new WorldTestContext();
-        var tick = WelcomeBoth(ctx, leaver: 5, observer: 6);
+        var tick = WelcomeBothNear(ctx, leaver: 5, observer: 6);
 
         ctx.Malformed(5);
         var batches = ctx.Step(tick);
@@ -58,8 +62,8 @@ public sealed class ByeTests
         Assert.That(frames.Any(f => f.Opcode == Opcodes.Leave), Is.True);
     }
 
-    /// <summary>Returns the next tick to use after both players are welcomed and acked.</summary>
-    private static uint WelcomeBoth(WorldTestContext ctx, uint leaver, uint observer)
+    /// <summary>Returns the next tick after both are welcomed, acked, and co-located in AOI.</summary>
+    private static uint WelcomeBothNear(WorldTestContext ctx, uint leaver, uint observer)
     {
         uint tick = 0;
         ctx.Connect(leaver);
@@ -73,19 +77,26 @@ public sealed class ByeTests
         ctx.GameHello(observer, "B");
         ctx.Step(tick++);
         ctx.Ack(observer, ack: 2);
+
+        Assert.That(ctx.World.TrySetPosition(leaver, 100f, 100f), Is.True);
+        Assert.That(ctx.World.TrySetPosition(observer, 110f, 100f), Is.True);
         ctx.Step(tick++);
         return tick;
     }
 
     private static Dictionary<uint, byte[]> IndexBySession(PortBatch[] batches)
     {
+        // Prefer the first datagram for each session (reliable prefix / LEAVE live there).
         var map = new Dictionary<uint, byte[]>();
         foreach (var batch in batches)
         {
             foreach (var d in batch.Datagrams)
             {
-                Assert.That(Wire.TryParseDataHeader(d.Bytes, out var session, out _, out _, out _, out _, out _, out _, out _), Is.True);
-                map[session] = d.Bytes;
+                Assert.That(
+                    Wire.TryParseDataHeader(d.Span, out var session, out _, out _, out _, out var seg, out _, out _, out _),
+                    Is.True);
+                if (seg == 0 || !map.ContainsKey(session))
+                    map[session] = d.Span.ToArray();
             }
         }
 

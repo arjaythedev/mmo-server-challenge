@@ -27,15 +27,11 @@ public class WireBenchmarks
     }
 
     private List<byte> _frames = null!;
-    private byte[] _unreliable = null!;
 
     [GlobalSetup]
     public void Setup()
     {
         _frames = new List<byte>(256);
-        var tmp = new List<byte>(32);
-        Wire.AppendTickEnd(tmp, tick: 1, lastMoveSeq: 0, x: 5000f, y: 5000f, flags: 0, layer: 0);
-        _unreliable = tmp.ToArray();
     }
 
     [Benchmark]
@@ -46,24 +42,6 @@ public class WireBenchmarks
         Wire.AppendHotspot(_frames, tick: 100, x: 1234.5f, y: 6789.25f, radius: 200f);
         Wire.AppendTickEnd(_frames, tick: 100, lastMoveSeq: 0, x: 5000f, y: 5000f, flags: 0, layer: 0);
         return _frames.Count;
-    }
-
-    [Benchmark]
-    public int PackDataTickEndOnly()
-    {
-        // PackData still allocates the outbound datagram byte[] — expected until
-        // batches own rented buffers. MemoryDiagnoser is the reminder.
-        var d = Wire.PackData(
-            session: 11,
-            ack: 1,
-            tick: 100,
-            relNext: 1,
-            seg: 0,
-            nseg: 1,
-            reliableSeq: null,
-            reliableBody: ReadOnlySpan<byte>.Empty,
-            unreliableFrames: _unreliable);
-        return d.Length;
     }
 
     [Benchmark]
