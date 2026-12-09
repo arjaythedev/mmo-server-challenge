@@ -64,6 +64,15 @@ internal static class DiscWorldSetup
         world.Step(tick++);
         world.TouchAll(tick);
         world.Step(tick++);
+
+        // Pay first post-join HOTSPOT body retention here. Later jumps coalesce
+        // in place so World.Step steady-state stays at 0 B (M2 gate).
+        world.TriggerHotspotJumpForBench();
+        world.TouchAll(tick);
+        world.Step(tick++);
+        world.TriggerHotspotJumpForBench();
+        world.TouchAll(tick);
+        world.Step(tick++);
         return world;
     }
 

@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
@@ -73,6 +72,10 @@ public sealed class World
     private readonly List<float> _dist2 = new(64);
     private readonly List<uint> _touched = new(64);
     private int _scratchGen = 2;
+
+    // Reliable body free-list (ArrayPool.Shared drops excess under fan-out).
+    private readonly List<byte[]> _reliableFree = new(256);
+    private readonly List<byte> _hotspotScratch = new(32);
 
     public World(ulong hotspotSeed, Channel<MoveInput>[] moveLanes, Channel<ReliableInput>[] reliableLanes)
     {
@@ -293,14 +296,18 @@ public sealed class World
         }
     }
 
-    private static void TrimAcked(SessionRow row)
+    private void TrimAcked(SessionRow row)
     {
         while (row.Outbound.Count > 0 && row.Outbound[0].Seq < row.PeerAck)
         {
             var head = row.Outbound[0];
             row.Outbound.RemoveAt(0);
             if (head.Pooled)
-                ArrayPool<byte>.Shared.Return(head.Body);
+                ReturnReliableBody(head.Body);
+            if (row.HotspotOutboundIndex == 0)
+                row.HotspotOutboundIndex = -1;
+            else if (row.HotspotOutboundIndex > 0)
+                row.HotspotOutboundIndex--;
         }
     }
 
@@ -604,15 +611,29 @@ public sealed class World
             row.NeedsWelcome = false;
         }
 
+        // HOTSPOT on join shares the WELCOME reliable group (F-Hello: one datagram).
+        // Later jumps coalesce onto a retained HOTSPOT-only outbound slot (0 alloc).
+        var hotspotCoalesced = false;
         if (row.NeedsHotspot)
         {
-            Wire.AppendHotspot(
-                _frameScratch,
-                tick,
-                (float)_hotspot.X,
-                (float)_hotspot.Y,
-                ProtocolConstants.HotspotRadius);
-            row.NeedsHotspot = false;
+            if (_frameScratch.Count == 0
+                && row.PendingInfoIds.Count == 0
+                && row.PendingLeaveIds.Count == 0
+                && TryCoalesceHotspot(row, tick))
+            {
+                hotspotCoalesced = true;
+                row.NeedsHotspot = false;
+            }
+            else
+            {
+                Wire.AppendHotspot(
+                    _frameScratch,
+                    tick,
+                    (float)_hotspot.X,
+                    (float)_hotspot.Y,
+                    ProtocolConstants.HotspotRadius);
+                row.NeedsHotspot = false;
+            }
         }
 
         foreach (var id in row.PendingInfoIds)
@@ -641,42 +662,112 @@ public sealed class World
             _flags[slot],
             _layer[slot]);
 
-        // New reliable frames (chunked to REL_MAX) take priority; else resend head.
+        // New reliable frames (chunked to REL_MAX) take priority; else resend head
+        // once it is at least ReliableResendTicks old (Plan §3 / §7).
         _reliableChunks.Clear();
-        byte[]? newReliableBlob = null;
         var relNext = row.SendNext;
         uint? resendSeq = null;
         ReadOnlySpan<byte> resendBody = ReadOnlySpan<byte>.Empty;
 
         if (_frameScratch.Count > 0)
         {
-            newReliableBlob = ArrayPool<byte>.Shared.Rent(_frameScratch.Count);
-            CollectionsMarshal.AsSpan(_frameScratch).CopyTo(newReliableBlob);
             SplitReliableChunks(CollectionsMarshal.AsSpan(_frameScratch), _reliableChunks);
-            // One outbound queue entry for the whole blob (ack advances past all chunk seqs).
-            // Each chunk is its own reliable group with its own seq.
+            var frames = CollectionsMarshal.AsSpan(_frameScratch);
             for (var i = 0; i < _reliableChunks.Count; i++)
             {
                 var chunk = _reliableChunks[i];
-                var rented = ArrayPool<byte>.Shared.Rent(chunk.Length);
-                newReliableBlob.AsSpan(chunk.Offset, chunk.Length).CopyTo(rented);
+                var rented = RentReliableBody(chunk.Length);
+                frames.Slice(chunk.Offset, chunk.Length).CopyTo(rented);
+                var isHotspotOnly = IsHotspotOnlyFrame(rented.AsSpan(0, chunk.Length));
                 row.Outbound.Add(new OutboundReliable(row.SendNext, rented, chunk.Length, tick, Pooled: true));
+                if (isHotspotOnly)
+                    row.HotspotOutboundIndex = row.Outbound.Count - 1;
                 row.SendNext++;
             }
 
-            ArrayPool<byte>.Shared.Return(newReliableBlob);
+            relNext = row.SendNext;
+        }
+        else if (hotspotCoalesced)
+        {
+            // Fresh HOTSPOT body already rides this snapshot (same seq, rewritten).
+            var idx = row.HotspotOutboundIndex;
+            var queued = row.Outbound[idx];
+            resendBody = queued.Body.AsSpan(0, queued.Length);
+            resendSeq = queued.Seq;
+            _reliableChunks.Add((0, queued.Length));
             relNext = row.SendNext;
         }
         else if (row.Outbound.Count > 0)
         {
             var head = row.Outbound[0];
-            resendBody = head.Body.AsSpan(0, head.Length);
-            resendSeq = head.Seq;
-            _reliableChunks.Add((0, head.Length));
+            if (tick >= head.FirstSentTick + (uint)ProtocolConstants.ReliableResendTicks)
+            {
+                resendBody = head.Body.AsSpan(0, head.Length);
+                resendSeq = head.Seq;
+                _reliableChunks.Add((0, head.Length));
+            }
         }
 
         EmitSnapshotDatagrams(batch, row, tick, relNext, resendSeq, resendBody);
     }
+
+    /// <summary>
+    /// Rewrite an existing HOTSPOT-only outbound slot in place (fixed frame size).
+    /// Returns false when no such slot exists yet (first jump after join blob).
+    /// </summary>
+    private bool TryCoalesceHotspot(SessionRow row, uint tick)
+    {
+        _hotspotScratch.Clear();
+        Wire.AppendHotspot(
+            _hotspotScratch,
+            tick,
+            (float)_hotspot.X,
+            (float)_hotspot.Y,
+            ProtocolConstants.HotspotRadius);
+        var needed = _hotspotScratch.Count;
+
+        var idx = row.HotspotOutboundIndex;
+        if (idx < 0 || idx >= row.Outbound.Count)
+            return false;
+
+        var existing = row.Outbound[idx];
+        if (!IsHotspotOnlyFrame(existing.Body.AsSpan(0, existing.Length)))
+        {
+            row.HotspotOutboundIndex = -1;
+            return false;
+        }
+
+        if (existing.Body.Length < needed)
+            return false;
+
+        CollectionsMarshal.AsSpan(_hotspotScratch).CopyTo(existing.Body);
+        row.Outbound[idx] = existing with { Length = needed, FirstSentTick = tick };
+        return true;
+    }
+
+    private static bool IsHotspotOnlyFrame(ReadOnlySpan<byte> body)
+    {
+        if (body.Length < 3)
+            return false;
+        var len = body[0] | (body[1] << 8);
+        return 2 + len == body.Length && body[2] == Opcodes.Hotspot;
+    }
+
+    private byte[] RentReliableBody(int length)
+    {
+        for (var i = _reliableFree.Count - 1; i >= 0; i--)
+        {
+            var b = _reliableFree[i];
+            if (b.Length < length)
+                continue;
+            _reliableFree.RemoveAt(i);
+            return b;
+        }
+
+        return new byte[length];
+    }
+
+    private void ReturnReliableBody(byte[] body) => _reliableFree.Add(body);
 
     private void EmitSnapshotDatagrams(
         PortBatch batch,
@@ -707,12 +798,10 @@ public sealed class World
         {
             _unreliableScratch.Clear();
             if (seg == nseg - 1)
-                _unreliableScratch.AddRange(_tickEndScratch);
-            var d = Wire.PackData(
-                row.SessionId, row.RecvNext, tick, relNext,
-                (byte)seg, (byte)nseg, singleSeq, resendBody,
-                CollectionsMarshal.AsSpan(_unreliableScratch), out var len);
-            batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, d, len));
+                AppendTickEndScratch();
+            AddPackedDatagram(
+                batch, row, tick, relNext, (byte)seg, (byte)nseg,
+                singleSeq, resendBody);
             seg++;
         }
         else if (reliableCount > 0 && _frameScratch.Count > 0)
@@ -723,13 +812,10 @@ public sealed class World
                 var queued = row.Outbound[outboundStart + i];
                 _unreliableScratch.Clear();
                 if (seg == nseg - 1)
-                    _unreliableScratch.AddRange(_tickEndScratch);
-                var d = Wire.PackData(
-                    row.SessionId, row.RecvNext, tick, relNext,
-                    (byte)seg, (byte)nseg, queued.Seq,
-                    queued.Body.AsSpan(0, queued.Length),
-                    CollectionsMarshal.AsSpan(_unreliableScratch), out var len);
-                batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, d, len));
+                    AppendTickEndScratch();
+                AddPackedDatagram(
+                    batch, row, tick, relNext, (byte)seg, (byte)nseg,
+                    queued.Seq, queued.Body.AsSpan(0, queued.Length));
                 seg++;
             }
         }
@@ -755,22 +841,47 @@ public sealed class World
             }
 
             if (isLast)
-                _unreliableScratch.AddRange(_tickEndScratch);
+                AppendTickEndScratch();
 
-            var datagram = Wire.PackData(
-                row.SessionId,
-                ack: row.RecvNext,
-                tick,
-                relNext,
-                seg: (byte)seg,
-                nseg: (byte)nseg,
-                reliableSeq: null,
-                reliableBody: ReadOnlySpan<byte>.Empty,
-                CollectionsMarshal.AsSpan(_unreliableScratch),
-                out var length);
-            batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, datagram, length));
+            AddPackedDatagram(
+                batch, row, tick, relNext, (byte)seg, (byte)nseg,
+                reliableSeq: null, reliableBody: ReadOnlySpan<byte>.Empty);
             seg++;
         }
+    }
+
+    private void AppendTickEndScratch()
+    {
+        var dest = _unreliableScratch;
+        var src = CollectionsMarshal.AsSpan(_tickEndScratch);
+        var at = dest.Count;
+        CollectionsMarshal.SetCount(dest, at + src.Length);
+        src.CopyTo(CollectionsMarshal.AsSpan(dest).Slice(at));
+    }
+
+    private void AddPackedDatagram(
+        PortBatch batch,
+        SessionRow row,
+        uint tick,
+        uint relNext,
+        byte seg,
+        byte nseg,
+        uint? reliableSeq,
+        ReadOnlySpan<byte> reliableBody)
+    {
+        var slot = batch.TakeSlot();
+        var length = Wire.PackData(
+            slot,
+            row.SessionId,
+            row.RecvNext,
+            tick,
+            relNext,
+            seg,
+            nseg,
+            reliableSeq,
+            reliableBody,
+            CollectionsMarshal.AsSpan(_unreliableScratch));
+        batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, slot, length, pooled: false));
     }
 
     /// <summary>Split frame bytes into ≤ REL_MAX chunks on frame boundaries.</summary>
@@ -926,15 +1037,30 @@ public sealed class World
         (_cellOf[a], _cellOf[b]) = (_cellOf[b], _cellOf[a]);
     }
 
-    private static void ReturnOutbound(SessionRow row)
+    private void ReturnOutbound(SessionRow row)
     {
         foreach (var o in row.Outbound)
         {
             if (o.Pooled)
-                ArrayPool<byte>.Shared.Return(o.Body);
+                ReturnReliableBody(o.Body);
         }
 
         row.Outbound.Clear();
+        row.HotspotOutboundIndex = -1;
+    }
+
+    /// <summary>
+    /// Bench helper: mark a hotspot period jump so the next <see cref="Step"/> fans out HOTSPOT.
+    /// Used to pay first-jump body retention during setup (subsequent jumps coalesce).
+    /// </summary>
+    internal void TriggerHotspotJumpForBench()
+    {
+        _hotspot.Seek(_hotspot.Period + 1);
+        foreach (var row in _sessions)
+        {
+            if (row.Phase == SessionPhase.Welcomed)
+                row.NeedsHotspot = true;
+        }
     }
 
     private static PortBatch[] CreateBatches()
@@ -973,6 +1099,8 @@ public sealed class World
         public byte[] StateFlags = Array.Empty<byte>();
         public int StateCount;
         public List<OutboundReliable> Outbound { get; } = new();
+        /// <summary>Index of the HOTSPOT-only outbound slot for coalesce, or -1.</summary>
+        public int HotspotOutboundIndex = -1;
     }
 
     private readonly record struct OutboundReliable(

@@ -192,8 +192,55 @@ public static class Wire
     }
 
     /// <summary>
-    /// Pack one DATA datagram into an <see cref="ArrayPool{T}"/>-rented buffer.
-    /// Caller must <see cref="ReturnPackData"/> when finished (or via <c>PortBatch.Clear</c>).
+    /// Pack one DATA datagram into <paramref name="dest"/>. Returns the byte count written.
+    /// Prefer a retained MTU buffer (see <c>PortBatch</c>); <see cref="ArrayPool{T}.Shared"/>
+    /// drops excess returns under thousands of datagrams/tick and re-allocates.
+    /// </summary>
+    public static int PackData(
+        Span<byte> dest,
+        uint session,
+        uint ack,
+        uint tick,
+        uint relNext,
+        byte seg,
+        byte nseg,
+        uint? reliableSeq,
+        ReadOnlySpan<byte> reliableBody,
+        ReadOnlySpan<byte> unreliableFrames)
+    {
+        var length = ProtocolConstants.DataHeaderBytes
+                     + (reliableSeq is null ? 0 : 6 + reliableBody.Length)
+                     + unreliableFrames.Length;
+        if (length > ProtocolConstants.DatagramMaxBytes)
+            throw new InvalidOperationException($"DATA datagram {length} exceeds {ProtocolConstants.DatagramMaxBytes}");
+        if (dest.Length < length)
+            throw new ArgumentException($"dest length {dest.Length} < {length}", nameof(dest));
+
+        dest[0] = Opcodes.UdpData;
+        WriteU32(dest.Slice(1), session);
+        WriteU32(dest.Slice(5), ack);
+        WriteU32(dest.Slice(9), tick);
+        WriteU32(dest.Slice(13), relNext);
+        dest[17] = seg;
+        dest[18] = nseg;
+        var nrel = (ushort)(reliableSeq is null ? 0 : 1);
+        WriteU16(dest.Slice(19), nrel);
+        var o = ProtocolConstants.DataHeaderBytes;
+        if (reliableSeq is { } seq)
+        {
+            WriteU32(dest.Slice(o), seq);
+            WriteU16(dest.Slice(o + 4), (ushort)reliableBody.Length);
+            reliableBody.CopyTo(dest.Slice(o + 6));
+            o += 6 + reliableBody.Length;
+        }
+
+        unreliableFrames.CopyTo(dest.Slice(o));
+        return length;
+    }
+
+    /// <summary>
+    /// Pack into an <see cref="ArrayPool{T}"/>-rented buffer. Fine for tests / microbenchmarks
+    /// that return immediately; hot snapshot path uses retained <c>PortBatch</c> buffers instead.
     /// </summary>
     public static byte[] PackData(
         uint session,
@@ -214,25 +261,10 @@ public static class Wire
             throw new InvalidOperationException($"DATA datagram {length} exceeds {ProtocolConstants.DatagramMaxBytes}");
 
         var d = ArrayPool<byte>.Shared.Rent(length);
-        d[0] = Opcodes.UdpData;
-        WriteU32(d.AsSpan(1), session);
-        WriteU32(d.AsSpan(5), ack);
-        WriteU32(d.AsSpan(9), tick);
-        WriteU32(d.AsSpan(13), relNext);
-        d[17] = seg;
-        d[18] = nseg;
-        var nrel = (ushort)(reliableSeq is null ? 0 : 1);
-        WriteU16(d.AsSpan(19), nrel);
-        var o = ProtocolConstants.DataHeaderBytes;
-        if (reliableSeq is { } seq)
-        {
-            WriteU32(d.AsSpan(o), seq);
-            WriteU16(d.AsSpan(o + 4), (ushort)reliableBody.Length);
-            reliableBody.CopyTo(d.AsSpan(o + 6));
-            o += 6 + reliableBody.Length;
-        }
-
-        unreliableFrames.CopyTo(d.AsSpan(o));
+        length = PackData(
+            d.AsSpan(0, length),
+            session, ack, tick, relNext, seg, nseg,
+            reliableSeq, reliableBody, unreliableFrames);
         return d;
     }
 

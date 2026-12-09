@@ -1,6 +1,14 @@
 ﻿using BenchmarkDotNet.Running;
+using FantasyPilotMikeBenchmarks;
 
 // WorldStepBenchmarks / RebuildGridBenchmarks — Plan.md §6 disc (MemoryDiagnoser).
 // PackDataBenchmarks — pooled DATA packing (MemoryDiagnoser).
 // WireBenchmarks — frame append / WriteStr.
-BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
+// --alloc-probe — GC.GetAllocatedBytes attribution helper.
+if (args is ["--alloc-probe", ..])
+{
+    AllocProbe.Run();
+    return;
+}
+
+BenchmarkSwitcher.FromAssembly(typeof(WorldStepBenchmarks).Assembly).Run(args);
