@@ -11,6 +11,7 @@
     <ItemGroup>
         <PackageReference Include="Akka" Version="1.5.76" />
         <PackageReference Include="Akka.Hosting" Version="1.5.76" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.0" />
     </ItemGroup>
 
     <ItemGroup>

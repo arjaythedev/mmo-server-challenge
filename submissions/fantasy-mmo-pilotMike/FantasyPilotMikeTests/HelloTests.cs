@@ -1,0 +1,50 @@
+using FantasyPilotMike.Net;
+using FantasyPilotMike.Simulation;
+using FantasyPilotMike.Transport;
+
+namespace FantasyPilotMikeTests;
+
+/// <summary>F-Hello: UDP HELLO allocates nothing in World; game HELLO welcomes with HOTSPOT before TICK_END.</summary>
+public sealed class HelloTests
+{
+    [Test]
+    public void ConnectAlone_CreatesConnectedRow_NotInSnapshot()
+    {
+        var ctx = new WorldTestContext();
+        ctx.Connect(sessionId: 7);
+
+        var batches = ctx.Step(0);
+
+        Assert.That(ctx.World.SessionCount, Is.EqualTo(1));
+        Assert.That(ctx.World.WelcomedCount, Is.EqualTo(0));
+        Assert.That(ctx.World.TryGetSession(7, out var snap), Is.True);
+        Assert.That(snap.Phase, Is.EqualTo(SessionPhase.Connected));
+        Assert.That(batches.Sum(b => b.Datagrams.Count), Is.EqualTo(0));
+    }
+
+    [Test]
+    public void GameHello_EmitsWelcomeHotspotThenTickEnd()
+    {
+        var ctx = new WorldTestContext(seed: 1);
+        ctx.Connect(sessionId: 9);
+        ctx.Step(0);
+        ctx.GameHello(9, "Ada");
+
+        var batches = ctx.Step(1);
+        var datagrams = batches.SelectMany(b => b.Datagrams).ToList();
+        Assert.That(datagrams, Has.Count.EqualTo(1));
+
+        var frames = FrameInspector.ExtractGameFrames(datagrams[0].Bytes);
+        Assert.That(
+            FrameInspector.HasOpcodeInOrder(frames, Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd),
+            Is.True,
+            $"frame order: {string.Join(',', frames.Select(f => f.Opcode.ToString("X2")))}");
+        Assert.That(frames.Any(f => f.Opcode == Opcodes.State), Is.False);
+
+        Assert.That(ctx.World.TryGetSession(9, out var snap), Is.True);
+        Assert.That(snap.Phase, Is.EqualTo(SessionPhase.Welcomed));
+        Assert.That(snap.Name, Is.EqualTo("Ada"));
+        Assert.That(snap.X, Is.EqualTo(World.FixedSpawnX));
+        Assert.That(snap.Y, Is.EqualTo(World.FixedSpawnY));
+    }
+}

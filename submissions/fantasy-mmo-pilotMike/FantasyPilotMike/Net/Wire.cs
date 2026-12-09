@@ -1,0 +1,276 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
+using FantasyPilotMike.Contracts;
+
+namespace FantasyPilotMike.Net;
+
+/// <summary>Little-endian frame and datagram helpers for the core wire format.</summary>
+public static class Wire
+{
+    public static void WriteU16(Span<byte> dest, ushort value) => BinaryPrimitives.WriteUInt16LittleEndian(dest, value);
+    public static void WriteU32(Span<byte> dest, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(dest, value);
+    public static void WriteU64(Span<byte> dest, ulong value) => BinaryPrimitives.WriteUInt64LittleEndian(dest, value);
+    public static void WriteF32(Span<byte> dest, float value) => BinaryPrimitives.WriteSingleLittleEndian(dest, value);
+
+    public static ushort ReadU16(ReadOnlySpan<byte> src) => BinaryPrimitives.ReadUInt16LittleEndian(src);
+    public static uint ReadU32(ReadOnlySpan<byte> src) => BinaryPrimitives.ReadUInt32LittleEndian(src);
+    public static ulong ReadU64(ReadOnlySpan<byte> src) => BinaryPrimitives.ReadUInt64LittleEndian(src);
+    public static float ReadF32(ReadOnlySpan<byte> src) => BinaryPrimitives.ReadSingleLittleEndian(src);
+
+    public static byte[] Challenge(ulong nonce, ulong cookie)
+    {
+        var d = new byte[Opcodes.ChallengeBytes];
+        d[0] = Opcodes.UdpChallenge;
+        WriteU64(d.AsSpan(1), nonce);
+        WriteU64(d.AsSpan(9), cookie);
+        return d;
+    }
+
+    public static byte[] Accept(ulong nonce, uint session)
+    {
+        var d = new byte[Opcodes.AcceptBytes];
+        d[0] = Opcodes.UdpAccept;
+        WriteU64(d.AsSpan(1), nonce);
+        WriteU32(d.AsSpan(9), session);
+        return d;
+    }
+
+    public static void WriteStr(List<byte> buf, string value) => WriteStr(buf, value.AsSpan());
+
+    /// <summary>
+    /// Appends a protocol <c>str</c> (<c>u8 n</c> + UTF-8). Encodes into the list
+    /// storage via <see cref="CollectionsMarshal"/> — no intermediate byte[].
+    /// </summary>
+    public static void WriteStr(List<byte> buf, ReadOnlySpan<char> value)
+    {
+        var n = Encoding.UTF8.GetByteCount(value);
+        if (n > 255)
+        {
+            // Cap at 255 encoded bytes by shrinking the char prefix (rare; names are ≤16).
+            var lo = 0;
+            var hi = value.Length;
+            while (lo < hi)
+            {
+                var mid = (lo + hi + 1) / 2;
+                if (Encoding.UTF8.GetByteCount(value[..mid]) <= 255)
+                    lo = mid;
+                else
+                    hi = mid - 1;
+            }
+
+            value = value[..lo];
+            n = Encoding.UTF8.GetByteCount(value);
+        }
+
+        buf.Add((byte)n);
+        var at = buf.Count;
+        CollectionsMarshal.SetCount(buf, at + n);
+        Encoding.UTF8.GetBytes(value, CollectionsMarshal.AsSpan(buf).Slice(at, n));
+    }
+
+    public static int BeginFrame(List<byte> buf, byte opcode)
+    {
+        var at = buf.Count;
+        buf.Add(0);
+        buf.Add(0);
+        buf.Add(opcode);
+        return at;
+    }
+
+    public static void EndFrame(List<byte> buf, int at)
+    {
+        var len = buf.Count - at - 2;
+        buf[at] = (byte)(len & 0xFF);
+        buf[at + 1] = (byte)((len >> 8) & 0xFF);
+    }
+
+    public static void AppendWelcome(List<byte> buf, uint playerId, uint tick, float x, float y, string name)
+    {
+        var at = BeginFrame(buf, Opcodes.Welcome);
+        AppendU32(buf, playerId);
+        AppendU32(buf, tick);
+        AppendF32(buf, x);
+        AppendF32(buf, y);
+        WriteStr(buf, name);
+        EndFrame(buf, at);
+    }
+
+    public static void AppendHotspot(List<byte> buf, uint tick, float x, float y, float radius)
+    {
+        var at = BeginFrame(buf, Opcodes.Hotspot);
+        AppendU32(buf, tick);
+        AppendF32(buf, x);
+        AppendF32(buf, y);
+        AppendF32(buf, radius);
+        EndFrame(buf, at);
+    }
+
+    public static void AppendTickEnd(List<byte> buf, uint tick, uint lastMoveSeq, float x, float y, byte flags, byte layer)
+    {
+        var at = BeginFrame(buf, Opcodes.TickEnd);
+        AppendU32(buf, tick);
+        AppendU32(buf, lastMoveSeq);
+        AppendF32(buf, x);
+        AppendF32(buf, y);
+        buf.Add(flags);
+        buf.Add(layer);
+        EndFrame(buf, at);
+    }
+
+    public static void AppendLeave(List<byte> buf, uint tick, ReadOnlySpan<uint> ids)
+    {
+        var at = BeginFrame(buf, Opcodes.Leave);
+        AppendU32(buf, tick);
+        AppendU16(buf, (ushort)ids.Length);
+        foreach (var id in ids)
+            AppendU32(buf, id);
+        EndFrame(buf, at);
+    }
+
+    public static void AppendU16(List<byte> buf, ushort value)
+    {
+        buf.Add((byte)(value & 0xFF));
+        buf.Add((byte)((value >> 8) & 0xFF));
+    }
+
+    public static void AppendU32(List<byte> buf, uint value)
+    {
+        buf.Add((byte)(value & 0xFF));
+        buf.Add((byte)((value >> 8) & 0xFF));
+        buf.Add((byte)((value >> 16) & 0xFF));
+        buf.Add((byte)((value >> 24) & 0xFF));
+    }
+
+    public static void AppendF32(List<byte> buf, float value)
+    {
+        Span<byte> tmp = stackalloc byte[4];
+        WriteF32(tmp, value);
+        buf.Add(tmp[0]);
+        buf.Add(tmp[1]);
+        buf.Add(tmp[2]);
+        buf.Add(tmp[3]);
+    }
+
+    /// <summary>
+    /// Pack one DATA datagram: optional reliable group then unreliable frames.
+    /// </summary>
+    public static byte[] PackData(
+        uint session,
+        uint ack,
+        uint tick,
+        uint relNext,
+        byte seg,
+        byte nseg,
+        uint? reliableSeq,
+        ReadOnlySpan<byte> reliableBody,
+        ReadOnlySpan<byte> unreliableFrames)
+    {
+        var size = ProtocolConstants.DataHeaderBytes
+                   + (reliableSeq is null ? 0 : 6 + reliableBody.Length)
+                   + unreliableFrames.Length;
+        if (size > ProtocolConstants.DatagramMaxBytes)
+            throw new InvalidOperationException($"DATA datagram {size} exceeds {ProtocolConstants.DatagramMaxBytes}");
+
+        var d = new byte[size];
+        d[0] = Opcodes.UdpData;
+        WriteU32(d.AsSpan(1), session);
+        WriteU32(d.AsSpan(5), ack);
+        WriteU32(d.AsSpan(9), tick);
+        WriteU32(d.AsSpan(13), relNext);
+        d[17] = seg;
+        d[18] = nseg;
+        var nrel = (ushort)(reliableSeq is null ? 0 : 1);
+        WriteU16(d.AsSpan(19), nrel);
+        var o = ProtocolConstants.DataHeaderBytes;
+        if (reliableSeq is { } seq)
+        {
+            WriteU32(d.AsSpan(o), seq);
+            WriteU16(d.AsSpan(o + 4), (ushort)reliableBody.Length);
+            reliableBody.CopyTo(d.AsSpan(o + 6));
+            o += 6 + reliableBody.Length;
+        }
+
+        unreliableFrames.CopyTo(d.AsSpan(o));
+        return d;
+    }
+
+    public static bool TryParseDataHeader(
+        ReadOnlySpan<byte> d,
+        out uint session,
+        out uint ack,
+        out uint tick,
+        out uint relNext,
+        out byte seg,
+        out byte nseg,
+        out ushort nrel,
+        out int bodyOffset)
+    {
+        session = ack = tick = relNext = 0;
+        seg = nseg = 0;
+        nrel = 0;
+        bodyOffset = 0;
+        if (d.Length < ProtocolConstants.DataHeaderBytes || d[0] != Opcodes.UdpData)
+            return false;
+        session = ReadU32(d.Slice(1));
+        ack = ReadU32(d.Slice(5));
+        tick = ReadU32(d.Slice(9));
+        relNext = ReadU32(d.Slice(13));
+        seg = d[17];
+        nseg = d[18];
+        nrel = ReadU16(d.Slice(19));
+        bodyOffset = ProtocolConstants.DataHeaderBytes;
+        return true;
+    }
+
+    /// <summary>
+    /// Walk frames in <paramref name="buf"/>. Returns false on malformed core content.
+    /// </summary>
+    public static bool ForEachFrame(ReadOnlySpan<byte> buf, Func<byte, ReadOnlySpan<byte>, bool> onFrame)
+    {
+        var p = 0;
+        while (buf.Length - p >= 2)
+        {
+            var len = ReadU16(buf.Slice(p));
+            if (len == 0)
+                return false;
+            if (buf.Length - p - 2 < len)
+                break;
+            var op = buf[p + 2];
+            var payload = buf.Slice(p + 3, len - 1);
+            if (!onFrame(op, payload))
+                return false;
+            p += 2 + len;
+        }
+
+        return p == buf.Length || RemainingAreZero(buf.Slice(p));
+    }
+
+    private static bool RemainingAreZero(ReadOnlySpan<byte> rest)
+    {
+        foreach (var b in rest)
+        {
+            if (b != 0)
+                return false;
+        }
+
+        return true;
+    }
+
+    public static bool TryReadStr(ReadOnlySpan<byte> payload, out string value, out int consumed)
+    {
+        value = "";
+        consumed = 0;
+        if (payload.Length < 1)
+            return false;
+        var n = payload[0];
+        if (payload.Length < 1 + n)
+            return false;
+        value = Encoding.UTF8.GetString(payload.Slice(1, n));
+        consumed = 1 + n;
+        return true;
+    }
+
+    public static string EndpointKey(IPEndPoint ep) => $"{ep.Address}:{ep.Port}";
+}

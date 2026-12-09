@@ -1,3 +1,4 @@
+using System.Net;
 using System.Threading.Channels;
 using FantasyPilotMike.Contracts;
 
@@ -35,9 +36,16 @@ public static class PortChannels
     }
 }
 
-public readonly record struct MoveInput(int SessionId, uint Seq, float Dx, float Dy);
+public readonly record struct MoveInput(uint SessionId, uint Seq, float Dx, float Dy);
 
-public readonly record struct ReliableInput(int SessionId, ReliableKind Kind, uint Seq, uint Ack, byte Layer);
+public readonly record struct ReliableInput(
+    uint SessionId,
+    ReliableKind Kind,
+    uint Seq,
+    uint Ack,
+    byte Layer,
+    IPEndPoint? Endpoint,
+    string? Name);
 
 public enum ReliableKind
 {
@@ -47,4 +55,5 @@ public enum ReliableKind
     GameHello = 3,
     Bye = 4,
     Malformed = 5,
+    Connect = 6,
 }
