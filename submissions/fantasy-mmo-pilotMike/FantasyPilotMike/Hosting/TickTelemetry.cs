@@ -4,12 +4,14 @@ namespace FantasyPilotMike.Hosting;
 
 /// <summary>
 /// One-line stdout view of tick latency and <see cref="GameMetrics"/> deltas.
-/// The tick thread only stores samples. A timer sorts and prints.
+/// The tick thread only stores samples. A timer sorts and prints when logging is on.
+/// Meter recording always runs so OTLP stays valid with console logging off.
 /// </summary>
 public sealed class TickTelemetry : IDisposable
 {
     private const int Window = 512;
 
+    private readonly bool _logEnabled;
     private readonly long[] _stepTicks = new long[Window];
     private readonly long[] _lateTicks = new long[Window];
     private readonly long[] _drainTicks = new long[Window];
@@ -20,7 +22,7 @@ public sealed class TickTelemetry : IDisposable
     private readonly long[] _sendTicks = new long[Window];
     private readonly object _stepLock = new();
     private readonly object _egressLock = new();
-    private readonly Timer _timer;
+    private readonly Timer? _timer;
 
     private int _stepWrite;
     private int _stepCount;
@@ -45,9 +47,11 @@ public sealed class TickTelemetry : IDisposable
     private int _lastGen2 = GC.CollectionCount(2);
     private int _disposed;
 
-    public TickTelemetry()
+    public TickTelemetry(bool logEnabled = true)
     {
-        _timer = new Timer(_ => Report(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        _logEnabled = logEnabled;
+        if (_logEnabled)
+            _timer = new Timer(_ => Report(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
     }
 
     public void NoteStep(
@@ -62,23 +66,26 @@ public sealed class TickTelemetry : IDisposable
         int datagrams,
         long bytes)
     {
-        lock (_stepLock)
+        if (_logEnabled)
         {
-            var i = _stepWrite++ % Window;
-            _stepTicks[i] = stepDurationTicks;
-            _lateTicks[i] = latenessTicks;
-            _drainTicks[i] = drainTicks;
-            _gridTicks[i] = gridTicks;
-            _interestTicks[i] = interestTicks;
-            _packTicks[i] = packTicks;
-            if (_stepCount < Window)
-                _stepCount++;
+            lock (_stepLock)
+            {
+                var i = _stepWrite++ % Window;
+                _stepTicks[i] = stepDurationTicks;
+                _lateTicks[i] = latenessTicks;
+                _drainTicks[i] = drainTicks;
+                _gridTicks[i] = gridTicks;
+                _interestTicks[i] = interestTicks;
+                _packTicks[i] = packTicks;
+                if (_stepCount < Window)
+                    _stepCount++;
 
-            _dgramsWindow += datagrams;
-            _bytesWindow += bytes;
-            _pairsSum += visiblePairs;
-            _stateSum += stateRecords;
-            _pairsSamples++;
+                _dgramsWindow += datagrams;
+                _bytesWindow += bytes;
+                _pairsSum += visiblePairs;
+                _stateSum += stateRecords;
+                _pairsSamples++;
+            }
         }
 
         GameMetrics.RecordTickDurations(stepDurationTicks, latenessTicks);
@@ -87,12 +94,15 @@ public sealed class TickTelemetry : IDisposable
 
     public void NoteMailbox(long enqueueToDequeueTicks)
     {
-        lock (_egressLock)
+        if (_logEnabled)
         {
-            var i = _mailboxWrite++ % Window;
-            _mailboxTicks[i] = enqueueToDequeueTicks;
-            if (_mailboxCount < Window)
-                _mailboxCount++;
+            lock (_egressLock)
+            {
+                var i = _mailboxWrite++ % Window;
+                _mailboxTicks[i] = enqueueToDequeueTicks;
+                if (_mailboxCount < Window)
+                    _mailboxCount++;
+            }
         }
 
         GameMetrics.RecordMailbox(enqueueToDequeueTicks);
@@ -100,12 +110,15 @@ public sealed class TickTelemetry : IDisposable
 
     public void NoteSend(long ticks, int syscalls, int datagrams)
     {
-        lock (_egressLock)
+        if (_logEnabled)
         {
-            var i = _sendWrite++ % Window;
-            _sendTicks[i] = ticks;
-            if (_sendCount < Window)
-                _sendCount++;
+            lock (_egressLock)
+            {
+                var i = _sendWrite++ % Window;
+                _sendTicks[i] = ticks;
+                if (_sendCount < Window)
+                    _sendCount++;
+            }
         }
 
         GameMetrics.RecordSend(ticks);
@@ -114,6 +127,9 @@ public sealed class TickTelemetry : IDisposable
 
     public void NoteIngressPressure(int heldDepth, bool wasPaused, long moveDrops)
     {
+        if (!_logEnabled)
+            return;
+
         if (heldDepth > Volatile.Read(ref _ingressHeldPeak))
             Interlocked.Exchange(ref _ingressHeldPeak, heldDepth);
         if (wasPaused)
@@ -126,8 +142,9 @@ public sealed class TickTelemetry : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
-        _timer.Dispose();
-        Report();
+        _timer?.Dispose();
+        if (_logEnabled)
+            Report();
     }
 
     private void Report()

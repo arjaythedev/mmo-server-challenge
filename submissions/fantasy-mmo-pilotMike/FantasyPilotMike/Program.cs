@@ -28,6 +28,7 @@ builder.Configuration.AddConfiguration(configuration.Build());
 
 var port = builder.Configuration.GetSection("PORT")?.Get<int>() ?? 7000;
 var seed = builder.Configuration.GetSection("HOTSPOT_SEED")?.Get<ulong>() ?? 1U;
+var logTickTelemetry = builder.Configuration.GetValue("Features:LogTickTelemetry", false);
 
 Console.WriteLine(
     $"FantasyPilotMike .NET {Environment.Version} UDP {port}-{port + ProtocolConstants.PortCount - 1} seed {seed}");
@@ -36,7 +37,7 @@ var terrain = LoadTerrain();
 var moveLanes = PortChannels.CreateMoveLanes();
 var reliableLanes = PortChannels.CreateReliableLanes();
 var laneStats = new LaneStats();
-var telemetry = new TickTelemetry();
+var telemetry = new TickTelemetry(logTickTelemetry);
 var world = new SimWorld(seed, moveLanes, reliableLanes, terrain);
 TickWarmup.Run(terrain);
 var cookies = new CookieJar();
