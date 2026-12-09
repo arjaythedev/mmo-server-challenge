@@ -1,4 +1,5 @@
 using System.Net;
+using System.Threading;
 using System.Threading.Channels;
 using FantasyPilotMike.Contracts;
 
@@ -56,4 +57,16 @@ public enum ReliableKind
     Bye = 4,
     Malformed = 5,
     Connect = 6,
+    /// <summary>Inbound reliable-group sequence that contained a MOVE (advances RecvNext).</summary>
+    RecvAdvance = 7,
+}
+
+/// <summary>Shared ingress diagnostics. Move-lane drops are counted here; reliable never drops.</summary>
+public sealed class LaneStats
+{
+    private long _inboundDroppedMove;
+
+    public long InboundDroppedMove => Interlocked.Read(ref _inboundDroppedMove);
+
+    public void NoteDroppedMove() => Interlocked.Increment(ref _inboundDroppedMove);
 }

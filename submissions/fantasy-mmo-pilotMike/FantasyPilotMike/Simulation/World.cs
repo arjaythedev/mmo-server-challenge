@@ -11,11 +11,12 @@ namespace FantasyPilotMike.Simulation;
 /// and then hands the returned batches to the egress actors.
 /// Actors never call into this type, and this type never sends a socket datagram.
 /// Phase order is the contract in Plan.md section 7.
+/// Hot position/direction/sequence state is SoA; cold session metadata stays AoS.
 /// </summary>
 public sealed class World
 {
-    public const float FixedSpawnX = 5_000f;
-    public const float FixedSpawnY = 5_000f;
+    private const int InitialCapacity = 64;
+    private const ulong SpawnSeedXor = 0xA5A5_5A5A_C3C3_3C3CUL;
 
     private static readonly int TimeoutTicks =
         ProtocolConstants.SessionTimeoutMs / ProtocolConstants.TickIntervalMs;
@@ -23,7 +24,8 @@ public sealed class World
     private readonly Channel<MoveInput>[] _moveLanes;
     private readonly Channel<ReliableInput>[] _reliableLanes;
     private readonly HotspotPath _hotspot;
-    private readonly Dictionary<uint, SessionRow> _bySession = new();
+    private SplitMix64 _spawnRng;
+    private readonly Dictionary<uint, int> _bySession = new();
     private readonly List<SessionRow> _sessions = new();
     private readonly PortBatch[] _batchA;
     private readonly PortBatch[] _batchB;
@@ -31,6 +33,19 @@ public sealed class World
     private uint _nextPlayerId = 1;
     private readonly List<byte> _frameScratch = new(256);
     private readonly List<uint> _leaveScratch = new(16);
+
+    // Hot SoA — index matches _sessions[i].
+    private float[] _x = new float[InitialCapacity];
+    private float[] _y = new float[InitialCapacity];
+    private float[] _dx = new float[InitialCapacity];
+    private float[] _dy = new float[InitialCapacity];
+    private uint[] _lastMoveSeq = new uint[InitialCapacity];
+    private byte[] _layer = new byte[InitialCapacity];
+    private byte[] _flags = new byte[InitialCapacity];
+    private uint[] _parkedMoveSeq = new uint[InitialCapacity];
+    private float[] _parkedDx = new float[InitialCapacity];
+    private float[] _parkedDy = new float[InitialCapacity];
+    private bool[] _hasParkedMove = new bool[InitialCapacity];
 
     public World(ulong hotspotSeed, Channel<MoveInput>[] moveLanes, Channel<ReliableInput>[] reliableLanes)
     {
@@ -42,6 +57,7 @@ public sealed class World
         _moveLanes = moveLanes;
         _reliableLanes = reliableLanes;
         _hotspot = new HotspotPath(hotspotSeed);
+        _spawnRng = new SplitMix64(hotspotSeed ^ SpawnSeedXor);
         _batchA = CreateBatches();
         _batchB = CreateBatches();
     }
@@ -65,9 +81,19 @@ public sealed class World
 
     public bool TryGetSession(uint sessionId, out SessionSnapshot snapshot)
     {
-        if (_bySession.TryGetValue(sessionId, out var row))
+        if (_bySession.TryGetValue(sessionId, out var slot))
         {
-            snapshot = new SessionSnapshot(row.SessionId, row.PlayerId, row.Phase, row.X, row.Y, row.Name);
+            var row = _sessions[slot];
+            snapshot = new SessionSnapshot(
+                row.SessionId,
+                row.PlayerId,
+                row.Phase,
+                _x[slot],
+                _y[slot],
+                row.Name,
+                _dx[slot],
+                _dy[slot],
+                _lastMoveSeq[slot]);
             return true;
         }
 
@@ -90,15 +116,32 @@ public sealed class World
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
         {
             var moves = _moveLanes[port];
-            while (moves.Reader.TryRead(out _))
-            {
-                // M0: directions are accepted onto the lane but not applied yet.
-            }
+            while (moves.Reader.TryRead(out var move))
+                ParkMove(move);
 
             var reliable = _reliableLanes[port];
             while (reliable.Reader.TryRead(out var input))
                 ApplyReliableSignal(port, tick, input);
         }
+    }
+
+    private void ParkMove(in MoveInput move)
+    {
+        if (!_bySession.TryGetValue(move.SessionId, out var slot))
+            return;
+
+        var row = _sessions[slot];
+        if (row.Phase == SessionPhase.Closing)
+            return;
+
+        // Same-tick coalesce: greatest payload sequence wins.
+        if (_hasParkedMove[slot] && move.Seq <= _parkedMoveSeq[slot])
+            return;
+
+        _hasParkedMove[slot] = true;
+        _parkedMoveSeq[slot] = move.Seq;
+        _parkedDx[slot] = move.Dx;
+        _parkedDy[slot] = move.Dy;
     }
 
     private void ApplyReliableSignal(int port, uint tick, in ReliableInput input)
@@ -110,6 +153,8 @@ public sealed class World
                     return;
                 if (_bySession.ContainsKey(input.SessionId))
                     return;
+                EnsureCapacity(_sessions.Count + 1);
+                var slot = _sessions.Count;
                 var connected = new SessionRow
                 {
                     SessionId = input.SessionId,
@@ -117,21 +162,21 @@ public sealed class World
                     PortIndex = port,
                     Endpoint = input.Endpoint,
                     Phase = SessionPhase.Connected,
-                    X = FixedSpawnX,
-                    Y = FixedSpawnY,
                     Name = "",
                     LastActivityTick = tick,
                     ConnectedTick = tick,
                     RecvNext = 1,
                     SendNext = 1,
                 };
-                _bySession[input.SessionId] = connected;
+                ClearHot(slot);
                 _sessions.Add(connected);
+                _bySession[input.SessionId] = slot;
                 break;
 
             case ReliableKind.Ack:
-                if (_bySession.TryGetValue(input.SessionId, out var ackRow))
+                if (_bySession.TryGetValue(input.SessionId, out var ackSlot))
                 {
+                    var ackRow = _sessions[ackSlot];
                     ackRow.LastActivityTick = tick;
                     ackRow.PeerAck = Math.Max(ackRow.PeerAck, input.Ack);
                     TrimAcked(ackRow);
@@ -139,8 +184,9 @@ public sealed class World
                 break;
 
             case ReliableKind.GameHello:
-                if (_bySession.TryGetValue(input.SessionId, out var helloRow))
+                if (_bySession.TryGetValue(input.SessionId, out var helloSlot))
                 {
+                    var helloRow = _sessions[helloSlot];
                     helloRow.LastActivityTick = tick;
                     if (input.Seq == helloRow.RecvNext)
                     {
@@ -151,10 +197,21 @@ public sealed class World
                 }
                 break;
 
+            case ReliableKind.RecvAdvance:
+                if (_bySession.TryGetValue(input.SessionId, out var recvSlot))
+                {
+                    var recvRow = _sessions[recvSlot];
+                    recvRow.LastActivityTick = tick;
+                    if (input.Seq == recvRow.RecvNext)
+                        recvRow.RecvNext++;
+                }
+                break;
+
             case ReliableKind.Bye:
             case ReliableKind.Malformed:
-                if (_bySession.TryGetValue(input.SessionId, out var dead))
+                if (_bySession.TryGetValue(input.SessionId, out var deadSlot))
                 {
+                    var dead = _sessions[deadSlot];
                     dead.LastActivityTick = tick;
                     dead.Closing = true;
                 }
@@ -162,8 +219,8 @@ public sealed class World
 
             case ReliableKind.Use:
             case ReliableKind.Layer:
-                if (_bySession.TryGetValue(input.SessionId, out var live))
-                    live.LastActivityTick = tick;
+                if (_bySession.TryGetValue(input.SessionId, out var liveSlot))
+                    _sessions[liveSlot].LastActivityTick = tick;
                 break;
         }
     }
@@ -211,8 +268,10 @@ public sealed class World
 
     private void ApplyInputsThenMove(uint tick)
     {
-        foreach (var row in _sessions)
+        // 1. Game HELLO → welcome + uniform spawn.
+        for (var i = 0; i < _sessions.Count; i++)
         {
+            var row = _sessions[i];
             if (row.Phase is SessionPhase.Closing)
                 continue;
             if (!row.ParkedHello)
@@ -224,13 +283,64 @@ public sealed class World
 
             row.PlayerId = _nextPlayerId++;
             row.Name = PlayerNames.Sanitize(row.ParkedHelloName, row.PlayerId);
-            row.X = FixedSpawnX;
-            row.Y = FixedSpawnY;
+            DrawUniformSpawn(i);
+            _dx[i] = 0f;
+            _dy[i] = 0f;
+            _lastMoveSeq[i] = 0;
+            _layer[i] = 0;
+            _flags[i] = 0;
             row.Phase = SessionPhase.Welcomed;
             row.NeedsWelcome = true;
             row.NeedsHotspot = true;
             row.WelcomeTick = tick;
         }
+
+        // 2. Apply parked MOVE directions (newer payload sequence only).
+        for (var i = 0; i < _sessions.Count; i++)
+        {
+            var row = _sessions[i];
+            if (row.Phase != SessionPhase.Welcomed)
+            {
+                // Keep parked MOVE for Connected until welcome; drop only when closing.
+                if (row.Phase == SessionPhase.Closing)
+                    _hasParkedMove[i] = false;
+                continue;
+            }
+
+            if (!_hasParkedMove[i])
+                continue;
+
+            var seq = _parkedMoveSeq[i];
+            if (seq > _lastMoveSeq[i])
+            {
+                var (ndx, ndy) = Movement.UnitDir(_parkedDx[i], _parkedDy[i]);
+                _dx[i] = ndx;
+                _dy[i] = ndy;
+                _lastMoveSeq[i] = seq;
+            }
+
+            _hasParkedMove[i] = false;
+        }
+
+        // 3. One clamped step for every welcomed player.
+        for (var i = 0; i < _sessions.Count; i++)
+        {
+            if (_sessions[i].Phase != SessionPhase.Welcomed)
+                continue;
+
+            var (nx, ny) = Movement.StepPos(_x[i], _y[i], _dx[i], _dy[i]);
+            _x[i] = nx;
+            _y[i] = ny;
+        }
+    }
+
+    private void DrawUniformSpawn(int slot)
+    {
+        var size = (float)ProtocolConstants.WorldSize;
+        var u = _spawnRng.NextF64();
+        var v = _spawnRng.NextF64();
+        _x[slot] = Math.Clamp((float)(u * size), 0f, size);
+        _y[slot] = Math.Clamp((float)(v * size), 0f, size);
     }
 
     private void RebuildGrid()
@@ -260,16 +370,17 @@ public sealed class World
         foreach (var batch in batches)
             batch.Clear();
 
-        foreach (var row in _sessions)
+        for (var i = 0; i < _sessions.Count; i++)
         {
+            var row = _sessions[i];
             if (row.Phase != SessionPhase.Welcomed)
                 continue;
 
-            PackSession(batches[row.PortIndex], row, tick);
+            PackSession(batches[row.PortIndex], i, row, tick);
         }
 
         // Free closed slots after the leave snapshot has been packed for observers.
-        // Swap-remove: session order is not meaningful, and RemoveAt(i) would memmove the tail.
+        // Swap-remove keeps hot arrays dense with the cold list.
         for (var i = _sessions.Count - 1; i >= 0; i--)
         {
             var row = _sessions[i];
@@ -277,22 +388,30 @@ public sealed class World
                 continue;
             _bySession.Remove(row.SessionId);
             var last = _sessions.Count - 1;
-            _sessions[i] = _sessions[last];
+            if (i != last)
+            {
+                SwapHot(i, last);
+                _sessions[i] = _sessions[last];
+                _bySession[_sessions[i].SessionId] = i;
+            }
+
             _sessions.RemoveAt(last);
         }
 
         return batches;
     }
 
-    private void PackSession(PortBatch batch, SessionRow row, uint tick)
+    private void PackSession(PortBatch batch, int slot, SessionRow row, uint tick)
     {
         _frameScratch.Clear();
         uint? reliableSeq = null;
         uint relNext = row.SendNext;
+        var x = _x[slot];
+        var y = _y[slot];
 
         if (row.NeedsWelcome)
         {
-            Wire.AppendWelcome(_frameScratch, row.PlayerId, tick, row.X, row.Y, row.Name);
+            Wire.AppendWelcome(_frameScratch, row.PlayerId, tick, x, y, row.Name);
             row.NeedsWelcome = false;
         }
 
@@ -336,7 +455,14 @@ public sealed class World
         }
 
         _frameScratch.Clear();
-        Wire.AppendTickEnd(_frameScratch, tick, row.LastMoveSeq, row.X, row.Y, flags: 0, layer: 0);
+        Wire.AppendTickEnd(
+            _frameScratch,
+            tick,
+            _lastMoveSeq[slot],
+            x,
+            y,
+            _flags[slot],
+            _layer[slot]);
         var unreliable = _frameScratch.ToArray();
 
         var datagram = Wire.PackData(
@@ -351,6 +477,58 @@ public sealed class World
             unreliable);
 
         batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, datagram));
+    }
+
+    private void EnsureCapacity(int needed)
+    {
+        if (needed <= _x.Length)
+            return;
+
+        var cap = _x.Length;
+        while (cap < needed)
+            cap *= 2;
+
+        Array.Resize(ref _x, cap);
+        Array.Resize(ref _y, cap);
+        Array.Resize(ref _dx, cap);
+        Array.Resize(ref _dy, cap);
+        Array.Resize(ref _lastMoveSeq, cap);
+        Array.Resize(ref _layer, cap);
+        Array.Resize(ref _flags, cap);
+        Array.Resize(ref _parkedMoveSeq, cap);
+        Array.Resize(ref _parkedDx, cap);
+        Array.Resize(ref _parkedDy, cap);
+        Array.Resize(ref _hasParkedMove, cap);
+    }
+
+    private void ClearHot(int slot)
+    {
+        _x[slot] = 0f;
+        _y[slot] = 0f;
+        _dx[slot] = 0f;
+        _dy[slot] = 0f;
+        _lastMoveSeq[slot] = 0;
+        _layer[slot] = 0;
+        _flags[slot] = 0;
+        _parkedMoveSeq[slot] = 0;
+        _parkedDx[slot] = 0f;
+        _parkedDy[slot] = 0f;
+        _hasParkedMove[slot] = false;
+    }
+
+    private void SwapHot(int a, int b)
+    {
+        (_x[a], _x[b]) = (_x[b], _x[a]);
+        (_y[a], _y[b]) = (_y[b], _y[a]);
+        (_dx[a], _dx[b]) = (_dx[b], _dx[a]);
+        (_dy[a], _dy[b]) = (_dy[b], _dy[a]);
+        (_lastMoveSeq[a], _lastMoveSeq[b]) = (_lastMoveSeq[b], _lastMoveSeq[a]);
+        (_layer[a], _layer[b]) = (_layer[b], _layer[a]);
+        (_flags[a], _flags[b]) = (_flags[b], _flags[a]);
+        (_parkedMoveSeq[a], _parkedMoveSeq[b]) = (_parkedMoveSeq[b], _parkedMoveSeq[a]);
+        (_parkedDx[a], _parkedDx[b]) = (_parkedDx[b], _parkedDx[a]);
+        (_parkedDy[a], _parkedDy[b]) = (_parkedDy[b], _parkedDy[a]);
+        (_hasParkedMove[a], _hasParkedMove[b]) = (_hasParkedMove[b], _hasParkedMove[a]);
     }
 
     private static PortBatch[] CreateBatches()
@@ -368,8 +546,6 @@ public sealed class World
         public required int PortIndex;
         public required IPEndPoint Endpoint;
         public SessionPhase Phase;
-        public float X;
-        public float Y;
         public string Name = "";
         public uint LastActivityTick;
         public uint ConnectedTick;
@@ -377,9 +553,6 @@ public sealed class World
         public uint RecvNext = 1;
         public uint SendNext = 1;
         public uint PeerAck;
-#pragma warning disable CS0649 // M1 fills LastMoveSeq from applied MOVE sequences.
-        public uint LastMoveSeq;
-#pragma warning restore CS0649
         public bool Closing;
         public bool ParkedHello;
         public string ParkedHelloName = "";
@@ -405,4 +578,7 @@ public readonly record struct SessionSnapshot(
     SessionPhase Phase,
     float X,
     float Y,
-    string Name);
+    string Name,
+    float Dx = 0f,
+    float Dy = 0f,
+    uint LastMoveSeq = 0);

@@ -19,6 +19,7 @@ public sealed class IngressActor : UntypedActor
     private readonly CookieJar _cookies;
     private readonly ChannelWriter<MoveInput> _moves;
     private readonly ChannelWriter<ReliableInput> _reliable;
+    private readonly LaneStats _stats;
     private readonly IActorRef _egress;
     private readonly Dictionary<string, LocalSession> _sessions = new();
     private readonly Queue<Udp.Received> _held = new();
@@ -31,6 +32,7 @@ public sealed class IngressActor : UntypedActor
         CookieJar cookies,
         ChannelWriter<MoveInput> moves,
         ChannelWriter<ReliableInput> reliable,
+        LaneStats stats,
         IActorRef egress)
     {
         _portIndex = portIndex;
@@ -38,6 +40,7 @@ public sealed class IngressActor : UntypedActor
         _cookies = cookies;
         _moves = moves;
         _reliable = reliable;
+        _stats = stats;
         _egress = egress;
     }
 
@@ -47,9 +50,10 @@ public sealed class IngressActor : UntypedActor
         CookieJar cookies,
         ChannelWriter<MoveInput> moves,
         ChannelWriter<ReliableInput> reliable,
+        LaneStats stats,
         IActorRef egress) =>
         Akka.Actor.Props.Create(() =>
-            new IngressActor(portIndex, port, cookies, moves, reliable, egress));
+            new IngressActor(portIndex, port, cookies, moves, reliable, stats, egress));
 
     protected override void PreStart()
     {
@@ -238,8 +242,12 @@ public sealed class IngressActor : UntypedActor
                             return false;
                         }
 
-                        _moves.TryWrite(new MoveInput(sessionId, moveSeq, dx, dy));
-                        return true;
+                        // Direction is lossy/coalesced; reliable cursor advances even if the write drops.
+                        if (!_moves.TryWrite(new MoveInput(sessionId, moveSeq, dx, dy)))
+                            _stats.NoteDroppedMove();
+                        ok = EnqueueOrPause(new ReliableInput(
+                            sessionId, ReliableKind.RecvAdvance, seq, 0, 0, null, null));
+                        return ok;
 
                     case Opcodes.Use:
                         if (payload.Length != 4)

@@ -16,6 +16,7 @@ Console.WriteLine(
 
 var moveLanes = PortChannels.CreateMoveLanes();
 var reliableLanes = PortChannels.CreateReliableLanes();
+var laneStats = new LaneStats();
 var world = new SimWorld(seed, moveLanes, reliableLanes);
 var cookies = new CookieJar();
 
@@ -36,7 +37,7 @@ builder.Services.AddAkka("FantasyPilotMike", (akka, _) =>
         {
             egress[i] = system.ActorOf(EgressActor.Props(), $"egress-{i}");
             ingress[i] = system.ActorOf(
-                IngressActor.Props(i, port + i, cookies, moveLanes[i], reliableLanes[i], egress[i]),
+                IngressActor.Props(i, port + i, cookies, moveLanes[i], reliableLanes[i], laneStats, egress[i]),
                 $"ingress-{i}");
         }
 
