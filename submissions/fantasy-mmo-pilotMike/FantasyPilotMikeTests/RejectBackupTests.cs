@@ -8,9 +8,9 @@ using FantasyPilotMike.Transport;
 namespace FantasyPilotMikeTests;
 
 /// <summary>
-/// Non-reply reliable chunks stay within the 16-deep resend cap, and a probe reply
-/// still comes out with that prefix. A small in-order releaser matches the bot:
-/// a body is delivered only when its sequence is next, otherwise it waits.
+/// Tidepool-like reliable lane: every new chunk and every aged (≥5 ticks) chunk
+/// rides the snapshot. No admission cap and no REJECT priority. A small in-order
+/// releaser matches the bot: a body is delivered only when its sequence is next.
 /// </summary>
 public sealed class RejectBackupTests
 {
@@ -23,38 +23,26 @@ public sealed class RejectBackupTests
     private static int InfosPerChunk => ProtocolConstants.ReliableGroupMaxBytes / InfoFrameBytes;
 
     [Test]
-    public void InfoBurst_HoldsPastSixteenChunks_ThenSendsAfterAck()
+    public void InfoBurst_SendsEveryChunk_EvenPastSixteen()
     {
         var neighbors = (InfosPerChunk * 16) + 8;
         var (ctx, burstTick, info) = Burst(neighbors);
 
-        Assert.That(info, Has.Count.EqualTo(16), "a saturated prefix is 16 INFO chunks");
+        Assert.That(info, Has.Count.EqualTo(17), "all INFO chunks enqueue; none wait for an ack");
         Assert.That(info.All(m => m.Frames.Any(f => f.Op == Opcodes.Info)), Is.True);
 
-        var held = ReadReliable(ctx.Step(burstTick + 1), Observer);
-        Assert.That(
-            held.Any(m => m.Frames.Any(f => f.Op == Opcodes.Info)),
-            Is.False,
-            "no ack, so the cap stays full and no new INFO is sent");
-
-        ctx.World.AckAllForBench(burstTick + 1);
-        var drained = ReadReliable(ctx.Step(burstTick + 2), Observer);
-        Assert.That(
-            drained.Any(m => m.Frames.Any(f => f.Op == Opcodes.Info)),
-            Is.True,
-            "the held INFO rides the tick after the prefix is acked");
+        var quiet = ReadReliable(ctx.Step(burstTick + 1), Observer);
+        Assert.That(quiet, Is.Empty, "nothing is due again until the 5-tick resend gap");
     }
 
     [Test]
     [NonParallelizable]
-    public void LayerReject_BehindFullPrefix_ResendsWithThePrefixInsideTwoSeconds()
+    public void LayerReject_BehindInfoPrefix_ResendsWithThePrefixInsideTwoSeconds()
     {
         GameMetrics.ResetForTests();
         var (ctx, burstTick, info) = Burst(InfosPerChunk * 16);
         Assert.That(info, Has.Count.EqualTo(16));
 
-        // Info was sent at burstTick. It becomes due again at +5, which is also
-        // when the new REJECT is first sent. Both are aged together five ticks later.
         for (uint dt = 1; dt < ProtocolConstants.ReliableResendTicks; dt++)
         {
             var quiet = ReadReliable(ctx.Step(burstTick + dt), Observer);
@@ -146,7 +134,7 @@ public sealed class RejectBackupTests
     }
 
     [Test]
-    public void UseReject_BehindFullPrefix_TakesTheExtraDueSlot()
+    public void UseReject_BehindInfoPrefix_ResendsWithThePrefix()
     {
         var (ctx, burstTick, info) = Burst(InfosPerChunk * 16);
         Assert.That(info, Has.Count.EqualTo(16));
@@ -158,19 +146,19 @@ public sealed class RejectBackupTests
         ctx.Use(Observer, reliableSeq: 3, payloadSeq: 2);
         var firstTick = burstTick + (uint)ProtocolConstants.ReliableResendTicks;
         var first = ReadReliable(ctx.Step(firstTick), Observer);
-        var probe = first.Single(m => m.Frames.Any(f => f.Op == Opcodes.Reject || f.Op == Opcodes.Result));
-        Assert.That(probe.Frames.Any(f => f.Op == Opcodes.Result), Is.True);
-        Assert.That(probe.Frames.Any(IsUseReject15), Is.True);
+        var reply = first.Single(m => m.Frames.Any(f => f.Op == Opcodes.Reject || f.Op == Opcodes.Result));
+        Assert.That(reply.Frames.Any(f => f.Op == Opcodes.Result), Is.True);
+        Assert.That(reply.Frames.Any(IsUseReject15), Is.True);
         Assert.That(first.Count, Is.EqualTo(17));
 
         for (uint dt = 1; dt < ProtocolConstants.ReliableResendTicks; dt++)
         {
             var mid = ReadReliable(ctx.Step(firstTick + dt), Observer);
-            Assert.That(mid.Any(m => m.Seq == probe.Seq), Is.False);
+            Assert.That(mid.Any(m => m.Seq == reply.Seq), Is.False);
         }
 
         var resent = ReadReliable(ctx.Step(firstTick + (uint)ProtocolConstants.ReliableResendTicks), Observer);
-        Assert.That(resent.Any(m => m.Seq == probe.Seq), Is.True);
+        Assert.That(resent.Any(m => m.Seq == reply.Seq), Is.True);
         foreach (var chunk in info)
             Assert.That(resent.Any(m => m.Seq == chunk.Seq), Is.True);
     }

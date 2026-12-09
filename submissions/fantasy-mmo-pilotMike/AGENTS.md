@@ -63,6 +63,6 @@ dotnet run --project tools/GenProtocolJs
 
 ## Current work
 
-M6 landed: `PublishReadyToRun`, a throwaway 400-player disc for 100 ticks before the clock, and validated `terrain.txt`. The snapshot stays one thread. The open problem is the bot's 2-second `LAYER` probe timeout, not the tick budget. Read `docs/layer-probe-findings.md` before changing the reliable lane, resend cap, or snapshot. The pre-cap density-map ramp scored 1,000. After the 16-chunk admission cap the same ramp scored 500 (1,000 failed 3/757). Logged rejects were still acked inside a few ticks with `ahead` 0 or 1.
+M6 landed: `PublishReadyToRun`, a throwaway 400-player disc for 100 ticks before the clock, and validated `terrain.txt`. The snapshot stays one thread. The open problem is the bot's 2-second `LAYER` probe timeout, not the tick budget. Read `docs/layer-probe-findings.md` before changing the reliable lane or snapshot. Branch `experiment/tidepool-like-reliable` drops the 16-chunk admission cap and REJECT priority lane: every aged unacked chunk resends like Tidepool. Prior density-map ramps: pre-cap 1,000; with the admission cap 500 (1,000 failed 3/757, rejects still acked with `ahead` 0 or 1).
 
 Send path is on this branch: one `Socket` per port, `recvfrom` on an ingress thread, `sendmmsg` (Linux) or `sendto` (macOS) from the egress actor. Phase timers gate `Parallel.For`. The 5k disc probe shows interest + pack at about 44 ms, and `Step` still allocates every tick. M7 packaging (`install.sh`, `build.sh`, `run.sh`) stays after that. Do not start those scripts until then.

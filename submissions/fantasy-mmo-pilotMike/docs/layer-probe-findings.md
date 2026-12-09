@@ -58,7 +58,7 @@ This is the part to keep straight in the next session.
 
 `World` keeps an in-order `Outbound` list per session. A chunk stays there until `PeerAck` passes its sequence (`TrimAcked`). `PeerAck` is the bot's cumulative ack, which is `recv_next` from `crates/common/src/udp.rs`.
 
-The bot copies a reliable body into `rbuf` only when `seq == recv_next`. A higher sequence sits in `ooo` until the hole fills. So an unacked earlier chunk does delay parsing of a later `REJECT`. The server still sends new chunks every tick. Aged chunks are walked from the head, at most `MaxAgedResendsPerTick` (16), and only once they are at least 5 ticks old. Past 512 KB unacked, the session is dropped.
+The bot copies a reliable body into `rbuf` only when `seq == recv_next`. A higher sequence sits in `ooo` until the hole fills. So an unacked earlier chunk does delay parsing of a later `REJECT`. The server still sends new chunks every tick. On `experiment/tidepool-like-reliable`, every aged (≥5 ticks) unacked chunk resends with the snapshot — no 16-cap and no REJECT priority. Past 512 KB unacked, the session is dropped.
 
 That backlog is visible. It would show ack lag, `rej_depth` above 1, `rej_skip`, and `rej_slow`. The failing runs did not show it.
 
@@ -75,11 +75,9 @@ That is the open question. Head-of-line delay alone would hold the ack as well a
 
 ## Decision
 
-The 16-per-tick aged resend cap is unchanged. `INFO`, `LEAVE`, and a new `HOTSPOT` chunk now wait once a session already has 16 unacked chunks that are not a `REJECT` or `RESULT`. Probe chunks always enqueue, and an aged probe chunk is resent even when those 16 slots are full. The 5-tick gap is unchanged.
+Experiment branch `experiment/tidepool-like-reliable`: drop the admission cap and REJECT priority lane. Match Tidepool — enqueue every reliable chunk, resend every aged unacked chunk after 5 ticks, drop at 512 KB. Keep the per-reject ack log (`player`, `seq`, `created`, `ahead`, `ack`, `trimmed`).
 
-The December 9 ramps before this change acked `LAYER` rejects inside 250 ms with `rej_depth` p99 at 1. Each `LAYER` `REJECT` chunk now logs one line from the one-second reporter (`player`, `seq`, `created`, `ahead`, `ack`, `trimmed`) when it is acked, or once if it is still unacked after 40 ticks.
-
-The same Release density-map ramp after the cap, `results/pilot-admission-ramp.json`, scored **500**. 1,000 failed `illegal LAYER accepted` 3/757 with tick p99 11 ms. 500 passed. Every logged chunk was `trimmed=1`, acked 2–3 ticks after `created`, with `ahead` 0 or 1. No `trimmed=0`, no `rej_skip`, no `rej_slow`. The cap was not what those three probes were waiting on.
+Earlier December 9 ramps (with the 16-cap / priority lane) acked `LAYER` rejects inside 250 ms with `rej_depth` p99 at 1. After the admission cap, `results/pilot-admission-ramp.json` scored **500** (1,000 failed `illegal LAYER accepted` 3/757). Every logged chunk was `trimmed=1`, `ahead` 0 or 1. The cap was not what those probes were waiting on; this branch checks whether removing it still helps under load.
 
 ## Next measurement
 
@@ -146,7 +144,7 @@ Launch profile `FantasyPilotMike` is `PORT=7000`, `HOTSPOT_SEED=1`, no `TERRAIN`
 
 | Question | Where |
 |---|---|
-| When a `REJECT` is queued, sent, resent, and deleted | `FantasyPilotMike/Simulation/World.cs` (`Pack`, `TrimAcked`, `MaxAgedResendsPerTick`) |
+| When a `REJECT` is queued, sent, resent, and deleted | `FantasyPilotMike/Simulation/World.cs` (`Pack`, `TrimAcked`) |
 | What the ack cursor means | `crates/common/src/udp.rs` `on_datagram` (`recv_next`, `ooo`) |
 | When the probe fails | `crates/bot/src/shard.rs` (`layer_pend`, `REPLY`, `S_REJECT`, `on_tick_end`) |
 | Counter definitions | `docs/layer-reject-metrics.md` |

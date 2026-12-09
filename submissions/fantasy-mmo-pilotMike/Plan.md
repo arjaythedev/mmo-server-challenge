@@ -309,7 +309,7 @@ _touched.Clear();
 (session.Visible, _current) = (_current, session.Visible);
 ```
 
-`QueueInfo` / `QueueLeave` append to the reliable prefix. They do not write a socket. A session keeps at most 16 unacked chunks that are not a `REJECT` or `RESULT`. `INFO`, `LEAVE`, and a new `HOTSPOT` chunk wait in `PendingInfoIds`, `PendingLeaveIds`, and `NeedsHotspot` while that prefix is full; the next tick sends them once an ack opens a slot. In-place `HOTSPOT` coalesce does not add a chunk. `REJECT` and `RESULT` always enqueue and do not consume one of the 16. An aged resend still waits 5 ticks and still sends at most 16 non-reply chunks, and it also sends every aged chunk that contains `REJECT` or `RESULT`.
+`QueueInfo` / `QueueLeave` append to the reliable prefix. They do not write a socket. Every new reliable chunk enqueues the same way: `REJECT` / `RESULT` first in the tick, then `INFO` / `LEAVE` / a new `HOTSPOT` (Tidepool's `events` then `view.out`). In-place `HOTSPOT` coalesce does not add a chunk. An aged resend waits 5 ticks, then every unacked chunk rides the snapshot — no per-tick aged-resend budget and no REJECT priority lane. Past 512 KB unacked, the session is dropped.
 
 ### 7.3 Who owns what
 
