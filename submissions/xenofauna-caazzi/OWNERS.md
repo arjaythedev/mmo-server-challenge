@@ -37,6 +37,7 @@ requires a version bump and updated vectors in both Go and JavaScript.
 | Workstream | Owns | Does not edit |
 |---|---|---|
 | Net | `internal/net/**` | `internal/proto/**`, `internal/sim/**`, `web/**` |
+| Observability | `internal/obs/**` | game, transport sandbox code, `web/**` |
 | Sim | `internal/sim/**` except the frozen core files | `internal/proto/**`, `internal/net/**`, `web/**` |
 | Game | `internal/game/**` | `internal/proto/**`, `internal/net/**`, `internal/sim/**`, `web/**` |
 | Client | `web/index.html`, `web/app.js`, `web/style.css` | all Go code, `web/proto.js` |

@@ -3,4 +3,5 @@
 *.out
 coverage.txt
 *.log
+/bench-results/
 .DS_Store

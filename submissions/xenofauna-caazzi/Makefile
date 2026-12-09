@@ -1,4 +1,4 @@
-.PHONY: build test test-js vet race fmt check clean
+.PHONY: build test test-js vet race fmt check bench clean
 
 build:
 	go build ./...
@@ -19,6 +19,9 @@ fmt:
 	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 check: fmt build vet test race test-js
+
+bench:
+	./scripts/bench.sh $(ARGS)
 
 clean:
 	rm -rf bin
