@@ -57,7 +57,7 @@ Frozen by the challenge. The design in this file exists to satisfy these, not to
 - `HOTSPOT` also goes out on the tick the period changes (`tick % 1200 == 0`), not only to joiners. The bot marks it missing 40 ticks after a jump.
 - A malformed or unknown core opcode (`< 0xA0`) drops that client. Opcodes `0xA0–0xFF` are ignored until the game exists.
 - Five seconds of silence, or `BYE`, removes the player. Everyone who could see them gets `LEAVE`.
-- Client reliable sequences (`USE`, `LAYER`, game `HELLO`) are applied once, in order. A second apply of the same `USE` breaks the balance.
+- A client reliable sequence names one body of whole frames (`USE`, `LAYER`, game `HELLO`, `MOVE`). Each frame in that body is applied once, in order, and then the cursor advances by one. A second apply of the same `USE` breaks the balance.
 - The ack in a client `DATA` header is applied even when the `MOVE` body is discarded.
 
 ---
@@ -338,7 +338,7 @@ That is 32 actors, the tick thread, and 16 receive threads blocked in `recvfrom`
 
 Name rules on game `HELLO`: keep ASCII letters, digits, space, `_`, `-`, `.`. If the result is empty or longer than 16 bytes, the server picks a name. Spawn on a point the open map allows (any point in range). `flags` are 0 until the game defines them. Layer on the wire is 0.
 
-The reliable cursor moves forward when the ack arrives, including acks whose `MOVE` was dropped or whose datagram carried no game frame. A reliable sequence already applied is ignored. A gap waits. Do not apply `USE` number 4 because number 3 has not arrived, and do not apply number 3 twice when the resend shows up.
+The reliable cursor moves forward when the ack arrives, including acks whose `MOVE` was dropped or whose datagram carried no game frame. A sequence number names one reliable body of whole frames. Each frame in that body is applied once, then the cursor advances by one. A sequence already applied is ignored. A gap waits. Do not apply `USE` number 4 because number 3 has not arrived, and do not apply number 3 twice when the resend shows up.
 
 ---
 

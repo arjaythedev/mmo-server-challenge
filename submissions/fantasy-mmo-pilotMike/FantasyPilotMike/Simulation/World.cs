@@ -327,14 +327,16 @@ public sealed class World
             case ReliableKind.RecvAdvance:
             case ReliableKind.Use:
             case ReliableKind.Layer:
+            case ReliableKind.ChunkCommit:
                 ApplySequencedReliable(tick, input);
                 break;
         }
     }
 
     /// <summary>
-    /// Plan §8: apply in-order; duplicates ignored; gaps wait in a small ooo buffer
-    /// (Tidepool caps at 64). Dropping ahead-of-cursor LAYER/USE caused probe timeouts.
+    /// Plan §8: one reliable sequence is one body. Every frame in the body is applied
+    /// once; <see cref="ReliableKind.ChunkCommit"/> then advances RecvNext by one.
+    /// Duplicates are ignored. Gaps wait in a small ooo buffer (Tidepool caps at 64).
     /// </summary>
     private void ApplySequencedReliable(uint tick, in ReliableInput input)
     {
@@ -343,7 +345,14 @@ public sealed class World
 
         var row = _sessions[slot];
         row.LastActivityTick = tick;
+        var recvBefore = row.RecvNext;
+        AcceptInOrder(row, input);
+        if (row.RecvNext != recvBefore)
+            DrainOoo(row);
+    }
 
+    private void AcceptInOrder(SessionRow row, in ReliableInput input)
+    {
         if (input.Seq < row.RecvNext)
         {
             if (input.Kind == ReliableKind.Layer)
@@ -353,43 +362,96 @@ public sealed class World
 
         if (input.Seq > row.RecvNext)
         {
-            if (row.Ooo.Count >= MaxOooBuffered
-                && input.Kind is ReliableKind.Layer or ReliableKind.Use)
-            {
-                // Prefer probe-sensitive messages over MOVE cursor advances when full.
-                foreach (var (k, v) in row.Ooo)
-                {
-                    if (v.Kind != ReliableKind.RecvAdvance)
-                        continue;
-                    row.Ooo.Remove(k);
-                    _stepMetrics.OooEvictRecvAdvance++;
-                    break;
-                }
-            }
+            ParkOoo(row, input);
+            return;
+        }
 
-            if (row.Ooo.Count < MaxOooBuffered && row.Ooo.TryAdd(input.Seq, input))
+        if (input.Kind == ReliableKind.ChunkCommit)
+        {
+            row.RecvNext++;
+            return;
+        }
+
+        ApplySequencedExact(row, input);
+    }
+
+    private void DrainOoo(SessionRow row)
+    {
+        while (row.Ooo.Remove(row.RecvNext, out var pending))
+        {
+            foreach (var frame in pending.Frames)
+                AcceptInOrder(row, frame);
+        }
+    }
+
+    private void ParkOoo(SessionRow row, in ReliableInput input)
+    {
+        if (row.Ooo.TryGetValue(input.Seq, out var existing))
+        {
+            if (existing.Closed)
+                return;
+            existing.Frames.Add(input);
+            if (input.Kind == ReliableKind.ChunkCommit)
+                existing.Closed = true;
+            if (input.Kind == ReliableKind.Layer)
             {
-                if (input.Kind == ReliableKind.Layer)
-                {
-                    _stepMetrics.LayerOooBuffered++;
-                    GameMetrics.NoteOooDepth(row.Ooo.Count);
-                }
-            }
-            else if (input.Kind == ReliableKind.Layer)
-            {
-                _stepMetrics.LayerOooDropped++;
+                _stepMetrics.LayerOooBuffered++;
+                GameMetrics.NoteOooDepth(row.Ooo.Count);
             }
 
             return;
         }
 
-        ApplySequencedExact(row, input);
-        row.RecvNext++;
-        while (row.Ooo.Remove(row.RecvNext, out var next))
+        if (row.Ooo.Count >= MaxOooBuffered
+            && input.Kind is ReliableKind.Layer or ReliableKind.Use)
         {
-            ApplySequencedExact(row, next);
-            row.RecvNext++;
+            // Prefer probe-sensitive messages over MOVE-only bodies when full.
+            uint? evict = null;
+            foreach (var (k, body) in row.Ooo)
+            {
+                if (!IsMoveOnly(body))
+                    continue;
+                evict = k;
+                break;
+            }
+
+            if (evict is { } key)
+            {
+                row.Ooo.Remove(key);
+                _stepMetrics.OooEvictRecvAdvance++;
+            }
         }
+
+        if (row.Ooo.Count >= MaxOooBuffered)
+        {
+            if (input.Kind == ReliableKind.Layer)
+                _stepMetrics.LayerOooDropped++;
+            return;
+        }
+
+        var pending = new PendingBody();
+        pending.Frames.Add(input);
+        if (input.Kind == ReliableKind.ChunkCommit)
+            pending.Closed = true;
+        row.Ooo.Add(input.Seq, pending);
+        if (input.Kind == ReliableKind.Layer)
+        {
+            _stepMetrics.LayerOooBuffered++;
+            GameMetrics.NoteOooDepth(row.Ooo.Count);
+        }
+    }
+
+    private static bool IsMoveOnly(PendingBody body)
+    {
+        if (body.Frames.Count == 0)
+            return false;
+        foreach (var frame in body.Frames)
+        {
+            if (frame.Kind is not (ReliableKind.RecvAdvance or ReliableKind.ChunkCommit))
+                return false;
+        }
+
+        return true;
     }
 
     private void ApplySequencedExact(SessionRow row, in ReliableInput input)
@@ -1413,6 +1475,13 @@ public sealed class World
     /// <summary>Bot REPLY window: 2 seconds at 50 ms. A LAYER REJECT still queued then is logged once.</summary>
     private const uint LayerRejectReplyTicks = 40;
 
+    /// <summary>Frames of one ahead-of-cursor reliable body, in wire order. Closed after its commit.</summary>
+    private sealed class PendingBody
+    {
+        public List<ReliableInput> Frames { get; } = new(2);
+        public bool Closed;
+    }
+
     private sealed class SessionRow
     {
         public required uint SessionId;
@@ -1435,7 +1504,7 @@ public sealed class World
         public ulong Balance;
         public uint NextUseTick;
         public byte Unlocked = TerrainMap.OpenFreeMask;
-        public Dictionary<uint, ReliableInput> Ooo { get; } = new(8);
+        public Dictionary<uint, PendingBody> Ooo { get; } = new(8);
         public List<byte> ParkedLayers { get; } = new(2);
         public List<uint> ParkedUses { get; } = new(2);
         public List<byte> PendingReply { get; } = new(32);

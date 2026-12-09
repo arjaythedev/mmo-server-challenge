@@ -47,6 +47,7 @@ public class UseApplyBenchmarks
         _reliable[0].Writer.TryWrite(new ReliableInput(Session, ReliableKind.Connect, 0, 0, 0, ep, null));
         _world.Step(0);
         _reliable[0].Writer.TryWrite(new ReliableInput(Session, ReliableKind.GameHello, 1, 0, 0, null, "Use"));
+        _reliable[0].Writer.TryWrite(new ReliableInput(Session, ReliableKind.ChunkCommit, 1, 0, 0, null, null));
         _world.Step(1);
         // Ack welcome blob so Outbound stays empty between USE replies.
         _reliable[0].Writer.TryWrite(new ReliableInput(Session, ReliableKind.Ack, 0, 2, 0, null, null));
@@ -54,8 +55,11 @@ public class UseApplyBenchmarks
         _tick = 3;
 
         // Warm one USE→RESULT cycle (rents first outbound body).
+        var warmSeq = _recvSeq++;
         _reliable[0].Writer.TryWrite(
-            new ReliableInput(Session, ReliableKind.Use, _recvSeq++, 0, 0, null, null, _payloadSeq++));
+            new ReliableInput(Session, ReliableKind.Use, warmSeq, 0, 0, null, null, _payloadSeq++));
+        _reliable[0].Writer.TryWrite(
+            new ReliableInput(Session, ReliableKind.ChunkCommit, warmSeq, 0, 0, null, null));
         _world.TouchAll(_tick);
         _world.Step(_tick++);
         _reliable[0].Writer.TryWrite(new ReliableInput(Session, ReliableKind.Ack, 0, _recvSeq, 0, null, null));
@@ -67,8 +71,11 @@ public class UseApplyBenchmarks
     [Benchmark]
     public ulong Step_UseThenAck()
     {
+        var seq = _recvSeq++;
         _reliable[0].Writer.TryWrite(
-            new ReliableInput(Session, ReliableKind.Use, _recvSeq++, 0, 0, null, null, _payloadSeq++));
+            new ReliableInput(Session, ReliableKind.Use, seq, 0, 0, null, null, _payloadSeq++));
+        _reliable[0].Writer.TryWrite(
+            new ReliableInput(Session, ReliableKind.ChunkCommit, seq, 0, 0, null, null));
         _world.TouchAll(_tick);
         _world.Step(_tick++);
         _reliable[0].Writer.TryWrite(new ReliableInput(Session, ReliableKind.Ack, 0, _recvSeq, 0, null, null));

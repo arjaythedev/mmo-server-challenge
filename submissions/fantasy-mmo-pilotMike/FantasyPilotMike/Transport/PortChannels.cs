@@ -79,8 +79,10 @@ public enum ReliableKind
     Bye = 4,
     Malformed = 5,
     Connect = 6,
-    /// <summary>Inbound reliable-group sequence that contained a MOVE (advances RecvNext).</summary>
+    /// <summary>MOVE inside a reliable body. The direction is on the move lane; <see cref="ChunkCommit"/> advances RecvNext.</summary>
     RecvAdvance = 7,
+    /// <summary>End of one reliable body. Every frame in the body is applied, then RecvNext advances by one.</summary>
+    ChunkCommit = 8,
 }
 
 /// <summary>Shared ingress diagnostics. Move-lane drops are counted here; reliable never drops.</summary>

@@ -249,7 +249,10 @@ internal sealed class IngressRouter
             return false;
         }
 
-        return ok;
+        // One sequence number is the whole body, including an empty one.
+        // A malformed body is not committed; the session is already closing.
+        return EnqueueOrPause(new ReliableInput(
+            sessionId, ReliableKind.ChunkCommit, seq, 0, 0, null, null));
     }
 
     private void SignalMalformed(uint sessionId)

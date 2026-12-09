@@ -141,7 +141,9 @@ internal static class DiscWorldSetup
     private static void WriteHello(Channel<ReliableInput>[] lanes, uint session, string name, int port)
     {
         if (!lanes[port].Writer.TryWrite(
-                new ReliableInput(session, ReliableKind.GameHello, 1, 0, 0, null, name)))
+                new ReliableInput(session, ReliableKind.GameHello, 1, 0, 0, null, name))
+            || !lanes[port].Writer.TryWrite(
+                new ReliableInput(session, ReliableKind.ChunkCommit, 1, 0, 0, null, null)))
             throw new InvalidOperationException($"Hello failed for {session}");
     }
 }
