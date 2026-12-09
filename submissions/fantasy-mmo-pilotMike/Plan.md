@@ -94,8 +94,9 @@ EgressActor × 16   copy bytes, send, return buffers
 - `install.sh` (M7) installs the 11.0 SDK with `dotnet-install.sh` and `build.sh` publishes self-contained `linux-x64` on the scoring box. ReadyToRun happens there, so it crossgens for Ice Lake.
 
 ### ADR-002 — Web client: plain ES modules
-**Status:** accepted. Unchanged, and not started until M4.
+**Status:** accepted. Applied at M4.
 **Decision:** hand-written JS in `web/`. `protocol.js` is generated from the same constants the server uses. No Fable, no Node toolchain on the scoring box.
+**Layout:** `web/index.html`, `style.css`, `app.js`, `wire.js`, and generated `protocol.js`. Regen with `dotnet run --project tools/GenProtocolJs` (commit the output; scoring box does not run the tool).
 
 ### ADR-003 — Uniform grid, 50-unit cells, 9×9 query window
 **Status:** accepted.
@@ -169,7 +170,7 @@ EgressActor × 16   copy bytes, send, return buffers
 | Q5 | SoA or AoS? | **Closed.** SoA for x, y, dx, dy, layer, flags, sequences. AoS for the cold row (name, endpoint) | — |
 | Q6 | Terrain map? | Open world through M4 | M6, and only after a validator exists |
 | Q7 | Spawn policy | **Applied at M1.** Uniform over the map, on a cell that allows layer 0. This thins wanderers and the travel lanes. It does not change the settled hotspot disc; the bots pick those spots | M5 (measure) |
-| Q8 | Web rendering | Canvas, `requestAnimationFrame`, interpolate, camera on the player | M4 |
+| Q8 | Web rendering | **Closed at M4.** Canvas, `requestAnimationFrame`, interpolate, camera on the player | — |
 | Q9 | Cluster.Sharding as a learning exercise? | No | after the entry is submitted |
 | Q10 | Persistence | None. The USE balance lives in the row for the run | never in v1 |
 
@@ -362,6 +363,7 @@ In-order reliable apply, resend at 5 ticks inside a later snapshot, `RESULT`, `R
 
 ### M4 — Web client
 `web/index.html`, frame splitter, canvas, camera. Playable through the official bridge.
+**Done:** lean ES modules (`wire.js` splitter + `app.js` lerp/camera); `protocol.js` from `tools/GenProtocolJs`; HELLO / MOVE / USE; HOTSPOT ring; no game extensions yet.
 
 ### M5 — The first real numbers
 Ramp 1,000 → 2,000 → 5,000. Publish jitter, mailbox time, datagrams/s, bytes/player/s, GC pauses, and visible pairs. The benchmark input is the settled disc from section 6.
@@ -397,9 +399,13 @@ submissions/fantasy-mmo-pilotMike/
     Properties/launchSettings.json
   FantasyPilotMikeTests/
   FantasyPilotMikeBenchmarks/
+  tools/GenProtocolJs/        emits web/protocol.js (dev-time)
+  web/                        index.html, app.js, wire.js, protocol.js, style.css
 ```
 
-`install.sh`, `build.sh`, `run.sh`, and `web/` arrive at M4 and M7. There is no `Actors/` project folder on purpose: adding `WorldActor` back would undo ADR-005.
+`web/` arrived at M4. `install.sh`, `build.sh`, and `run.sh` arrive at M7. There is no `Actors/` project folder on purpose: adding `WorldActor` back would undo ADR-005.
+
+**Bridge play (M4).** From the repo root, with the server on `PORT=7000`: `TIDE_SERVER=127.0.0.1:7000 tide-bridge --listen 127.0.0.1:8090 --web submissions/fantasy-mmo-pilotMike/web --data submissions/fantasy-mmo-pilotMike/data`, then open `http://127.0.0.1:8090`.
 
 **Local run.** The debugger is the loop. The launch profile `FantasyPilotMike` sets `PORT=7000` and `HOTSPOT_SEED=1`. No Dockerfile: a container is a worse debugger, and it does not exercise `tide-bot` any better than the host does. Add one at M7 if that is the cleanest way to rehearse Ubuntu.
 

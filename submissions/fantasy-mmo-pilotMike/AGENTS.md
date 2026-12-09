@@ -34,6 +34,8 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 | `FantasyPilotMike/Transport/PortChannels.cs` | Per-port move lane and reliable lane |
 | `FantasyPilotMike/Contracts/ProtocolConstants.cs` | Frozen numbers |
 | `FantasyPilotMikeTests/` | Fixtures from `Plan.md` section 12 |
+| `web/` | Browser client (bridge serves it). `protocol.js` generated |
+| `tools/GenProtocolJs/` | Regen `web/protocol.js` from server constants |
 
 `World.Step` calls methods and returns batches. It does not `Tell`. Do not add an `Actors/` folder for the world.
 
@@ -49,10 +51,16 @@ Tests:
 dotnet test FantasyPilotMikeTests/FantasyPilotMikeTests.csproj
 ```
 
-F-Window, F-Tick, F-Hello, F-Bye, and F-Move are green. A milestone is not done while its fixtures in `Plan.md` section 12 are red.
+F-Window, F-Tick, F-Hello, F-Bye, F-Move, F-Hotspot, F-Use, F-Layer, and F-Resend are green. A milestone is not done while its fixtures in `Plan.md` section 12 are red.
+
+Regen protocol constants for the browser (after changing `Opcodes` / `ProtocolConstants`):
+
+```
+dotnet run --project tools/GenProtocolJs
+```
 
 ## Current work
 
-M3 reliable lane / USE / hotspot / LAYER is implemented: in-order USE/LAYER apply, same-tick `RESULT`, `REJECT` 15 and 16, 5-tick resend with `FirstSentTick` refresh, 512 KB backlog drop, `UseTable` from `data/core.json` weights. Fixtures F-Hotspot, F-Use, F-Layer, F-Resend (plus M0–M2). Benches: prior M2 set plus `ReliableResend`, `UseApply`; probes `--alloc-probe` and `--counters-probe`.
+M4 web client is implemented: `web/index.html` + ES modules (`wire.js` frame splitter, `app.js` canvas lerp/camera, generated `protocol.js`), playable through the official bridge (HELLO / MOVE / USE, HOTSPOT, INFO/STATE/LEAVE). Packaging scripts are still M7 — do not start `install.sh` until then.
 
-Next is M4 (web client) once `tide-bot --mode check` stays green. Do not start `install.sh` until packaging (M7). `web/`, `install.sh`, `build.sh`, and `run.sh` arrive at M4 and M7.
+Next is M5 (ramp bots, publish jitter/bytes/GC numbers) once `tide-bot --mode check` stays green.
