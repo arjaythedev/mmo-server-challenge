@@ -125,13 +125,17 @@ impl PositionHistory {
         self.retired[self.idx].push(slot as u32, id, x, y);
     }
 
-    pub fn record_frame(&mut self, alive: &[bool], ids: &[u32], xs: &[f32], ys: &[f32]) {
+    pub fn prepare_frame(&mut self, n: usize) -> &mut [HistPoint] {
         let f = &mut self.frames[self.idx];
-        let n = alive.len();
         if f.len() < n {
             f.resize(n, HistPoint::default());
         }
-        for i in 0..n {
+        &mut f[..n]
+    }
+
+    pub fn record_frame(&mut self, alive: &[bool], ids: &[u32], xs: &[f32], ys: &[f32]) {
+        let f = self.prepare_frame(alive.len());
+        for i in 0..alive.len() {
             if alive[i] {
                 f[i] = HistPoint { id: ids[i], x: xs[i], y: ys[i] };
             } else {

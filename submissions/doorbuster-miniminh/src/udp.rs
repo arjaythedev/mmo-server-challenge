@@ -47,7 +47,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 const NEVER: u32 = u32::MAX;
 const SOCK_BUF: usize = 64 << 20;
 #[cfg(target_os = "linux")]
-const BATCH: usize = 32;
+const BATCH: usize = 64;
 /// Max UDP GSO segments per `sendmmsg` entry (44 * 1400 = 61,600 B < 65,507 B IPv4 UDP max).
 #[cfg(target_os = "linux")]
 const MAX_GSO_SEGS: usize = 44;
@@ -57,8 +57,8 @@ const MAX_SNAP_SEGS: usize = 255;
 const SLAB_BYTES: usize = 768 * DGRAM_MAX;
 /// Flush threshold per TX block (keeps microbursts smooth & pipelines TX with fanout).
 const BLOCK_CLIENTS: usize = 128;
-/// Bounded ring depth per UDP port (caps memory while keeping senders fed continuously).
-const RING_DEPTH: usize = 4;
+/// Bounded ring depth per UDP port (sized for 4 concurrent Graham chunks/port + in-flight TX).
+const RING_DEPTH: usize = 8;
 
 static NEXT_CONN: AtomicU32 = AtomicU32::new(1);
 
@@ -795,10 +795,27 @@ struct LinuxTxScratch {
 #[cfg(target_os = "linux")]
 impl Default for LinuxTxScratch {
     fn default() -> Self {
+        const SOL_UDP: libc::c_int = 17;
+        const UDP_SEGMENT: libc::c_int = 103;
+        let mut cmsgs = vec![[0u64; 4]; BATCH];
+        // Pre-build static SOL_UDP / UDP_SEGMENT cmsg headers once per sender thread
+        // (eliminates per-datagram zeroing & CMSG_FIRSTHDR construction on the hot path).
+        for slot in &mut cmsgs {
+            unsafe {
+                let mut h: libc::msghdr = std::mem::zeroed();
+                h.msg_control = slot.as_mut_ptr() as *mut _;
+                h.msg_controllen = libc::CMSG_SPACE(2) as _;
+                let c = libc::CMSG_FIRSTHDR(&h);
+                (*c).cmsg_level = SOL_UDP;
+                (*c).cmsg_type = UDP_SEGMENT;
+                (*c).cmsg_len = libc::CMSG_LEN(2) as _;
+                std::ptr::write_unaligned(libc::CMSG_DATA(c) as *mut u16, DGRAM_MAX as u16);
+            }
+        }
         LinuxTxScratch {
             addrs: Vec::with_capacity(BATCH),
             iovs: Vec::with_capacity(BATCH),
-            cmsgs: vec![[0u64; 4]; BATCH],
+            cmsgs,
             msgs: Vec::with_capacity(BATCH),
             segs: Vec::with_capacity(BATCH),
             fallback: Vec::with_capacity(BATCH),
@@ -836,7 +853,7 @@ pub struct AsyncTx {
 }
 
 impl AsyncTx {
-    pub fn new(n_ports: usize, n_senders: usize, stats: Arc<NetStats>) -> Self {
+    pub fn new(n_ports: usize, n_senders: usize, pin: bool, stats: Arc<NetStats>) -> Self {
         let n_ports = n_ports.max(1);
         let n_groups = n_senders.clamp(1, n_ports);
         let mut groups = Vec::with_capacity(n_groups);
@@ -867,7 +884,12 @@ impl AsyncTx {
             let stats = stats.clone();
             let h = std::thread::Builder::new()
                 .name(format!("tx-{gi}"))
-                .spawn(move || sender_loop(grp, stats))
+                .spawn(move || {
+                    if pin {
+                        crate::pool::pin_to_cpu(gi);
+                    }
+                    sender_loop(grp, stats);
+                })
                 .expect("spawn tx sender");
             handles.push(h);
         }
@@ -1025,8 +1047,6 @@ fn send_block_portable(sock: &UdpSocket, block: &TxBlock) -> (usize, usize) {
 #[cfg(target_os = "linux")]
 fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> (usize, usize) {
     use std::os::fd::AsRawFd;
-    const SOL_UDP: libc::c_int = 17;
-    const UDP_SEGMENT: libc::c_int = 103;
 
     let n = sc.iovs.len();
     if n == 0 {
@@ -1041,16 +1061,8 @@ fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> 
         h.msg_iov = unsafe { sc.iovs.as_mut_ptr().add(i) };
         h.msg_iovlen = 1;
         if use_gso && sc.segs[i] > 1 {
-            sc.cmsgs[i] = [0u64; 4];
-            unsafe {
-                h.msg_control = sc.cmsgs[i].as_mut_ptr() as *mut _;
-                h.msg_controllen = libc::CMSG_SPACE(2) as _;
-                let c = libc::CMSG_FIRSTHDR(&h);
-                (*c).cmsg_level = SOL_UDP;
-                (*c).cmsg_type = UDP_SEGMENT;
-                (*c).cmsg_len = libc::CMSG_LEN(2) as _;
-                std::ptr::write_unaligned(libc::CMSG_DATA(c) as *mut u16, DGRAM_MAX as u16);
-            }
+            h.msg_control = sc.cmsgs[i].as_mut_ptr() as *mut _;
+            h.msg_controllen = unsafe { libc::CMSG_SPACE(2) } as _;
         }
         sc.msgs.push(libc::mmsghdr { msg_hdr: h, msg_len: 0 });
     }

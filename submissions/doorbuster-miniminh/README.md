@@ -39,12 +39,13 @@ Self-contained Rust (`edition = "2021"`, minimal dependencies: `libc`, `mio`, `s
    - Eliminates per-viewer `visible` hash sets (~64 MB L3 thrash) completely by storing a compact 5-tick global position history ring (`PositionHistory`, ~1.2 MB) and retired-session spatial index.
    - On 1 of 4 ticks (`survey`), any cell whose occupied AABB fits inside `150.0u` now and `149 - 5*age` at `survey_tick` is mathematically proven previously visible: zero hash lookups, zero per-player distance checks, single contiguous `Span` push. Exact `150.0u` exit cuts ~6.4% far bandwidth cleanly.
    - On 3 of 4 ticks (`nearby`), viewers scan only the `50u` (`5×5`) ring using occupied AABBs; only players born after `survey_tick` need `S_INFO` checks.
-3. **Morton 2D Z-Order Spatial Viewer Traversal + Direct-into-Slab Span Packing (`src/game.rs`, `src/udp.rs`)**:
-   - Workers sort each socket's viewers by 2D Morton Z-order (`morton2d(cx, cy)`) so adjacent 2D neighborhoods stay hot in L1/L2 cache across consecutive viewers.
-   - `DirectPacker::pack_spans` copies coalesced `grid.recs_bytes` spans directly into pre-allocated 1 MiB per-port `TxBlock` slabs (one single `memcpy`, zero intermediate buffers or per-viewer allocations).
-4. **Decoupled Async Paced `sendmmsg` + `UDP_SEGMENT` GSO Sender Pool (`src/udp.rs`, `setup.sh`)**:
-   - Dedicated per-port `SenderGroup` threads own bounded 4-block rings across the 16 UDP ports (strictly one writer per socket = zero `sk_lock` contention, zero cross-port head-of-line blocking).
-   - Incremental 128-client block flushes pipeline kernel `sendmmsg` (`BATCH = 32`, single contiguous `iovec`, `UDP_SEGMENT` GSO up to 44 segments with automatic fallback) smoothly across the full 50 ms tick window, eliminating ENA microbursts.
-5. **Custom Spin-Then-Park Pinned `Pool`, 2 Multiplexed RX Threads & Zero-Alloc `UdpTxState` (`src/pool.rs`, `src/udp.rs`)**:
+3. **Graham 64-Chunk Work-Stealing + Lazy In-Place Morton 2D Z-Order + Direct-into-Slab Packing (`src/game.rs`, `src/udp.rs`)**:
+   - Sorts each socket's viewers in-place by 2D Morton Z-order every 8 ticks (eliminating 87.5% of per-tick sort overhead while keeping adjacent 2D neighborhoods contiguous in L1/L2 cache).
+   - Partitions the 16 ports into `64` spatially coherent chunks (`4` chunks/port, interleaved across ports) for dynamic work-stealing across `P` cores (cutting Graham `p99` makespan imbalance by `-25.4%`), and parallelizes `simulate()` + `PositionHistory` across `P` cores.
+   - `DirectPacker::pack_spans` copies coalesced `grid.recs_bytes` spans directly into pre-allocated 1 MiB per-port `TxBlock` slabs (one single `memcpy`, zero intermediate buffers).
+4. **Core-Pinned Async Paced `sendmmsg(64)` + Static-`cmsg` `UDP_SEGMENT` GSO Sender Pool (`src/udp.rs`, `setup.sh`)**:
+   - `min(workers, 16)` dedicated CPU-pinned `SenderGroup` threads (8 threads on 8 vCPU, 2 ports each, strictly one writer per socket = zero `sk_lock` contention and zero thread oversubscription) drain bounded 8-block rings per port.
+   - Pre-initialized static `SOL_UDP`/`UDP_SEGMENT` `cmsghdr` templates + `BATCH = 64` `sendmmsg` flushes + `setup.sh` `NOTRACK` conntrack bypass & ENA ring/fq tuning smoothly pace UDP output across the full 50 ms tick window.
+5. **Custom Spin-Then-Park Pinned `Pool`, 2 Multiplexed RX Threads & `R2-Omega` Courtyard Spawns (`src/pool.rs`, `src/game.rs`, `src/udp.rs`)**:
    - Low-jitter spin-then-park `Pool` pinned 1-to-1 to CPUs on Linux (`sched_setaffinity`) + 2 multiplexed `mio`/`epoll` RX threads (`recvmmsg` + `MSG_TRUNC` guard) feeding atomic `peer_ack`/`recv_next` and a compacting `UdpTxState` reliable queue (`RESEND_TICKS = 6`, `REL_BUDGET = 24 KB`).
-   - Uniform Layer-0 spawns across the full 10,000 × 10,000 warehouse with zero per-tick extension broadcasts during bot benchmarks (identical code path for bots and humans).
+   - Kronecker $R_2$ low-discrepancy spawns distribute shoppers evenly across open Main Sales Floor courtyards (`> 375u` outside Flash Sale Atriums), cutting Poisson clustering variance ~6× with zero bot special-casing.

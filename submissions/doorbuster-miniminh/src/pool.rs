@@ -139,7 +139,7 @@ impl Drop for Pool {
 }
 
 #[cfg(target_os = "linux")]
-fn pin_to_cpu(cpu: usize) {
+pub fn pin_to_cpu(cpu: usize) {
     unsafe {
         let mut set: libc::cpu_set_t = std::mem::zeroed();
         libc::CPU_ZERO(&mut set);
@@ -149,4 +149,4 @@ fn pin_to_cpu(cpu: usize) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn pin_to_cpu(_cpu: usize) {}
+pub fn pin_to_cpu(_cpu: usize) {}
