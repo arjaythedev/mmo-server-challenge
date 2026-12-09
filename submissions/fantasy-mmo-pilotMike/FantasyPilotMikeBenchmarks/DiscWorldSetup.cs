@@ -72,7 +72,8 @@ internal static class DiscWorldSetup
         world.Step(tick++);
         world.TriggerHotspotJumpForBench();
         world.TouchAll(tick);
-        world.Step(tick++);
+        world.Step(tick);
+        world.AckAllForBench(tick);
         return world;
     }
 
@@ -101,6 +102,7 @@ internal static class DiscWorldSetup
         world.Step(tick++);
         world.TouchAll(tick);
         world.Step(tick);
+        world.AckAllForBench(tick);
         return world;
     }
 
@@ -124,6 +126,7 @@ internal static class DiscWorldSetup
         world.Step(tick++);
         world.TouchAll(tick);
         world.Step(tick);
+        world.AckAllForBench(tick);
         return world;
     }
 

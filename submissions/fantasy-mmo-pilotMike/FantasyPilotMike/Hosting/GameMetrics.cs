@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using FantasyPilotMike.Contracts;
 
@@ -163,6 +164,17 @@ public static class GameMetrics
     internal static long RejectResent => Volatile.Read(ref _rejectResent);
     internal static long RejectAcked => Volatile.Read(ref _rejectAcked);
 
+    /// <summary>One LAYER REJECT chunk, logged once when it is acked or still unacked after 2 seconds.</summary>
+    internal readonly record struct LayerRejectProbe(
+        uint PlayerId,
+        uint Sequence,
+        uint CreatedTick,
+        int ChunksAhead,
+        uint AckTick,
+        bool Trimmed);
+
+    private static readonly ConcurrentQueue<LayerRejectProbe> ProbeLog = new();
+
     internal static void ResetForTests()
     {
         Set(ref _layerEnqueued, ref _markLayerEnqueued);
@@ -201,6 +213,9 @@ public static class GameMetrics
         Array.Clear(DepthBuckets);
         Array.Clear(AgeMarked);
         Array.Clear(DepthMarked);
+        while (ProbeLog.TryDequeue(out _))
+        {
+        }
     }
 
     internal static void NoteLayerEnqueued() => Interlocked.Increment(ref _layerEnqueued);
@@ -243,6 +258,18 @@ public static class GameMetrics
     {
         if (frames > 0)
             Interlocked.Add(ref _rejectDroppedUnacked, frames);
+    }
+
+    internal static void NoteLayerRejectProbe(LayerRejectProbe probe) => ProbeLog.Enqueue(probe);
+
+    internal static LayerRejectProbe[] ProbeLogForTests() => ProbeLog.ToArray();
+
+    internal static List<LayerRejectProbe> DrainProbeLog()
+    {
+        var drained = new List<LayerRejectProbe>();
+        while (ProbeLog.TryDequeue(out var probe))
+            drained.Add(probe);
+        return drained;
     }
 
     internal static void NoteRejectAcked(int frames, uint createdTick, uint ackTick)

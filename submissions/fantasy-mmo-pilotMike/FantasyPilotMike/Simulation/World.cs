@@ -78,6 +78,10 @@ public sealed class World
 
     // Observer scratch (Plan §7.2).
     private List<uint> _current = new(64);
+    /// <summary>INFO ids held by the 16-chunk cap. Survives the next interest rebuild.</summary>
+    private readonly List<uint> _carryInfo = new(8);
+    /// <summary>LEAVE ids held by the 16-chunk cap. Survives the next interest rebuild.</summary>
+    private readonly List<uint> _carryLeave = new(8);
     private readonly List<float> _dist2 = new(64);
     private readonly List<uint> _touched = new(64);
     private int _scratchGen = 2;
@@ -419,7 +423,19 @@ public sealed class World
             var head = row.Outbound[0];
             row.Outbound.RemoveAt(0);
             if (head.LayerRejectFrames > 0)
+            {
                 GameMetrics.NoteRejectAcked(head.LayerRejectFrames, head.CreatedTick, tick);
+                if (!head.SlowNoted)
+                {
+                    GameMetrics.NoteLayerRejectProbe(new GameMetrics.LayerRejectProbe(
+                        row.PlayerId,
+                        head.Seq,
+                        head.CreatedTick,
+                        head.ChunksAhead,
+                        tick,
+                        Trimmed: true));
+                }
+            }
             if (head.Pooled)
                 ReturnReliableBody(head.Body);
             if (row.HotspotOutboundIndex == 0)
@@ -740,6 +756,12 @@ public sealed class World
 
     private void BuildInterest(int selfSlot, SessionRow session, uint tick)
     {
+        // Pack held these because the non-reply cap was full. The visible set
+        // already counts them as known, so the diff below will not re-queue them.
+        _carryInfo.Clear();
+        _carryInfo.AddRange(session.PendingInfoIds);
+        _carryLeave.Clear();
+        _carryLeave.AddRange(session.PendingLeaveIds);
         session.PendingInfoIds.Clear();
         session.PendingLeaveIds.Clear();
         session.StateCount = 0;
@@ -800,6 +822,28 @@ public sealed class World
                 session.PendingLeaveIds.Add(id);
         }
 
+        // Re-queue ids PackSession could not send. An id back in range stays INFO;
+        // a held LEAVE stays a LEAVE unless that player re-entered.
+        for (var i = 0; i < _carryInfo.Count; i++)
+        {
+            var id = _carryInfo[i];
+            if (id >= _slotOf.Length || _slotOf[id] < 0)
+                continue;
+            if (id >= _stamp.Length || _stamp[id] != gen + 1)
+                continue;
+            if (!ListContains(session.PendingInfoIds, id))
+                session.PendingInfoIds.Add(id);
+        }
+
+        for (var i = 0; i < _carryLeave.Count; i++)
+        {
+            var id = _carryLeave[i];
+            if (id < _stamp.Length && _stamp[id] == gen + 1)
+                continue;
+            if (!ListContains(session.PendingLeaveIds, id))
+                session.PendingLeaveIds.Add(id);
+        }
+
         var emitFar = (tick & 3) == (session.PlayerId & 3);
         EnsureStateCapacity(session, _current.Count);
         for (var n = 0; n < _current.Count; n++)
@@ -838,6 +882,7 @@ public sealed class World
 
         // HOTSPOT on join shares the WELCOME reliable group (F-Hello: one datagram).
         // Later jumps coalesce onto a retained HOTSPOT-only outbound slot (0 alloc).
+        // A brand-new HOTSPOT chunk is non-reply, so it waits once 16 of those are unacked.
         if (row.NeedsHotspot)
         {
             if (_frameScratch.Count == 0
@@ -848,7 +893,7 @@ public sealed class World
             {
                 row.NeedsHotspot = false;
             }
-            else
+            else if (CountNonReply(row) < MaxAgedResendsPerTick)
             {
                 Wire.AppendHotspot(
                     _frameScratch,
@@ -860,28 +905,11 @@ public sealed class World
             }
         }
 
-        // RESULT/REJECT before INFO/LEAVE so probe answers are earlier in the
-        // reliable queue and resend as head under interest-management churn.
+        // REJECT/RESULT always enqueue. They do not consume a non-reply slot.
         if (row.PendingReply.Count > 0)
         {
             _frameScratch.AddRange(row.PendingReply);
             row.PendingReply.Clear();
-        }
-
-        foreach (var id in row.PendingInfoIds)
-        {
-            var targetSlot = _slotOf[id];
-            if (targetSlot < 0)
-                continue;
-            Wire.AppendInfo(_frameScratch, id, _sessions[targetSlot].Name);
-        }
-
-        row.PendingInfoIds.Clear();
-
-        if (row.PendingLeaveIds.Count > 0)
-        {
-            Wire.AppendLeave(_frameScratch, tick, CollectionsMarshal.AsSpan(row.PendingLeaveIds));
-            row.PendingLeaveIds.Clear();
         }
 
         _tickEndScratch.Clear();
@@ -894,52 +922,47 @@ public sealed class World
             _flags[slot],
             _layer[slot]);
 
-        // Queue new reliable frames, then send every due unacked message this tick
-        // (Tidepool: all aged-out entries, not only the head — otherwise REJECT behind
-        // INFO/LEAVE never resends under loss).
-        _reliableChunks.Clear();
-        if (_frameScratch.Count > 0)
+        EnqueueReliableScratch(row, tick);
+
+        // INFO one id at a time, LEAVE as one frame, while non-reply chunks stay ≤ 16.
+        // Ids that do not fit stay pending for the next tick.
+        _frameScratch.Clear();
+        var room = MaxAgedResendsPerTick - CountNonReply(row);
+        if (room < 0)
+            room = 0;
+        var budget = new InterestBudget(room);
+        var heldInfo = 0;
+        for (var i = 0; i < row.PendingInfoIds.Count; i++)
         {
-            SplitReliableChunks(CollectionsMarshal.AsSpan(_frameScratch), _reliableChunks);
-            var frames = CollectionsMarshal.AsSpan(_frameScratch);
-            for (var i = 0; i < _reliableChunks.Count; i++)
+            var id = row.PendingInfoIds[i];
+            if (id >= _slotOf.Length || _slotOf[id] < 0)
+                continue;
+            var targetSlot = _slotOf[id];
+            if (!budget.TryAdmit(InfoFrameBytes(_sessions[targetSlot].Name)))
             {
-                var chunk = _reliableChunks[i];
-                var rented = RentReliableBody(chunk.Length);
-                frames.Slice(chunk.Offset, chunk.Length).CopyTo(rented);
-                var body = rented.AsSpan(0, chunk.Length);
-                var isHotspotOnly = IsHotspotOnlyFrame(body);
-                var rejectFrames = CountLayerRejects(body);
-                if (rejectFrames > 0)
-                {
-                    _stepMetrics.RejectPacked += rejectFrames;
-                    GameMetrics.RecordRejectChunk(row.Outbound.Count, UnackedReliableBytes(row));
-                }
-
-                row.Outbound.Add(new OutboundReliable(
-                    row.SendNext,
-                    rented,
-                    chunk.Length,
-                    tick,
-                    Pooled: true,
-                    CreatedTick: tick,
-                    InitialSendTick: tick,
-                    LayerRejectFrames: rejectFrames));
-                if (isHotspotOnly)
-                    row.HotspotOutboundIndex = row.Outbound.Count - 1;
-                row.SendNext++;
+                row.PendingInfoIds[heldInfo++] = id;
+                continue;
             }
 
-            if (UnackedReliableBytes(row) > ProtocolConstants.MaxUnackedReliableBytes)
-            {
-                row.Closing = true;
-                row.Phase = SessionPhase.Closing;
-            }
+            Wire.AppendInfo(_frameScratch, id, _sessions[targetSlot].Name);
         }
 
-        // New messages always ride this snapshot. Aged resends: walk from the head
-        // (in-order delivery) up to MaxAgedResendsPerTick so REJECT/RESULT behind a
-        // lost INFO still retransmit without exploding nseg under hotspot churn.
+        if (heldInfo < row.PendingInfoIds.Count)
+            row.PendingInfoIds.RemoveRange(heldInfo, row.PendingInfoIds.Count - heldInfo);
+
+        if (row.PendingLeaveIds.Count > 0
+            && budget.TryAdmit(LeaveFrameBytes(row.PendingLeaveIds.Count)))
+        {
+            Wire.AppendLeave(_frameScratch, tick, CollectionsMarshal.AsSpan(row.PendingLeaveIds));
+            row.PendingLeaveIds.Clear();
+        }
+
+        EnqueueReliableScratch(row, tick);
+        NoteStaleLayerRejects(row, tick);
+
+        // New messages always ride this snapshot. Aged non-reply resends walk from
+        // the head, at most 16 per tick. A chunk that contains REJECT or RESULT is
+        // resent on the same 5-tick cadence even when those 16 slots are full.
         _dueOutbound.Clear();
         var resendAfter = (uint)ProtocolConstants.ReliableResendTicks;
         var aged = 0;
@@ -952,14 +975,15 @@ public sealed class World
                 continue;
             if (isAged)
             {
-                if (aged >= MaxAgedResendsPerTick)
+                if (!queued.Probe && aged >= MaxAgedResendsPerTick)
                 {
                     _stepMetrics.AgedSkipped++;
                     _stepMetrics.RejectResendSkipped += queued.LayerRejectFrames;
                     continue;
                 }
 
-                aged++;
+                if (!queued.Probe)
+                    aged++;
                 _stepMetrics.AgedSent++;
                 _stepMetrics.RejectResent += queued.LayerRejectFrames;
                 // FirstSentTick is the last send. Resend cadence depends on overwriting it.
@@ -975,6 +999,143 @@ public sealed class World
         }
 
         EmitSnapshotDatagrams(batch, row, tick, row.SendNext);
+    }
+
+    /// <summary>
+    /// Split <see cref="_frameScratch"/> into reliable chunks and append them.
+    /// A chunk that contains <c>REJECT</c> or <c>RESULT</c> is a probe chunk.
+    /// </summary>
+    private void EnqueueReliableScratch(SessionRow row, uint tick)
+    {
+        if (_frameScratch.Count == 0)
+            return;
+
+        SplitReliableChunks(CollectionsMarshal.AsSpan(_frameScratch), _reliableChunks);
+        var frames = CollectionsMarshal.AsSpan(_frameScratch);
+        for (var i = 0; i < _reliableChunks.Count; i++)
+        {
+            var chunk = _reliableChunks[i];
+            var rented = RentReliableBody(chunk.Length);
+            frames.Slice(chunk.Offset, chunk.Length).CopyTo(rented);
+            var body = rented.AsSpan(0, chunk.Length);
+            var isHotspotOnly = IsHotspotOnlyFrame(body);
+            ClassifyReliableBody(body, out var rejectFrames, out var probe);
+            var ahead = row.Outbound.Count;
+            if (rejectFrames > 0)
+            {
+                _stepMetrics.RejectPacked += rejectFrames;
+                GameMetrics.RecordRejectChunk(ahead, UnackedReliableBytes(row));
+            }
+
+            row.Outbound.Add(new OutboundReliable(
+                row.SendNext,
+                rented,
+                chunk.Length,
+                tick,
+                Pooled: true,
+                CreatedTick: tick,
+                InitialSendTick: tick,
+                LayerRejectFrames: rejectFrames,
+                Probe: probe,
+                ChunksAhead: ahead));
+            if (isHotspotOnly)
+                row.HotspotOutboundIndex = row.Outbound.Count - 1;
+            row.SendNext++;
+        }
+
+        _frameScratch.Clear();
+
+        if (UnackedReliableBytes(row) > ProtocolConstants.MaxUnackedReliableBytes)
+        {
+            row.Closing = true;
+            row.Phase = SessionPhase.Closing;
+        }
+    }
+
+    private void NoteStaleLayerRejects(SessionRow row, uint tick)
+    {
+        for (var i = 0; i < row.Outbound.Count; i++)
+        {
+            var queued = row.Outbound[i];
+            if (queued.LayerRejectFrames <= 0 || queued.SlowNoted)
+                continue;
+            if (tick - queued.CreatedTick < LayerRejectReplyTicks)
+                continue;
+
+            GameMetrics.NoteLayerRejectProbe(new GameMetrics.LayerRejectProbe(
+                row.PlayerId,
+                queued.Seq,
+                queued.CreatedTick,
+                queued.ChunksAhead,
+                AckTick: 0,
+                Trimmed: false));
+            row.Outbound[i] = queued with { SlowNoted = true };
+        }
+    }
+
+    private static int CountNonReply(SessionRow row)
+    {
+        var n = 0;
+        foreach (var queued in row.Outbound)
+        {
+            if (!queued.Probe)
+                n++;
+        }
+
+        return n;
+    }
+
+    /// <summary>Bytes of one INFO frame. Matches <see cref="Wire.AppendInfo"/>.</summary>
+    private static int InfoFrameBytes(string name)
+    {
+        // u16 length prefix + opcode + u32 id + u8 n + UTF-8 name.
+        // Sanitized names are ASCII, so the char length is the byte length.
+        return 2 + 1 + 4 + 1 + name.Length;
+    }
+
+    /// <summary>Bytes of one LEAVE frame. Matches <see cref="Wire.AppendLeave"/>.</summary>
+    private static int LeaveFrameBytes(int idCount) => 2 + 1 + 4 + 2 + (idCount * 4);
+
+    private static bool ListContains(List<uint> ids, uint id)
+    {
+        for (var i = 0; i < ids.Count; i++)
+        {
+            if (ids[i] == id)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// How many non-reply chunks an interest frame would add, given REL_MAX splits.
+    /// One frame is never split, even when it is larger than REL_MAX.
+    /// </summary>
+    private struct InterestBudget
+    {
+        public InterestBudget(int room) => Room = room;
+
+        public int Room { get; }
+        public int Chunks { get; private set; }
+        public int OpenBytes { get; private set; }
+
+        public bool TryAdmit(int frameBytes)
+        {
+            var startsChunk = OpenBytes == 0
+                              || OpenBytes + frameBytes > ProtocolConstants.ReliableGroupMaxBytes;
+            if (!startsChunk)
+            {
+                OpenBytes += frameBytes;
+                return true;
+            }
+
+            if (Chunks >= Room)
+                return false;
+
+            Chunks++;
+            OpenBytes = frameBytes;
+            return true;
+        }
     }
 
     /// <summary>
@@ -1019,25 +1180,30 @@ public sealed class World
         return 2 + len == body.Length && body[2] == Opcodes.Hotspot;
     }
 
-    /// <summary>Count REJECT frames whose rejected opcode is LAYER. No allocation.</summary>
-    private static int CountLayerRejects(ReadOnlySpan<byte> body)
+    /// <summary>
+    /// Count LAYER REJECT frames and whether the chunk is a probe reply
+    /// (<c>REJECT</c> or <c>RESULT</c>). No allocation.
+    /// </summary>
+    private static void ClassifyReliableBody(ReadOnlySpan<byte> body, out int layerRejects, out bool probe)
     {
-        var n = 0;
+        layerRejects = 0;
+        probe = false;
         var cursor = 0;
         while (cursor + 2 <= body.Length)
         {
             var len = body[cursor] | (body[cursor + 1] << 8);
             var frame = cursor + 2;
-            if (frame + len > body.Length)
+            if (len < 1 || frame + len > body.Length)
                 break;
-            if (len >= 3
-                && body[frame] == Opcodes.Reject
+            var op = body[frame];
+            if (op == Opcodes.Reject || op == Opcodes.Result)
+                probe = true;
+            if (op == Opcodes.Reject
+                && len >= 3
                 && body[frame + 1] == Opcodes.Layer)
-                n++;
+                layerRejects++;
             cursor = frame + len;
         }
-
-        return n;
     }
 
     private byte[] RentReliableBody(int length)
@@ -1347,6 +1513,18 @@ public sealed class World
     }
 
     /// <summary>
+    /// Bench seam: ack every unacked reliable chunk so the next step starts from an empty queue.
+    /// </summary>
+    internal void AckAllForBench(uint tick)
+    {
+        foreach (var row in _sessions)
+        {
+            row.PeerAck = row.SendNext;
+            TrimAcked(row, tick);
+        }
+    }
+
+    /// <summary>
     /// Bench helper: mark a hotspot period jump so the next <see cref="Step"/> fans out HOTSPOT.
     /// Used to pay first-jump body retention during setup (subsequent jumps coalesce).
     /// </summary>
@@ -1370,6 +1548,8 @@ public sealed class World
 
     private const int MaxOooBuffered = 256;
     private const int MaxAgedResendsPerTick = 16;
+    /// <summary>Bot REPLY window: 2 seconds at 50 ms. A LAYER REJECT still queued then is logged once.</summary>
+    private const uint LayerRejectReplyTicks = 40;
 
     private sealed class SessionRow
     {
@@ -1418,7 +1598,10 @@ public sealed class World
         bool Pooled,
         uint CreatedTick = 0,
         uint InitialSendTick = 0,
-        int LayerRejectFrames = 0);
+        int LayerRejectFrames = 0,
+        bool Probe = false,
+        int ChunksAhead = 0,
+        bool SlowNoted = false);
 }
 
 public enum SessionPhase : byte
