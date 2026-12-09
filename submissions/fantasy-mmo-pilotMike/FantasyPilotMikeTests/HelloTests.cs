@@ -35,7 +35,7 @@ public sealed class HelloTests
         var datagrams = batches.SelectMany(b => b.Datagrams).ToList();
         Assert.That(datagrams, Has.Count.EqualTo(1));
 
-        var frames = FrameInspector.ExtractGameFrames(datagrams[0].Bytes);
+        var frames = FrameInspector.ExtractGameFrames(datagrams[0].Span);
         Assert.That(
             FrameInspector.HasOpcodeInOrder(frames, Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd),
             Is.True,

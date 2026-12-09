@@ -1,5 +1,6 @@
 ﻿using BenchmarkDotNet.Running;
 
-// WireBenchmarks: packing / str encode with MemoryDiagnoser (M0).
-// Settled-disc snapshot from Plan.md section 6 lands at M2.
+// WorldStepBenchmarks / RebuildGridBenchmarks — Plan.md §6 disc (MemoryDiagnoser).
+// PackDataBenchmarks — pooled DATA packing (MemoryDiagnoser).
+// WireBenchmarks — frame append / WriteStr.
 BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);

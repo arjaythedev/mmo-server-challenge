@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -129,6 +130,43 @@ public static class Wire
         EndFrame(buf, at);
     }
 
+    public static void AppendInfo(List<byte> buf, uint id, string name)
+    {
+        var at = BeginFrame(buf, Opcodes.Info);
+        AppendU32(buf, id);
+        WriteStr(buf, name);
+        EndFrame(buf, at);
+    }
+
+    /// <summary>Append one STATE frame for <paramref name="count"/> records starting at <paramref name="offset"/>.</summary>
+    public static void AppendState(
+        List<byte> buf,
+        uint tick,
+        ReadOnlySpan<uint> ids,
+        ReadOnlySpan<float> xs,
+        ReadOnlySpan<float> ys,
+        ReadOnlySpan<byte> flags,
+        int offset,
+        int count)
+    {
+        var at = BeginFrame(buf, Opcodes.State);
+        AppendU32(buf, tick);
+        AppendU16(buf, (ushort)count);
+        for (var i = 0; i < count; i++)
+        {
+            var j = offset + i;
+            AppendU32(buf, ids[j]);
+            AppendF32(buf, xs[j]);
+            AppendF32(buf, ys[j]);
+            buf.Add(flags[j]);
+        }
+
+        EndFrame(buf, at);
+    }
+
+    /// <summary>Total STATE frame size for <paramref name="recordCount"/> records (len + opcode + payload).</summary>
+    public static int StateFrameBytes(int recordCount) => 9 + recordCount * ProtocolConstants.StateRecordBytes;
+
     public static void AppendU16(List<byte> buf, ushort value)
     {
         buf.Add((byte)(value & 0xFF));
@@ -154,7 +192,8 @@ public static class Wire
     }
 
     /// <summary>
-    /// Pack one DATA datagram: optional reliable group then unreliable frames.
+    /// Pack one DATA datagram into an <see cref="ArrayPool{T}"/>-rented buffer.
+    /// Caller must <see cref="ReturnPackData"/> when finished (or via <c>PortBatch.Clear</c>).
     /// </summary>
     public static byte[] PackData(
         uint session,
@@ -165,15 +204,16 @@ public static class Wire
         byte nseg,
         uint? reliableSeq,
         ReadOnlySpan<byte> reliableBody,
-        ReadOnlySpan<byte> unreliableFrames)
+        ReadOnlySpan<byte> unreliableFrames,
+        out int length)
     {
-        var size = ProtocolConstants.DataHeaderBytes
-                   + (reliableSeq is null ? 0 : 6 + reliableBody.Length)
-                   + unreliableFrames.Length;
-        if (size > ProtocolConstants.DatagramMaxBytes)
-            throw new InvalidOperationException($"DATA datagram {size} exceeds {ProtocolConstants.DatagramMaxBytes}");
+        length = ProtocolConstants.DataHeaderBytes
+                 + (reliableSeq is null ? 0 : 6 + reliableBody.Length)
+                 + unreliableFrames.Length;
+        if (length > ProtocolConstants.DatagramMaxBytes)
+            throw new InvalidOperationException($"DATA datagram {length} exceeds {ProtocolConstants.DatagramMaxBytes}");
 
-        var d = new byte[size];
+        var d = ArrayPool<byte>.Shared.Rent(length);
         d[0] = Opcodes.UdpData;
         WriteU32(d.AsSpan(1), session);
         WriteU32(d.AsSpan(5), ack);
@@ -195,6 +235,13 @@ public static class Wire
         unreliableFrames.CopyTo(d.AsSpan(o));
         return d;
     }
+
+    public static void ReturnPackData(byte[] buffer) => ArrayPool<byte>.Shared.Return(buffer);
+
+    public static int DataPayloadBudget(int reliableBodyLength, bool hasReliable) =>
+        ProtocolConstants.DatagramMaxBytes
+        - ProtocolConstants.DataHeaderBytes
+        - (hasReliable ? 6 + reliableBodyLength : 0);
 
     public static bool TryParseDataHeader(
         ReadOnlySpan<byte> d,

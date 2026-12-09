@@ -53,6 +53,6 @@ F-Window, F-Tick, F-Hello, F-Bye, and F-Move are green. A milestone is not done 
 
 ## Current work
 
-M1 is implemented: SoA hot arrays for position/direction/sequences, uniform spawn (Q7), `unit_dir` + clamped 5-unit step, MOVE coalesce/sequence rules, `lastMoveSeq` in `TICK_END`, inbound `RecvAdvance` for MOVE reliable groups. M0 handshake/clock/BYE remain.
+M2 interest management is implemented: §7.1 grid rebuild, §7.2 hysteresis/stripe/INFO/LEAVE/STATE, `seg`/`nseg` split, pooled datagram buffers, `VisiblePairsThisTick`. Fixtures F-Window, F-FarSkip, F-Leave, F-Info, F-Budget.
 
-Next is M2 interest management. Do not start the web client or `install.sh` until M2’s fixtures are in progress. `web/`, `install.sh`, `build.sh`, and `run.sh` arrive at M4 and M7.
+Next is M3 (hotspot/USE/LAYER gameplay signals) once M2 fixtures stay green. Do not start the web client or `install.sh` until then. `web/`, `install.sh`, `build.sh`, and `run.sh` arrive at M4 and M7.

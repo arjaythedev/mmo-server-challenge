@@ -171,7 +171,7 @@ public sealed class MovementTests
         ctx.Move(session, moveSeq: 7, dx: 3f, dy: -4f);
         var batches = ctx.Step(tick);
 
-        var datagram = batches.SelectMany(b => b.Datagrams).Single().Bytes;
+        var datagram = batches.SelectMany(b => b.Datagrams).Single().Span;
         var frames = FrameInspector.ExtractGameFrames(datagram);
         var tickEnd = frames.Single(f => f.Opcode == Opcodes.TickEnd);
         Assert.That(tickEnd.Payload.Length, Is.EqualTo(18));

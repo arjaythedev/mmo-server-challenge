@@ -18,4 +18,9 @@
         <Content Include="..\data\core.json" Link="data\core.json" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
+    <ItemGroup>
+        <InternalsVisibleTo Include="FantasyPilotMikeTests" />
+        <InternalsVisibleTo Include="FantasyPilotMikeBenchmarks" />
+    </ItemGroup>
+
 </Project>

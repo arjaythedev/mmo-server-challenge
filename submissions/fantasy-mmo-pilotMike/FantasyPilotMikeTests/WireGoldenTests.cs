@@ -13,6 +13,12 @@ public sealed class WireGoldenTests
         Wire.AppendHotspot(buf, tick: 7, x: 100f, y: 200f, radius: 200f);
         Wire.AppendTickEnd(buf, tick: 7, lastMoveSeq: 0, x: 1.5f, y: 2.5f, flags: 0, layer: 0);
         Wire.AppendLeave(buf, tick: 7, ids: new uint[] { 42, 99 });
+        Wire.AppendInfo(buf, id: 99, name: "Bob");
+        var ids = new uint[] { 7 };
+        var xs = new float[] { 1f };
+        var ys = new float[] { 2f };
+        var flags = new byte[] { 0 };
+        Wire.AppendState(buf, tick: 7, ids, xs, ys, flags, offset: 0, count: 1);
 
         var frames = new List<(byte op, byte[] payload)>();
         Assert.That(Wire.ForEachFrame(buf.ToArray(), (op, payload) =>
@@ -23,7 +29,7 @@ public sealed class WireGoldenTests
 
         Assert.That(frames.Select(f => f.op), Is.EqualTo(new byte[]
         {
-            Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd, Opcodes.Leave,
+            Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd, Opcodes.Leave, Opcodes.Info, Opcodes.State,
         }));
 
         // WELCOME: u32 id, u32 tick, f32 x, f32 y, str
@@ -35,6 +41,13 @@ public sealed class WireGoldenTests
 
         // LEAVE: tick + count + ids
         Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[3].payload.AsSpan(4)), Is.EqualTo(2));
+
+        // INFO: id + str
+        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[4].payload), Is.EqualTo(99u));
+
+        // STATE: tick + n + records
+        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[5].payload), Is.EqualTo(7u));
+        Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[5].payload.AsSpan(4)), Is.EqualTo(1));
     }
 
     [Test]
@@ -51,7 +64,8 @@ public sealed class WireGoldenTests
             nseg: 1,
             reliableSeq: null,
             reliableBody: ReadOnlySpan<byte>.Empty,
-            unreliableFrames: unreliable.ToArray());
+            unreliableFrames: unreliable.ToArray(),
+            out var length);
 
         Assert.That(d[0], Is.EqualTo(Opcodes.UdpData));
         Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(1)), Is.EqualTo(11u));
@@ -59,5 +73,7 @@ public sealed class WireGoldenTests
         Assert.That(d[17], Is.EqualTo(0));
         Assert.That(d[18], Is.EqualTo(1));
         Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(19)), Is.EqualTo(0));
+        Assert.That(length, Is.GreaterThanOrEqualTo(21));
+        Wire.ReturnPackData(d);
     }
 }
