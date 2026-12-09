@@ -256,8 +256,9 @@ public sealed class IngressActor : UntypedActor
                             return false;
                         }
 
+                        var usePayloadSeq = BinaryPrimitives.ReadUInt32LittleEndian(payload);
                         ok = EnqueueOrPause(new ReliableInput(
-                            sessionId, ReliableKind.Use, seq, 0, 0, null, null));
+                            sessionId, ReliableKind.Use, seq, 0, 0, null, null, usePayloadSeq));
                         return ok;
 
                     case Opcodes.Layer:

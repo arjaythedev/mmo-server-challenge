@@ -53,6 +53,6 @@ F-Window, F-Tick, F-Hello, F-Bye, and F-Move are green. A milestone is not done 
 
 ## Current work
 
-M2 interest management is implemented: §7.1 grid rebuild, §7.2 hysteresis/stripe/INFO/LEAVE/STATE, `seg`/`nseg` split, retained MTU buffers, `VisiblePairsThisTick` / `StateRecordsThisTick`. Fixtures F-Window, F-FarSkip, F-Leave, F-Info, F-Budget. Benches: WorldStep, RebuildGrid, PackData, WorldStepRecords (ns/record), SnapshotSegmentation, ReliableChunk; probes `--alloc-probe` and `--counters-probe`.
+M3 reliable lane / USE / hotspot / LAYER is implemented: in-order USE/LAYER apply, same-tick `RESULT`, `REJECT` 15 and 16, 5-tick resend with `FirstSentTick` refresh, 512 KB backlog drop, `UseTable` from `data/core.json` weights. Fixtures F-Hotspot, F-Use, F-Layer, F-Resend (plus M0–M2). Benches: prior M2 set plus `ReliableResend`, `UseApply`; probes `--alloc-probe` and `--counters-probe`.
 
-Next is M3 (hotspot/USE/LAYER gameplay signals) once M2 fixtures stay green. Do not start the web client or `install.sh` until then. `web/`, `install.sh`, `build.sh`, and `run.sh` arrive at M4 and M7.
+Next is M4 (web client) once `tide-bot --mode check` stays green. Do not start `install.sh` until packaging (M7). `web/`, `install.sh`, `build.sh`, and `run.sh` arrive at M4 and M7.

@@ -19,6 +19,7 @@ public sealed class World
 {
     private const int InitialCapacity = 64;
     private const ulong SpawnSeedXor = 0xA5A5_5A5A_C3C3_3C3CUL;
+    private const ulong UseSeedXor = 0x0F0F_F0F0_A5C3_3C5AUL;
     private const float EnterR2 = ProtocolConstants.EnterRadius * ProtocolConstants.EnterRadius;
     private const float KeepR2 = ProtocolConstants.KeepRadius * ProtocolConstants.KeepRadius;
     private const float NearR2 = ProtocolConstants.NearRadius * ProtocolConstants.NearRadius;
@@ -31,6 +32,7 @@ public sealed class World
     private readonly Channel<ReliableInput>[] _reliableLanes;
     private readonly HotspotPath _hotspot;
     private SplitMix64 _spawnRng;
+    private SplitMix64 _useRng;
     private readonly Dictionary<uint, int> _bySession = new();
     private readonly List<SessionRow> _sessions = new();
     private readonly PortBatch[] _batchA;
@@ -88,6 +90,7 @@ public sealed class World
         _reliableLanes = reliableLanes;
         _hotspot = new HotspotPath(hotspotSeed);
         _spawnRng = new SplitMix64(hotspotSeed ^ SpawnSeedXor);
+        _useRng = new SplitMix64(hotspotSeed ^ UseSeedXor);
         _batchA = CreateBatches();
         _batchB = CreateBatches();
         Array.Fill(_slotOf, -1);
@@ -136,13 +139,18 @@ public sealed class World
                 row.Name,
                 _dx[slot],
                 _dy[slot],
-                _lastMoveSeq[slot]);
+                _lastMoveSeq[slot],
+                _layer[slot],
+                row.Balance);
             return true;
         }
 
         snapshot = default;
         return false;
     }
+
+    /// <summary>Current hotspot position (f64 path; cast to f32 only on the wire).</summary>
+    internal (double X, double Y, ulong Period) Hotspot => (_hotspot.X, _hotspot.Y, _hotspot.Period);
 
     /// <summary>Test seam: place a welcomed session at an absolute position.</summary>
     internal bool TrySetPosition(uint sessionId, float x, float y)
@@ -309,9 +317,29 @@ public sealed class World
                 break;
 
             case ReliableKind.Use:
+                if (_bySession.TryGetValue(input.SessionId, out var useSlot))
+                {
+                    var useRow = _sessions[useSlot];
+                    useRow.LastActivityTick = tick;
+                    if (input.Seq == useRow.RecvNext)
+                    {
+                        useRow.ParkedUses.Add(input.PayloadSeq);
+                        useRow.RecvNext++;
+                    }
+                }
+                break;
+
             case ReliableKind.Layer:
-                if (_bySession.TryGetValue(input.SessionId, out var liveSlot))
-                    _sessions[liveSlot].LastActivityTick = tick;
+                if (_bySession.TryGetValue(input.SessionId, out var layerSlot))
+                {
+                    var layerRow = _sessions[layerSlot];
+                    layerRow.LastActivityTick = tick;
+                    if (input.Seq == layerRow.RecvNext)
+                    {
+                        layerRow.ParkedLayers.Add(input.Layer);
+                        layerRow.RecvNext++;
+                    }
+                }
                 break;
         }
     }
@@ -383,7 +411,28 @@ public sealed class World
             row.WelcomeTick = tick;
         }
 
-        // 2. Apply parked MOVE directions (newer payload sequence only).
+        // 2. LAYER, then USE (ADR-010 / Plan §7).
+        for (var i = 0; i < _sessions.Count; i++)
+        {
+            var row = _sessions[i];
+            if (row.Phase == SessionPhase.Closing)
+            {
+                row.ParkedLayers.Clear();
+                row.ParkedUses.Clear();
+                continue;
+            }
+
+            if (row.Phase != SessionPhase.Welcomed)
+            {
+                // Defer until welcome; keep parked inputs.
+                continue;
+            }
+
+            ApplyParkedLayers(row, i);
+            ApplyParkedUses(row, tick);
+        }
+
+        // 3. Apply parked MOVE directions (newer payload sequence only).
         for (var i = 0; i < _sessions.Count; i++)
         {
             var row = _sessions[i];
@@ -410,7 +459,7 @@ public sealed class World
             _hasParkedMove[i] = false;
         }
 
-        // 3. One clamped step for every welcomed player.
+        // 4. One clamped step for every welcomed player.
         for (var i = 0; i < _sessions.Count; i++)
         {
             if (_sessions[i].Phase != SessionPhase.Welcomed)
@@ -420,6 +469,42 @@ public sealed class World
             _x[i] = nx;
             _y[i] = ny;
         }
+    }
+
+    private void ApplyParkedLayers(SessionRow row, int slot)
+    {
+        foreach (var layer in row.ParkedLayers)
+        {
+            // Open map: only layer 0 is allowed. Same layer again is a no-op.
+            if (layer == 0)
+            {
+                _layer[slot] = 0;
+                continue;
+            }
+
+            Wire.AppendReject(row.PendingReply, Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed);
+        }
+
+        row.ParkedLayers.Clear();
+    }
+
+    private void ApplyParkedUses(SessionRow row, uint tick)
+    {
+        foreach (var payloadSeq in row.ParkedUses)
+        {
+            if (row.NextUseTick != 0 && tick < row.NextUseTick)
+            {
+                Wire.AppendReject(row.PendingReply, Opcodes.Use, ProtocolConstants.RejectUseTooSoon);
+                continue;
+            }
+
+            row.NextUseTick = tick + (uint)ProtocolConstants.UseCooldownTicks;
+            var outcome = (ushort)UseTable.Roll(_useRng.NextF64());
+            row.Balance += UseTable.Reward(outcome);
+            Wire.AppendResult(row.PendingReply, payloadSeq, outcome, row.Balance);
+        }
+
+        row.ParkedUses.Clear();
     }
 
     private void DrawUniformSpawn(int slot)
@@ -676,6 +761,12 @@ public sealed class World
             row.PendingLeaveIds.Clear();
         }
 
+        if (row.PendingReply.Count > 0)
+        {
+            _frameScratch.AddRange(row.PendingReply);
+            row.PendingReply.Clear();
+        }
+
         _tickEndScratch.Clear();
         Wire.AppendTickEnd(
             _tickEndScratch,
@@ -709,6 +800,12 @@ public sealed class World
                 row.SendNext++;
             }
 
+            if (UnackedReliableBytes(row) > ProtocolConstants.MaxUnackedReliableBytes)
+            {
+                row.Closing = true;
+                row.Phase = SessionPhase.Closing;
+            }
+
             relNext = row.SendNext;
         }
         else if (hotspotCoalesced)
@@ -729,6 +826,8 @@ public sealed class World
                 resendBody = head.Body.AsSpan(0, head.Length);
                 resendSeq = head.Seq;
                 _reliableChunks.Add((0, head.Length));
+                // Match reference: stamp sent_tick so the next resend waits another 5 ticks.
+                row.Outbound[0] = head with { FirstSentTick = tick };
             }
         }
 
@@ -1078,6 +1177,14 @@ public sealed class World
         row.HotspotOutboundIndex = -1;
     }
 
+    private static long UnackedReliableBytes(SessionRow row)
+    {
+        long sum = 0;
+        foreach (var o in row.Outbound)
+            sum += o.Length;
+        return sum;
+    }
+
     /// <summary>
     /// Bench helper: mark a hotspot period jump so the next <see cref="Step"/> fans out HOTSPOT.
     /// Used to pay first-jump body retention during setup (subsequent jumps coalesce).
@@ -1119,6 +1226,11 @@ public sealed class World
         public string ParkedHelloName = "";
         public bool NeedsWelcome;
         public bool NeedsHotspot;
+        public ulong Balance;
+        public uint NextUseTick;
+        public List<byte> ParkedLayers { get; } = new(2);
+        public List<uint> ParkedUses { get; } = new(2);
+        public List<byte> PendingReply { get; } = new(32);
         public List<uint> Visible = new(16);
         public List<uint> PendingInfoIds { get; } = new(8);
         public List<uint> PendingLeaveIds { get; } = new(8);
@@ -1156,4 +1268,6 @@ public readonly record struct SessionSnapshot(
     string Name,
     float Dx = 0f,
     float Dy = 0f,
-    uint LastMoveSeq = 0);
+    uint LastMoveSeq = 0,
+    byte Layer = 0,
+    ulong Balance = 0);
