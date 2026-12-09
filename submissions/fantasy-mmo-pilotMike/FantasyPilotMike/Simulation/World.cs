@@ -43,6 +43,8 @@ public sealed class World
     private readonly List<byte> _unreliableScratch = new(512);
     private readonly List<byte> _tickEndScratch = new(32);
     private readonly List<(int Offset, int Length)> _reliableChunks = new(8);
+    /// <summary>Outbound indices due this tick (new or ≥ ReliableResendTicks old).</summary>
+    private readonly List<int> _dueOutbound = new(16);
 
     // Hot SoA — index matches _sessions[i].
     private float[] _x = new float[InitialCapacity];
@@ -282,30 +284,6 @@ public sealed class World
                 }
                 break;
 
-            case ReliableKind.GameHello:
-                if (_bySession.TryGetValue(input.SessionId, out var helloSlot))
-                {
-                    var helloRow = _sessions[helloSlot];
-                    helloRow.LastActivityTick = tick;
-                    if (input.Seq == helloRow.RecvNext)
-                    {
-                        helloRow.ParkedHelloName = input.Name ?? "";
-                        helloRow.ParkedHello = true;
-                        helloRow.RecvNext++;
-                    }
-                }
-                break;
-
-            case ReliableKind.RecvAdvance:
-                if (_bySession.TryGetValue(input.SessionId, out var recvSlot))
-                {
-                    var recvRow = _sessions[recvSlot];
-                    recvRow.LastActivityTick = tick;
-                    if (input.Seq == recvRow.RecvNext)
-                        recvRow.RecvNext++;
-                }
-                break;
-
             case ReliableKind.Bye:
             case ReliableKind.Malformed:
                 if (_bySession.TryGetValue(input.SessionId, out var deadSlot))
@@ -316,30 +294,74 @@ public sealed class World
                 }
                 break;
 
+            case ReliableKind.GameHello:
+            case ReliableKind.RecvAdvance:
             case ReliableKind.Use:
-                if (_bySession.TryGetValue(input.SessionId, out var useSlot))
-                {
-                    var useRow = _sessions[useSlot];
-                    useRow.LastActivityTick = tick;
-                    if (input.Seq == useRow.RecvNext)
-                    {
-                        useRow.ParkedUses.Add(input.PayloadSeq);
-                        useRow.RecvNext++;
-                    }
-                }
-                break;
-
             case ReliableKind.Layer:
-                if (_bySession.TryGetValue(input.SessionId, out var layerSlot))
+                ApplySequencedReliable(tick, input);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Plan §8: apply in-order; duplicates ignored; gaps wait in a small ooo buffer
+    /// (Tidepool caps at 64). Dropping ahead-of-cursor LAYER/USE caused probe timeouts.
+    /// </summary>
+    private void ApplySequencedReliable(uint tick, in ReliableInput input)
+    {
+        if (!_bySession.TryGetValue(input.SessionId, out var slot))
+            return;
+
+        var row = _sessions[slot];
+        row.LastActivityTick = tick;
+
+        if (input.Seq < row.RecvNext)
+            return;
+
+        if (input.Seq > row.RecvNext)
+        {
+            if (row.Ooo.Count >= MaxOooBuffered
+                && input.Kind is ReliableKind.Layer or ReliableKind.Use)
+            {
+                // Prefer probe-sensitive messages over MOVE cursor advances when full.
+                foreach (var (k, v) in row.Ooo)
                 {
-                    var layerRow = _sessions[layerSlot];
-                    layerRow.LastActivityTick = tick;
-                    if (input.Seq == layerRow.RecvNext)
-                    {
-                        layerRow.ParkedLayers.Add(input.Layer);
-                        layerRow.RecvNext++;
-                    }
+                    if (v.Kind != ReliableKind.RecvAdvance)
+                        continue;
+                    row.Ooo.Remove(k);
+                    break;
                 }
+            }
+
+            if (row.Ooo.Count < MaxOooBuffered)
+                row.Ooo.TryAdd(input.Seq, input);
+            return;
+        }
+
+        ApplySequencedExact(row, input);
+        row.RecvNext++;
+        while (row.Ooo.Remove(row.RecvNext, out var next))
+        {
+            ApplySequencedExact(row, next);
+            row.RecvNext++;
+        }
+    }
+
+    private static void ApplySequencedExact(SessionRow row, in ReliableInput input)
+    {
+        switch (input.Kind)
+        {
+            case ReliableKind.GameHello:
+                row.ParkedHelloName = input.Name ?? "";
+                row.ParkedHello = true;
+                break;
+            case ReliableKind.RecvAdvance:
+                break;
+            case ReliableKind.Use:
+                row.ParkedUses.Add(input.PayloadSeq);
+                break;
+            case ReliableKind.Layer:
+                row.ParkedLayers.Add(input.Layer);
                 break;
         }
     }
@@ -722,15 +744,14 @@ public sealed class World
 
         // HOTSPOT on join shares the WELCOME reliable group (F-Hello: one datagram).
         // Later jumps coalesce onto a retained HOTSPOT-only outbound slot (0 alloc).
-        var hotspotCoalesced = false;
         if (row.NeedsHotspot)
         {
             if (_frameScratch.Count == 0
+                && row.PendingReply.Count == 0
                 && row.PendingInfoIds.Count == 0
                 && row.PendingLeaveIds.Count == 0
                 && TryCoalesceHotspot(row, tick))
             {
-                hotspotCoalesced = true;
                 row.NeedsHotspot = false;
             }
             else
@@ -743,6 +764,14 @@ public sealed class World
                     ProtocolConstants.HotspotRadius);
                 row.NeedsHotspot = false;
             }
+        }
+
+        // RESULT/REJECT before INFO/LEAVE so probe answers are earlier in the
+        // reliable queue and resend as head under interest-management churn.
+        if (row.PendingReply.Count > 0)
+        {
+            _frameScratch.AddRange(row.PendingReply);
+            row.PendingReply.Clear();
         }
 
         foreach (var id in row.PendingInfoIds)
@@ -761,12 +790,6 @@ public sealed class World
             row.PendingLeaveIds.Clear();
         }
 
-        if (row.PendingReply.Count > 0)
-        {
-            _frameScratch.AddRange(row.PendingReply);
-            row.PendingReply.Clear();
-        }
-
         _tickEndScratch.Clear();
         Wire.AppendTickEnd(
             _tickEndScratch,
@@ -777,13 +800,10 @@ public sealed class World
             _flags[slot],
             _layer[slot]);
 
-        // New reliable frames (chunked to REL_MAX) take priority; else resend head
-        // once it is at least ReliableResendTicks old (Plan §3 / §7).
+        // Queue new reliable frames, then send every due unacked message this tick
+        // (Tidepool: all aged-out entries, not only the head — otherwise REJECT behind
+        // INFO/LEAVE never resends under loss).
         _reliableChunks.Clear();
-        var relNext = row.SendNext;
-        uint? resendSeq = null;
-        ReadOnlySpan<byte> resendBody = ReadOnlySpan<byte>.Empty;
-
         if (_frameScratch.Count > 0)
         {
             SplitReliableChunks(CollectionsMarshal.AsSpan(_frameScratch), _reliableChunks);
@@ -805,33 +825,33 @@ public sealed class World
                 row.Closing = true;
                 row.Phase = SessionPhase.Closing;
             }
+        }
 
-            relNext = row.SendNext;
-        }
-        else if (hotspotCoalesced)
+        // New messages always ride this snapshot. Aged resends: walk from the head
+        // (in-order delivery) up to MaxAgedResendsPerTick so REJECT/RESULT behind a
+        // lost INFO still retransmit without exploding nseg under hotspot churn.
+        _dueOutbound.Clear();
+        var resendAfter = (uint)ProtocolConstants.ReliableResendTicks;
+        var aged = 0;
+        for (var i = 0; i < row.Outbound.Count; i++)
         {
-            // Fresh HOTSPOT body already rides this snapshot (same seq, rewritten).
-            var idx = row.HotspotOutboundIndex;
-            var queued = row.Outbound[idx];
-            resendBody = queued.Body.AsSpan(0, queued.Length);
-            resendSeq = queued.Seq;
-            _reliableChunks.Add((0, queued.Length));
-            relNext = row.SendNext;
-        }
-        else if (row.Outbound.Count > 0)
-        {
-            var head = row.Outbound[0];
-            if (tick >= head.FirstSentTick + (uint)ProtocolConstants.ReliableResendTicks)
+            var queued = row.Outbound[i];
+            var isNew = queued.FirstSentTick == tick;
+            var isAged = !isNew && tick >= queued.FirstSentTick + resendAfter;
+            if (!isNew && !isAged)
+                continue;
+            if (isAged)
             {
-                resendBody = head.Body.AsSpan(0, head.Length);
-                resendSeq = head.Seq;
-                _reliableChunks.Add((0, head.Length));
-                // Match reference: stamp sent_tick so the next resend waits another 5 ticks.
-                row.Outbound[0] = head with { FirstSentTick = tick };
+                if (aged >= MaxAgedResendsPerTick)
+                    continue;
+                aged++;
+                row.Outbound[i] = queued with { FirstSentTick = tick };
             }
+
+            _dueOutbound.Add(i);
         }
 
-        EmitSnapshotDatagrams(batch, row, tick, relNext, resendSeq, resendBody);
+        EmitSnapshotDatagrams(batch, row, tick, row.SendNext);
     }
 
     /// <summary>
@@ -896,9 +916,7 @@ public sealed class World
         PortBatch batch,
         SessionRow row,
         uint tick,
-        uint relNext,
-        uint? resendSeq,
-        ReadOnlySpan<byte> resendBody)
+        uint relNext)
     {
         var stateCount = row.StateCount;
 
@@ -907,7 +925,7 @@ public sealed class World
         Span<int> statePerSeg = stackalloc int[64];
         var stateSegs = stateCount > 0 ? PlanStateSegments(stateCount, statePerSeg) : 0;
 
-        var reliableCount = _reliableChunks.Count;
+        var reliableCount = _dueOutbound.Count;
         var nseg = reliableCount + stateSegs;
         if (nseg == 0)
             nseg = 1; // TICK_END only
@@ -921,31 +939,17 @@ public sealed class World
         var recordOffset = 0;
         var stateSegIndex = 0;
 
-        // 1) Reliable datagrams (INFO/LEAVE/WELCOME/…).
-        if (resendSeq is { } singleSeq && reliableCount == 1 && _frameScratch.Count == 0)
+        // 1) Every due reliable message (new + resends).
+        for (var i = 0; i < reliableCount; i++)
         {
+            var queued = row.Outbound[_dueOutbound[i]];
             _unreliableScratch.Clear();
             if (seg == nseg - 1)
                 AppendTickEndScratch();
             AddPackedDatagram(
                 batch, row, tick, relNext, (byte)seg, (byte)nseg,
-                singleSeq, resendBody);
+                queued.Seq, queued.Body.AsSpan(0, queued.Length));
             seg++;
-        }
-        else if (reliableCount > 0 && _frameScratch.Count > 0)
-        {
-            var outboundStart = row.Outbound.Count - reliableCount;
-            for (var i = 0; i < reliableCount; i++)
-            {
-                var queued = row.Outbound[outboundStart + i];
-                _unreliableScratch.Clear();
-                if (seg == nseg - 1)
-                    AppendTickEndScratch();
-                AddPackedDatagram(
-                    batch, row, tick, relNext, (byte)seg, (byte)nseg,
-                    queued.Seq, queued.Body.AsSpan(0, queued.Length));
-                seg++;
-            }
         }
 
         // 2) STATE segments (and TICK_END-only when there was no reliable).
@@ -1207,6 +1211,9 @@ public sealed class World
         return batches;
     }
 
+    private const int MaxOooBuffered = 256;
+    private const int MaxAgedResendsPerTick = 16;
+
     private sealed class SessionRow
     {
         public required uint SessionId;
@@ -1228,6 +1235,7 @@ public sealed class World
         public bool NeedsHotspot;
         public ulong Balance;
         public uint NextUseTick;
+        public Dictionary<uint, ReliableInput> Ooo { get; } = new(8);
         public List<byte> ParkedLayers { get; } = new(2);
         public List<uint> ParkedUses { get; } = new(2);
         public List<byte> PendingReply { get; } = new(32);

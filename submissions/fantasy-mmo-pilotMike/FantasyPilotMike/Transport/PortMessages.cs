@@ -48,6 +48,9 @@ public sealed class PortBatch
 
     public int PortIndex { get; }
 
+    /// <summary>Stopwatch timestamp when the tick thread <c>Tell</c>s this batch (egress mailbox lag).</summary>
+    public long EnqueuedTimestamp { get; set; }
+
     public List<OutboundDatagram> Datagrams { get; } = new(64);
 
     /// <summary>Next retained MTU buffer for packing. Grows once to high-water, then 0 alloc.</summary>

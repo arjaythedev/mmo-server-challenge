@@ -11,13 +11,22 @@ namespace FantasyPilotMike.Hosting;
 public sealed class ServerRuntime
 {
     private readonly CancellationTokenSource _clockStop = new();
+    private readonly TickTelemetry _telemetry;
+    private readonly LaneStats _laneStats;
     private Thread? _clockThread;
 
-    public ServerRuntime(SimWorld world, IActorRef[] ingress, IActorRef[] egress)
+    public ServerRuntime(
+        SimWorld world,
+        IActorRef[] ingress,
+        IActorRef[] egress,
+        TickTelemetry telemetry,
+        LaneStats laneStats)
     {
         World = world;
         Ingress = ingress;
         Egress = egress;
+        _telemetry = telemetry;
+        _laneStats = laneStats;
     }
 
     public SimWorld World { get; }
@@ -74,11 +83,35 @@ public sealed class ServerRuntime
                 }
             }
 
+            var stepStart = Stopwatch.GetTimestamp();
+            var lateness = Math.Max(0, stepStart - deadline);
             var batches = World.Step(tick);
-            for (var i = 0; i < Egress.Length; i++)
-                Egress[i].Tell(batches[i]);
+            var stepEnd = Stopwatch.GetTimestamp();
+
+            var datagrams = 0;
+            long bytes = 0;
+            for (var i = 0; i < batches.Length; i++)
+            {
+                var batch = batches[i];
+                datagrams += batch.Datagrams.Count;
+                for (var d = 0; d < batch.Datagrams.Count; d++)
+                    bytes += batch.Datagrams[d].Length;
+                batch.EnqueuedTimestamp = stepEnd;
+                Egress[i].Tell(batch);
+            }
+
             for (var i = 0; i < Ingress.Length; i++)
                 Ingress[i].Tell(DrainCredit.Instance);
+
+            _telemetry.NoteStep(
+                stepEnd - stepStart,
+                lateness,
+                World.VisiblePairsThisTick,
+                World.StateRecordsThisTick,
+                datagrams,
+                bytes);
+            var pauses = _laneStats.ExchangeReliablePauseCount();
+            _telemetry.NoteIngressPressure(_laneStats.ExchangeHeldPeak(), pauses > 0);
 
             tick = TickSchedule.NextIndex(tick);
         }

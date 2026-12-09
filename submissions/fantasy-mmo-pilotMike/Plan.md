@@ -163,13 +163,13 @@ EgressActor × 16   copy bytes, send, return buffers
 
 | # | Question | Default | Revisit |
 |---|---|---|---|
-| Q1 | Ingress: `Akka.IO.Udp` or a raw socket? | Akka.IO through M3. Swap if ingress p99 is the jitter | M5 |
-| Q2 | Egress: `Udp.Send` or `sendmmsg`? | `Udp.Send`. Same actor API either way | M5 |
+| Q1 | Ingress: `Akka.IO.Udp` or a raw socket? | **Keep Akka.IO for now.** Local M5: ingress pauses/held peak stayed 0; tick jitter was not the binder | reopen if OTel shows ingress mailbox wall |
+| Q2 | Egress: `Udp.Send` or `sendmmsg`? | **Keep `Udp.Send` for now.** Egress mailbox p99 was ~1–7 ms locally; schedule `sendmmsg` in M6 if OTel shows send wall at scale | M6 |
 | Q3 | Visible-set structure | **Closed.** ADR-009 | — |
 | Q4 | Reliable lane: port Rust or reimplement? | Reimplement from PROTOCOL.md, golden frames beside it | M3 |
 | Q5 | SoA or AoS? | **Closed.** SoA for x, y, dx, dy, layer, flags, sequences. AoS for the cold row (name, endpoint) | — |
 | Q6 | Terrain map? | Open world through M4 | M6, and only after a validator exists |
-| Q7 | Spawn policy | **Applied at M1.** Uniform over the map, on a cell that allows layer 0. This thins wanderers and the travel lanes. It does not change the settled hotspot disc; the bots pick those spots | M5 (measure) |
+| Q7 | Spawn policy | **Keep uniform spawn.** Disc microbench + live pairs track §6; wanderer thinning is not the local ceiling | — |
 | Q8 | Web rendering | **Closed at M4.** Canvas, `requestAnimationFrame`, interpolate, camera on the player | — |
 | Q9 | Cluster.Sharding as a learning exercise? | No | after the entry is submitted |
 | Q10 | Persistence | None. The USE balance lives in the row for the run | never in v1 |
@@ -368,6 +368,16 @@ In-order reliable apply, resend at 5 ticks inside a later snapshot, `RESULT`, `R
 ### M5 — The first real numbers
 Ramp 1,000 → 2,000 → 5,000. Publish jitter, mailbox time, datagrams/s, bytes/player/s, GC pauses, and visible pairs. The benchmark input is the settled disc from section 6.
 **Gate:** a written curve of bots versus p99, and a one-paragraph statement of the ceiling.
+
+**Local results (macOS, `PORT=7100`, seed 1; see `bench/`):** `tide-bot --mode check` CONFORMANT. Official-style ramp failed at 1,000 on `illegal LAYER accepted` (probe timeouts; `layer_fail=0`), half-step **500 PASS**. Tick path stayed cheap (`step_ms` p99 ≈ 0, egress mailbox p99 ≈ 1–7 ms, ingress held/pauses 0). Settled-disc `--alloc-probe`: 800/2000 swarmers **0 B/Step**, pairs ≈ 30.8k / 201k.
+
+| Bots | tick p50/p95/p99 (ms) | bytes/player/s | notes |
+|---|---|---|---|
+| 200 (check) | 1 / 2 / 2 | — | LAYER probes 0–1 fails (allowed) |
+| 500 (ramp half-step) | 2 / 3 / 3 | ~2.0–2.6 KB | PASS; score so far |
+| 1000 (ramp) | 3 / 6 / 7 | ~1.6 KB | FAIL: LAYER probe timeouts ~3–5 / ~500–600 |
+
+**Ceiling (local):** On this laptop the conformance ceiling is **~500 bots**, and it is **not** tick jitter or snapshot CPU — p99 stays ≪ 50 ms while `World.Step` is ~0 ms and Server GC is on. The binder is **reliable-lane LAYER probe answers under load** (REJECT applied/`layer_fail=0` but bots time out waiting). Next: instrument apply → queue → egress send → peer ack (OTel/metrics) before trusting 1k→5k or deciding Q1/Q2 socket swaps. Official 8 vCPU numbers still TBD.
 
 ### M6 — Optimisation, in this order
 1. ReadyToRun on the scoring-box publish, plus a warmup before the ramp. Server GC is already on.

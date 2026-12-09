@@ -66,4 +66,31 @@ public sealed class LayerTests
         var tickEnd = frames.Last(f => f.Opcode == Opcodes.TickEnd);
         Assert.That(tickEnd.Payload[^1], Is.EqualTo((byte)0)); // layer byte
     }
+
+    [Test]
+    public void LayerGapWaits_ThenRejectsWhenCursorCatchesUp()
+    {
+        var ctx = new WorldTestContext();
+        ctx.Welcome(sessionId: 1);
+
+        // LAYER arrives one seq ahead of RecvNext (gap); must wait, not drop.
+        ctx.Layer(sessionId: 1, reliableSeq: 3, layer: 1);
+        var mid = ctx.Step(2);
+        Assert.That(
+            mid.SelectMany(b => b.Datagrams).SelectMany(d => FrameInspector.ExtractGameFrames(d.Span))
+                .Any(f => f.Opcode == Opcodes.Reject),
+            Is.False);
+
+        // Fill the gap with a MOVE RecvAdvance at seq 2.
+        ctx.Move(sessionId: 1, moveSeq: 1, dx: 0f, dy: 0f, reliableSeq: 2);
+        var batches = ctx.Step(3);
+
+        var frames = batches.SelectMany(b => b.Datagrams)
+            .SelectMany(d => FrameInspector.ExtractGameFrames(d.Span))
+            .ToList();
+        var reject = frames.Single(f => f.Opcode == Opcodes.Reject);
+        Assert.That(reject.Payload, Is.EqualTo(new byte[] { Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed }));
+        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+        Assert.That(snap.Layer, Is.EqualTo((byte)0));
+    }
 }

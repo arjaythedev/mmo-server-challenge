@@ -9,7 +9,8 @@ internal static class AllocProbe
 {
     public static void Run()
     {
-        foreach (var n in new[] { 500, 2_000 })
+        // §6 table: 800 settled ≈ 2,000 bots; 2,000 settled ≈ 5,000 bots.
+        foreach (var n in new[] { 800, 2_000 })
         {
             var world = DiscWorldSetup.CreateSettled(n);
             uint tick = 10_000;

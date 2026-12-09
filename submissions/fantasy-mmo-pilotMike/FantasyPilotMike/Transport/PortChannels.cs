@@ -66,8 +66,28 @@ public enum ReliableKind
 public sealed class LaneStats
 {
     private long _inboundDroppedMove;
+    private long _reliablePauseCount;
+    private int _heldPeak;
 
     public long InboundDroppedMove => Interlocked.Read(ref _inboundDroppedMove);
 
     public void NoteDroppedMove() => Interlocked.Increment(ref _inboundDroppedMove);
+
+    public void NoteReliablePause() => Interlocked.Increment(ref _reliablePauseCount);
+
+    public void NoteHeldDepth(int depth)
+    {
+        var cur = Volatile.Read(ref _heldPeak);
+        while (depth > cur)
+        {
+            var prev = Interlocked.CompareExchange(ref _heldPeak, depth, cur);
+            if (prev == cur)
+                break;
+            cur = prev;
+        }
+    }
+
+    public int ExchangeHeldPeak() => Interlocked.Exchange(ref _heldPeak, 0);
+
+    public long ExchangeReliablePauseCount() => Interlocked.Exchange(ref _reliablePauseCount, 0);
 }

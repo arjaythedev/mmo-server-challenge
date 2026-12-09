@@ -73,6 +73,7 @@ public sealed class IngressActor : UntypedActor
                 if (_paused)
                 {
                     _held.Enqueue(received);
+                    _stats.NoteHeldDepth(_held.Count);
                     return;
                 }
 
@@ -304,6 +305,7 @@ public sealed class IngressActor : UntypedActor
         if (_reliable.TryWrite(input))
             return true;
         _paused = true;
+        _stats.NoteReliablePause();
         return false;
     }
 

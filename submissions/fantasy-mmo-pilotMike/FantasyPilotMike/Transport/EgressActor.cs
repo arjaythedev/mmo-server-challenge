@@ -1,6 +1,7 @@
+using System.Diagnostics;
 using Akka.Actor;
 using Akka.IO;
-using Akka.Util;
+using FantasyPilotMike.Hosting;
 
 namespace FantasyPilotMike.Transport;
 
@@ -10,9 +11,13 @@ namespace FantasyPilotMike.Transport;
 /// </summary>
 public sealed class EgressActor : UntypedActor
 {
+    private readonly TickTelemetry _telemetry;
     private IActorRef? _udp;
 
-    public static Props Props() => Akka.Actor.Props.Create(() => new EgressActor());
+    public EgressActor(TickTelemetry telemetry) => _telemetry = telemetry;
+
+    public static Props Props(TickTelemetry telemetry) =>
+        Akka.Actor.Props.Create(() => new EgressActor(telemetry));
 
     protected override void OnReceive(object message)
     {
@@ -22,6 +27,8 @@ public sealed class EgressActor : UntypedActor
                 _udp = ready.Udp;
                 break;
             case PortBatch batch:
+                if (batch.EnqueuedTimestamp != 0)
+                    _telemetry.NoteMailbox(Stopwatch.GetTimestamp() - batch.EnqueuedTimestamp);
                 if (_udp is null)
                     return;
                 foreach (var datagram in batch.Datagrams)

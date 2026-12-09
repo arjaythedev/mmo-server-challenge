@@ -4,6 +4,7 @@ using Akka.Hosting;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Transport;
+using TickTelemetry = FantasyPilotMike.Hosting.TickTelemetry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using SimWorld = FantasyPilotMike.Simulation.World;
@@ -17,6 +18,7 @@ Console.WriteLine(
 var moveLanes = PortChannels.CreateMoveLanes();
 var reliableLanes = PortChannels.CreateReliableLanes();
 var laneStats = new LaneStats();
+var telemetry = new TickTelemetry();
 var world = new SimWorld(seed, moveLanes, reliableLanes);
 var cookies = new CookieJar();
 
@@ -35,13 +37,13 @@ builder.Services.AddAkka("FantasyPilotMike", (akka, _) =>
 
         for (var i = 0; i < ProtocolConstants.PortCount; i++)
         {
-            egress[i] = system.ActorOf(EgressActor.Props(), $"egress-{i}");
+            egress[i] = system.ActorOf(EgressActor.Props(telemetry), $"egress-{i}");
             ingress[i] = system.ActorOf(
                 IngressActor.Props(i, port + i, cookies, moveLanes[i], reliableLanes[i], laneStats, egress[i]),
                 $"ingress-{i}");
         }
 
-        runtime = new ServerRuntime(world, ingress, egress);
+        runtime = new ServerRuntime(world, ingress, egress, telemetry, laneStats);
         runtime.StartClock();
     });
 });

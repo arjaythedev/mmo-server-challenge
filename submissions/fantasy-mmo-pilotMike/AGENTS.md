@@ -61,6 +61,6 @@ dotnet run --project tools/GenProtocolJs
 
 ## Current work
 
-M4 web client is implemented: `web/index.html` + ES modules (`wire.js` frame splitter, `app.js` canvas lerp/camera, generated `protocol.js`), playable through the official bridge (HELLO / MOVE / USE, HOTSPOT, INFO/STATE/LEAVE). Packaging scripts are still M7 — do not start `install.sh` until then.
+M5 measurement checkpoint: `TickTelemetry`, reliable OOO + REJECT-before-INFO + aged resends, `bench/ramp-m5.json` (local score **500**; 1k fails LAYER probe timeouts, not jitter). `tide-bot --mode check` green. Disc `--alloc-probe` still 0 B/Step.
 
-Next is M5 (ramp bots, publish jitter/bytes/GC numbers) once `tide-bot --mode check` stays green.
+Next: deeper diagnostics (OTel / metrics) on LAYER apply→send→ack before chasing 1k→5k or M6 `sendmmsg`. Packaging scripts stay M7 — do not start `install.sh` until then.
