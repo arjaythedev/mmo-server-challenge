@@ -1,5 +1,5 @@
 ﻿using BenchmarkDotNet.Running;
 
-// First benchmark is the settled-disc snapshot from Plan.md section 6.
-// A uniform grid of 13,000 entities does not predict the hotspot.
+// WireBenchmarks: packing / str encode with MemoryDiagnoser (M0).
+// Settled-disc snapshot from Plan.md section 6 lands at M2.
 BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);

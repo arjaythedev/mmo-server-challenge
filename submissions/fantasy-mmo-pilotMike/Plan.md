@@ -449,7 +449,7 @@ Each one fails if the named rule regresses. F-Window and F-Tick are already in t
 - [x] Console host on `net11.0`, server GC, Akka 1.5.76. The web template and `Akka.Streams` are gone.
 - [x] `data/core.json` copied into the submission.
 - [x] F-Window and F-Tick green.
-- [ ] Debugger start of profile `FantasyPilotMike` prints the port range and seed, and stops on Ctrl+C.
-- [ ] M0 gate green.
+- [x] Debugger start of profile `FantasyPilotMike` prints the port range and seed, and stops on Ctrl+C.
+- [x] M0 gate green (connect, stay up, monotonic `TICK_END`, 0 protocol violations; F-Hello / F-Bye green). Full checklist rows for movement / visibility / USE wait on later milestones.
 
 The rest of section 12 is the backlog, tied to M1–M3. The settled-disc benchmark lands with M2, not before the snapshot exists.

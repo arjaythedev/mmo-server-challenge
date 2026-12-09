@@ -47,12 +47,10 @@ Tests:
 dotnet test FantasyPilotMikeTests/FantasyPilotMikeTests.csproj
 ```
 
-F-Window and F-Tick are already green. A milestone is not done while its fixtures in `Plan.md` section 12 are red.
+F-Window, F-Tick, F-Hello, and F-Bye are green. A milestone is not done while its fixtures in `Plan.md` section 12 are red.
 
 ## Current work
 
-M0, from `Plan.md` section 9. Handshake, clock, and an empty world: 16 port bindings, stateless cookie, `CONNECT`, game `HELLO`, `WELCOME`, `TICK_END` at a fixed position, `BYE`, a 5-second timeout, and a drop on a malformed core opcode. The tick counter starts at 0 when the process starts.
+M0 is implemented: Akka.Hosting host, 16-port UDP edge, tick thread, cookie handshake, game `HELLO` → `WELCOME` + `HOTSPOT` + `TICK_END` at fixed spawn `(5000,5000)`, `BYE` / 5 s silence / malformed drop. Spawn stays fixed until Q7 / M1.
 
-Next fixtures are F-Hello and F-Bye. The gate is `tide-bot --mode check` with a monotonic `TICK_END` and no protocol errors.
-
-Do not start M1 movement, the snapshot, the web client, or `install.sh` while M0 is red. `web/`, `install.sh`, `build.sh`, and `run.sh` arrive at M4 and M7.
+Next is M1 movement. Do not start the snapshot, the web client, or `install.sh` until M1’s fixtures are in progress. `web/`, `install.sh`, `build.sh`, and `run.sh` arrive at M4 and M7.

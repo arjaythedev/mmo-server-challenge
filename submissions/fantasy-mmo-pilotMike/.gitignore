@@ -14,3 +14,7 @@ obj/
 # Tests and benchmarks
 TestResults/
 BenchmarkDotNet.Artifacts/
+
+# Local rustup/cargo used only to build tide-bot against this entry
+.cargo-home/
+.rustup/
