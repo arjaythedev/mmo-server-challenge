@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Ghost Town — Haunted Frontier MMO</title>
+  <link rel="stylesheet" href="./style.css?v=9" />
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div class="vignette"></div>
+
+  <!-- Join Overlay -->
+  <div id="join-overlay" class="overlay">
+    <div class="join-card">
+      <div class="logo-badge">VALK MMO • 100% SAFE</div>
+      <h1>GHOST TOWN</h1>
+      <p class="subtitle">Start in the Southern Safe Havens hunting Wisps. Head NORTH into deadlier canyons, catacombs &amp; 3× Hell-Rifts — buy upgrades anywhere with [B], auto-bank plasma in Safe Zones, and team up at the Northern Crown Citadel to slay The Phantom Emperor and earn your Crown!</p>
+      <form id="join-form">
+        <input id="name-input" type="text" maxlength="16" placeholder="Ghostbuster name..." autocomplete="off" required />
+        <button type="submit" class="btn-primary">ENTER GHOST TOWN</button>
+      </form>
+      <div class="controls-grid">
+        <div><kbd>WASD</kbd> Move &amp; Dodge</div>
+        <div><kbd>L-Click</kbd> Aim &amp; Wrangle</div>
+        <div><kbd>Space</kbd> Electro-Trap</div>
+        <div><kbd>E</kbd> Open Chest</div>
+        <div><kbd>B</kbd> Upgrades (Anywhere)</div>
+        <div><kbd>F</kbd> Ecto-Radar</div>
+        <div><kbd>Q</kbd> Enter Catacomb</div>
+      </div>
+      <p id="conn-status" class="conn-status">Ready to connect</p>
+      <button id="btn-reset-save" type="button" class="btn-reset-save hidden">Reset saved progress</button>
+    </div>
+  </div>
+
+  <!-- Top-Left HUD (Streamlined: Cash, Zone, Active Rifts) -->
+  <div id="hud-left" class="hud hidden">
+    <div class="stat-row">
+      <div class="cash-pill">
+        <span class="label">VAULT</span>
+        <span id="cash-val" class="val">0 P</span>
+      </div>
+      <div class="online-pill">
+        <span class="dot"></span>
+        <span id="nearby-val">0</span>
+      </div>
+      <button id="mute-btn" class="icon-btn" title="Toggle Audio">🔊</button>
+    </div>
+
+    <div id="zone-pill" class="zone-pill sanctuary">SAFE ZONE • SOUTH HAVEN</div>
+
+    <div class="rifts-card">
+      <div class="rifts-head">
+        <span>ACTIVE HELL-RIFTS</span>
+        <span class="badge-2x">3× ECTOPLASM</span>
+      </div>
+      <div id="rifts-list" class="rifts-list"></div>
+    </div>
+  </div>
+
+  <!-- Top-Right HUD: Minimap & World Feed -->
+  <div id="hud-right" class="hud hidden">
+    <div class="minimap-wrap">
+      <canvas id="minimap" width="204" height="204"></canvas>
+      <div class="minimap-coords" id="coords-val">4850, 4920</div>
+    </div>
+    <div id="feed-log" class="feed-log"></div>
+  </div>
+
+  <!-- Bottom-Left: Proximity Chat -->
+  <div id="hud-chat" class="hud hidden">
+    <div id="chat-log" class="chat-log"></div>
+    <form id="chat-form" class="chat-form">
+      <input id="chat-input" type="text" maxlength="120" placeholder="Enter to chat nearby..." autocomplete="off" />
+    </form>
+  </div>
+
+  <!-- Bottom-Center: Action Dock -->
+  <div id="hud-dock" class="hud hidden">
+    <button id="btn-trap" class="dock-btn dock-trap" disabled>
+      <span class="dock-key">SPACE</span>
+      <span id="trap-btn-label" class="dock-label">🪤 TRAP</span>
+      <div id="trap-cd-bar" class="cd-bar"></div>
+    </button>
+    <button id="btn-radar" class="dock-btn dock-radar">
+      <span class="dock-key">F</span>
+      <span class="dock-label">📡 RADAR</span>
+      <div id="cd-bar" class="cd-bar"></div>
+    </button>
+    <button id="btn-shop" class="dock-btn dock-shop">
+      <span class="dock-key">B</span>
+      <span class="dock-label">⚒️ UPGRADES</span>
+    </button>
+    <button id="btn-layer" class="dock-btn dock-layer hidden">
+      <span class="dock-key">Q</span>
+      <span id="layer-btn-label" class="dock-label">ENTER</span>
+    </button>
+  </div>
+
+  <!-- Bottom-Right: BIG Plasma Counter & Tank -->
+  <div id="hud-plasma" class="hud hidden">
+    <div class="plasma-panel" id="plasma-panel">
+      <div class="plasma-top">
+        <span class="plasma-tag" id="plasma-tag">ECTOPLASM</span>
+        <span class="plasma-bonus hidden" id="plasma-bonus">FULL +20%!</span>
+      </div>
+      <div class="plasma-numbers">
+        <span id="plasma-cur" class="plasma-cur">0</span>
+        <span id="plasma-cap" class="plasma-cap">/ 300</span>
+      </div>
+      <div class="plasma-track">
+        <div id="plasma-fill" class="plasma-fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Compact Icon-Driven Portal Forge Modal -->
+  <div id="shop-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2>⚒️ GEAR UPGRADES</h2>
+          <p id="shop-portal-name" class="modal-sub">Upgrade your rig anywhere in Ghost Town</p>
+        </div>
+        <div class="shop-head-right">
+          <div class="shop-cash-badge" id="shop-cash-val">0 P</div>
+          <button id="shop-close" class="close-btn">✕</button>
+        </div>
+      </div>
+      <div id="shop-grid" class="shop-grid"></div>
+    </div>
+  </div>
+
+  <!-- Floating Tooltip for Forge Info Icons -->
+  <div id="forge-tooltip" class="forge-tooltip hidden"></div>
+
+  <!-- Danger / Death Screen Flash -->
+  <div id="damage-flash" class="damage-flash"></div>
+
+  <!-- Toast Banner -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="./app.js?v=24"></script>
+</body>
+</html>

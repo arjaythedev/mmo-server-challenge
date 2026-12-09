@@ -1,0 +1,131 @@
+use valk.math
+
+// Core contract constants (data/core.json, v1 frozen)
+value WORLD_SIZE (10000.0)
+value TICK_HZ (20)
+value TICK_NS (50_000_000)
+value MOVE_STEP (5.0)
+value AOI_DIST (150.0)
+value AOI_KEEP (152.0)
+value NEAR_DIST (50.0)
+value FAR_EVERY (4)
+
+value HOTSPOT_EVERY_TICKS (1200)
+value HOTSPOT_RADIUS (200.0)
+value HOTSPOT_MARGIN (500.0)
+value HOTSPOT_JUMP (3000.0)
+value HOTSPOT_TRIES (1000)
+
+value USE_COOLDOWN_TICKS (20)
+
+fn clamp_f32(v: f32, lo: f32, hi: f32) f32 $inline {
+    if v < lo : return lo
+    if v > hi : return hi
+    return v
+}
+
+// SplitMix64 (exact match to docs/CORE.md)
+struct SplitMix64 {
+    state: u64
+
+    static fn new(seed: u64) SplitMix64 {
+        return SplitMix64 { state: seed }
+    }
+
+    fn next() u64 $inline {
+        this.state += 0x9E3779B97F4A7C15
+        let z: u64 = this.state
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+
+    fn draw_f64() f64 $inline {
+        return (this.next() >> 11).to(f64) * (1.0 / 9007199254740992.0)
+    }
+}
+
+fn reflect_hotspot(c: f64) f64 {
+    let span: f64 = 9000.0
+    let period: f64 = 18000.0
+    let t = math.mod(c - 500.0, period)
+    if t < 0.0 : t += period
+    if t > span : t = period - t
+    return 500.0 + t
+}
+
+// Seeded hotspot path (terrain-aware, exact match to core::HotspotPath)
+class HotspotPath {
+    rng: SplitMix64
+    k: u64 (0)
+    x: f64 (0.0)
+    y: f64 (0.0)
+
+    static fn new(seed: u64, map: TerrainMap) HotspotPath {
+        let p = HotspotPath {
+            rng: SplitMix64.new(seed)
+            k: 0
+            x: 0.0
+            y: 0.0
+        }
+        let tries: uint = 0
+        while tries < HOTSPOT_TRIES {
+            let u = p.rng.draw_f64()
+            let v = p.rng.draw_f64()
+            p.x = 500.0 + 9000.0 * u
+            p.y = 500.0 + 9000.0 * v
+            if map.hot_at(p.x, p.y) : return p
+            tries++
+        }
+        let sx, sy = map.snap_hotspot(p.x, p.y)
+        p.x = sx
+        p.y = sy
+        return p
+    }
+
+    fn advance(map: TerrainMap) {
+        let x0 = this.x
+        let y0 = this.y
+        this.k += 1
+        let tries: uint = 0
+        while tries < HOTSPOT_TRIES {
+            let a = math.TAU * this.rng.draw_f64()
+            this.x = reflect_hotspot(x0 + math.cos(a) * 3000.0)
+            this.y = reflect_hotspot(y0 + math.sin(a) * 3000.0)
+            if map.hot_at(this.x, this.y) : return
+            tries++
+        }
+        let sx, sy = map.snap_hotspot(this.x, this.y)
+        this.x = sx
+        this.y = sy
+    }
+}
+
+// Normalize MOVE direction vector in f32
+fn unit_dir(dx: f32, dy: f32) (f32, f32) $inline {
+    let len_sq: f32 = dx * dx + dy * dy
+    let len: f32 = math.sqrt(len_sq.to(f64)).to(f32)
+    if len > 0.000001 && len.is_finite() {
+        return (dx / len, dy / len)
+    }
+    return (0.0, 0.0)
+}
+
+// Exact core open-world step in f32
+fn step_pos(x: f32, y: f32, dx: f32, dy: f32) (f32, f32) $inline {
+    let s: f32 = 5.0
+    let sz: f32 = 10000.0
+    let nx = clamp_f32(x + dx * s, 0.0, sz)
+    let ny = clamp_f32(y + dy * s, 0.0, sz)
+    return (nx, ny)
+}
+
+// Core USE odds table (data/core.json: total weight = 1000)
+fn roll_use_outcome(u: f64) (u16, u64) $inline {
+    if u < 0.600 : return (0, 1)
+    if u < 0.850 : return (1, 5)
+    if u < 0.950 : return (2, 25)
+    if u < 0.990 : return (3, 100)
+    if u < 0.999 : return (4, 1000)
+    return (5, 10000)
+}

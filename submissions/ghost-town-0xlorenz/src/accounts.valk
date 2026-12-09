@@ -1,0 +1,177 @@
+// 100% pure safe Valk tamper-proof server-side progression persistence
+// - Lazily accessed only when a client sends C_AUTH
+// - Stores only SHA-256 hashes of 256-bit random tokens (never raw tokens on disk)
+// - Atomic background disk saves on a dedicated thread so the 20 Hz game loop never blocks on I/O
+
+use valk.core
+use valk.crypto
+use valk.fs
+use valk.thread
+use valk.time
+
+value ACCOUNT_RECORD_SIZE (89)
+
+class SavedAccount {
+    token_hash: String
+    cash: u64 (0)
+    plasma: u32 (0)
+    stream_lv: u8 (0)
+    reach_lv: u8 (0)
+    cooler_lv: u8 (0)
+    tank_lv: u8 (0)
+    armor_lv: u8 (0)
+    trap_lv: u8 (0)
+    regen_lv: u8 (0)
+    unlocked_layers: u8 (1)
+    chests_mask: u32 (0)
+    has_crown: bool (false)
+    active_conn: u32 (0)
+}
+
+class AccountSaveState {
+    payload: ByteBuffer (.new(0))
+    has_pending: bool (false)
+}
+
+fn is_valid_hex_token(tok: String) bool {
+    if tok.bytes != 64 : return false
+    let i: uint = 0
+    while i < 64 {
+        let ch = tok[i]
+        let ok = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+        if !ok : return false
+        i++
+    }
+    return true
+}
+
+class AccountStore {
+    path: String
+    accounts: HashMap[String, SavedAccount] (.{})
+    dirty: bool (false)
+    save_lock: core.Lock[AccountSaveState]
+
+    static fn new(path: String) AccountStore {
+        let sl = core.Lock[AccountSaveState].new(AccountSaveState {}) ! panic("account save lock init failed")
+        let store = AccountStore {
+            path: path
+            save_lock: sl
+        }
+        if !path.is_empty() {
+            store.load_from_disk()
+            let p = path
+            thread.start(fn() {
+                let local_buf = ByteBuffer.new(4096)
+                while true {
+                    time.sleep_ms(2000)
+                    let have = false
+                    lock sl as st {
+                        if st.has_pending {
+                            local_buf.clear()
+                            local_buf.write(st.payload.view(0, st.payload.length))
+                            st.has_pending = false
+                            have = true
+                        }
+                    }
+                    if have {
+                        fs.write_atomic(p, local_buf.view(0, local_buf.length), false) _
+                    }
+                }
+            }) _
+        }
+        return store
+    }
+
+    fn load_from_disk() {
+        if this.path.is_empty() || !fs.exists(this.path) : return
+        let raw = fs.read(this.path) ! return
+        let data = raw.view(0, raw.bytes)
+        if data.length < 12 : return
+        // Magic "GTAC" + version 1
+        if data[0] != 'G' || data[1] != 'T' || data[2] != 'A' || data[3] != 'C' : return
+        let ver = slice_u32_le(data, 4)
+        if ver != 1 : return
+        let count = slice_u32_le(data, 8).to(uint)
+        let p: uint = 12
+        let i: uint = 0
+        while i < count && p + ACCOUNT_RECORD_SIZE <= data.length {
+            let hash_s = data.view(p, 64).to_string()
+            p += 64
+            let cash = slice_u64_le(data, p)
+            p += 8
+            let plasma = slice_u32_le(data, p)
+            p += 4
+            let stream_lv = data[p]
+            let reach_lv = data[p + 1]
+            let cooler_lv = data[p + 2]
+            let tank_lv = data[p + 3]
+            let armor_lv = data[p + 4]
+            let trap_lv = data[p + 5]
+            let regen_lv = data[p + 6]
+            let unlocked_layers = data[p + 7] | 1
+            p += 8
+            let chests_mask = slice_u32_le(data, p)
+            p += 4
+            let has_crown = data[p] != 0
+            p += 1
+
+            this.accounts.set(hash_s, SavedAccount {
+                token_hash: hash_s
+                cash: cash
+                plasma: plasma
+                stream_lv: stream_lv
+                reach_lv: reach_lv
+                cooler_lv: cooler_lv
+                tank_lv: tank_lv
+                armor_lv: armor_lv
+                trap_lv: trap_lv
+                regen_lv: regen_lv
+                unlocked_layers: unlocked_layers
+                chests_mask: chests_mask
+                has_crown: has_crown
+            })
+            i++
+        }
+    }
+
+    fn generate_token() String {
+        let raw = crypto.random_bytes(32)
+        return crypto.hex_encode(raw)
+    }
+
+    fn hash_token(token: String) String {
+        return crypto.sha256_hex(token)
+    }
+
+    fn flush_if_dirty() {
+        if !this.dirty || this.path.is_empty() : return
+        this.dirty = false
+        let cnt = this.accounts.length
+        lock this.save_lock as st {
+            st.payload.clear()
+            st.payload.write_byte('G')
+            st.payload.write_byte('T')
+            st.payload.write_byte('A')
+            st.payload.write_byte('C')
+            st.payload.write_u32_le(1)
+            st.payload.write_u32_le(cnt.to(u32))
+            each this.accounts as acc {
+                if acc.token_hash.bytes != 64 : continue
+                st.payload.write(acc.token_hash.view(0, 64))
+                st.payload.write_u64_le(acc.cash)
+                st.payload.write_u32_le(acc.plasma)
+                st.payload.write_byte(acc.stream_lv)
+                st.payload.write_byte(acc.reach_lv)
+                st.payload.write_byte(acc.cooler_lv)
+                st.payload.write_byte(acc.tank_lv)
+                st.payload.write_byte(acc.armor_lv)
+                st.payload.write_byte(acc.trap_lv)
+                st.payload.write_byte(acc.regen_lv)
+                st.payload.write_byte(acc.unlocked_layers)
+                st.payload.write_u32_le(acc.chests_mask)
+                st.payload.write_byte(acc.has_crown ? 1 : 0)
+            }
+            st.has_pending = true
+        }
+    }
+}

@@ -1,0 +1,162 @@
+use valk.core
+use valk.fs
+use valk.time
+
+fn main(args: Array[String]) {
+    let port: u16 = 7000
+    let seed: u64 = 42
+    let bind_host = "0.0.0.0"
+    let terrain_path = "terrain.txt"
+    let accounts_path = "data/accounts.bin"
+    let cpus = core.cpu_thread_count()
+    // Pick exclusive zero-contention UDP socket worker count (divides NUM_PORTS = 16, avoids oversubscription on 8 vCPU)
+    let threads: uint = 1
+    if cpus >= 16 : threads = 16
+    else if cpus >= 8 : threads = 8
+    else if cpus >= 4 : threads = 4
+    else if cpus >= 2 : threads = 2
+
+    let env_port = core.getenv("PORT") !? ""
+    if !env_port.is_empty() {
+        let p = env_port.to_uint() !? 7000
+        port = p.to(u16)
+    }
+    let env_seed = core.getenv("HOTSPOT_SEED") !? ""
+    if !env_seed.is_empty() {
+        let s = env_seed.to_uint() !? 42
+        seed = s.to(u64)
+    }
+    let env_threads = core.getenv("THREADS") !? ""
+    if !env_threads.is_empty() {
+        let t = env_threads.to_uint() !? threads
+        if t >= 1 : threads = t
+    }
+    let env_terrain = core.getenv("TERRAIN") !? ""
+    if !env_terrain.is_empty() : terrain_path = env_terrain
+    let no_death = false
+    let env_nd = core.getenv("NO_DEATH") !? ""
+    if env_nd == "1" || env_nd == "true" : no_death = true
+    let env_acc = core.getenv("ACCOUNTS_FILE") !? ""
+    if !env_acc.is_empty() : accounts_path = env_acc
+
+    let i: uint = 1
+    while i < args.length {
+        let a = args.get(i) ! break
+        if a == "--port" && i + 1 < args.length {
+            let v = args.get(i + 1) !? ""
+            let p = v.to_uint() !? 7000
+            port = p.to(u16)
+            i += 2
+            continue
+        }
+        if a == "--seed" && i + 1 < args.length {
+            let v = args.get(i + 1) !? ""
+            let s = v.to_uint() !? 42
+            seed = s.to(u64)
+            i += 2
+            continue
+        }
+        if a == "--threads" && i + 1 < args.length {
+            let v = args.get(i + 1) !? ""
+            let t = v.to_uint() !? threads
+            if t >= 1 : threads = t
+            i += 2
+            continue
+        }
+        if a == "--terrain" && i + 1 < args.length {
+            terrain_path = args.get(i + 1) !? ""
+            i += 2
+            continue
+        }
+        if a == "--open" {
+            terrain_path = ""
+            i += 1
+            continue
+        }
+        if a == "--bind" && i + 1 < args.length {
+            bind_host = args.get(i + 1) !? "0.0.0.0"
+            i += 2
+            continue
+        }
+        if a == "--no-death" {
+            no_death = true
+            i += 1
+            continue
+        }
+        if a == "--accounts" && i + 1 < args.length {
+            accounts_path = args.get(i + 1) !? ""
+            i += 2
+            continue
+        }
+        if a == "--no-accounts" {
+            accounts_path = ""
+            i += 1
+            continue
+        }
+        i++
+    }
+
+    let map = (!terrain_path.is_empty() && fs.exists(terrain_path)) ? TerrainMap.load(terrain_path) : TerrainMap.open()
+    let udp = UdpServerPool.start(bind_host, port)
+    let world = World.new(seed, map, udp, accounts_path)
+    world.no_death = no_death
+    let pool = FanPool.new(threads, world.snap_lock, world.slot_kill, world.any_kill)
+
+    println("ghost-town listening on " + bind_host + ":" + port + ".." + (port.to(uint) + NUM_PORTS - 1) + " (seed=" + seed + ", threads=" + threads + ", terrain=" + (map.is_open ? "open" : terrain_path) + (no_death ? ", no-death=true" : "") + ")")
+
+    let next_tick_ns = time.mono_ns() + TICK_NS
+    let last_log_tick: u32 = 0
+    let sum_sim_us: uint = 0
+    let sum_fan_us: uint = 0
+    let max_tot_us: uint = 0
+
+    while true {
+        let now = time.mono_ns()
+        if now < next_tick_ns {
+            let rem = next_tick_ns - now
+            if rem > 250_000 {
+                time.sleep_ns(rem - 150_000)
+            }
+            while time.mono_ns() < next_tick_ns {}
+        }
+
+        next_tick_ns += TICK_NS
+        let now_after = time.mono_ns()
+        if now_after > next_tick_ns + TICK_NS * 40 {
+            next_tick_ns = now_after
+        }
+
+        let t0 = time.mono_ns()
+        // Phase 1: Drain 16 parallel UDP IO inboxes & advance world sim
+        world.drain_net(udp)
+        world.sweep_pending()
+        world.step_sim()
+        world.build_grid_and_snapshot()
+        let t1 = time.mono_ns()
+
+        // Phase 2: Parallel AOI fan-out + direct-to-GSO packet packing + sendmmsg
+        pool.execute()
+        world.post_fanout()
+        world.end_tick()
+        let t2 = time.mono_ns()
+
+        let sim_us = (t1 - t0) / 1000
+        let fan_us = (t2 - t1) / 1000
+        let tot_us = sim_us + fan_us
+        sum_sim_us += sim_us
+        sum_fan_us += fan_us
+        if tot_us > max_tot_us : max_tot_us = tot_us
+
+        if world.tick - last_log_tick >= 200 {
+            let dticks = (world.tick - last_log_tick).to(uint)
+            let avg_sim = (sum_sim_us / dticks) / 100
+            let avg_fan = (sum_fan_us / dticks) / 100
+            let max_ms10 = max_tot_us / 100
+            last_log_tick = world.tick
+            sum_sim_us = 0
+            sum_fan_us = 0
+            max_tot_us = 0
+            println("tick=" + world.tick + " online=" + world.online + " sim=" + (avg_sim / 10) + "." + (avg_sim % 10) + "ms fan=" + (avg_fan / 10) + "." + (avg_fan % 10) + "ms max=" + (max_ms10 / 10) + "." + (max_ms10 % 10) + "ms")
+        }
+    }
+}

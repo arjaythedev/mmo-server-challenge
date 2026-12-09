@@ -1,0 +1,16 @@
+{
+    "name": "ghost-town",
+    "use": "0.10.9",
+    "make": {
+        "build": {
+            "cmd": "valk build ./src --release -o ./ghost-town-server"
+        },
+        "debug": {
+            "cmd": "valk build ./src -o ./ghost-town-server"
+        },
+        "run": {
+            "needs": "build",
+            "cmd": "./ghost-town-server"
+        }
+    }
+}

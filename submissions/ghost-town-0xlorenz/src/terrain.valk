@@ -1,0 +1,209 @@
+// 100% safe Valk terrain map loader, exact f32 movement/sliding, and hotspot snapping
+
+use valk.fs
+use valk.math
+
+value TERRAIN_GRID (400)
+value TERRAIN_CELL (25.0)
+value TERRAIN_TOTAL (160000)
+
+fn hex_digit_val(ch: u8) i32 $inline {
+    if ch >= '0' && ch <= '9' : return (ch - '0').to(i32)
+    if ch >= 'a' && ch <= 'f' : return (ch - 'a' + 10).to(i32)
+    if ch >= 'A' && ch <= 'F' : return (ch - 'A' + 10).to(i32)
+    return -1
+}
+
+class TerrainMap {
+    cells: Array[u8] (Array[u8]{ 1 x TERRAIN_TOTAL })
+    free_mask: u8 (0xF)
+    hot_mask: u8 (0xF)
+    is_open: bool (true)
+
+    static fn open() TerrainMap {
+        return TerrainMap {}
+    }
+
+    static fn load(path: String) TerrainMap {
+        let text = fs.read(path) ! {
+            println("terrain: could not read " + path + ", falling back to open world")
+            return TerrainMap.open()
+        }
+        return TerrainMap.parse(text)
+    }
+
+    static fn parse(text: String) TerrainMap {
+        let map = TerrainMap {
+            cells: Array[u8]{ 1 x TERRAIN_TOTAL }
+            free_mask: 0xF
+            hot_mask: 0xF
+            is_open: false
+        }
+        let has_hot = false
+        let lines = text.split("\n")
+        let row: uint = 0
+        let i: uint = 0
+        while i < lines.length {
+            let line = lines.get(i) ! break
+            line = line.trim("\r")
+            if line.is_empty() {
+                i++
+                continue
+            }
+            if row == 0 && line.starts_with("free ") {
+                let rest = line.range(5, line.bytes - 5).trim()
+                if rest.bytes == 1 {
+                    let v = hex_digit_val(rest[0])
+                    if v > 0 && v <= 15 : map.free_mask = v.to(u8)
+                }
+                i++
+                continue
+            }
+            if row == 0 && line.starts_with("hotspot ") {
+                let rest = line.range(8, line.bytes - 8).trim()
+                if rest.bytes == 1 {
+                    let v = hex_digit_val(rest[0])
+                    if v > 0 && v <= 15 {
+                        map.hot_mask = v.to(u8)
+                        has_hot = true
+                    }
+                }
+                i++
+                continue
+            }
+            if row < TERRAIN_GRID && line.bytes >= TERRAIN_GRID {
+                let base = row * TERRAIN_GRID
+                let c: uint = 0
+                while c < TERRAIN_GRID {
+                    let d = hex_digit_val(line[c])
+                    map.cells.set(base + c, d >= 0 ? d.to(u8) : 0) _
+                    c++
+                }
+                row += 1
+            }
+            i++
+        }
+        if !has_hot : map.hot_mask = map.free_mask
+        if row != TERRAIN_GRID {
+            println("terrain: expected 400 rows, got " + row + "; using open world")
+            return TerrainMap.open()
+        }
+        return map
+    }
+
+    fn is_free(layer: u8) bool $inline {
+        if layer >= 4 : return false
+        return ((this.free_mask >> layer) & 1) == 1
+    }
+
+    fn cell_of_f32(x: f32, y: f32) uint $inline {
+        let cf = math.floor((x / 25.0).to(f64))
+        let rf = math.floor((y / 25.0).to(f64))
+        let c: int = cf.to(int)
+        let r: int = rf.to(int)
+        if c < 0 : c = 0
+        if c >= TERRAIN_GRID : c = TERRAIN_GRID - 1
+        if r < 0 : r = 0
+        if r >= TERRAIN_GRID : r = TERRAIN_GRID - 1
+        return r.to(uint) * TERRAIN_GRID + c.to(uint)
+    }
+
+    fn allowed_at(x: f32, y: f32, layer: u8) bool $inline {
+        if layer >= 4 : return false
+        if this.is_open : return layer == 0
+        let cell = this.cell_of_f32(x, y)
+        let m = this.cells.get(cell) !? 0
+        return ((m >> layer) & 1) == 1
+    }
+
+    fn is_hot_cell(cell: uint) bool $inline {
+        let m = this.cells.get(cell) !? 0
+        return (m & this.hot_mask) != 0
+    }
+
+    fn hot_at(x: f64, y: f64) bool $inline {
+        if this.is_open : return true
+        let c: int = math.floor(x / TERRAIN_CELL).to(int)
+        let r: int = math.floor(y / TERRAIN_CELL).to(int)
+        if c < 0 : c = 0
+        if c >= TERRAIN_GRID : c = TERRAIN_GRID - 1
+        if r < 0 : r = 0
+        if r >= TERRAIN_GRID : r = TERRAIN_GRID - 1
+        return this.is_hot_cell(r.to(uint) * TERRAIN_GRID + c.to(uint))
+    }
+
+    // Fallback when 1000 hotspot draws miss: centre of nearest hotspot-allowed cell (exact match to map.rs)
+    fn snap_hotspot(x: f64, y: f64) (f64, f64) {
+        if this.hot_at(x, y) : return (x, y)
+        let c0: int = math.floor(x / TERRAIN_CELL).to(int)
+        let r0: int = math.floor(y / TERRAIN_CELL).to(int)
+        if c0 < 0 : c0 = 0
+        if c0 >= TERRAIN_GRID : c0 = TERRAIN_GRID - 1
+        if r0 < 0 : r0 = 0
+        if r0 >= TERRAIN_GRID : r0 = TERRAIN_GRID - 1
+
+        let have_best = false
+        let best_d: f64 = 1e18
+        let best_idx: uint = 0
+        let ring: int = 1
+        while ring < TERRAIN_GRID {
+            if have_best && (ring.to(f64) - 0.5) * TERRAIN_CELL > best_d : break
+            let r_lo = r0 - ring
+            if r_lo < 0 : r_lo = 0
+            let r_hi = r0 + ring
+            if r_hi >= TERRAIN_GRID : r_hi = TERRAIN_GRID - 1
+            let c_lo = c0 - ring
+            if c_lo < 0 : c_lo = 0
+            let c_hi = c0 + ring
+            if c_hi >= TERRAIN_GRID : c_hi = TERRAIN_GRID - 1
+
+            let r = r_lo
+            while r <= r_hi {
+                let c = c_lo
+                while c <= c_hi {
+                    let dr = r - r0
+                    if dr < 0 : dr = -dr
+                    let dc = c - c0
+                    if dc < 0 : dc = -dc
+                    if dr == ring || dc == ring {
+                        let idx = r.to(uint) * TERRAIN_GRID + c.to(uint)
+                        if this.is_hot_cell(idx) {
+                            let cx = (c.to(f64) + 0.5) * TERRAIN_CELL
+                            let cy = (r.to(f64) + 0.5) * TERRAIN_CELL
+                            let d = math.sqrt((cx - x) * (cx - x) + (cy - y) * (cy - y))
+                            if !have_best || d < best_d || (d == best_d && idx < best_idx) {
+                                have_best = true
+                                best_d = d
+                                best_idx = idx
+                            }
+                        }
+                    }
+                    c++
+                }
+                r++
+            }
+            ring++
+        }
+        if have_best {
+            let bc = best_idx % TERRAIN_GRID
+            let br = best_idx / TERRAIN_GRID
+            return ((bc.to(f64) + 0.5) * TERRAIN_CELL, (br.to(f64) + 0.5) * TERRAIN_CELL)
+        }
+        return (x, y)
+    }
+
+    // Exact core movement with terrain sliding in f32 (matches core::step_terrain bit-for-bit)
+    fn step_terrain(x: f32, y: f32, dx: f32, dy: f32, layer: u8) (f32, f32) $inline {
+        let tx, ty = step_pos(x, y, dx, dy)
+        if this.allowed_at(tx, ty, layer) : return (tx, ty)
+        if dx != 0.0 {
+            let sx = clamp_f32(x + dx * 5.0, 0.0, 10000.0)
+            if this.allowed_at(sx, y, layer) : return (sx, y)
+        }
+        if dy != 0.0 {
+            let sy = clamp_f32(y + dy * 5.0, 0.0, 10000.0)
+            if this.allowed_at(x, sy, layer) : return (x, sy)
+        }
+        return (x, y)
+    }
+}

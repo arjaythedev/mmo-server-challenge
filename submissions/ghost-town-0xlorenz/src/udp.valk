@@ -1,0 +1,559 @@
+// 100% pure safe Valk parallel UDP transport: 2 paced RX threads sweeping 8 ports each (zero steady-state epoll!)
+
+use valk.core
+use valk.net
+use valk.sync
+use valk.thread
+use valk.time
+
+value NUM_PORTS (16)
+value NUM_RX_THREADS (2)
+value RX_BATCH_CAP (512)
+value RX_PACE_NS (4_000_000)
+
+// UDP datagram kinds
+value K_HELLO (1)
+value K_CHALLENGE (2)
+value K_CONNECT (3)
+value K_ACCEPT (4)
+value K_DATA (5)
+value K_BYE (6)
+
+value DGRAM_MAX (1400)
+value REL_MAX (1300)
+value DATA_HDR (21)
+value NSEG_AT (18)
+value REL_HDR (6)
+value HELLO_MIN (32)
+
+value RESEND_TICKS (5)
+value IDLE_TIMEOUT_MS (5000)
+value MAX_BACKLOG (524288)
+value MAX_BYTES_PER_TICK (262144)
+value MAX_MSGS_PER_TICK (256)
+value NEVER_TICK (0xFFFFFFFF)
+
+// Event kinds pushed from IO threads to World
+value EV_OPEN (1)
+value EV_CLOSE (2)
+value EV_MSG (3)
+
+// Indices in per-session atomic Array[u32] sync state
+value SYNC_ACK (0)
+value SYNC_RECV_NEXT (1)
+value SYNC_KILL (2)
+
+// Inline value-type event record between IO thread and World (zero heap allocations per packet!)
+struct NetEvent {
+    kind: u8 (0)
+    conn: u32 (0)
+    sock_idx: u8 (0)
+    session_id: u32 (0)
+    sin_addr: u32 (0)
+    sin_port: u16 (0)
+    sync: atomic Array[u32] (Array[u32]{ 1, 1, 0 })
+
+    op: u8 (0)
+    seq: u32 (0)
+    dx: f32 (0.0)
+    dy: f32 (0.0)
+    arg0: u8 (0)
+    arg1: u8 (0)
+    text: String ("")
+}
+
+// Inline reliable-message metadata (payload bytes live in per-slot ByteBuffer — zero GC allocations!)
+struct RelMeta {
+    seq: u32 (0)
+    off: u32 (0)
+    len: u16 (0)
+    sent_tick: u32 (NEVER_TICK)
+}
+
+class IoInbox {
+    events: Array[NetEvent] (.new(512))
+}
+
+class SenderHolder {
+    sender: ?atomic net.UdpSender (null)
+}
+
+// Per-port IO thread state (owned exclusively by its OS thread)
+class PortSession {
+    local_idx: u16 (0)
+    conn: u32 (0)
+    session_id: u32 (0)
+    addr_key: u64 (0)
+    sin_addr: u32 (0)
+    sin_port: u16 (0)
+    nonce: u64 (0)
+    last_rx_ms: uint (0)
+    last_ack: u32 (1)
+    tick_gen: u32 (0)
+    tick_msgs: u32 (0)
+    tick_bytes: uint (0)
+    recv_next: u32 (1)
+    ooo: HashMap[u32, String] (.{})
+    sync: atomic Array[u32] (Array[u32]{ 1, 1, 0 })
+}
+
+class IoPortWorker {
+    sock_idx: uint
+    sock: net.UdpServer
+    inbox_lock: core.Lock[IoInbox]
+    flush_flag: atomic Array[u8]
+    secret: u64
+    t0_ms: uint
+    last_sweep_ms: uint
+    cur_tick_gen: u32 (1)
+    local_seq: u32 (1)
+    sessions: HashMap[u64, PortSession] (.new(2048))
+    session_arr: Array[?PortSession] (.new(2048))
+    free_sidx: Array[u16] (.new(256))
+    local_inbox: Array[NetEvent] (.new(512))
+    dead_buf: Array[PortSession] (.new(64))
+    reply_buf: ByteBuffer (.new(32))
+    empty_sync: atomic Array[u32] (Array[u32]{ 0, 0, 0 })
+
+    fn epoch(now_ms: uint) u64 $inline {
+        return ((now_ms - this.t0_ms) / 10000).to(u64)
+    }
+
+    fn cookie(addr_key: u64, nonce: u64, ep: u64) u64 $inline {
+        let h: u64 = this.secret ^ addr_key
+        h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9
+        h ^= nonce
+        h = (h ^ (h >> 27)) * 0x94D049BB133111EB
+        h ^= ep
+        h = (h ^ (h >> 31)) * 0x9E3779B97F4A7C15
+        return h ^ (h >> 31)
+    }
+
+    fn close_session(sess: PortSession, say_bye: bool) {
+        this.sessions.remove(sess.addr_key)
+        let sidx = sess.local_idx.to(uint)
+        if sidx < this.session_arr.length {
+            this.session_arr[sidx] = null
+            this.free_sidx.append(sess.local_idx)
+        }
+        sess.sync[SYNC_KILL] = 1
+        if say_bye {
+            this.reply_buf.clear()
+            this.reply_buf.write_byte(K_BYE)
+            this.reply_buf.write_u32_le(sess.session_id)
+            this.sock.send_to_ipv4(this.reply_buf, sess.sin_addr, sess.sin_port) _
+        }
+        this.local_inbox.append(NetEvent { kind: EV_CLOSE, conn: sess.conn, sync: this.empty_sync })
+    }
+
+    fn on_datagram(data: local &[u8], sin_addr: u32, sin_port: u16, now_ms: uint) {
+        let len = data.length
+        if len == 0 : return
+        let addr_key = (sin_addr.to(u64) << 16) | sin_port.to(u64)
+        let kind = data[0]
+
+        if kind == K_DATA {
+            if len < DATA_HDR : return
+            let sid = slice_u32_le(data, 1)
+            let sidx = (sid & 0xFFFF).to(uint)
+            if sidx >= this.session_arr.length : return
+            let sess = this.session_arr[sidx]
+            if !isset(sess) || sess.session_id != sid || sess.addr_key != addr_key : return
+
+            let ack = slice_u32_le(data, 5)
+            let nrel = slice_u16_le(data, 19).to(uint)
+            sess.last_rx_ms = now_ms
+            if sess.tick_gen != this.cur_tick_gen {
+                sess.tick_gen = this.cur_tick_gen
+                sess.tick_msgs = 0
+                sess.tick_bytes = 0
+            }
+            sess.tick_bytes += len
+
+            // Validate reliable message bounds first
+            let p: uint = DATA_HDR
+            let idx: uint = 0
+            while idx < nrel {
+                if len < p + REL_HDR : return
+                let rlen = slice_u16_le(data, p + 4).to(uint)
+                p += REL_HDR
+                if len < p + rlen : return
+                p += rlen
+                idx++
+            }
+
+            if ack > sess.last_ack {
+                sess.last_ack = ack
+                sess.sync[SYNC_ACK] = ack
+            }
+
+            let ok = sess.tick_bytes <= MAX_BYTES_PER_TICK
+            let count: u32 = 0
+            if nrel > 0 {
+                p = DATA_HDR
+                idx = 0
+                while idx < nrel {
+                    let seq = slice_u32_le(data, p)
+                    let rlen = slice_u16_le(data, p + 4).to(uint)
+                    p += REL_HDR
+                    let body = data.view(p, rlen)
+                    p += rlen
+
+                    if seq >= sess.recv_next {
+                        if seq > sess.recv_next {
+                            if sess.ooo.length < 64 && !sess.ooo.has(seq) {
+                                sess.ooo.set(seq, body.to_string())
+                            }
+                        } else {
+                            let delivered, n_msgs = this.deliver_frames(body, sess.conn)
+                            if !delivered : ok = false
+                            count += n_msgs
+                            sess.recv_next += 1
+                            if sess.ooo.length > 0 {
+                                while true {
+                                    let next_s = sess.ooo.get(sess.recv_next) ! break
+                                    sess.ooo.remove(sess.recv_next)
+                                    let d2, n2 = this.deliver_frames(next_s, sess.conn)
+                                    if !d2 : ok = false
+                                    count += n2
+                                    sess.recv_next += 1
+                                }
+                            }
+                            sess.sync[SYNC_RECV_NEXT] = sess.recv_next
+                        }
+                    }
+                    idx++
+                }
+            }
+            sess.tick_msgs += count
+            if !ok || sess.tick_msgs > MAX_MSGS_PER_TICK {
+                this.close_session(sess, true)
+            }
+            return
+        }
+
+        if kind == K_HELLO {
+            if len < HELLO_MIN : return
+            let nonce = slice_u64_le(data, 1)
+            let ep = this.epoch(now_ms)
+            let ck = this.cookie(addr_key, nonce, ep)
+            this.reply_buf.clear()
+            this.reply_buf.write_byte(K_CHALLENGE)
+            this.reply_buf.write_u64_le(nonce)
+            this.reply_buf.write_u64_le(ck)
+            this.sock.send_to_ipv4(this.reply_buf, sin_addr, sin_port) _
+            return
+        }
+
+        if kind == K_CONNECT {
+            if len < 17 : return
+            let nonce = slice_u64_le(data, 1)
+            let ck = slice_u64_le(data, 9)
+            let ep = this.epoch(now_ms)
+            if ck != this.cookie(addr_key, nonce, ep) && ck != this.cookie(addr_key, nonce, ep - 1) {
+                return
+            }
+            let existing = this.sessions.get(addr_key) !? null
+            if isset(existing) {
+                if existing.nonce == nonce {
+                    this.reply_buf.clear()
+                    this.reply_buf.write_byte(K_ACCEPT)
+                    this.reply_buf.write_u64_le(nonce)
+                    this.reply_buf.write_u32_le(existing.session_id)
+                    this.sock.send_to_ipv4(this.reply_buf, sin_addr, sin_port) _
+                    return
+                }
+                this.close_session(existing, false)
+            }
+            let sidx_u16: u16 = 0
+            let popped = this.free_sidx.pop_last() !? 0xFFFF
+            if popped != 0xFFFF {
+                sidx_u16 = popped
+            } else {
+                if this.session_arr.length >= 65535 : return
+                sidx_u16 = this.session_arr.length.to(u16)
+                this.session_arr.append(null)
+            }
+            let conn = (this.local_seq << 4) | this.sock_idx.to(u32)
+            this.local_seq += 1
+            let tag = ((this.cookie(addr_key, nonce, 0xFFFFFFFFFFFFFFFF).to(u32)) & 0xFFFF) | 1
+            let sid = (tag << 16) | sidx_u16.to(u32)
+            let s_sync: atomic Array[u32] = Array[u32]{ 1, 1, 0 }
+            let sess = PortSession {
+                local_idx: sidx_u16
+                conn: conn
+                session_id: sid
+                addr_key: addr_key
+                sin_addr: sin_addr
+                sin_port: sin_port
+                nonce: nonce
+                last_rx_ms: now_ms
+                sync: s_sync
+            }
+            this.session_arr[sidx_u16.to(uint)] = sess
+            this.sessions.set(addr_key, sess)
+            this.local_inbox.append(NetEvent {
+                kind: EV_OPEN
+                conn: conn
+                sock_idx: this.sock_idx.to(u8)
+                session_id: sid
+                sin_addr: sin_addr
+                sin_port: sin_port
+                sync: s_sync
+            })
+
+            this.reply_buf.clear()
+            this.reply_buf.write_byte(K_ACCEPT)
+            this.reply_buf.write_u64_le(nonce)
+            this.reply_buf.write_u32_le(sid)
+            this.sock.send_to_ipv4(this.reply_buf, sin_addr, sin_port) _
+            return
+        }
+
+        if kind == K_BYE {
+            if len < 5 : return
+            let sid = slice_u32_le(data, 1)
+            let sidx = (sid & 0xFFFF).to(uint)
+            if sidx >= this.session_arr.length : return
+            let sess = this.session_arr[sidx]
+            if isset(sess) && sess.session_id == sid && sess.addr_key == addr_key {
+                this.close_session(sess, false)
+            }
+            return
+        }
+    }
+
+    fn deliver_frames(body: local &[u8], conn: u32) (bool, u32) {
+        let len = body.length
+        let p: uint = 0
+        let count: u32 = 0
+        while p < len {
+            if len - p < 2 : return (false, count)
+            let flen = slice_u16_le(body, p).to(uint)
+            if flen == 0 || len - p - 2 < flen : return (false, count)
+            let op = body[p + 2]
+            let payload = body.view(p + 3, flen - 1)
+            let msg = parse_client_frame(op, payload)
+            if msg.op == 0 : return (false, count)
+            count += 1
+            if op < EXT_FIRST || op == C_DEPOSIT || op == C_BUY_UPGRADE || op == C_CHAT || op == C_TRAP || op == C_CHEST || op == C_TETHER || op == C_AUTH {
+                this.local_inbox.append(NetEvent {
+                    kind: EV_MSG
+                    conn: conn
+                    sync: this.empty_sync
+                    op: msg.op
+                    seq: msg.seq
+                    dx: msg.dx
+                    dy: msg.dy
+                    arg0: msg.arg0
+                    arg1: msg.arg1
+                    text: msg.name
+                })
+            }
+            p += 2 + flen
+        }
+        return (p == len, count)
+    }
+
+    fn poll_once(batch: net.UdpRecvBatch, now_ms: uint) uint {
+        // O(1) per-tick rate-limit reset (zero 30k-session HashMap walks!)
+        if this.flush_flag[0] != 0 {
+            this.flush_flag[0] = 0
+            this.cur_tick_gen += 1
+        }
+
+        let rx_total: uint = 0
+        while true {
+            let n = this.sock.recv_batch(batch) !? 0
+            if n > 0 {
+                rx_total += n
+                let k: uint = 0
+                while k < n {
+                    let is_v4, sin_addr, sin_port = batch.ipv4_peer(k)
+                    if is_v4 {
+                        this.on_datagram(batch.packet(k), sin_addr, sin_port, now_ms)
+                    }
+                    k++
+                }
+            }
+            // Socket drained when n < RX_BATCH_CAP — break without triggering a second recvmmsg -> EAGAIN -> epoll!
+            if n < RX_BATCH_CAP : break
+        }
+
+        // Sweep idle or worker-killed sessions every 500 ms sequentially (zero HashMap walk!)
+        if now_ms - this.last_sweep_ms >= 500 {
+            this.last_sweep_ms = now_ms
+            this.dead_buf.clear()
+            let si: uint = 0
+            let slen = this.session_arr.length
+            while si < slen {
+                let sess = this.session_arr[si]
+                if isset(sess) {
+                    if sess.sync[SYNC_KILL] != 0 || (now_ms - sess.last_rx_ms > IDLE_TIMEOUT_MS) {
+                        this.dead_buf.append(sess)
+                    }
+                }
+                si++
+            }
+            let di: uint = 0
+            while di < this.dead_buf.length {
+                let sess = this.dead_buf.get(di) ! break
+                this.close_session(sess, true)
+                di++
+            }
+        }
+        return rx_total
+    }
+}
+
+// Main-thread handle to the 2 paced RX threads (8 ports each across 16 ports!)
+class UdpServerPool {
+    inboxes: Array[core.Lock[IoInbox]] (.{})
+    flush_flags: Array[atomic Array[u8]] (.{})
+    senders: Array[atomic net.UdpSender] (.{})
+
+    static fn start(bind_host: String, base_port: u16) UdpServerPool {
+        let pool = UdpServerPool {}
+        let secret: u64 = time.mono_ns().to(u64) ^ 0x9E3779B97F4A7C15
+        let t0_ms = time.mono_ms()
+        let ready_bar: atomic sync.Barrier = sync.Barrier.new(NUM_RX_THREADS + 1) ! panic("io barrier init failed")
+        let holder_locks = Array[core.Lock[SenderHolder]]{}
+
+        let r: uint = 0
+        while r < NUM_RX_THREADS {
+            let il = core.Lock[IoInbox].new(IoInbox {}) ! panic("inbox lock init failed")
+            pool.inboxes.append(il)
+            r++
+        }
+
+        let i: uint = 0
+        while i < NUM_PORTS {
+            let ff: atomic Array[u8] = Array[u8]{ 0 }
+            let hl = core.Lock[SenderHolder].new(SenderHolder {}) ! panic("sender lock init failed")
+            pool.flush_flags.append(ff)
+            holder_locks.append(hl)
+            i++
+        }
+
+        r = 0
+        while r < NUM_RX_THREADS {
+            let rx_id = r
+            let il = pool.inboxes.get(rx_id) ! panic("missing rx inbox")
+            let host = bind_host
+            let bp = base_port
+            let sec = secret
+            let t0 = t0_ms
+
+            let ff0 = pool.flush_flags.get(rx_id + 0) ! panic("ff")
+            let ff1 = pool.flush_flags.get(rx_id + 2) ! panic("ff")
+            let ff2 = pool.flush_flags.get(rx_id + 4) ! panic("ff")
+            let ff3 = pool.flush_flags.get(rx_id + 6) ! panic("ff")
+            let ff4 = pool.flush_flags.get(rx_id + 8) ! panic("ff")
+            let ff5 = pool.flush_flags.get(rx_id + 10) ! panic("ff")
+            let ff6 = pool.flush_flags.get(rx_id + 12) ! panic("ff")
+            let ff7 = pool.flush_flags.get(rx_id + 14) ! panic("ff")
+            let my_ff: atomic Array[atomic Array[u8]] = Array[atomic Array[u8]]{ ff0, ff1, ff2, ff3, ff4, ff5, ff6, ff7 }
+
+            let hl0 = holder_locks.get(rx_id + 0) ! panic("hl")
+            let hl1 = holder_locks.get(rx_id + 2) ! panic("hl")
+            let hl2 = holder_locks.get(rx_id + 4) ! panic("hl")
+            let hl3 = holder_locks.get(rx_id + 6) ! panic("hl")
+            let hl4 = holder_locks.get(rx_id + 8) ! panic("hl")
+            let hl5 = holder_locks.get(rx_id + 10) ! panic("hl")
+            let hl6 = holder_locks.get(rx_id + 12) ! panic("hl")
+            let hl7 = holder_locks.get(rx_id + 14) ! panic("hl")
+            let my_hl: atomic Array[core.Lock[SenderHolder]] = Array[core.Lock[SenderHolder]]{ hl0, hl1, hl2, hl3, hl4, hl5, hl6, hl7 }
+
+            thread.start(fn() {
+                let workers = Array[IoPortWorker]{}
+                let shared_inbox = Array[NetEvent].new(2048)
+                let k: uint = 0
+                let pidx = rx_id
+                while pidx < NUM_PORTS {
+                    let port = (bp.to(uint) + pidx).to(u16)
+                    let sock = net.udp_server(host, port) ! panic("Failed to bind UDP port " + port)
+                    sock.set_receive_buffer(32 * 1024 * 1024) _
+                    sock.set_send_buffer(32 * 1024 * 1024) _
+                    sock.set_dont_fragment(true) _
+                    sock.read_timeout_ms = 1
+
+                    let snd = sock.sender()
+                    let hl = my_hl.get(k) ! panic("missing hl")
+                    lock hl as h : h.sender = snd
+
+                    let ff = my_ff.get(k) ! panic("missing ff")
+                    workers.append(IoPortWorker {
+                        sock_idx: pidx
+                        sock: sock
+                        inbox_lock: il
+                        flush_flag: ff
+                        secret: sec
+                        t0_ms: t0
+                        last_sweep_ms: t0
+                        local_inbox: shared_inbox
+                    })
+                    pidx += NUM_RX_THREADS
+                    k++
+                }
+
+                // All 8 ports on this RX thread are bound — signal main thread
+                ready_bar.wait() _
+
+                // Paced batch sweep across all 8 ports: large recvmmsg bursts, 1 inbox lock per sweep, zero epoll wakeups at load!
+                let batch = net.UdpRecvBatch.new(RX_BATCH_CAP, 2048)
+                while true {
+                    let now_ms = time.mono_ms()
+                    let total_rx: uint = 0
+                    let wi: uint = 0
+                    while wi < workers.length {
+                        let w = workers.get(wi) ! break
+                        total_rx += w.poll_once(batch, now_ms)
+                        wi++
+                    }
+                    if shared_inbox.length > 0 {
+                        lock il as box {
+                            let ei: uint = 0
+                            while ei < shared_inbox.length {
+                                let ev = shared_inbox.get(ei) ! break
+                                box.events.append(ev)
+                                ei++
+                            }
+                        }
+                        shared_inbox.clear()
+                    }
+                    if total_rx > 0 {
+                        time.sleep_ns(RX_PACE_NS)
+                    }
+                }
+            }) ! panic("Failed to spawn UDP RX thread")
+            r++
+        }
+
+        // Wait until all 16 ports across both RX threads are bound and ready
+        ready_bar.wait() _
+
+        i = 0
+        while i < NUM_PORTS {
+            let hl = holder_locks.get(i) ! break
+            let snd: ?atomic net.UdpSender = null
+            lock hl as h : snd = h.sender
+            if isset(snd) : pool.senders.append(snd)
+            else : panic("Missing UDP sender for port " + i)
+            i++
+        }
+        return pool
+    }
+
+    fn signal_tick_flush() {
+        let i: uint = 0
+        while i < NUM_PORTS {
+            let ff = this.flush_flags.get(i) ! break
+            ff[0] = 1
+            i++
+        }
+    }
+
+    fn sender_at(idx: uint) atomic net.UdpSender {
+        return this.senders.get(idx) ! panic("Invalid UDP sender index")
+    }
+}

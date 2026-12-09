@@ -1,0 +1,388 @@
+// Pure safe Valk wire protocol framing (uses Valk stdlib f32.to_bits / ByteBuffer.write_f32_le)
+
+// Core opcodes: Client -> Server
+value C_HELLO (0x01)
+value C_MOVE (0x02)
+value C_USE (0x03)
+value C_LAYER (0x04)
+
+// Ghost Town extension opcodes: Client -> Server (0xA0..0xFF)
+value C_DEPOSIT (0xA1)
+value C_BUY_UPGRADE (0xA2)
+value C_CHAT (0xA3)
+value C_CAPTURE (0xA4)  // payload: u8 ghost_tier (0..4), u8 trapped (0/1)
+value C_TRAP (0xA5)     // payload: empty (deploys Electro-Trap if unlocked & off cooldown)
+value C_HIT (0xA6)      // legacy no-op (damage is now 100% server-authoritative!)
+value C_CHEST (0xA7)    // payload: u8 landmark_idx (0..19)
+value C_TETHER (0xA8)   // payload: u8 tier (0..4, or 255=stop), f32 ghost_x, f32 ghost_y, u16 haunt_id
+value C_AUTH (0xA9)     // payload: str token (0 or 64 hex chars; server-side account persistence)
+
+// Core opcodes: Server -> Client
+value S_WELCOME (0x81)
+value S_STATE (0x82)
+value S_LEAVE (0x83)
+value S_INFO (0x84)
+value S_RESULT (0x85)
+value S_HOTSPOT (0x86)
+value S_TICK_END (0x87)
+value S_REJECT (0x88)
+
+// Ghost Town extension opcodes: Server -> Client (0xA0..0xFF)
+value S_PROFILE (0xA1)
+value S_CHAT (0xA2)
+value S_FEED (0xA3)
+value S_RIFTS (0xA4)
+value S_HAZARD (0xA5)   // payload: u8 kind (0=bullet, 1=ring), f32 x, f32 y, f32 p0 (vx or r), f32 p1 (vy or telegraph_sec), u8 color_id
+value S_BOSS (0xA6)     // payload: u8 alive, f32 x, f32 y, u32 hp, u32 max_hp, u32 respawn_ticks
+value S_AUTH (0xA7)     // payload: str token (64-char hex secret token stored by client in localStorage)
+
+value EXT_FIRST (0xA0)
+
+// REJECT reasons
+value R_BAD_STATE (1)
+value R_SANCTUARY (2)
+value R_ZONE_LOCKED (4)
+value R_TANK_FULL (5)
+value R_NOT_AT_PORTAL (6)
+value R_NO_MONEY (7)
+value R_MAX_LEVEL (8)
+value R_TANK_EMPTY (11)
+value R_RATE_LIMIT (12)
+value R_BAD_INPUT (13)
+value R_TOO_SOON (15)
+value R_LAYER (16)
+value R_LAYER_LOCKED (17)
+
+// S_PROFILE reasons
+value PROF_SYNC (0)
+value PROF_CAPTURED (1)
+value PROF_DEPOSITED (2)
+value PROF_UPGRADED (3)
+value PROF_DEPOSITED_RIFT (4)
+value PROF_HIT (5)
+value PROF_KNOCKOUT (6)
+value PROF_HEALED (7)
+value PROF_TRAP_OK (8)
+value PROF_DEPOSITED_FULL (9)
+value PROF_CHEST (10)
+value PROF_OVERHEAT (11)
+value PROF_BOSS_KILL (12)
+value PROF_RESTORED (13)
+
+// S_FEED kinds
+value FEED_LORD (1)
+value FEED_MAX_GEAR (2)
+value FEED_BOSS_KILL (3)
+value FEED_BOSS_SPAWN (4)
+
+value STATE_RECORD_SIZE (13)
+value LEAVE_UDP_IDS (300)
+
+fn buf_write_str(buf: ByteBuffer, s: String) $inline {
+    let n = s.bytes
+    if n > 255 : n = 255
+    buf.write_byte(n.to(u8))
+    if n > 0 : buf.write(s.view(0, n))
+}
+
+fn frame_begin(buf: ByteBuffer, op: u8) uint $inline {
+    let at = buf.length
+    buf.write_u16_le(0)
+    buf.write_byte(op)
+    return at
+}
+
+fn frame_end(buf: ByteBuffer, at: uint) $inline {
+    let payload_len = (buf.length - at - 2).to(u16)
+    buf[at] = (payload_len & 0xFF).to(u8)
+    buf[at + 1] = ((payload_len >> 8) & 0xFF).to(u8)
+}
+
+fn write_u16_at(buf: ByteBuffer, at: uint, v: u16) $inline {
+    buf[at] = (v & 0xFF).to(u8)
+    buf[at + 1] = ((v >> 8) & 0xFF).to(u8)
+}
+
+fn slice_u16_le(s: local &[u8], off: uint) u16 $inline {
+    return s[off].to(u16) | (s[off + 1].to(u16) << 8)
+}
+
+fn slice_u32_le(s: local &[u8], off: uint) u32 $inline {
+    return s[off].to(u32) | (s[off + 1].to(u32) << 8) | (s[off + 2].to(u32) << 16) | (s[off + 3].to(u32) << 24)
+}
+
+fn slice_u64_le(s: local &[u8], off: uint) u64 $inline {
+    return slice_u32_le(s, off).to(u64) | (slice_u32_le(s, off + 4).to(u64) << 32)
+}
+
+fn slice_f32_le(s: local &[u8], off: uint) f32 $inline {
+    return f32.from_bits(slice_u32_le(s, off))
+}
+
+fn slice_wr_u16_le(dst: local mut &[u8], off: uint, v: u16) $inline {
+    dst[off] = (v & 0xFF).to(u8)
+    dst[off + 1] = ((v >> 8) & 0xFF).to(u8)
+}
+
+fn slice_wr_u32_le(dst: local mut &[u8], off: uint, v: u32) $inline {
+    dst[off] = (v & 0xFF).to(u8)
+    dst[off + 1] = ((v >> 8) & 0xFF).to(u8)
+    dst[off + 2] = ((v >> 16) & 0xFF).to(u8)
+    dst[off + 3] = ((v >> 24) & 0xFF).to(u8)
+}
+
+fn clean_name(raw: String, id: u32) String {
+    let buf = ByteBuffer.new(24)
+    let len = raw.bytes
+    let i: uint = 0
+    while i < len {
+        let ch = raw[i]
+        let ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == ' ' || ch == '_' || ch == '-' || ch == '.'
+        if ok : buf.write_byte(ch)
+        i++
+    }
+    let s = buf.to_string().trim()
+    if s.bytes == 0 || s.bytes > 16 {
+        return "buster" + id
+    }
+    return s
+}
+
+fn clean_chat(raw: String) String {
+    let buf = ByteBuffer.new(128)
+    let len = raw.bytes
+    let i: uint = 0
+    while i < len && buf.length < 120 {
+        let ch = raw[i]
+        if ch >= 32 && ch != 127 : buf.write_byte(ch)
+        i++
+    }
+    return buf.to_string().trim()
+}
+
+struct ClientMsg {
+    op: u8 (0)
+    seq: u32 (0)
+    dx: f32 (0.0)
+    dy: f32 (0.0)
+    arg0: u8 (0)
+    arg1: u8 (0)
+    name: String ("")
+}
+
+fn parse_client_frame(op: u8, payload: local &[u8]) ClientMsg {
+    let len = payload.length
+    if op == C_HELLO {
+        if len < 1 : return ClientMsg {}
+        let n = payload[0].to(uint)
+        if 1 + n != len : return ClientMsg {}
+        let name = n > 0 ? payload.view(1, n).to_string() : ""
+        return ClientMsg { op: C_HELLO, name: name }
+    }
+    if op == C_MOVE {
+        if len != 12 : return ClientMsg {}
+        let seq = slice_u32_le(payload, 0)
+        let dx = slice_f32_le(payload, 4)
+        let dy = slice_f32_le(payload, 8)
+        if !dx.is_finite() || !dy.is_finite() : return ClientMsg {}
+        return ClientMsg { op: C_MOVE, seq: seq, dx: dx, dy: dy }
+    }
+    if op == C_USE {
+        if len != 4 : return ClientMsg {}
+        return ClientMsg { op: C_USE, seq: slice_u32_le(payload, 0) }
+    }
+    if op == C_LAYER {
+        if len != 5 : return ClientMsg {}
+        return ClientMsg { op: C_LAYER, seq: slice_u32_le(payload, 0), arg0: payload[4] }
+    }
+    if op == C_DEPOSIT {
+        if len != 0 : return ClientMsg {}
+        return ClientMsg { op: C_DEPOSIT }
+    }
+    if op == C_BUY_UPGRADE {
+        if len != 1 : return ClientMsg {}
+        return ClientMsg { op: C_BUY_UPGRADE, arg0: payload[0] }
+    }
+    if op == C_CHAT {
+        if len < 1 : return ClientMsg {}
+        let n = payload[0].to(uint)
+        if 1 + n != len : return ClientMsg {}
+        let txt = n > 0 ? payload.view(1, n).to_string() : ""
+        return ClientMsg { op: C_CHAT, name: txt }
+    }
+    if op == C_CAPTURE {
+        if len != 2 : return ClientMsg {}
+        return ClientMsg { op: C_CAPTURE, arg0: payload[0], arg1: payload[1] }
+    }
+    if op == C_TRAP {
+        if len != 0 : return ClientMsg {}
+        return ClientMsg { op: C_TRAP }
+    }
+    if op == C_HIT {
+        if len != 1 : return ClientMsg {}
+        return ClientMsg { op: C_HIT, arg0: payload[0] }
+    }
+    if op == C_CHEST {
+        if len != 1 : return ClientMsg {}
+        return ClientMsg { op: C_CHEST, arg0: payload[0] }
+    }
+    if op == C_TETHER {
+        if len != 9 && len != 11 : return ClientMsg {}
+        let gx = slice_f32_le(payload, 1)
+        let gy = slice_f32_le(payload, 5)
+        if !gx.is_finite() || !gy.is_finite() : return ClientMsg {}
+        let hid: u32 = len == 11 ? slice_u16_le(payload, 9).to(u32) : 0xFFFF
+        return ClientMsg { op: C_TETHER, arg0: payload[0], dx: gx, dy: gy, seq: hid }
+    }
+    if op == C_AUTH {
+        if len < 1 : return ClientMsg {}
+        let n = payload[0].to(uint)
+        if n > 64 || 1 + n != len : return ClientMsg {}
+        let tok = n > 0 ? payload.view(1, n).to_string() : ""
+        return ClientMsg { op: C_AUTH, name: tok }
+    }
+    if op >= EXT_FIRST {
+        return ClientMsg { op: op }
+    }
+    return ClientMsg {}
+}
+
+// Encode server core frames
+fn write_welcome(buf: ByteBuffer, id: u32, tick: u32, x: f32, y: f32, name: String) {
+    let at = frame_begin(buf, S_WELCOME)
+    buf.write_u32_le(id)
+    buf.write_u32_le(tick)
+    buf.write_f32_le(x)
+    buf.write_f32_le(y)
+    buf_write_str(buf, name)
+    frame_end(buf, at)
+}
+
+fn write_hotspot(buf: ByteBuffer, tick: u32, x: f32, y: f32, radius: f32) {
+    let at = frame_begin(buf, S_HOTSPOT)
+    buf.write_u32_le(tick)
+    buf.write_f32_le(x)
+    buf.write_f32_le(y)
+    buf.write_f32_le(radius)
+    frame_end(buf, at)
+}
+
+fn write_result(buf: ByteBuffer, seq: u32, outcome: u16, balance: u64) {
+    let at = frame_begin(buf, S_RESULT)
+    buf.write_u32_le(seq)
+    buf.write_u16_le(outcome)
+    buf.write_u64_le(balance)
+    frame_end(buf, at)
+}
+
+fn write_reject(buf: ByteBuffer, op: u8, reason: u8) {
+    let at = frame_begin(buf, S_REJECT)
+    buf.write_byte(op)
+    buf.write_byte(reason)
+    frame_end(buf, at)
+}
+
+fn write_tick_end(buf: ByteBuffer, tick: u32, last_move_seq: u32, x: f32, y: f32, flags: u8, layer: u8) {
+    let at = frame_begin(buf, S_TICK_END)
+    buf.write_u32_le(tick)
+    buf.write_u32_le(last_move_seq)
+    buf.write_f32_le(x)
+    buf.write_f32_le(y)
+    buf.write_byte(flags)
+    buf.write_byte(layer)
+    frame_end(buf, at)
+}
+
+// Encode Ghost Town S_PROFILE (34 bytes payload)
+fn write_profile(
+    buf: ByteBuffer,
+    cash: u64,
+    plasma: u32,
+    cap: u32,
+    hp: u8,
+    max_hp: u8,
+    stream_lv: u8,
+    reach_lv: u8,
+    cooler_lv: u8,
+    tank_lv: u8,
+    armor_lv: u8,
+    trap_lv: u8,
+    layers_mask: u8,
+    reason: u8,
+    delta: u32,
+    chests_mask: u32,
+    regen_lv: u8
+) {
+    let at = frame_begin(buf, S_PROFILE)
+    buf.write_u64_le(cash)
+    buf.write_u32_le(plasma)
+    buf.write_u32_le(cap)
+    buf.write_byte(hp)
+    buf.write_byte(max_hp)
+    buf.write_byte(stream_lv)
+    buf.write_byte(reach_lv)
+    buf.write_byte(cooler_lv)
+    buf.write_byte(tank_lv)
+    buf.write_byte(armor_lv)
+    buf.write_byte(trap_lv)
+    buf.write_byte(layers_mask)
+    buf.write_byte(reason)
+    buf.write_u32_le(delta)
+    buf.write_u32_le(chests_mask)
+    buf.write_byte(regen_lv)
+    frame_end(buf, at)
+}
+
+fn write_feed(buf: ByteBuffer, kind: u8, player_id: u32, name: String, extra: u16) {
+    let at = frame_begin(buf, S_FEED)
+    buf.write_byte(kind)
+    buf.write_u32_le(player_id)
+    buf_write_str(buf, name)
+    buf.write_u16_le(extra)
+    frame_end(buf, at)
+}
+
+fn write_rifts(buf: ByteBuffer, rifts: Array[RiftSlot]) {
+    let at = frame_begin(buf, S_RIFTS)
+    let n = rifts.length
+    if n > 255 : n = 255
+    buf.write_byte(n.to(u8))
+    let i: uint = 0
+    while i < n {
+        let rf = rifts.get(i) ! break
+        buf.write_f32_le(rf.x)
+        buf.write_f32_le(rf.y)
+        buf.write_f32_le(rf.r)
+        buf.write_u32_le(rf.expires_tick)
+        i++
+    }
+    frame_end(buf, at)
+}
+
+fn write_hazard(buf: ByteBuffer, kind: u8, x: f32, y: f32, p0: f32, p1: f32, color_id: u8) {
+    let at = frame_begin(buf, S_HAZARD)
+    buf.write_byte(kind)
+    buf.write_f32_le(x)
+    buf.write_f32_le(y)
+    buf.write_f32_le(p0)
+    buf.write_f32_le(p1)
+    buf.write_byte(color_id)
+    frame_end(buf, at)
+}
+
+fn write_boss(buf: ByteBuffer, alive: bool, x: f32, y: f32, hp: u32, max_hp: u32, respawn_ticks: u32) {
+    let at = frame_begin(buf, S_BOSS)
+    buf.write_byte(alive ? 1 : 0)
+    buf.write_f32_le(x)
+    buf.write_f32_le(y)
+    buf.write_u32_le(hp)
+    buf.write_u32_le(max_hp)
+    buf.write_u32_le(respawn_ticks)
+    frame_end(buf, at)
+}
+
+fn write_auth(buf: ByteBuffer, token: String) {
+    let at = frame_begin(buf, S_AUTH)
+    buf_write_str(buf, token)
+    frame_end(buf, at)
+}

@@ -1,0 +1,2619 @@
+// 100% pure safe Valk Ghost Town world simulation, active capture, hazards, upgrades, and spatial grid
+
+use valk.math
+use valk.mem
+use valk.time
+
+value GRID_CELL (25.0)
+value GRID_DIM (400)
+value GRID_TOTAL (160000)
+value HAUNT_GRID_CELL (250.0)
+value HAUNT_GRID_DIM (40)
+value HAUNT_GRID_TOTAL (1600)
+
+fn haunt_grid_coord(v: f32) uint $inline {
+    if v <= 0.0 : return 0
+    let c = (v / HAUNT_GRID_CELL).to(uint)
+    if c >= HAUNT_GRID_DIM : return HAUNT_GRID_DIM - 1
+    return c
+}
+
+value FL_CHANGED (1)
+value FL_DUE (2)
+value FL_CHAT (4)
+
+struct DelayedFree {
+    slot: uint
+    ready_tick: u32
+}
+
+value PORTAL_INTERACT_R (180.0)
+value PORTAL_SANCTUARY_R (180.0)
+value PROVOKE_TICKS (600) // 30s at 20 Hz: Shades (tier 1) & Banshees (tier 2) aggro only if player attacked recently
+value BEAM_DURATION_TICKS (14)
+value CHAT_COOLDOWN_TICKS (40)
+value FEED_COOLDOWN_TICKS (200)
+value HIT_INVULN_TICKS (24)
+value KNOCKOUT_TICKS (400) // 20 seconds at 20 Hz: spectral recovery (no teleport, cannot attack)
+value STUN_TICKS (45)
+value NAME_STRIDE (16)
+
+// Distinct Upgrade IDs (buyable anywhere!):
+// 0 = Proton Stream  (capture speed & unlocks big ghosts)
+// 1 = Beam Extender  (beam distance: 100m -> 280m)
+// 2 = Cryo-Cooler    (slower overheat, faster cooling)
+// 3 = Ecto Tank      (plasma capacity + 20% full-tank bonus)
+// 4 = Ecto-Armor     (3..8 lives + longer post-hit invuln)
+// 5 = Electro-Trap   (active [Space] stun-trap + 25% trap bonus)
+// 6 = Crypt Cloak    (unlocks Layer 1: Northern Cursed Catacombs, +100% plasma)
+// 7 = Life Regen     (regenerates 1 life every 20s -> 10s -> 5s anywhere!)
+value UPG_STREAM (0)
+value UPG_REACH (1)
+value UPG_COOLER (2)
+value UPG_TANK (3)
+value UPG_ARMOR (4)
+value UPG_TRAP (5)
+value UPG_CRYPT_CLOAK (6)
+value UPG_REGEN (7)
+
+value COST_CRYPT_CLOAK (1500)
+
+value NUM_PORTALS (7)
+value NUM_START_ZONES (4)
+value RIFT_RADIUS (380.0)
+
+// Shared World Boss: THE PHANTOM EMPEROR at Northern Crown Citadel (Layer 0)
+value BOSS_HOME_X (5050.0)
+value BOSS_HOME_Y (950.0)
+value BOSS_MAX_HP (30000)
+value BOSS_RESPAWN_TICKS (3600) // 3 minutes at 20 Hz
+value BOSS_ARENA_R (440.0)
+value BOSS_NOTIFY_R (700.0)
+value BOSS_TETHER_TIER (5)
+value BOSS_HAUNT_ID (60000)
+value BOSS_REWARD_PLASMA (5000)
+
+// 7 Safe Zones: 0..3 are Southern Starter Safe Havens (spawn points), 4..6 are forward Safe Camps going North
+fn portal_x(idx: uint) f32 $inline {
+    if idx == 0 : return 1850.0  // Willow Creek (South starter)
+    if idx == 1 : return 4150.0  // Deadman's Haven (South starter)
+    if idx == 2 : return 6350.0  // Redrock Crossing (South starter)
+    if idx == 3 : return 8350.0  // Dusty Outpost (South starter)
+    if idx == 4 : return 3150.0  // Lantern Camp (Mid-west)
+    if idx == 5 : return 7050.0  // Iron Rail Camp (Mid-east)
+    return 5050.0                // Frostwatch Shelter (North)
+}
+
+fn portal_y(idx: uint) f32 $inline {
+    if idx == 0 : return 8950.0
+    if idx == 1 : return 8820.0
+    if idx == 2 : return 8980.0
+    if idx == 3 : return 8750.0
+    if idx == 4 : return 5650.0
+    if idx == 5 : return 5450.0
+    return 2950.0
+}
+
+fn nearest_portal_idx(x: f32, y: f32) uint {
+    let best_idx: uint = 0
+    let best: f32 = 1e18
+    let i: uint = 0
+    while i < NUM_PORTALS {
+        let dx = x - portal_x(i)
+        let dy = y - portal_y(i)
+        let d2 = dx * dx + dy * dy
+        if d2 < best {
+            best = d2
+            best_idx = i
+        }
+        i++
+    }
+    return best_idx
+}
+
+fn nearest_portal_dist_sq(x: f32, y: f32) f32 {
+    let best: f32 = 1e18
+    let i: uint = 0
+    while i < NUM_PORTALS {
+        let dx = x - portal_x(i)
+        let dy = y - portal_y(i)
+        let d2 = dx * dx + dy * dy
+        if d2 < best : best = d2
+        i++
+    }
+    return best
+}
+
+fn is_northern_danger(y: f32) bool $inline {
+    return y <= 3600.0
+}
+
+value NUM_CHESTS (19)
+value CHEST_INTERACT_R (95.0)
+
+// 19 Landmark Haunted Chests (order matches client LANDMARKS 1-to-1)
+fn chest_x(idx: uint) f32 {
+    if idx == 0 : return 1890.0
+    if idx == 1 : return 3890.0
+    if idx == 2 : return 6540.0
+    if idx == 3 : return 8200.0
+    if idx == 4 : return 2450.0
+    if idx == 5 : return 4750.0
+    if idx == 6 : return 6850.0
+    if idx == 7 : return 8450.0
+    if idx == 8 : return 1950.0
+    if idx == 9 : return 4950.0
+    if idx == 10 : return 8150.0
+    if idx == 11 : return 3650.0
+    if idx == 12 : return 6450.0
+    if idx == 13 : return 2550.0
+    if idx == 14 : return 7550.0
+    if idx == 15 : return 3450.0
+    if idx == 16 : return 6750.0
+    if idx == 17 : return 1550.0
+    return 8450.0
+}
+
+fn chest_y(idx: uint) f32 {
+    if idx == 0 : return 8580.0
+    if idx == 1 : return 8430.0
+    if idx == 2 : return 8600.0
+    if idx == 3 : return 8360.0
+    if idx == 4 : return 7150.0
+    if idx == 5 : return 6950.0
+    if idx == 6 : return 7100.0
+    if idx == 7 : return 6650.0
+    if idx == 8 : return 4650.0
+    if idx == 9 : return 4750.0
+    if idx == 10 : return 4450.0
+    if idx == 11 : return 3950.0
+    if idx == 12 : return 3900.0
+    if idx == 13 : return 2550.0
+    if idx == 14 : return 2450.0
+    if idx == 15 : return 1550.0
+    if idx == 16 : return 1580.0
+    if idx == 17 : return 1150.0
+    return 1220.0
+}
+
+// Plasma deposited straight into Safe Vault when opening a landmark chest!
+fn chest_reward(idx: uint) u32 $inline {
+    if idx < 4 : return 100    // Southern Cemeteries
+    if idx < 8 : return 250    // Mid-South Mines/Ruins
+    if idx < 13 : return 600   // Central Wilds Mines/Ruins
+    if idx < 17 : return 1500  // Northern Shadowlands / Abyss Ruins
+    return 3500                // Northern Cursed Catacombs (Layer 1)
+}
+
+fn landmark_r(idx: uint) f32 {
+    if idx < 4 : return 165.0
+    if idx == 4 || idx == 6 || idx == 7 : return 185.0
+    if idx == 5 : return 190.0
+    if idx == 8 || idx == 11 || idx == 12 : return 200.0
+    if idx == 9 : return 210.0
+    if idx == 10 : return 205.0
+    if idx == 13 || idx == 14 : return 220.0
+    if idx == 15 || idx == 16 : return 225.0
+    return 510.0
+}
+
+fn landmark_layer(idx: uint) u8 $inline {
+    return idx >= 17 ? 1 : 0
+}
+
+fn landmark_tier_count(idx: uint) uint $inline {
+    return idx >= 17 ? 5 : 4
+}
+
+fn landmark_tier(idx: uint, slot: uint) u8 {
+    if idx < 4 : return 0
+    if idx < 7 : return slot == 0 ? 0 : 1
+    if idx == 7 : return 1
+    if idx < 11 : return slot == 0 ? 1 : 2
+    if idx < 13 : return 2
+    if idx < 15 : return slot == 0 ? 2 : 3
+    if idx < 17 : return slot < 3 ? 3 : 4
+    return slot < 3 ? 3 : 4
+}
+
+struct WorldHaunt {
+    id: u32
+    ax: f32
+    ay: f32
+    home_r: f32
+    tier: u8
+    layer: u8
+}
+
+struct CapturedHaunt {
+    id: u32
+    respawn_tick: u32
+}
+
+fn haunt_pos_at(h: WorldHaunt, tick: u32) (f32, f32) {
+    let idx = h.id.to(uint)
+    let t = tick.to(f64) * 0.05
+    let spd_x = 0.28 + ((idx * 17) % 13).to(f64) * 0.015
+    let spd_y = 0.23 + ((idx * 29) % 11).to(f64) * 0.015
+    let ph_x = idx.to(f64) * 2.13
+    let ph_y = idx.to(f64) * 1.37
+    let pr = h.home_r.to(f64) * 0.42
+    if pr > 62.0 : pr = 62.0
+    let gx = h.ax + (math.cos(t * spd_x + ph_x) * pr).to(f32)
+    let gy = h.ay + (math.sin(t * spd_y + ph_y) * pr).to(f32)
+    if nearest_portal_dist_sq(gx, gy) < (PORTAL_SANCTUARY_R + 20.0) * (PORTAL_SANCTUARY_R + 20.0) {
+        let pi = nearest_portal_idx(gx, gy)
+        let px = portal_x(pi)
+        let py = portal_y(pi)
+        let ang = math.atan2((gy - py).to(f64), (gx - px).to(f64))
+        gx = px + (math.cos(ang) * (PORTAL_SANCTUARY_R + 24.0).to(f64)).to(f32)
+        gy = py + (math.sin(ang) * (PORTAL_SANCTUARY_R + 24.0).to(f64)).to(f32)
+    }
+    return (gx, gy)
+}
+
+fn rift_monster_tier(ri: uint, si: uint) u8 $inline {
+    // Rift 0 (South): Wisps & Shades only (up to tier 1)
+    if ri == 0 : return si < 3 ? 0 : 1
+    // Rift 1 (Mid): Shades, Banshees & Revenants (up to tier 3)
+    if ri == 1 {
+        if si < 2 : return 1
+        if si < 5 : return 2
+        return 3
+    }
+    // Rift 2 (North): Banshees, Revenants & Abyssal Lords ONLY (tiers 2..4)
+    if si < 2 : return 2
+    if si < 5 : return 3
+    return 4
+}
+
+fn rift_monster_pos(rf: RiftSlot, ri: uint, si: uint, tick: u32) (f32, f32) {
+    let t = tick.to(f64) * 0.05
+    let base_a = (si.to(f64) / 8.0) * math.TAU + ri.to(f64)
+    let dir: f64 = (si % 2) == 0 ? 1.0 : -1.0
+    let ang = base_a + t * (0.22 + (si % 3).to(f64) * 0.07) * dir
+    let rad = 75.0 + si.to(f64) * 33.0 + math.sin(t * 0.45 + si.to(f64)) * 35.0
+    let gx = rf.x + (math.cos(ang) * rad).to(f32)
+    let gy = rf.y + (math.sin(ang) * rad).to(f32)
+    return (gx, gy)
+}
+
+fn build_world_haunts() Array[WorldHaunt] {
+    let list = Array[WorldHaunt]{}
+    let next_id: u32 = 0
+
+    // 1. Handcrafted Landmark Haunts (matches web/app.js LANDMARKS 1-to-1)
+    let li: uint = 0
+    while li < NUM_CHESTS {
+        let lx = chest_x(li)
+        let ly = chest_y(li)
+        let lr = landmark_r(li)
+        let layer = landmark_layer(li)
+        let cnt = landmark_tier_count(li)
+        let i: uint = 0
+        while i < cnt {
+            let a = (i.to(f64) / cnt.to(f64)) * math.TAU + (lx.to(f64) * 0.01)
+            let rad = lr.to(f64) * (0.32 + ((i * 37) % 50).to(f64) / 100.0)
+            list.append(WorldHaunt {
+                id: next_id
+                ax: lx + (math.cos(a) * rad).to(f32)
+                ay: ly + (math.sin(a) * rad).to(f32)
+                home_r: lr
+                tier: landmark_tier(li, i)
+                layer: layer
+            })
+            next_id += 1
+            i++
+        }
+        li++
+    }
+
+    // 2. Deterministic Frontier Bands (exact same LCG & parameters as web/app.js!)
+    let seed: u32 = 0x51A7F00D
+    let pc_x = Array[f32]{}
+    let pc_y = Array[f32]{}
+
+    let bi: uint = 0
+    while bi < 5 {
+        let y_min: f64 = 7700.0
+        let y_max: f64 = 9550.0
+        let clusters: uint = 16
+        let t0: u8 = 0
+        let t1: u8 = 0
+        let t2: u8 = 0
+        if bi == 1 {
+            y_min = 5700.0
+            y_max = 7650.0
+            clusters = 16
+            t0 = 0
+            t1 = 1
+            t2 = 1
+        } else if bi == 2 {
+            y_min = 3600.0
+            y_max = 5650.0
+            clusters = 15
+            t0 = 1
+            t1 = 2
+            t2 = 2
+        } else if bi == 3 {
+            y_min = 1850.0
+            y_max = 3550.0
+            clusters = 13
+            t0 = 2
+            t1 = 3
+            t2 = 3
+        } else if bi == 4 {
+            y_min = 450.0
+            y_max = 1800.0
+            clusters = 10
+            t0 = 3
+            t1 = 3
+            t2 = 4
+        }
+
+        let made: uint = 0
+        let tries: uint = 0
+        while made < clusters && tries < 400 {
+            tries++
+            seed = seed * 1664525 + 1013904223
+            let rx = seed.to(f64) / 4294967296.0
+            seed = seed * 1664525 + 1013904223
+            let ry = seed.to(f64) / 4294967296.0
+            let cx = (480.0 + rx * (WORLD_SIZE.to(f64) - 960.0)).to(f32)
+            let cy = (y_min + ry * (y_max - y_min)).to(f32)
+
+            if nearest_portal_dist_sq(cx, cy) < (PORTAL_SANCTUARY_R + 180.0) * (PORTAL_SANCTUARY_R + 180.0) : continue
+            // Keep frontier monster clusters outside the Boss Citadel
+            let bdx = cx - BOSS_HOME_X
+            let bdy = cy - BOSS_HOME_Y
+            if bdx * bdx + bdy * bdy < 480.0 * 480.0 : continue
+
+            let too_close = false
+            let k: uint = 0
+            while k < NUM_CHESTS {
+                let dx = cx - chest_x(k)
+                let dy = cy - chest_y(k)
+                let mr = landmark_r(k) + 170.0
+                if dx * dx + dy * dy < mr * mr {
+                    too_close = true
+                    break
+                }
+                k++
+            }
+            if !too_close {
+                let pi: uint = 0
+                while pi < pc_x.length {
+                    let dx = cx - (pc_x.get(pi) !? 0.0)
+                    let dy = cy - (pc_y.get(pi) !? 0.0)
+                    if dx * dx + dy * dy < 460.0 * 460.0 {
+                        too_close = true
+                        break
+                    }
+                    pi++
+                }
+            }
+            if too_close : continue
+
+            pc_x.append(cx)
+            pc_y.append(cy)
+            made++
+            seed = seed * 1664525 + 1013904223
+            let home_r = (145.0 + (seed.to(f64) / 4294967296.0) * 55.0).to(f32)
+
+            let gi: uint = 0
+            while gi < 3 {
+                seed = seed * 1664525 + 1013904223
+                let a = (seed.to(f64) / 4294967296.0) * math.TAU
+                seed = seed * 1664525 + 1013904223
+                let rad = 25.0 + (seed.to(f64) / 4294967296.0) * (home_r.to(f64) * 0.75)
+                let tier = gi == 0 ? t0 : (gi == 1 ? t1 : t2)
+                list.append(WorldHaunt {
+                    id: next_id
+                    ax: cx + (math.cos(a) * rad).to(f32)
+                    ay: cy + (math.sin(a) * rad).to(f32)
+                    home_r: home_r
+                    tier: tier
+                    layer: 0
+                })
+                next_id += 1
+                gi++
+            }
+        }
+        bi++
+    }
+    return list
+}
+
+fn is_near_portal(x: f32, y: f32) bool $inline {
+    return nearest_portal_dist_sq(x, y) <= (PORTAL_INTERACT_R * PORTAL_INTERACT_R)
+}
+
+fn is_in_sanctuary(x: f32, y: f32) bool $inline {
+    return nearest_portal_dist_sq(x, y) <= (PORTAL_SANCTUARY_R * PORTAL_SANCTUARY_R)
+}
+
+// Fixed, deterministic plasma per ghost tier (no random plasma lottery!)
+// 0: Wisp (small)        -> 10 plasma  (min stream 0, min pull ~10 ticks)
+// 1: Shade (med)         -> 40 plasma  (min stream 0, min pull ~18 ticks)
+// 2: Banshee (large)     -> 120 plasma (min stream 1, min pull ~26 ticks)
+// 3: Revenant (boss)     -> 350 plasma (min stream 2, min pull ~36 ticks)
+// 4: Abyssal Lord (mega) -> 1000 plasma (min stream 3, min pull ~48 ticks)
+fn ghost_plasma(tier: u8) u32 $inline {
+    if tier == 0 : return 10
+    if tier == 1 : return 40
+    if tier == 2 : return 120
+    if tier == 3 : return 350
+    return 1000
+}
+
+fn ghost_min_stream(tier: u8) u8 $inline {
+    if tier <= 1 : return 0
+    if tier == 2 : return 1
+    if tier == 3 : return 2
+    return 3
+}
+
+fn ghost_pull_sec(tier: u8) f32 $inline {
+    if tier == 0 : return 0.72
+    if tier == 1 : return 1.30
+    if tier == 2 : return 2.05
+    if tier == 3 : return 2.65
+    return 3.45
+}
+
+fn beam_reach(lv: u8) f32 $inline {
+    if lv == 0 : return 100.0
+    if lv == 1 : return 130.0
+    if lv == 2 : return 160.0
+    if lv == 3 : return 195.0
+    if lv == 4 : return 235.0
+    return 280.0
+}
+
+fn trap_rad(lv: u8) f32 $inline {
+    return 60.0 + lv.to(f32) * 28.0
+}
+
+// Strict South->North tier gating (cannot spoof high-tier ghosts in Southern starter zones!)
+fn tier_allowed_at(tier: u8, y: f32, layer: u8, rift_max_tier: u8) bool $inline {
+    if tier == 0 : return true
+    if layer >= 1 : return true
+    if rift_max_tier >= tier : return true
+    if tier == 1 : return y <= 7750.0
+    if tier == 2 : return y <= 5750.0
+    if tier == 3 : return y <= 3650.0
+    return y <= 1950.0
+}
+
+fn tank_cap(lv: u8) u32 $inline {
+    if lv == 0 : return 300
+    if lv == 1 : return 800
+    if lv == 2 : return 2000
+    if lv == 3 : return 5000
+    if lv == 4 : return 12000
+    return 30000
+}
+
+// Minimum 3 lives; Ecto-Armor upgrades from 3 up to 8 lives!
+fn armor_max_hp(lv: u8) u8 $inline {
+    let v = 3 + lv.to(uint)
+    if v > 8 : return 8
+    return v.to(u8)
+}
+
+fn armor_invuln_ticks(lv: u8) u32 $inline {
+    return HIT_INVULN_TICKS + lv.to(u32) * 4
+}
+
+// Trap cooldown in ticks (12s -> 9s -> 6s for Lv 1..3)
+fn trap_cooldown_ticks(lv: u8) u32 $inline {
+    if lv <= 1 : return 240
+    if lv == 2 : return 180
+    return 120
+}
+
+// Zone plasma multiplier: Open Frontier 100%, Northern Cursed Catacomb (Layer 1) 200%
+fn layer_zone_pct(layer: u8) u32 $inline {
+    if layer >= 1 : return 200
+    return 100
+}
+
+// Life Regen interval in ticks at 20 Hz (Lv 1: 20s, Lv 2: 10s, Lv 3: 5s)
+fn regen_interval_ticks(lv: u8) u32 $inline {
+    if lv <= 1 : return 400
+    if lv == 2 : return 200
+    return 100
+}
+
+fn upgrade_max_lv(uid: u8) u8 $inline {
+    if uid == UPG_TRAP || uid == UPG_REGEN : return 3
+    if uid <= 4 : return 5
+    return 1
+}
+
+fn upgrade_cost(uid: u8, cur_lv: u8) u64 {
+    if uid == UPG_STREAM {
+        if cur_lv == 0 : return 80
+        if cur_lv == 1 : return 280
+        if cur_lv == 2 : return 900
+        if cur_lv == 3 : return 2800
+        return 8000
+    }
+    if uid == UPG_REACH {
+        if cur_lv == 0 : return 60
+        if cur_lv == 1 : return 210
+        if cur_lv == 2 : return 680
+        if cur_lv == 3 : return 2100
+        return 5800
+    }
+    if uid == UPG_COOLER {
+        if cur_lv == 0 : return 60
+        if cur_lv == 1 : return 220
+        if cur_lv == 2 : return 700
+        if cur_lv == 3 : return 2200
+        return 6000
+    }
+    if uid == UPG_TANK {
+        if cur_lv == 0 : return 80
+        if cur_lv == 1 : return 240
+        if cur_lv == 2 : return 700
+        if cur_lv == 3 : return 2000
+        return 5500
+    }
+    if uid == UPG_ARMOR {
+        if cur_lv == 0 : return 75
+        if cur_lv == 1 : return 260
+        if cur_lv == 2 : return 800
+        if cur_lv == 3 : return 2400
+        return 6500
+    }
+    if uid == UPG_TRAP {
+        if cur_lv == 0 : return 120
+        if cur_lv == 1 : return 600
+        return 2200
+    }
+    if uid == UPG_REGEN {
+        if cur_lv == 0 : return 10000
+        if cur_lv == 1 : return 20000
+        return 30000
+    }
+    return 0
+}
+
+fn dir_to_octant(dx: f32, dy: f32) u8 $inline {
+    let ang = math.atan2(dy.to(f64), dx.to(f64))
+    if ang < 0.0 : ang += math.TAU
+    let oct = math.round(ang / (math.TAU / 8.0)).to(uint) & 7
+    return oct.to(u8)
+}
+
+struct VisEntry {
+    slot: u32
+    id: u32
+}
+
+class RiftSlot {
+    x: f32 (5000.0)
+    y: f32 (5000.0)
+    r: f32 (RIFT_RADIUS)
+    expires_tick: u32 (2400)
+    lifetime: u32 (2400)
+}
+
+class ServerHazard {
+    kind: u8 (0)   // 0 = bullet, 1 = ground curse ring
+    x: f32 (0.0)
+    y: f32 (0.0)
+    vx: f32 (0.0)
+    vy: f32 (0.0)
+    r: f32 (6.0)
+    ttl: u16 (44)
+}
+
+class PendingConn {
+    sock_idx: u8
+    session_id: u32
+    sin_addr: u32
+    sin_port: u16
+    sync: atomic Array[u32]
+    since_tick: u32
+}
+
+class Player {
+    conn: u32 (0)
+    sync: atomic Array[u32] (Array[u32]{ 1, 1, 0 })
+    id: u32 (0)
+    name: String ("")
+    x: f32 (0.0)
+    y: f32 (0.0)
+    dir_x: f32 (0.0)
+    dir_y: f32 (0.0)
+    facing: u8 (0)
+    move_seq: u32 (0)
+    flags: u8 (0)
+    prev_flags: u8 (0)
+    layer: u8 (0)
+
+    // Core USE state (strictly monotonic balance per docs/CORE.md)
+    has_used: bool (false)
+    last_use_tick: u32 (0)
+    use_total: u64 (0)
+
+    // Ghost Town gameplay state
+    cash: u64 (0)
+    plasma: u32 (0)
+    hp: u8 (3)
+    stream_lv: u8 (0)
+    reach_lv: u8 (0)
+    cooler_lv: u8 (0)
+    tank_lv: u8 (0)
+    armor_lv: u8 (0)
+    trap_lv: u8 (0)
+    regen_lv: u8 (0)
+    unlocked_layers: u8 (1)
+    chests_mask: u32 (0)
+    has_crown: bool (false)
+    account: ?SavedAccount (null)
+
+    // Action timers & server-authoritative combat state
+    beam_until: u32 (0)
+    trap_ready_tick: u32 (0)
+    trap_x: f32 (0.0)
+    trap_y: f32 (0.0)
+    trap_until: u32 (0)
+    invuln_until: u32 (0)
+    knockout_until: u32 (0)
+    provoked_until: u32 (0)
+    next_regen_tick: u32 (0)
+    chat_ready_tick: u32 (0)
+
+    tether_active: bool (false)
+    tether_tier: u8 (0)
+    tether_haunt_id: u32 (0xFFFF)
+    tether_x: f32 (0.0)
+    tether_y: f32 (0.0)
+    tether_progress: f32 (0.0)
+    heat: f32 (0.0)
+    overheat_until: u32 (0)
+    atk_cd: u16 (14)
+    ambient_cd: u16 (16)
+    hazards: Array[ServerHazard] (.{})
+    captured_haunts: Array[CapturedHaunt] (.{})
+
+    events: ByteBuffer (.new(128))
+    unrel: ByteBuffer (.new(0))
+
+    fn compute_flags(tick: u32) u8 $inline {
+        let f: u8 = 0
+        if tick < this.knockout_until {
+            // Tier 7 signals spectral/knocked-out state to all nearby clients (see-through, cannot beam)
+            f = 7
+        } else {
+            let total_lv = this.stream_lv.to(uint) + this.reach_lv.to(uint) + this.cooler_lv.to(uint) + this.tank_lv.to(uint) + this.armor_lv.to(uint) + this.trap_lv.to(uint)
+            let tier = total_lv / 5
+            if tier > 5 : tier = 5
+            f = tier.to(u8) & 7
+            if tick < this.beam_until : f |= 0x08
+        }
+        if this.has_crown : f |= 0x10
+        f |= (this.facing & 7) << 5
+        return f
+    }
+
+    fn has_layer(layer: u8, map: TerrainMap) bool $inline {
+        if map.is_free(layer) : return true
+        return ((this.unlocked_layers >> layer) & 1) == 1
+    }
+
+    fn send_profile(reason: u8, delta: u32) {
+        write_profile(
+            this.events,
+            this.cash,
+            this.plasma,
+            tank_cap(this.tank_lv),
+            this.hp,
+            armor_max_hp(this.armor_lv),
+            this.stream_lv,
+            this.reach_lv,
+            this.cooler_lv,
+            this.tank_lv,
+            this.armor_lv,
+            this.trap_lv,
+            this.unlocked_layers,
+            reason,
+            delta,
+            this.chests_mask,
+            this.regen_lv
+        )
+    }
+}
+
+fn cell_coord(v: f32) uint $inline {
+    if v <= 0.0 : return 0
+    let c = (v / GRID_CELL).to(uint)
+    if c >= GRID_DIM : return GRID_DIM - 1
+    return c
+}
+
+class World {
+    tick: u32 (0)
+    rng: SplitMix64
+    rift_rng: SplitMix64
+    map: TerrainMap
+    hotspot: HotspotPath
+    hotspot_k: u64 (0)
+    rifts: Array[RiftSlot] (.{})
+    haunts: Array[WorldHaunt] (.{})
+    haunt_cell_start: Array[u32] (Array[u32]{ 0 x HAUNT_GRID_TOTAL + 1 })
+    haunt_cell_items: Array[u16] (.{})
+    haunt_hi_cell_start: Array[u32] (Array[u32]{ 0 x HAUNT_GRID_TOTAL + 1 })
+    haunt_hi_cell_items: Array[u16] (.{})
+    last_feed_tick: u32 (0)
+    no_death: bool (false)
+    accounts: AccountStore
+
+    // Shared World Boss state (shared HP, shared attacks, shared 3-min respawn!)
+    boss_alive: bool (true)
+    boss_x: f32 (5050.0)
+    boss_y: f32 (950.0)
+    boss_hp: u32 (30000)
+    boss_respawn_tick: u32 (0)
+    boss_atk_cd: u16 (42)
+    boss_atk_pattern: u8 (0)
+    boss_nova_rot: f64 (0.0)
+    boss_hazards: Array[ServerHazard] (.new(96))
+    boss_damagers: HashMap[u32, bool] (.{})
+    boss_fighters: Array[Player] (.new(64))
+    boss_notify: Array[Player] (.new(128))
+
+    players: Array[?Player] (.new(SNAP_INIT_CAP))
+    free_slots: Array[uint] (.new(1024))
+    delayed_free: Array[DelayedFree] (.new(256))
+    delayed_free_head: uint (0)
+    next_id: u32 (1)
+    online: uint (0)
+    max_join_tick: u32 (0)
+    last_respawn_tick: u32 (NEVER_TICK)
+
+    conn_slot: HashMap[u32, uint] (.{})
+    pending: HashMap[u32, PendingConn] (.{})
+    drain_buf: Array[NetEvent] (.new(2048))
+    dead_pending: Array[u32] (.new(64))
+
+    cell_count: Array[u32] (Array[u32]{ 0 x GRID_TOTAL })
+    cell_cursor: Array[u32] (Array[u32]{ 0 x GRID_TOTAL })
+    slot_cell: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
+    port_count: Array[u32] (Array[u32]{ 0 x NUM_PORTS })
+    port_cursor: Array[u32] (Array[u32]{ 0 x NUM_PORTS })
+
+    snap_lock: RwLock[FanSnapshot]
+    slot_kill: atomic Array[u8] (Array[u8]{ 0 x SNAP_INIT_CAP })
+    any_kill: atomic Array[u8] (Array[u8]{ 0 })
+    all_events_len: uint (0)
+    all_unrel_len: uint (0)
+    all_chats_len: uint (0)
+    has_chats: bool (false)
+
+    bcast: ByteBuffer (.new(256))
+
+    static fn new(seed: u64, map: TerrainMap, udp: UdpServerPool, accounts_path: String) World {
+        let snap = FanSnapshot {}
+        let i: uint = 0
+        while i < NUM_PORTS {
+            snap.senders.append(udp.sender_at(i))
+            i++
+        }
+        let sl = RwLock[FanSnapshot].new(snap) ! panic("snap rwlock init failed")
+        let w = World {
+            rng: SplitMix64.new(seed ^ 0xA5A55A5ADEADBEEF ^ time.mono_ns().to(u64))
+            rift_rng: SplitMix64.new(seed ^ 0x517CC1B727220A95)
+            map: map
+            hotspot: HotspotPath.new(seed, map)
+            haunts: build_world_haunts()
+            snap_lock: sl
+            accounts: AccountStore.new(accounts_path)
+        }
+        w.build_haunt_grid()
+        // 3 simultaneous staggered Hell-Rifts with longer lifetimes (120s, 140s, 160s)
+        w.rifts.append(RiftSlot { expires_tick: 1800, lifetime: 2400 })
+        w.rifts.append(RiftSlot { expires_tick: 2600, lifetime: 2800 })
+        w.rifts.append(RiftSlot { expires_tick: 3400, lifetime: 3200 })
+        w.place_rift(0)
+        w.place_rift(1)
+        w.place_rift(2)
+        return w
+    }
+
+    fn build_haunt_grid() {
+        let counts = Array[u32]{ 0 x HAUNT_GRID_TOTAL }
+        let hi_counts = Array[u32]{ 0 x HAUNT_GRID_TOTAL }
+        let hi: uint = 0
+        while hi < this.haunts.length {
+            let h = this.haunts.get(hi) ! break
+            if h.tier >= 1 {
+                let is_hi = h.tier >= 3
+                let x0 = haunt_grid_coord(h.ax - 240.0)
+                let x1 = haunt_grid_coord(h.ax + 240.0)
+                let y0 = haunt_grid_coord(h.ay - 210.0)
+                let y1 = haunt_grid_coord(h.ay + 210.0)
+                let gy = y0
+                while gy <= y1 {
+                    let row = gy * HAUNT_GRID_DIM
+                    let gx = x0
+                    while gx <= x1 {
+                        counts[row + gx] = counts[row + gx] + 1
+                        if is_hi : hi_counts[row + gx] = hi_counts[row + gx] + 1
+                        gx++
+                    }
+                    gy++
+                }
+            }
+            hi++
+        }
+        let cursor = Array[u32]{ 0 x HAUNT_GRID_TOTAL }
+        let hi_cursor = Array[u32]{ 0 x HAUNT_GRID_TOTAL }
+        let sum: u32 = 0
+        let hi_sum: u32 = 0
+        let c: uint = 0
+        while c < HAUNT_GRID_TOTAL {
+            this.haunt_cell_start[c] = sum
+            cursor[c] = sum
+            sum += counts[c]
+            this.haunt_hi_cell_start[c] = hi_sum
+            hi_cursor[c] = hi_sum
+            hi_sum += hi_counts[c]
+            c++
+        }
+        this.haunt_cell_start[HAUNT_GRID_TOTAL] = sum
+        this.haunt_cell_items = Array[u16]{ 0 x sum.to(uint) }
+        this.haunt_hi_cell_start[HAUNT_GRID_TOTAL] = hi_sum
+        this.haunt_hi_cell_items = Array[u16]{ 0 x hi_sum.to(uint) }
+        hi = 0
+        while hi < this.haunts.length {
+            let h = this.haunts.get(hi) ! break
+            if h.tier >= 1 {
+                let is_hi = h.tier >= 3
+                let x0 = haunt_grid_coord(h.ax - 240.0)
+                let x1 = haunt_grid_coord(h.ax + 240.0)
+                let y0 = haunt_grid_coord(h.ay - 210.0)
+                let y1 = haunt_grid_coord(h.ay + 210.0)
+                let gy = y0
+                while gy <= y1 {
+                    let row = gy * HAUNT_GRID_DIM
+                    let gx = x0
+                    while gx <= x1 {
+                        let cell = row + gx
+                        let pos = cursor[cell]
+                        cursor[cell] = pos + 1
+                        this.haunt_cell_items[pos.to(uint)] = hi.to(u16)
+                        if is_hi {
+                            let hpos = hi_cursor[cell]
+                            hi_cursor[cell] = hpos + 1
+                            this.haunt_hi_cell_items[hpos.to(uint)] = hi.to(u16)
+                        }
+                        gx++
+                    }
+                    gy++
+                }
+            }
+            hi++
+        }
+    }
+
+    fn place_rift(idx: uint) {
+        let rf = this.rifts.get(idx) ! return
+        // Each rift owns a distinct vertical band (South -> Mid -> North):
+        // 0 = South Rift (y 6300..7500, up to Shade)
+        // 1 = Mid Rift   (y 3800..5150, up to Revenant)
+        // 2 = North Rift (y 1100..2350, Banshee / Revenant / Abyssal Lord)
+        let y_min: f64 = 6300.0
+        let y_max: f64 = 7500.0
+        if idx == 1 {
+            y_min = 3800.0
+            y_max = 5150.0
+        } else if idx == 2 {
+            y_min = 1100.0
+            y_max = 2350.0
+        }
+
+        let tries: uint = 0
+        while tries < 200 {
+            let rx = (2600.0 + 4800.0 * this.rift_rng.draw_f64()).to(f32)
+            let ry = (y_min + (y_max - y_min) * this.rift_rng.draw_f64()).to(f32)
+            if !this.map.hot_at(rx.to(f64), ry.to(f64)) {
+                tries++
+                continue
+            }
+            // Keep big rifts well outside Safe Zones and the Boss Citadel
+            if nearest_portal_dist_sq(rx, ry) < 760.0 * 760.0 {
+                tries++
+                continue
+            }
+            let bdx = rx - BOSS_HOME_X
+            let bdy = ry - BOSS_HOME_Y
+            if bdx * bdx + bdy * bdy < 720.0 * 720.0 {
+                tries++
+                continue
+            }
+            // Keep out of Layer 1 Catacombs
+            if !this.map.allowed_at(rx, ry, 0) || this.map.allowed_at(rx, ry, 1) {
+                tries++
+                continue
+            }
+            rf.x = rx
+            rf.y = ry
+            rf.r = RIFT_RADIUS
+            return
+        }
+        rf.x = idx == 0 ? 5200.0 : (idx == 1 ? 4950.0 : 5000.0)
+        rf.y = ((y_min + y_max) * 0.5).to(f32)
+        rf.r = RIFT_RADIUS
+    }
+
+    fn max_rift_tier_at(x: f32, y: f32, extra: f32) u8 {
+        let best: u8 = 0
+        let hdx = x.to(f64) - this.hotspot.x
+        let hdy = y.to(f64) - this.hotspot.y
+        let hr = (HOTSPOT_RADIUS + extra).to(f64)
+        if hdx * hdx + hdy * hdy <= hr * hr : best = 4
+        let i: uint = 0
+        while i < this.rifts.length {
+            let rf = this.rifts.get(i) ! break
+            let dx = x - rf.x
+            let dy = y - rf.y
+            let rad = rf.r + extra
+            if dx * dx + dy * dy <= rad * rad {
+                let cap_t: u8 = i == 0 ? 1 : (i == 1 ? 3 : 4)
+                if cap_t > best : best = cap_t
+            }
+            i++
+        }
+        return best
+    }
+
+    fn is_in_any_rift(x: f32, y: f32, extra: f32) bool {
+        let hdx = x.to(f64) - this.hotspot.x
+        let hdy = y.to(f64) - this.hotspot.y
+        let hr = (HOTSPOT_RADIUS + extra).to(f64)
+        if hdx * hdx + hdy * hdy <= hr * hr : return true
+        let i: uint = 0
+        while i < this.rifts.length {
+            let rf = this.rifts.get(i) ! break
+            let dx = x - rf.x
+            let dy = y - rf.y
+            let rad = rf.r + extra
+            if dx * dx + dy * dy <= rad * rad : return true
+            i++
+        }
+        return false
+    }
+
+    fn is_at_any_rift(x: f32, y: f32) bool {
+        let hdx = x.to(f64) - this.hotspot.x
+        let hdy = y.to(f64) - this.hotspot.y
+        if hdx * hdx + hdy * hdy <= (HOTSPOT_RADIUS * HOTSPOT_RADIUS).to(f64) : return true
+        let i: uint = 0
+        while i < this.rifts.length {
+            let rf = this.rifts.get(i) ! break
+            let dx = x - rf.x
+            let dy = y - rf.y
+            if dx * dx + dy * dy <= rf.r * rf.r : return true
+            i++
+        }
+        return false
+    }
+
+    fn ensure_slot_arrays(needed: uint) {
+        lock mut this.snap_lock as s {
+            s.ensure_slot_cap(needed)
+        }
+        if this.slot_kill.length < needed {
+            let cap = this.slot_kill.length
+            if cap < 1024 : cap = 1024
+            while cap < needed : cap *= 2
+            let next: atomic Array[u8] = Array[u8]{ 0 x cap }
+            this.slot_kill = next
+        }
+    }
+
+    fn drain_net(udp: UdpServerPool) {
+        let p_idx: uint = 0
+        let n_inboxes = udp.inboxes.length
+        while p_idx < n_inboxes {
+            let il = udp.inboxes.get(p_idx) ! break
+            this.drain_buf.clear()
+            lock il as box {
+                let bn = box.events.length
+                if bn > 0 {
+                    let bi: uint = 0
+                    while bi < bn {
+                        let e = box.events[bi]
+                        this.drain_buf.append(NetEvent {
+                            kind: e.kind
+                            conn: e.conn
+                            sock_idx: e.sock_idx
+                            session_id: e.session_id
+                            sin_addr: e.sin_addr
+                            sin_port: e.sin_port
+                            sync: e.sync
+                            op: e.op
+                            seq: e.seq
+                            dx: e.dx
+                            dy: e.dy
+                            arg0: e.arg0
+                            arg1: e.arg1
+                            text: e.text
+                        })
+                        bi++
+                    }
+                    box.events.clear()
+                }
+            }
+            let n = this.drain_buf.length
+            if n == 0 {
+                p_idx++
+                continue
+            }
+            let i: uint = 0
+            while i < n {
+                let ev = this.drain_buf[i]
+                if ev.kind == EV_OPEN {
+                    this.pending.set(ev.conn, PendingConn {
+                        sock_idx: ev.sock_idx
+                        session_id: ev.session_id
+                        sin_addr: ev.sin_addr
+                        sin_port: ev.sin_port
+                        sync: ev.sync
+                        since_tick: this.tick
+                    })
+                } else if ev.kind == EV_CLOSE {
+                    this.pending.remove(ev.conn)
+                    let slot = this.conn_slot.get(ev.conn) !? uint.$max
+                    if slot != uint.$max {
+                        this.remove_player(slot)
+                    }
+                } else if ev.kind == EV_MSG {
+                    let slot = this.conn_slot.get(ev.conn) !? uint.$max
+                    if slot != uint.$max {
+                        this.handle_ev(slot, ev)
+                    } else if ev.op == C_HELLO {
+                        let pend = this.pending.get(ev.conn) !? null
+                        if isset(pend) {
+                            this.pending.remove(ev.conn)
+                            this.add_player(ev.conn, pend, ev.text)
+                        }
+                    } else {
+                        let pend = this.pending.get(ev.conn) !? null
+                        if isset(pend) {
+                            this.pending.remove(ev.conn)
+                            pend.sync[SYNC_KILL] = 1
+                        }
+                    }
+                }
+                i++
+            }
+            p_idx++
+        }
+        udp.signal_tick_flush()
+    }
+
+    fn sweep_pending() {
+        if this.tick % TICK_HZ != 0 : return
+        this.dead_pending.clear()
+        each this.pending as pend, conn {
+            if this.tick - pend.since_tick >= 5 * TICK_HZ {
+                pend.sync[SYNC_KILL] = 1
+                this.dead_pending.append(conn)
+            }
+        }
+        let di: uint = 0
+        while di < this.dead_pending.length {
+            this.pending.remove(this.dead_pending[di])
+            di++
+        }
+    }
+
+    fn add_player(conn: u32, pend: PendingConn, raw_name: String) {
+        let slot: uint = 0
+        let popped = this.free_slots.pop_last() !? uint.$max
+        if popped != uint.$max {
+            slot = popped
+        } else {
+            slot = this.players.length
+            this.players.append(null)
+            while this.slot_cell.length <= slot : this.slot_cell.append(0)
+            this.ensure_slot_arrays(slot + 1)
+        }
+
+        let id = this.next_id
+        this.next_id += 1
+        let name = clean_name(raw_name, id)
+
+        // Spread spawns uniformly across the bottom 30% Southern Frontier (x=50..9950, y=7000..9950)
+        let sx: f32 = 4150.0
+        let sy: f32 = 8820.0
+        let tries: uint = 0
+        while tries < 32 {
+            let cx = (50.0 + this.rng.draw_f64() * 9900.0).to(f32)
+            let cy = (7000.0 + this.rng.draw_f64() * 2950.0).to(f32)
+            if this.map.allowed_at(cx, cy, 0) {
+                sx = cx
+                sy = cy
+                break
+            }
+            tries++
+        }
+
+        let p = Player {
+            conn: conn
+            sync: pend.sync
+            id: id
+            name: name
+            x: sx
+            y: sy
+            hp: 3
+            unlocked_layers: this.map.free_mask
+            ambient_cd: (13 + (id % 13)).to(u16)
+        }
+        p.flags = p.compute_flags(this.tick)
+        p.prev_flags = p.flags
+
+        let nlen = name.bytes
+        if nlen > NAME_STRIDE : nlen = NAME_STRIDE
+        let noff = slot * NAME_STRIDE
+        lock mut this.snap_lock as s {
+            let ni: uint = 0
+            while ni < nlen {
+                s.all_names[noff + ni] = name[ni]
+                ni++
+            }
+            s.slot_name_off[slot] = noff
+            s.slot_name_len[slot] = nlen
+            s.slot_sock[slot] = pend.sock_idx
+            s.slot_sid[slot] = pend.session_id
+            s.slot_addr[slot] = pend.sin_addr
+            s.slot_port[slot] = pend.sin_port
+            s.slot_join_tick[slot] = this.tick
+        }
+        this.max_join_tick = this.tick
+        this.slot_kill[slot] = 0
+
+        write_welcome(p.events, id, this.tick, sx, sy, name)
+        write_hotspot(p.events, this.tick, this.hotspot.x.to(f32), this.hotspot.y.to(f32), HOTSPOT_RADIUS)
+        write_rifts(p.events, this.rifts)
+        let boss_rem: u32 = (!this.boss_alive && this.boss_respawn_tick > this.tick) ? (this.boss_respawn_tick - this.tick) : 0
+        write_boss(p.events, this.boss_alive, this.boss_x, this.boss_y, this.boss_hp, BOSS_MAX_HP, boss_rem)
+        p.send_profile(PROF_SYNC, 0)
+
+        this.players.set(slot, p) _
+        this.conn_slot.set(conn, slot)
+        this.online += 1
+    }
+
+    fn sync_player_account(p: Player, keep_safe_plasma: bool) {
+        let acc = p.account ?! return
+        acc.cash = p.cash
+        acc.plasma = (keep_safe_plasma && is_in_sanctuary(p.x, p.y)) ? p.plasma : 0
+        acc.stream_lv = p.stream_lv
+        acc.reach_lv = p.reach_lv
+        acc.cooler_lv = p.cooler_lv
+        acc.tank_lv = p.tank_lv
+        acc.armor_lv = p.armor_lv
+        acc.trap_lv = p.trap_lv
+        acc.regen_lv = p.regen_lv
+        acc.unlocked_layers = p.unlocked_layers
+        acc.chests_mask = p.chests_mask
+        acc.has_crown = p.has_crown
+        this.accounts.dirty = true
+    }
+
+    fn remove_player(slot: uint) {
+        let p = this.players.get(slot) !? null
+        if !isset(p) : return
+        let acc = p.account
+        if isset(acc) {
+            this.sync_player_account(p, true)
+            if acc.active_conn == p.conn : acc.active_conn = 0
+            p.account = null
+        }
+        this.conn_slot.remove(p.conn)
+        this.players.set(slot, null) _
+        lock mut this.snap_lock as s {
+            s.slot_alive[slot] = 0
+            s.slot_chat_len[slot] = 0
+        }
+        this.slot_kill[slot] = 0
+        this.delayed_free.append(DelayedFree { slot: slot, ready_tick: this.tick + 5 })
+        this.online -= 1
+    }
+
+    fn handle_ev(slot: uint, ev: NetEvent) {
+        let p = this.players.get(slot) !? null
+        if !isset(p) : return
+
+        if ev.op == C_HELLO {
+            write_reject(p.events, C_HELLO, R_BAD_STATE)
+            return
+        }
+        if ev.op == C_MOVE {
+            let dx, dy = unit_dir(ev.dx, ev.dy)
+            p.move_seq = ev.seq
+            p.dir_x = dx
+            p.dir_y = dy
+            if dx != 0.0 || dy != 0.0 {
+                p.facing = dir_to_octant(dx, dy)
+            }
+            return
+        }
+        if ev.op == C_USE {
+            // Core USE: strictly compliant Ecto-Radar Ping (never grants AFK portal plasma!)
+            if p.has_used && (this.tick - p.last_use_tick) < USE_COOLDOWN_TICKS {
+                write_reject(p.events, C_USE, R_TOO_SOON)
+                return
+            }
+            p.has_used = true
+            p.last_use_tick = this.tick
+            p.beam_until = this.tick + 8
+
+            let outcome, reward = roll_use_outcome(this.rng.draw_f64())
+            p.use_total += reward
+            write_result(p.events, ev.seq, outcome, p.use_total)
+            return
+        }
+        if ev.op == C_LAYER {
+            if !this.map.allowed_at(p.x, p.y, ev.arg0) {
+                write_reject(p.events, C_LAYER, R_LAYER)
+                return
+            }
+            if !p.has_layer(ev.arg0, this.map) {
+                write_reject(p.events, C_LAYER, R_LAYER_LOCKED)
+                return
+            }
+            p.layer = ev.arg0
+            return
+        }
+        if ev.op == C_TETHER {
+            let tier = ev.arg0
+            if tier == 255 {
+                p.tether_active = false
+                p.tether_progress = 0.0
+                p.tether_haunt_id = 0xFFFF
+                return
+            }
+            if this.tick < p.knockout_until {
+                p.tether_active = false
+                p.tether_progress = 0.0
+                p.tether_haunt_id = 0xFFFF
+                write_reject(p.events, C_TETHER, R_BAD_STATE)
+                return
+            }
+            if tier == BOSS_TETHER_TIER {
+                if !this.boss_alive || p.layer != 0 || this.tick < p.overheat_until || is_in_sanctuary(p.x, p.y) {
+                    p.tether_active = false
+                    p.tether_progress = 0.0
+                    p.tether_haunt_id = 0xFFFF
+                    return
+                }
+                let max_br = beam_reach(p.reach_lv) + 105.0
+                let bdx = this.boss_x - p.x
+                let bdy = this.boss_y - p.y
+                if bdx * bdx + bdy * bdy > max_br * max_br {
+                    p.tether_active = false
+                    p.tether_progress = 0.0
+                    p.tether_haunt_id = 0xFFFF
+                    return
+                }
+                p.tether_active = true
+                p.tether_tier = BOSS_TETHER_TIER
+                p.tether_haunt_id = BOSS_HAUNT_ID
+                p.tether_x = this.boss_x
+                p.tether_y = this.boss_y
+                p.provoked_until = this.tick + PROVOKE_TICKS
+                return
+            }
+            if tier > 4 {
+                write_reject(p.events, C_TETHER, R_BAD_INPUT)
+                return
+            }
+            if this.tick < p.overheat_until {
+                write_reject(p.events, C_TETHER, R_RATE_LIMIT)
+                return
+            }
+            if is_in_sanctuary(p.x, p.y) {
+                write_reject(p.events, C_TETHER, R_SANCTUARY)
+                return
+            }
+            if p.stream_lv < ghost_min_stream(tier) {
+                write_reject(p.events, C_TETHER, R_ZONE_LOCKED)
+                return
+            }
+            if p.plasma >= tank_cap(p.tank_lv) {
+                write_reject(p.events, C_TETHER, R_TANK_FULL)
+                return
+            }
+            let gx = clamp_f32(ev.dx, 0.0, WORLD_SIZE)
+            let gy = clamp_f32(ev.dy, 0.0, WORLD_SIZE)
+            if is_in_sanctuary(gx, gy) {
+                write_reject(p.events, C_TETHER, R_SANCTUARY)
+                return
+            }
+            let max_r = beam_reach(p.reach_lv) + 45.0
+            let dx = gx - p.x
+            let dy = gy - p.y
+            if dx * dx + dy * dy > max_r * max_r {
+                p.tether_active = false
+                p.tether_progress = 0.0
+                return
+            }
+            let rm1 = this.max_rift_tier_at(gx, gy, 60.0)
+            let rm2 = this.max_rift_tier_at(p.x, p.y, 60.0)
+            let rift_max = rm1 > rm2 ? rm1 : rm2
+            if !tier_allowed_at(tier, gy, p.layer, rift_max) {
+                write_reject(p.events, C_TETHER, R_ZONE_LOCKED)
+                return
+            }
+            // Keep existing progress if updating position of the same wrangled ghost!
+            let same_ghost = p.tether_active && p.tether_tier == tier && p.tether_haunt_id == ev.seq
+            if same_ghost {
+                let gdx = gx - p.tether_x
+                let gdy = gy - p.tether_y
+                if gdx * gdx + gdy * gdy > 110.0 * 110.0 : same_ghost = false
+            }
+            p.tether_active = true
+            p.tether_tier = tier
+            p.tether_haunt_id = ev.seq
+            p.tether_x = gx
+            p.tether_y = gy
+            p.provoked_until = this.tick + PROVOKE_TICKS
+            if !same_ghost {
+                p.tether_progress = 0.0
+                if p.atk_cd < 12 : p.atk_cd = 12
+            }
+            return
+        }
+        if ev.op == C_TRAP {
+            if this.tick < p.knockout_until {
+                write_reject(p.events, C_TRAP, R_BAD_STATE)
+                return
+            }
+            if p.trap_lv == 0 {
+                write_reject(p.events, C_TRAP, R_ZONE_LOCKED)
+                return
+            }
+            if this.tick < p.trap_ready_tick {
+                write_reject(p.events, C_TRAP, R_RATE_LIMIT)
+                return
+            }
+            p.trap_x = p.x
+            p.trap_y = p.y
+            p.trap_until = this.tick + 90
+            p.trap_ready_tick = this.tick + trap_cooldown_ticks(p.trap_lv)
+            p.provoked_until = this.tick + PROVOKE_TICKS
+            p.send_profile(PROF_TRAP_OK, trap_cooldown_ticks(p.trap_lv))
+            return
+        }
+        if ev.op == C_CHEST {
+            let idx = ev.arg0.to(uint)
+            if idx >= NUM_CHESTS {
+                write_reject(p.events, C_CHEST, R_BAD_INPUT)
+                return
+            }
+            let bit: u32 = 1 << idx.to(u32)
+            if (p.chests_mask & bit) != 0 {
+                write_reject(p.events, C_CHEST, R_MAX_LEVEL)
+                return
+            }
+            if idx >= 17 && p.layer < 1 {
+                write_reject(p.events, C_CHEST, R_LAYER_LOCKED)
+                return
+            }
+            let dx = p.x - chest_x(idx)
+            let dy = p.y - chest_y(idx)
+            if dx * dx + dy * dy > CHEST_INTERACT_R * CHEST_INTERACT_R {
+                write_reject(p.events, C_CHEST, R_NOT_AT_PORTAL)
+                return
+            }
+            let reward = chest_reward(idx)
+            p.chests_mask |= bit
+            p.cash += reward.to(u64)
+            this.sync_player_account(p, false)
+            p.send_profile(PROF_CHEST, reward)
+            return
+        }
+        if ev.op == C_DEPOSIT {
+            if p.plasma == 0 {
+                write_reject(p.events, C_DEPOSIT, R_TANK_EMPTY)
+                return
+            }
+            let at_portal = is_near_portal(p.x, p.y)
+            let at_rift = this.is_at_any_rift(p.x, p.y)
+            if !at_portal && !at_rift {
+                write_reject(p.events, C_DEPOSIT, R_NOT_AT_PORTAL)
+                return
+            }
+            let cap = tank_cap(p.tank_lv)
+            let was_full = p.plasma >= cap
+            let earned = p.plasma.to(u64)
+            // +20% Full-Tank Overcharge Bonus!
+            if was_full : earned = (earned * 120) / 100
+            // +25% Mega-Rift Risk Bonus!
+            if at_rift : earned = (earned * 125) / 100
+            p.plasma = 0
+            p.cash += earned
+            // Heal shields at Hell-Portal!
+            p.hp = armor_max_hp(p.armor_lv)
+            let delta32: u32 = earned > 0xFFFFFFFF ? 0xFFFFFFFF : earned.to(u32)
+            let reason: u8 = PROF_DEPOSITED
+            if at_rift : reason = PROF_DEPOSITED_RIFT
+            else if was_full : reason = PROF_DEPOSITED_FULL
+            this.sync_player_account(p, false)
+            p.send_profile(reason, delta32)
+            return
+        }
+        if ev.op == C_BUY_UPGRADE {
+            // Buy upgrades ANYWHERE using Plasma (spends carried tank plasma first, then safe vaulted plasma!)
+            let uid = ev.arg0
+            let total_plasma = p.cash + p.plasma.to(u64)
+            if uid == UPG_CRYPT_CLOAK {
+                if (p.unlocked_layers & 2) != 0 {
+                    write_reject(p.events, C_BUY_UPGRADE, R_MAX_LEVEL)
+                    return
+                }
+                if total_plasma < COST_CRYPT_CLOAK {
+                    write_reject(p.events, C_BUY_UPGRADE, R_NO_MONEY)
+                    return
+                }
+                let rem: u64 = COST_CRYPT_CLOAK
+                let from_tank: u64 = p.plasma.to(u64) >= rem ? rem : p.plasma.to(u64)
+                p.plasma -= from_tank.to(u32)
+                p.cash -= (rem - from_tank)
+                p.unlocked_layers |= 2
+                this.sync_player_account(p, false)
+                p.send_profile(PROF_UPGRADED, uid.to(u32))
+                write_feed(this.bcast, FEED_MAX_GEAR, p.id, p.name, uid.to(u16))
+                return
+            }
+            if uid > UPG_REGEN {
+                write_reject(p.events, C_BUY_UPGRADE, R_BAD_INPUT)
+                return
+            }
+            let cur_lv: u8 = 0
+            if uid == UPG_STREAM : cur_lv = p.stream_lv
+            else if uid == UPG_REACH : cur_lv = p.reach_lv
+            else if uid == UPG_COOLER : cur_lv = p.cooler_lv
+            else if uid == UPG_TANK : cur_lv = p.tank_lv
+            else if uid == UPG_ARMOR : cur_lv = p.armor_lv
+            else if uid == UPG_TRAP : cur_lv = p.trap_lv
+            else : cur_lv = p.regen_lv
+
+            let max_lv = upgrade_max_lv(uid)
+            if cur_lv >= max_lv {
+                write_reject(p.events, C_BUY_UPGRADE, R_MAX_LEVEL)
+                return
+            }
+            let cost = upgrade_cost(uid, cur_lv)
+            if total_plasma < cost {
+                write_reject(p.events, C_BUY_UPGRADE, R_NO_MONEY)
+                return
+            }
+            let from_tank: u64 = p.plasma.to(u64) >= cost ? cost : p.plasma.to(u64)
+            p.plasma -= from_tank.to(u32)
+            p.cash -= (cost - from_tank)
+            let new_lv = cur_lv + 1
+            if uid == UPG_STREAM : p.stream_lv = new_lv
+            else if uid == UPG_REACH : p.reach_lv = new_lv
+            else if uid == UPG_COOLER : p.cooler_lv = new_lv
+            else if uid == UPG_TANK : p.tank_lv = new_lv
+            else if uid == UPG_ARMOR {
+                p.armor_lv = new_lv
+                p.hp = armor_max_hp(new_lv)
+            } else if uid == UPG_TRAP {
+                p.trap_lv = new_lv
+            } else {
+                p.regen_lv = new_lv
+                if p.hp < armor_max_hp(p.armor_lv) {
+                    let target_t = this.tick + regen_interval_ticks(new_lv)
+                    if p.next_regen_tick == 0 || p.next_regen_tick > target_t : p.next_regen_tick = target_t
+                }
+            }
+
+            this.sync_player_account(p, false)
+            p.send_profile(PROF_UPGRADED, uid.to(u32))
+            if new_lv == max_lv {
+                write_feed(this.bcast, FEED_MAX_GEAR, p.id, p.name, uid.to(u16))
+            }
+            return
+        }
+        if ev.op == C_AUTH {
+            if isset(p.account) : return
+            if is_valid_hex_token(ev.text) {
+                let h = this.accounts.hash_token(ev.text)
+                let existing = this.accounts.accounts.get(h) !? null
+                if isset(existing) {
+                    // Cleanly hand off from any previous open tab/connection using the same token
+                    if existing.active_conn != 0 && existing.active_conn != p.conn {
+                        let old_slot = this.conn_slot.get(existing.active_conn) !? uint.$max
+                        if old_slot != uint.$max {
+                            let old_p = this.players.get(old_slot) !? null
+                            if isset(old_p) && old_p.conn == existing.active_conn {
+                                this.sync_player_account(old_p, true)
+                                old_p.account = null
+                            }
+                        }
+                    }
+                    p.cash = existing.cash
+                    p.stream_lv = existing.stream_lv
+                    p.reach_lv = existing.reach_lv
+                    p.cooler_lv = existing.cooler_lv
+                    p.tank_lv = existing.tank_lv
+                    p.armor_lv = existing.armor_lv
+                    p.trap_lv = existing.trap_lv
+                    p.regen_lv = existing.regen_lv
+                    p.unlocked_layers = existing.unlocked_layers | this.map.free_mask
+                    p.chests_mask = existing.chests_mask
+                    p.has_crown = existing.has_crown
+                    p.hp = armor_max_hp(p.armor_lv)
+                    let cap = tank_cap(p.tank_lv)
+                    p.plasma = existing.plasma > cap ? cap : existing.plasma
+                    existing.active_conn = p.conn
+                    p.account = existing
+                    write_auth(p.events, ev.text)
+                    p.send_profile(PROF_RESTORED, 0)
+                    return
+                }
+            }
+            let tok = this.accounts.generate_token()
+            let h = this.accounts.hash_token(tok)
+            let acc = SavedAccount {
+                token_hash: h
+                unlocked_layers: p.unlocked_layers
+                active_conn: p.conn
+            }
+            this.accounts.accounts.set(h, acc)
+            p.account = acc
+            this.sync_player_account(p, false)
+            write_auth(p.events, tok)
+            return
+        }
+        if ev.op == C_CHAT {
+            if this.tick < p.chat_ready_tick {
+                write_reject(p.events, C_CHAT, R_RATE_LIMIT)
+                return
+            }
+            let txt = clean_chat(ev.text)
+            if txt.is_empty() : return
+            p.chat_ready_tick = this.tick + CHAT_COOLDOWN_TICKS
+
+            let coff = this.all_chats_len
+            let clen = txt.bytes
+            lock mut this.snap_lock as s {
+                while s.all_chats.length < coff + clen : s.all_chats.append(0)
+                let ci: uint = 0
+                while ci < clen {
+                    s.all_chats[coff + ci] = txt[ci]
+                    ci++
+                }
+                s.slot_chat_off[slot] = coff
+                s.slot_chat_len[slot] = clen
+            }
+            this.all_chats_len = coff + clen
+            this.has_chats = true
+            return
+        }
+    }
+
+    fn spawn_bullet(p: Player, x: f32, y: f32, ang: f64, speed: f32, r: f32, ttl: u16) {
+        if p.hazards.length >= 24 : return
+        let vx = (math.cos(ang) * speed.to(f64)).to(f32)
+        let vy = (math.sin(ang) * speed.to(f64)).to(f32)
+        p.hazards.append(ServerHazard { kind: 0, x: x, y: y, vx: vx, vy: vy, r: r, ttl: ttl })
+        write_hazard(p.unrel, 0, x, y, vx, vy, r.to(u8))
+    }
+
+    fn spawn_ring(p: Player, x: f32, y: f32, r: f32, telegraph_ticks: u16, color_id: u8) {
+        if p.hazards.length >= 24 : return
+        p.hazards.append(ServerHazard { kind: 1, x: x, y: y, r: r, ttl: telegraph_ticks })
+        write_hazard(p.unrel, 1, x, y, r, telegraph_ticks.to(f32) * 0.05, color_id)
+    }
+
+    fn damage_player(p: Player) {
+        if is_in_sanctuary(p.x, p.y) || this.tick < p.invuln_until : return
+        p.invuln_until = this.tick + armor_invuln_ticks(p.armor_lv)
+        if p.hp > 1 {
+            p.hp -= 1
+            p.send_profile(PROF_HIT, 1)
+            return
+        }
+        if this.no_death {
+            p.send_profile(PROF_HIT, 0)
+            return
+        }
+        // Knocked out! Lose all unbanked plasma and enter 20s spectral recovery (no teleport, cannot attack)
+        let lost = p.plasma
+        p.plasma = 0
+        p.hp = armor_max_hp(p.armor_lv)
+        p.knockout_until = this.tick + KNOCKOUT_TICKS
+        p.invuln_until = this.tick + KNOCKOUT_TICKS
+        p.provoked_until = 0
+        p.tether_active = false
+        p.tether_progress = 0.0
+        p.tether_haunt_id = 0xFFFF
+        p.beam_until = 0
+        p.heat = 0.0
+        p.overheat_until = 0
+        p.ambient_cd = 30
+        p.hazards.clear()
+        this.sync_player_account(p, false)
+        p.send_profile(PROF_KNOCKOUT, lost)
+    }
+
+    fn fire_tier_volley(p: Player, tier: u8, ox: f32, oy: f32) {
+        let ang = math.atan2((p.y - oy).to(f64), (p.x - ox).to(f64))
+        if tier == 1 {
+            this.spawn_bullet(p, ox, oy, ang, 150.0, 6.0, 44)
+        } else if tier == 2 {
+            // Banshee: 2 crimson bullets + fast red curse ring!
+            this.spawn_bullet(p, ox, oy, ang - 0.18, 170.0, 6.4, 42)
+            this.spawn_bullet(p, ox, oy, ang + 0.18, 170.0, 6.4, 42)
+            this.spawn_ring(p, p.x, p.y, 42.0, 18, 0)
+        } else if tier == 3 {
+            // Revenant: 3 crimson bullets + gold curse ring!
+            this.spawn_bullet(p, ox, oy, ang - 0.28, 165.0, 6.5, 44)
+            this.spawn_bullet(p, ox, oy, ang, 165.0, 6.5, 44)
+            this.spawn_bullet(p, ox, oy, ang + 0.28, 165.0, 6.5, 44)
+            this.spawn_ring(p, p.x, p.y, 44.0, 21, 1)
+        } else {
+            // Abyssal Lord: 5 crimson bullets + curse ring!
+            this.spawn_bullet(p, ox, oy, ang - 0.42, 175.0, 7.0, 48)
+            this.spawn_bullet(p, ox, oy, ang - 0.21, 175.0, 7.0, 48)
+            this.spawn_bullet(p, ox, oy, ang, 175.0, 7.0, 48)
+            this.spawn_bullet(p, ox, oy, ang + 0.21, 175.0, 7.0, 48)
+            this.spawn_bullet(p, ox, oy, ang + 0.42, 175.0, 7.0, 48)
+            this.spawn_ring(p, p.x, p.y, 48.0, 20, 0)
+        }
+    }
+
+    fn is_haunt_captured(p: Player, hid: u32, tick: u32) bool {
+        let i: uint = 0
+        while i < p.captured_haunts.length {
+            let ch = p.captured_haunts.get(i) ! break
+            if ch.id == hid && tick < ch.respawn_tick : return true
+            i++
+        }
+        return false
+    }
+
+    fn mark_nearest_haunt_captured(p: Player, tx: f32, ty: f32, tick: u32) {
+        // Prune expired entries first
+        let pi: uint = p.captured_haunts.length
+        while pi > 0 {
+            pi--
+            let ch = p.captured_haunts.get(pi) ! continue
+            if tick >= ch.respawn_tick : p.captured_haunts.remove(pi)
+        }
+
+        let best_id: u32 = 0xFFFFFFFF
+        let best_d2: f32 = 160.0 * 160.0
+        let best_respawn: u32 = tick + 280
+
+        let hi: uint = 0
+        while hi < this.haunts.length {
+            let h = this.haunts.get(hi) ! break
+            if h.layer == p.layer && !this.is_haunt_captured(p, h.id, tick) {
+                let adx = h.ax - tx
+                let ady = h.ay - ty
+                if adx >= -240.0 && adx <= 240.0 && ady >= -240.0 && ady <= 240.0 {
+                    let gx, gy = haunt_pos_at(h, tick)
+                    let dx = gx - tx
+                    let dy = gy - ty
+                    let d2 = dx * dx + dy * dy
+                    if d2 < best_d2 {
+                        best_d2 = d2
+                        best_id = h.id
+                        best_respawn = tick + 280
+                    }
+                }
+            }
+            hi++
+        }
+
+        if p.layer == 0 {
+            let ri: uint = 0
+            while ri < this.rifts.length {
+                let rf = this.rifts.get(ri) ! break
+                let rdx = rf.x - tx
+                let rdy = rf.y - ty
+                if rdx * rdx + rdy * rdy <= (rf.r + 180.0) * (rf.r + 180.0) {
+                    let si: uint = 0
+                    while si < 8 {
+                        let rid: u32 = 10000 + (ri * 16 + si).to(u32)
+                        if !this.is_haunt_captured(p, rid, tick) {
+                            let gx, gy = rift_monster_pos(rf, ri, si, tick)
+                            let dx = gx - tx
+                            let dy = gy - ty
+                            let d2 = dx * dx + dy * dy
+                            if d2 < best_d2 {
+                                best_d2 = d2
+                                best_id = rid
+                                best_respawn = tick + 170
+                            }
+                        }
+                        si++
+                    }
+                }
+                ri++
+            }
+        }
+
+        if best_id != 0xFFFFFFFF {
+            p.captured_haunts.append(CapturedHaunt { id: best_id, respawn_tick: best_respawn })
+        }
+    }
+
+    fn mark_haunt_captured_by_id(p: Player, hid: u32, tick: u32) {
+        let pi: uint = p.captured_haunts.length
+        while pi > 0 {
+            pi--
+            let ch = p.captured_haunts.get(pi) ! continue
+            if tick >= ch.respawn_tick || ch.id == hid : p.captured_haunts.remove(pi)
+        }
+        let respawn_tick = tick + (hid >= 10000 ? 170 : 280)
+        p.captured_haunts.append(CapturedHaunt { id: hid, respawn_tick: respawn_tick })
+    }
+
+    // Find the nearest real, alive, ON-SCREEN hostile monster in sight range!
+    // Wisps (tier 0) never attack; Shades (tier 1) & Banshees (tier 2) attack only if the player attacked in the last 30s;
+    // Revenants (tier 3) & Abyssal Lords (tier 4) are always aggressive on sight.
+    // Vertical clamp |gy - p.y| <= 128m guarantees the shooter is always visible at ZOOM=2.35!
+    fn find_aggro_monster(p: Player, tick: u32) (u8, f32, f32) {
+        let provoked = tick < p.provoked_until
+        let min_tier: u8 = provoked ? 1 : 3
+        let best_tier: u8 = 0
+        let best_x: f32 = 0.0
+        let best_y: f32 = 0.0
+        let best_d2: f32 = 1e18
+
+        let has_trap = p.trap_lv > 0 && tick < p.trap_until
+        let trap_r2 = has_trap ? (trap_rad(p.trap_lv) + 36.0) * (trap_rad(p.trap_lv) + 36.0) : 0.0
+
+        // 1. Check persistent world haunts via O(1) spatial bucket lookup (tier >= 3 fast-grid when unprovoked!)
+        let cell = haunt_grid_coord(p.y) * HAUNT_GRID_DIM + haunt_grid_coord(p.x)
+        let ha = provoked ? this.haunt_cell_start[cell].to(uint) : this.haunt_hi_cell_start[cell].to(uint)
+        let hb = provoked ? this.haunt_cell_start[cell + 1].to(uint) : this.haunt_hi_cell_start[cell + 1].to(uint)
+        let ci = ha
+        while ci < hb {
+            let hi = (provoked ? this.haunt_cell_items[ci] : this.haunt_hi_cell_items[ci]).to(uint)
+            let h = this.haunts.get(hi) ! break
+            if h.layer == p.layer {
+                let adx = h.ax - p.x
+                let ady = h.ay - p.y
+                if adx >= -240.0 && adx <= 240.0 && ady >= -210.0 && ady <= 210.0 {
+                    if !this.is_haunt_captured(p, h.id, tick) {
+                        let gx, gy = haunt_pos_at(h, tick)
+                        let dy = gy - p.y
+                        if dy >= -128.0 && dy <= 128.0 {
+                            let sight: f32 = h.tier == 1 ? 135.0 : (h.tier == 2 ? 148.0 : (h.tier == 3 ? 158.0 : 168.0))
+                            let dx = gx - p.x
+                            let d2 = dx * dx + dy * dy
+                            if d2 <= sight * sight && d2 < best_d2 && !is_in_sanctuary(gx, gy) {
+                                let stunned = false
+                                if has_trap {
+                                    let tdx = gx - p.trap_x
+                                    let tdy = gy - p.trap_y
+                                    if tdx * tdx + tdy * tdy <= trap_r2 : stunned = true
+                                }
+                                if !stunned {
+                                    best_d2 = d2
+                                    best_tier = h.tier
+                                    best_x = gx
+                                    best_y = gy
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ci++
+        }
+
+        // 2. Check active Hell-Rift monsters (Layer 0; Rift 0 only spawns tiers 0..1 so skip when unprovoked)
+        if p.layer == 0 {
+            let ri: uint = provoked ? 0 : 1
+            while ri < this.rifts.length {
+                let rf = this.rifts.get(ri) ! break
+                let rdx = rf.x - p.x
+                let rdy = rf.y - p.y
+                let rmax = rf.r + 200.0
+                if rdx * rdx + rdy * rdy <= rmax * rmax {
+                    let si: uint = 0
+                    while si < 8 {
+                        let rid: u32 = 10000 + (ri * 16 + si).to(u32)
+                        if !this.is_haunt_captured(p, rid, tick) {
+                            let tier = rift_monster_tier(ri, si)
+                            if tier >= min_tier {
+                                let gx, gy = rift_monster_pos(rf, ri, si, tick)
+                                let dy = gy - p.y
+                                if dy >= -128.0 && dy <= 128.0 {
+                                    let sight: f32 = tier == 1 ? 135.0 : (tier == 2 ? 148.0 : (tier == 3 ? 158.0 : 168.0))
+                                    let dx = gx - p.x
+                                    let d2 = dx * dx + dy * dy
+                                    if d2 <= sight * sight && d2 < best_d2 && !is_in_sanctuary(gx, gy) {
+                                        let stunned = false
+                                        if has_trap {
+                                            let tdx = gx - p.trap_x
+                                            let tdy = gy - p.trap_y
+                                            if tdx * tdx + tdy * tdy <= trap_r2 : stunned = true
+                                        }
+                                        if !stunned {
+                                            best_d2 = d2
+                                            best_tier = tier
+                                            best_x = gx
+                                            best_y = gy
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        si++
+                    }
+                }
+                ri++
+            }
+        }
+
+        return (best_tier, best_x, best_y)
+    }
+
+    fn step_player_combat(p: Player, tick: u32) {
+        // 1. Server-authoritative Tether, Pack Heat, Ghost Attacks & Capture Completion (plus Shared World Boss DPS!)
+        if p.tether_active {
+            if p.tether_tier == BOSS_TETHER_TIER {
+                let max_br = beam_reach(p.reach_lv) + 115.0
+                let bdx = this.boss_x - p.x
+                let bdy = this.boss_y - p.y
+                if !this.boss_alive || p.layer != 0 || is_in_sanctuary(p.x, p.y) || tick < p.overheat_until || (bdx * bdx + bdy * bdy) > max_br * max_br {
+                    p.tether_active = false
+                    p.tether_progress = 0.0
+                    p.tether_haunt_id = 0xFFFF
+                } else {
+                    p.beam_until = tick + 4
+                    p.provoked_until = tick + PROVOKE_TICKS
+                    p.tether_x = this.boss_x
+                    p.tether_y = this.boss_y
+
+                    let cool_factor: f32 = 1.0 - p.cooler_lv.to(f32) * 0.13
+                    let hrate: f32 = 38.0 * cool_factor
+                    if hrate < 12.0 : hrate = 12.0
+                    p.heat += hrate * 0.05
+                    if p.heat >= 100.0 {
+                        p.heat = 100.0
+                        p.overheat_until = tick + 48
+                        p.tether_active = false
+                        p.tether_progress = 0.0
+                        p.tether_haunt_id = 0xFFFF
+                        p.send_profile(PROF_OVERHEAT, 48)
+                    } else {
+                        // Damage the Shared World Boss (200..600 DPS based on Proton Stream level!)
+                        let dmg: u32 = 10 + p.stream_lv.to(u32) * 4
+                        this.boss_damagers.set(p.id, true)
+                        if this.boss_hp > dmg {
+                            this.boss_hp -= dmg
+                        } else {
+                            this.defeat_boss(p, tick)
+                        }
+                    }
+                }
+            } else {
+                let cap = tank_cap(p.tank_lv)
+                let max_r = beam_reach(p.reach_lv) + 60.0
+                let tdx = p.tether_x - p.x
+                let tdy = p.tether_y - p.y
+                if is_in_sanctuary(p.x, p.y) || tick < p.overheat_until || p.plasma >= cap || (tdx * tdx + tdy * tdy) > max_r * max_r {
+                    p.tether_active = false
+                    p.tether_progress = 0.0
+                } else {
+                    p.beam_until = tick + 4
+                    p.provoked_until = tick + PROVOKE_TICKS
+
+                    // Build Pack Heat on server (cannot bypass Overheat!)
+                    let cool_factor: f32 = 1.0 - p.cooler_lv.to(f32) * 0.13
+                    let hrate: f32 = 42.0 * cool_factor
+                    if hrate < 14.0 : hrate = 14.0
+                    p.heat += hrate * 0.05
+                    if p.heat >= 100.0 {
+                        p.heat = 100.0
+                        p.overheat_until = tick + 48
+                        p.tether_active = false
+                        p.tether_progress = 0.0
+                        p.send_profile(PROF_OVERHEAT, 48)
+                    } else {
+                        // Check if stunned by player's server-tracked Electro-Trap
+                        let trapped = false
+                        if p.trap_lv > 0 && tick < p.trap_until {
+                            let tx = p.tether_x - p.trap_x
+                            let ty = p.tether_y - p.trap_y
+                            let tr = trap_rad(p.trap_lv) + 40.0
+                            if tx * tx + ty * ty <= tr * tr : trapped = true
+                        }
+
+                        // Server fires authoritative hostile bullets & curse rings while wrangling tier >= 1!
+                        if !trapped && p.tether_tier >= 1 {
+                            if p.atk_cd > 0 {
+                                p.atk_cd -= 1
+                            }
+                            if p.atk_cd == 0 {
+                                if p.tether_tier == 1 : p.atk_cd = 34
+                                else if p.tether_tier == 2 : p.atk_cd = 28
+                                else if p.tether_tier == 3 : p.atk_cd = 30
+                                else : p.atk_cd = 26
+                                this.fire_tier_volley(p, p.tether_tier, p.tether_x, p.tether_y)
+                            }
+                        }
+
+                        // Advance server-authoritative capture progress
+                        let speed_mult: f32 = 1.0 + p.stream_lv.to(f32) * 0.22
+                        let trap_mult: f32 = trapped ? 2.0 : 1.0
+                        p.tether_progress += (speed_mult * trap_mult * 0.05) / ghost_pull_sec(p.tether_tier)
+                        if p.tether_progress >= 1.0 {
+                            let tier = p.tether_tier
+                            let in_rift = this.is_in_any_rift(p.tether_x, p.tether_y, 60.0) || this.is_in_any_rift(p.x, p.y, 60.0)
+                            let base = ghost_plasma(tier)
+                            let zpct = layer_zone_pct(p.layer)
+                            let rmult: u32 = in_rift ? 3 : 1
+                            let tpct: u32 = trapped ? 125 : 100
+                            let gain = (base * zpct * rmult * tpct) / 10000
+                            if gain < 1 : gain = base
+                            let room = cap - p.plasma
+                            let added = gain > room ? room : gain
+                            p.plasma += added
+                            if p.tether_haunt_id != 0xFFFF {
+                                this.mark_haunt_captured_by_id(p, p.tether_haunt_id, tick)
+                            } else {
+                                this.mark_nearest_haunt_captured(p, p.tether_x, p.tether_y, tick)
+                            }
+                            p.tether_active = false
+                            p.tether_progress = 0.0
+                            p.tether_haunt_id = 0xFFFF
+                            p.beam_until = tick + BEAM_DURATION_TICKS
+                            p.send_profile(PROF_CAPTURED, added)
+                            if tier == 4 && (this.tick == 0 || this.tick - this.last_feed_tick >= FEED_COOLDOWN_TICKS) {
+                                this.last_feed_tick = this.tick
+                                write_feed(this.bcast, FEED_LORD, p.id, p.name, 4)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            if p.heat > 0.0 {
+                let cool: f32 = 34.0 + p.cooler_lv.to(f32) * 12.0
+                p.heat -= cool * 0.05
+                if p.heat < 0.0 : p.heat = 0.0
+            }
+            // Server-Authoritative On-Sight Monster Aggro (all players equally; skipped while spectral)
+            if tick >= p.knockout_until {
+                if p.ambient_cd > 0 {
+                    p.ambient_cd -= 1
+                } else if is_in_sanctuary(p.x, p.y) {
+                    p.ambient_cd = 18
+                } else {
+                    let mtier, mx, my = this.find_aggro_monster(p, tick)
+                    if mtier >= 1 {
+                        if mtier == 1 : p.ambient_cd = 42
+                        else if mtier == 2 : p.ambient_cd = 34
+                        else if mtier == 3 : p.ambient_cd = 36
+                        else : p.ambient_cd = 32
+                        this.fire_tier_volley(p, mtier, mx, my)
+                    } else {
+                        // No hostile monster in sight — re-check in 0.65s
+                        p.ambient_cd = 13
+                    }
+                }
+            }
+        }
+
+        // 2. Advance & Collide Server-Authoritative Bullets and Curse Rings!
+        let hi: uint = p.hazards.length
+        while hi > 0 {
+            hi--
+            let h = p.hazards.get(hi) ! continue
+            if h.kind == 0 {
+                h.x += h.vx * 0.05
+                h.y += h.vy * 0.05
+                if h.ttl == 0 || is_in_sanctuary(h.x, h.y) {
+                    p.hazards.remove(hi)
+                    continue
+                }
+                h.ttl -= 1
+                let dx = h.x - p.x
+                let dy = h.y - p.y
+                let hr = h.r + 9.0
+                if dx * dx + dy * dy <= hr * hr && !is_in_sanctuary(p.x, p.y) {
+                    p.hazards.remove(hi)
+                    this.damage_player(p)
+                    if p.hazards.length == 0 : break
+                }
+            } else {
+                if h.ttl > 1 {
+                    h.ttl -= 1
+                } else {
+                    let dx = h.x - p.x
+                    let dy = h.y - p.y
+                    let hr = h.r
+                    p.hazards.remove(hi)
+                    if dx * dx + dy * dy <= hr * hr && !is_in_sanctuary(p.x, p.y) {
+                        this.damage_player(p)
+                        if p.hazards.length == 0 : break
+                    }
+                }
+            }
+        }
+    }
+
+    fn defeat_boss(killer: Player, tick: u32) {
+        this.boss_hp = 0
+        this.boss_alive = false
+        this.boss_respawn_tick = tick + BOSS_RESPAWN_TICKS
+        this.boss_hazards.clear()
+
+        let slayers: u16 = 0
+        let i: uint = 0
+        let n = this.players.length
+        while i < n {
+            let pl = this.players.get(i) !? null
+            if isset(pl) {
+                if pl.tether_active && pl.tether_tier == BOSS_TETHER_TIER {
+                    pl.tether_active = false
+                    pl.tether_progress = 0.0
+                    pl.tether_haunt_id = 0xFFFF
+                }
+                if this.boss_damagers.has(pl.id) {
+                    pl.has_crown = true
+                    pl.cash += BOSS_REWARD_PLASMA
+                    this.sync_player_account(pl, false)
+                    pl.send_profile(PROF_BOSS_KILL, BOSS_REWARD_PLASMA)
+                    slayers += 1
+                }
+            }
+            i++
+        }
+        this.boss_damagers.clear()
+        write_boss(this.bcast, false, this.boss_x, this.boss_y, 0, BOSS_MAX_HP, BOSS_RESPAWN_TICKS)
+        write_feed(this.bcast, FEED_BOSS_KILL, killer.id, killer.name, slayers)
+    }
+
+    fn spawn_boss_bullet(notify: Array[Player], x: f32, y: f32, ang: f64, speed: f32, r: f32, ttl: u16) {
+        if this.boss_hazards.length >= 96 : return
+        let vx = (math.cos(ang) * speed.to(f64)).to(f32)
+        let vy = (math.sin(ang) * speed.to(f64)).to(f32)
+        this.boss_hazards.append(ServerHazard { kind: 0, x: x, y: y, vx: vx, vy: vy, r: r, ttl: ttl })
+        let i: uint = 0
+        while i < notify.length {
+            let pl = notify.get(i) ! break
+            write_hazard(pl.unrel, 0, x, y, vx, vy, r.to(u8))
+            i++
+        }
+    }
+
+    fn spawn_boss_ring(notify: Array[Player], x: f32, y: f32, r: f32, telegraph_ticks: u16, color_id: u8) {
+        if this.boss_hazards.length >= 96 : return
+        this.boss_hazards.append(ServerHazard { kind: 1, x: x, y: y, r: r, ttl: telegraph_ticks })
+        let i: uint = 0
+        while i < notify.length {
+            let pl = notify.get(i) ! break
+            write_hazard(pl.unrel, 1, x, y, r, telegraph_ticks.to(f32) * 0.05, color_id)
+            i++
+        }
+    }
+
+    fn step_boss(tick: u32, nearest: ?Player) {
+        if !this.boss_alive {
+            if tick >= this.boss_respawn_tick {
+                this.boss_alive = true
+                this.boss_hp = BOSS_MAX_HP
+                this.boss_x = BOSS_HOME_X
+                this.boss_y = BOSS_HOME_Y
+                this.boss_atk_cd = 40
+                this.boss_atk_pattern = 0
+                this.boss_hazards.clear()
+                this.boss_damagers.clear()
+                write_boss(this.bcast, true, this.boss_x, this.boss_y, this.boss_hp, BOSS_MAX_HP, 0)
+                write_feed(this.bcast, FEED_BOSS_SPAWN, 0, "THE PHANTOM EMPEROR", 0)
+            }
+            return
+        }
+
+        let fighters = this.boss_fighters
+        let notify = this.boss_notify
+
+        // Shared Boss Attack Patterns (broadcast identically to every player in the arena!)
+        if fighters.length > 0 {
+            if this.boss_atk_cd > 0 : this.boss_atk_cd -= 1
+            if this.boss_atk_cd == 0 {
+                this.boss_atk_cd = 42
+                let pat = this.boss_atk_pattern % 3
+                this.boss_atk_pattern += 1
+                if pat == 0 {
+                    // Pattern 0: 12-bolt spinning Crimson Nova
+                    this.boss_nova_rot += 0.27
+                    let k: uint = 0
+                    while k < 12 {
+                        let a = this.boss_nova_rot + (k.to(f64) / 12.0) * math.TAU
+                        this.spawn_boss_bullet(notify, this.boss_x, this.boss_y, a, 162.0, 7.5, 58)
+                        k++
+                    }
+                } else if pat == 1 {
+                    // Pattern 1: 7-bolt aimed crimson fan at nearest fighter
+                    let tgt = nearest
+                    if isset(tgt) {
+                        let base_a = math.atan2((tgt.y - this.boss_y).to(f64), (tgt.x - this.boss_x).to(f64))
+                        let k: int = -3
+                        while k <= 3 {
+                            this.spawn_boss_bullet(notify, this.boss_x, this.boss_y, base_a + k.to(f64) * 0.17, 185.0, 7.2, 54)
+                            k++
+                        }
+                    }
+                } else {
+                    // Pattern 2: Up to 3 shared 52m Cataclysm Rings on fighters + 6-bolt burst
+                    let rc: uint = fighters.length < 3 ? fighters.length : 3
+                    let rj: uint = 0
+                    while rj < rc {
+                        let fp = fighters.get(rj) ! break
+                        this.spawn_boss_ring(notify, fp.x, fp.y, 52.0, 22, rj == 0 ? 1 : 0)
+                        rj++
+                    }
+                    let k: uint = 0
+                    while k < 6 {
+                        let a = this.boss_nova_rot + (k.to(f64) / 6.0) * math.TAU
+                        this.spawn_boss_bullet(notify, this.boss_x, this.boss_y, a, 150.0, 7.0, 56)
+                        k++
+                    }
+                }
+            }
+        } else {
+            if this.boss_atk_cd < 20 : this.boss_atk_cd = 20
+        }
+
+        // Advance & collide shared Boss bullets & rings against EVERY player in the arena!
+        let hi: uint = this.boss_hazards.length
+        while hi > 0 {
+            hi--
+            let h = this.boss_hazards.get(hi) ! continue
+            if h.kind == 0 {
+                h.x += h.vx * 0.05
+                h.y += h.vy * 0.05
+                if h.ttl == 0 || h.x < 10.0 || h.x > WORLD_SIZE - 10.0 || h.y < 10.0 || h.y > WORLD_SIZE - 10.0 {
+                    this.boss_hazards.remove(hi)
+                    continue
+                }
+                h.ttl -= 1
+                let hr = h.r + 9.0
+                let hr2 = hr * hr
+                let fi: uint = 0
+                while fi < fighters.length {
+                    let fp = fighters.get(fi) ! break
+                    let dx = h.x - fp.x
+                    let dy = h.y - fp.y
+                    if dx * dx + dy * dy <= hr2 {
+                        this.damage_player(fp)
+                    }
+                    fi++
+                }
+            } else {
+                if h.ttl > 1 {
+                    h.ttl -= 1
+                } else {
+                    let r2 = h.r * h.r
+                    let fi: uint = 0
+                    while fi < fighters.length {
+                        let fp = fighters.get(fi) ! break
+                        let dx = h.x - fp.x
+                        let dy = h.y - fp.y
+                        if dx * dx + dy * dy <= r2 {
+                            this.damage_player(fp)
+                        }
+                        fi++
+                    }
+                    this.boss_hazards.remove(hi)
+                }
+            }
+        }
+
+        // Sync live shared Boss HP & position to nearby players at 5 Hz
+        if notify.length > 0 && (tick % 4) == 0 {
+            let ni: uint = 0
+            while ni < notify.length {
+                let pl = notify.get(ni) ! break
+                write_boss(pl.events, true, this.boss_x, this.boss_y, this.boss_hp, BOSS_MAX_HP, 0)
+                ni++
+            }
+        }
+    }
+
+    fn step_sim() {
+        let k = (this.tick / HOTSPOT_EVERY_TICKS).to(u64)
+        if k > this.hotspot_k {
+            while this.hotspot_k < k {
+                this.hotspot.advance(this.map)
+                this.hotspot_k += 1
+            }
+            write_hotspot(this.bcast, this.tick, this.hotspot.x.to(f32), this.hotspot.y.to(f32), HOTSPOT_RADIUS)
+        }
+
+        // Cycle any expired staggered Hell-Rifts independently
+        let rift_changed = false
+        let ri: uint = 0
+        while ri < this.rifts.length {
+            let rf = this.rifts.get(ri) ! break
+            if this.tick >= rf.expires_tick {
+                this.place_rift(ri)
+                rf.expires_tick = this.tick + rf.lifetime
+                rift_changed = true
+            }
+            ri++
+        }
+        if rift_changed {
+            write_rifts(this.bcast, this.rifts)
+        }
+
+        let tick = this.tick
+        let heal_tick = (tick % 40) == 0
+        let n = this.players.length
+        let map = this.map
+
+        let boss_live = this.boss_alive
+        let bx: f32 = this.boss_x
+        let by: f32 = this.boss_y
+        if boss_live {
+            let bt = tick.to(f64) * 0.05
+            bx = BOSS_HOME_X + (math.cos(bt * 0.45) * 68.0).to(f32)
+            by = BOSS_HOME_Y + (math.sin(bt * 0.65) * 34.0).to(f32)
+            this.boss_x = bx
+            this.boss_y = by
+            this.boss_fighters.clear()
+            this.boss_notify.clear()
+        }
+        let boss_max_y = by + BOSS_NOTIFY_R
+        let boss_nearest: ?Player = null
+        let boss_nearest_d2: f32 = 1e18
+        let boss_notify_r2 = BOSS_NOTIFY_R * BOSS_NOTIFY_R
+        let boss_arena_r2 = BOSS_ARENA_R * BOSS_ARENA_R
+
+        let players_v = this.players.view(0, n)
+        let i: uint = 0
+        while i < n {
+            let p = players_v[i]
+            if isset(p) {
+                if p.dir_x != 0.0 || p.dir_y != 0.0 {
+                    let nx, ny = map.step_terrain(p.x, p.y, p.dir_x, p.dir_y, p.layer)
+                    p.x = nx
+                    p.y = ny
+                }
+                // Run server-authoritative combat & ambient aggro for all players equally (fast-path when cooldown ticking)
+                if p.tether_active || p.heat > 0.0 || p.hazards.length > 0 {
+                    this.step_player_combat(p, tick)
+                } else if tick >= p.knockout_until {
+                    if p.ambient_cd > 0 {
+                        p.ambient_cd -= 1
+                    } else {
+                        this.step_player_combat(p, tick)
+                    }
+                }
+                // Slowly recharge shields when standing inside a Safe Zone
+                let max_hp = armor_max_hp(p.armor_lv)
+                if heal_tick && p.hp < max_hp && is_in_sanctuary(p.x, p.y) {
+                    p.hp += 1
+                    p.next_regen_tick = 0
+                    p.send_profile(PROF_HEALED, 1)
+                }
+                // Endgame Life Regen upgrade: restores 1 life every 20s / 10s / 5s anywhere!
+                if p.regen_lv > 0 {
+                    if p.hp < max_hp {
+                        let interval = regen_interval_ticks(p.regen_lv)
+                        if p.next_regen_tick == 0 {
+                            p.next_regen_tick = tick + interval
+                        } else if tick >= p.next_regen_tick {
+                            p.hp += 1
+                            p.next_regen_tick = p.hp < max_hp ? (tick + interval) : 0
+                            p.send_profile(PROF_HEALED, 1)
+                        }
+                    } else if p.next_regen_tick != 0 {
+                        p.next_regen_tick = 0
+                    }
+                }
+                p.flags = p.compute_flags(tick)
+                if boss_live && p.layer == 0 && p.y <= boss_max_y {
+                    let dx = p.x - bx
+                    let dy = p.y - by
+                    if dx >= -BOSS_NOTIFY_R && dx <= BOSS_NOTIFY_R && dy >= -BOSS_NOTIFY_R && dy <= BOSS_NOTIFY_R {
+                        let d2 = dx * dx + dy * dy
+                        if d2 <= boss_notify_r2 {
+                            this.boss_notify.append(p)
+                            if tick >= p.knockout_until && d2 <= boss_arena_r2 {
+                                this.boss_fighters.append(p)
+                                if d2 < boss_nearest_d2 {
+                                    boss_nearest_d2 = d2
+                                    boss_nearest = p
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            i++
+        }
+        this.step_boss(tick, boss_nearest)
+        if this.accounts.dirty && (tick % 100) == 0 {
+            this.accounts.flush_if_dirty()
+        }
+    }
+
+    fn build_grid_and_snapshot() {
+        let n = this.players.length
+        this.ensure_slot_arrays(n)
+        while this.slot_cell.length < n : this.slot_cell.append(0)
+        this.all_events_len = 0
+        this.all_unrel_len = 0
+        this.cell_count.set_all(0)
+        this.port_count.set_all(0)
+
+        let cc = this.cell_count.view(0, GRID_TOTAL)
+        let cur = this.cell_cursor.view(0, GRID_TOTAL)
+        let scell = this.slot_cell.view(0, n)
+        let pc = this.port_count.view(0, NUM_PORTS)
+        let pcur = this.port_cursor.view(0, NUM_PORTS)
+
+        lock mut this.snap_lock as s {
+            // Clear only dirty fresh_head buckets from previous tick
+            let fi: uint = 0
+            while fi < s.fresh_bins_len {
+                s.fresh_head[s.fresh_bins[fi].to(uint)] = 0
+                fi++
+            }
+            s.fresh_bins_len = 0
+
+            let s_alive = s.slot_alive.view(0, n)
+            let s_grid_idx = s.slot_grid_idx.view(0, n)
+            let s_id = s.slot_id.view(0, n)
+            let s_x = s.slot_x.view(0, n)
+            let s_y = s.slot_y.view(0, n)
+            let s_flags = s.slot_flags.view(0, n)
+            let s_layer = s.slot_layer.view(0, n)
+            let s_move_seq = s.slot_move_seq.view(0, n)
+            let s_sock = s.slot_sock.view(0, n)
+            let s_ack = s.slot_ack.view(0, n)
+            let s_recv_next = s.slot_recv_next.view(0, n)
+            let s_ev_off = s.slot_ev_off.view(0, n)
+            let s_ev_len = s.slot_ev_len.view(0, n)
+            let s_unrel_off = s.slot_unrel_off.view(0, n)
+            let s_unrel_len = s.slot_unrel_len.view(0, n)
+            let s_join_tick = s.slot_join_tick.view(0, n)
+            let fhead_v = s.fresh_head.view(0, GRID_TOTAL)
+            let fnext_v = s.fresh_next.view(0, n)
+            let fbins_v = s.fresh_bins.view(0, s.fresh_bins.length)
+
+            let tick = this.tick
+            let fbins_len: uint = 0
+            let players_v = this.players.view(0, n)
+            let total_alive: uint = 0
+            let i: uint = 0
+            while i < n {
+                let p = players_v[i]
+                if isset(p) && p.sync[SYNC_KILL] == 0 {
+                    s_alive[i] = 1
+                    s_id[i] = p.id
+                    s_x[i] = p.x
+                    s_y[i] = p.y
+                    s_flags[i] = p.flags
+                    s_layer[i] = p.layer
+                    s_move_seq[i] = p.move_seq
+                    s_ack[i] = p.sync[SYNC_ACK]
+                    s_recv_next[i] = p.sync[SYNC_RECV_NEXT]
+
+                    let ev_len = p.events.length
+                    if ev_len > 0 {
+                        let ev_off = this.all_events_len
+                        while s.all_events.length < ev_off + ev_len : s.all_events.append(0)
+                        mem.copy(p.events.view(0, ev_len), s.all_events.view(ev_off, ev_len))
+                        s_ev_off[i] = ev_off
+                        s_ev_len[i] = ev_len
+                        this.all_events_len = ev_off + ev_len
+                        p.events.clear()
+                    } else {
+                        s_ev_off[i] = 0
+                        s_ev_len[i] = 0
+                    }
+
+                    let ur_len = p.unrel.length
+                    if ur_len > 0 {
+                        let ur_off = this.all_unrel_len
+                        while s.all_unrel.length < ur_off + ur_len : s.all_unrel.append(0)
+                        mem.copy(p.unrel.view(0, ur_len), s.all_unrel.view(ur_off, ur_len))
+                        s_unrel_off[i] = ur_off
+                        s_unrel_len[i] = ur_len
+                        this.all_unrel_len = ur_off + ur_len
+                        p.unrel.clear()
+                    } else {
+                        s_unrel_off[i] = 0
+                        s_unrel_len[i] = 0
+                    }
+
+                    let cx: uint = 0
+                    if p.x > 0.0 {
+                        let t = (p.x / GRID_CELL).to(uint)
+                        cx = t >= GRID_DIM ? (GRID_DIM - 1) : t
+                    }
+                    let cy: uint = 0
+                    if p.y > 0.0 {
+                        let t = (p.y / GRID_CELL).to(uint)
+                        cy = t >= GRID_DIM ? (GRID_DIM - 1) : t
+                    }
+                    let cell = cy * GRID_DIM + cx
+                    scell[i] = cell.to(u32)
+                    cc[cell] = cc[cell] + 1
+
+                    let jt = s_join_tick[i]
+                    if tick >= jt && (tick - jt) < 4 {
+                        if fhead_v[cell] == 0 {
+                            fbins_v[fbins_len] = cell.to(u32)
+                            fbins_len += 1
+                        }
+                        fnext_v[i] = fhead_v[cell]
+                        fhead_v[cell] = (i + 1).to(u32)
+                    }
+
+                    let sk = s_sock[i].to(uint)
+                    pc[sk] = pc[sk] + 1
+                    total_alive += 1
+                } else {
+                    s_alive[i] = 0
+                }
+                i++
+            }
+            s.fresh_bins_len = fbins_len
+
+            let cstart = s.cell_start.view(0, GRID_TOTAL + 1)
+            let sum: u32 = 0
+            let c: uint = 0
+            while c < GRID_TOTAL {
+                cstart[c] = sum
+                cur[c] = sum
+                sum += cc[c]
+                c++
+            }
+            cstart[GRID_TOTAL] = sum
+
+            let pstart = s.port_start.view(0, NUM_PORTS + 1)
+            let psum: u32 = 0
+            let pi: uint = 0
+            while pi < NUM_PORTS {
+                pstart[pi] = psum
+                pcur[pi] = psum
+                psum += pc[pi]
+                pi++
+            }
+            pstart[NUM_PORTS] = psum
+
+            s.ensure_grid_cap(total_alive)
+
+            let g_slots = s.grid_slots.view(0, total_alive)
+            let g_px = s.grid_px.view(0, total_alive)
+            let g_py = s.grid_py.view(0, total_alive)
+            let g_recs = s.recs.view(0, total_alive * STATE_RECORD_SIZE)
+            let p_slots = s.port_slots.view(0, total_alive)
+
+            i = 0
+            while i < n {
+                if s_alive[i] != 0 {
+                    let px = s_x[i]
+                    let py = s_y[i]
+                    let pid = s_id[i]
+                    let pflags = s_flags[i]
+                    let cell = scell[i].to(uint)
+                    let dst = cur[cell].to(uint)
+                    cur[cell] = (dst + 1).to(u32)
+
+                    s_grid_idx[i] = dst.to(u32)
+                    g_slots[dst] = i.to(u32)
+                    g_px[dst] = px
+                    g_py[dst] = py
+
+                    // Store 13-byte STATE records in GRID ORDER for 100% sequential L1/bulk-memcpy streaming!
+                    let roff = dst * STATE_RECORD_SIZE
+                    let xb = px.to_bits()
+                    let yb = py.to_bits()
+                    g_recs[roff] = (pid & 0xFF).to(u8)
+                    g_recs[roff + 1] = ((pid >> 8) & 0xFF).to(u8)
+                    g_recs[roff + 2] = ((pid >> 16) & 0xFF).to(u8)
+                    g_recs[roff + 3] = ((pid >> 24) & 0xFF).to(u8)
+                    g_recs[roff + 4] = (xb & 0xFF).to(u8)
+                    g_recs[roff + 5] = ((xb >> 8) & 0xFF).to(u8)
+                    g_recs[roff + 6] = ((xb >> 16) & 0xFF).to(u8)
+                    g_recs[roff + 7] = ((xb >> 24) & 0xFF).to(u8)
+                    g_recs[roff + 8] = (yb & 0xFF).to(u8)
+                    g_recs[roff + 9] = ((yb >> 8) & 0xFF).to(u8)
+                    g_recs[roff + 10] = ((yb >> 16) & 0xFF).to(u8)
+                    g_recs[roff + 11] = ((yb >> 24) & 0xFF).to(u8)
+                    g_recs[roff + 12] = pflags
+                }
+                i++
+            }
+
+            // Populate port_slots in SPATIAL CELL ORDER so consecutive viewers reuse the exact same L1/L2 cache lines!
+            let gi: uint = 0
+            while gi < total_alive {
+                let slot = g_slots[gi]
+                let sk = s_sock[slot.to(uint)].to(uint)
+                let pdst = pcur[sk].to(uint)
+                pcur[sk] = (pdst + 1).to(u32)
+                p_slots[pdst] = slot
+                gi++
+            }
+
+            let blen = this.bcast.length
+            if blen > 0 {
+                while s.bcast.length < blen : s.bcast.append(0)
+                let b_dst = s.bcast.view(0, blen)
+                let b_src = this.bcast.view(0, blen)
+                let bi: uint = 0
+                while bi < blen {
+                    b_dst[bi] = b_src[bi]
+                    bi++
+                }
+            }
+            s.bcast_len = blen
+            s.tick = tick
+            s.n_slots = n
+            s.total_alive = total_alive
+            s.max_join_tick = this.max_join_tick
+            s.last_respawn_tick = this.last_respawn_tick
+            s.has_chats = this.has_chats
+        }
+    }
+
+    fn post_fanout() {
+        if this.any_kill[0] == 0 : return
+        this.any_kill[0] = 0
+        let n = this.players.length
+        let players_v = this.players.view(0, n)
+        let i: uint = 0
+        while i < n {
+            if this.slot_kill[i] != 0 {
+                this.slot_kill[i] = 0
+                let p = players_v[i]
+                if isset(p) {
+                    p.sync[SYNC_KILL] = 1
+                }
+            }
+            i++
+        }
+    }
+
+    fn end_tick() {
+        if this.has_chats {
+            let n = this.players.length
+            lock mut this.snap_lock as s {
+                let i: uint = 0
+                while i < n {
+                    s.slot_chat_len[i] = 0
+                    i++
+                }
+            }
+            this.all_chats_len = 0
+            this.has_chats = false
+        }
+        this.bcast.clear()
+        this.tick += 1
+        let nt = this.tick
+        while this.delayed_free_head < this.delayed_free.length {
+            let df = this.delayed_free[this.delayed_free_head]
+            if df.ready_tick > nt : break
+            this.free_slots.append(df.slot)
+            this.delayed_free_head += 1
+        }
+        if this.delayed_free_head >= this.delayed_free.length {
+            this.delayed_free.clear()
+            this.delayed_free_head = 0
+        }
+    }
+}
