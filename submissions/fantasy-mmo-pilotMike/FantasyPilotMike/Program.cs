@@ -11,9 +11,23 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using OpenTelemetry.Metrics;
 using SimWorld = FantasyPilotMike.Simulation.World;
+using Microsoft.Extensions.Configuration;
 
-var port = int.TryParse(Environment.GetEnvironmentVariable("PORT"), out var parsedPort) ? parsedPort : 7000;
-var seed = ulong.TryParse(Environment.GetEnvironmentVariable("HOTSPOT_SEED"), out var parsedSeed) ? parsedSeed : 1UL;
+
+var builder = Host.CreateApplicationBuilder(args);
+
+var configuration = new ConfigurationBuilder()
+    .AddJsonFile("appsettings.json");
+if (builder.Environment.IsDevelopment())
+{
+    configuration.AddJsonFile("appsettings.Development.json");
+}
+configuration.AddEnvironmentVariables();
+
+builder.Configuration.AddConfiguration(configuration.Build());
+
+var port = builder.Configuration.GetSection("PORT")?.Get<int>() ?? 7000;
+var seed = builder.Configuration.GetSection("HOTSPOT_SEED")?.Get<ulong>() ?? 1U;
 
 Console.WriteLine(
     $"FantasyPilotMike .NET {Environment.Version} UDP {port}-{port + ProtocolConstants.PortCount - 1} seed {seed}");
@@ -27,7 +41,8 @@ var world = new SimWorld(seed, moveLanes, reliableLanes, terrain);
 TickWarmup.Run(terrain);
 var cookies = new CookieJar();
 
-var builder = Host.CreateApplicationBuilder(args);
+
+
 builder.Services.AddSingleton(world);
 builder.Services.AddSingleton(cookies);
 
