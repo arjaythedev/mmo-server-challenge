@@ -530,15 +530,17 @@ impl HotspotPath {
     }
 }
 
-/// Deterministic 16 Checkout Register plazas across the 10,000x10,000 warehouse.
+/// Deterministic 16 Checkout Register plazas across the 10,000x10,000 warehouse
+/// (positioned cleanly in the 16 open courtyards between the 9 Atriums & 12 VIP Roof Pavilions).
 pub const CHECKOUT_RADIUS: f32 = 85.0;
 
 pub fn checkout_plazas() -> [(f32, f32); 16] {
+    const COORDS: [f32; 4] = [400.0, 3150.0, 6150.0, 9150.0];
     let mut out = [(0.0f32, 0.0f32); 16];
     let mut idx = 0;
-    for ry in 0..4 {
-        for rx in 0..4 {
-            out[idx] = (1250.0 + rx as f32 * 2500.0, 1250.0 + ry as f32 * 2500.0);
+    for &cy in &COORDS {
+        for &cx in &COORDS {
+            out[idx] = (cx, cy);
             idx += 1;
         }
     }
@@ -558,80 +560,103 @@ pub fn near_checkout(x: f32, y: f32) -> bool {
 }
 
 /// Generate the canonical DOORBUSTER Mega-Mart 400x400 terrain map:
-/// - `free 1`, `hotspot 1` (Sales Floor is 100% unobstructed on Layer 0 so crowds spread naturally)
-/// - Layer 0 (bit 0): Main Sales Floor (open everywhere: zero line-of-sight bottlenecks)
-/// - Layer 1 (bit 1): Employees Only backroom mezzanine lanes (`3`) along retail rows
-/// - Layer 2 (bit 2): Overhead Catwalk (`5`) along major cross-avenues & row overpasses
-/// - Layer 3 (bit 3): VIP Roof Deck (`9`) beside 100 service elevators (`F`) every 1,000 units
+/// - `free 3` (L0 Main Sales Floor + L1 Flash Sale Atriums free), `hotspot 2` (L1 Atriums only)
+/// - `0.00%` blocked cells; `67.7%` wide-open Layer 0 Sales Floor across the 10,000x10,000 warehouse
+/// - 9 Grand Flash Sale Atriums (`3x3` grid at cells `[66, 186, 306]`, spaced exactly 3,000u apart):
+///   unobstructed 375u-radius circular plazas (`1`) with 125u-radius Flash Sale cores (`3`)
+/// - 12 Blunt-Belly VIP Roof Pavilions (`8`, Layer 3) centered between adjacent Atriums so crowds
+///   naturally split around both sides of each pavilion during Flash Sale migrations
+/// - Perimeter Catwalk & VIP Elevator rings (`D` = L0 + L2 + L3) wrapping every pavilion edge
 pub fn generate_warehouse_map() -> TerrainMap {
+    const CENTERS: [isize; 3] = [66, 186, 306];
+    const HALF_LEN: isize = 44;
+    const BELLY_END: isize = 15; // floor(44 * 0.35)
+    const AMP: isize = 36;
+    const PLAZA_R: isize = 15;
+    const HOT_R: isize = 5;
+
     let mut cells = vec![1u8; GRID_CELLS];
 
-    // 1. Place elevated Employees-Only backroom corridors (L1) and Catwalk overpasses (L2)
-    // WITHOUT blocking Layer 0 so shoppers on the main sales floor never pile up in dead-ends.
-    for r in 0..GRID_DIM {
-        for c in 0..GRID_DIM {
-            let near_border = !(4..GRID_DIM - 4).contains(&r) || !(4..GRID_DIM - 4).contains(&c);
-            let on_blvd_r = (r % 50) <= 3 || (r % 50) >= 47;
-            let on_blvd_c = (c % 50) <= 3 || (c % 50) >= 47;
-            if near_border || on_blvd_r || on_blvd_c {
+    // 1. Place 12 symmetrical Blunt-Belly VIP Roof Pavilions (`8`) between adjacent Atriums.
+    // Exact integer taper: perp <= 36 for along <= 15, else perp * 143 <= 180 * (44 - along).
+    let mut place_pavilion = |mr: isize, mc: isize, horiz: bool| {
+        for dr in -HALF_LEN..=HALF_LEN {
+            let rr = mr + dr;
+            if !(0..GRID_DIM as isize).contains(&rr) {
                 continue;
             }
-            let ry = r % 6;
-            let cx = c % 10;
-            if ry == 3 && (2..=8).contains(&cx) {
-                let idx = r * GRID_DIM + c;
-                if cx == 6 {
-                    // Overhead Catwalk overpass (L0 + L2)
-                    cells[idx] |= 0b0100;
-                } else {
-                    // Employees-Only backroom mezzanine (L0 + L1)
-                    cells[idx] |= 0b0010;
+            for dc in -HALF_LEN..=HALF_LEN {
+                let cc = mc + dc;
+                if !(0..GRID_DIM as isize).contains(&cc) {
+                    continue;
                 }
-            } else if (ry == 2 || ry == 4) && cx == 4 {
-                // Employee doorway approach (L0 + L1)
-                cells[r * GRID_DIM + c] |= 0b0010;
-            } else if (ry == 2 || ry == 4) && cx == 6 {
-                // Catwalk stair approach (L0 + L2)
-                cells[r * GRID_DIM + c] |= 0b0100;
+                let (along, perp) = if horiz { (dc.abs(), dr.abs()) } else { (dr.abs(), dc.abs()) };
+                let inside = if along <= BELLY_END {
+                    perp <= AMP
+                } else {
+                    perp * 143 <= 180 * (HALF_LEN - along)
+                };
+                if inside {
+                    cells[rr as usize * GRID_DIM + cc as usize] = 8;
+                }
+            }
+        }
+    };
+
+    for &r in &CENTERS {
+        for j in 0..CENTERS.len() - 1 {
+            place_pavilion(r, (CENTERS[j] + CENTERS[j + 1]) / 2, true);
+        }
+    }
+    for &c in &CENTERS {
+        for j in 0..CENTERS.len() - 1 {
+            place_pavilion((CENTERS[j] + CENTERS[j + 1]) / 2, c, false);
+        }
+    }
+
+    // 2. Carve the 9 unobstructed circular Grand Flash Sale Atriums (375u plaza `1`, 125u core `3`).
+    for &cr in &CENTERS {
+        for &cc in &CENTERS {
+            for dr in -PLAZA_R..=PLAZA_R {
+                let rr = cr + dr;
+                if !(0..GRID_DIM as isize).contains(&rr) {
+                    continue;
+                }
+                for dc in -PLAZA_R..=PLAZA_R {
+                    let cc2 = cc + dc;
+                    if !(0..GRID_DIM as isize).contains(&cc2) {
+                        continue;
+                    }
+                    let d2 = dr * dr + dc * dc;
+                    if d2 <= HOT_R * HOT_R {
+                        cells[rr as usize * GRID_DIM + cc2 as usize] = 3;
+                    } else if d2 <= PLAZA_R * PLAZA_R {
+                        cells[rr as usize * GRID_DIM + cc2 as usize] = 1;
+                    }
+                }
             }
         }
     }
 
-    // 2. Overhead Catwalk spine along major cross-avenues (every 50 cells): allows L0 + L2 (`5`)
-    for k in (50..GRID_DIM).step_by(50) {
-        for i in 4..GRID_DIM - 4 {
-            cells[k * GRID_DIM + i] |= 0b0100;
-            cells[i * GRID_DIM + k] |= 0b0100;
-        }
-    }
-
-    // 3. VIP Service Elevators (`F` = all 4 layers) spaced every 40 cells (1,000u)
-    // plus a VIP Roof Lounge (`9` = L0 + L3) tucked beside each elevator.
-    for er in (20..GRID_DIM).step_by(40) {
-        for ec in (20..GRID_DIM).step_by(40) {
-            cells[er * GRID_DIM + ec] = 0xF;
-            let br = er;
-            let bc = ec + 1;
-            if (br % 50) > 4 && (br % 50) < 46 {
-                cells[br * GRID_DIM + bc] |= 0b1000;
+    // 3. Add perimeter Catwalk (L2) & VIP Roof (L3) elevators (`D`) on every Floor cell adjacent to `8`.
+    let snap = cells.clone();
+    for r in 0..GRID_DIM {
+        for c in 0..GRID_DIM {
+            let idx = r * GRID_DIM + c;
+            if snap[idx] & 1 == 0 {
+                continue;
+            }
+            let touches_roof = (r > 0 && snap[idx - GRID_DIM] == 8)
+                || (r + 1 < GRID_DIM && snap[idx + GRID_DIM] == 8)
+                || (c > 0 && snap[idx - 1] == 8)
+                || (c + 1 < GRID_DIM && snap[idx + 1] == 8);
+            if touches_roof {
+                cells[idx] |= 0xC;
             }
         }
     }
 
-    // 4. All 16 Checkout Plazas remain open on Layer 0 (already guaranteed by bit 0 = 1).
-    for (px, py) in checkout_plazas() {
-        let cc = (px / CELL_SIZE) as usize;
-        let rr = (py / CELL_SIZE) as usize;
-        for dr in -3isize..=3 {
-            for dc in -3isize..=3 {
-                let nr = (rr as isize + dr).clamp(0, (GRID_DIM - 1) as isize) as usize;
-                let nc = (cc as isize + dc).clamp(0, (GRID_DIM - 1) as isize) as usize;
-                cells[nr * GRID_DIM + nc] |= 1;
-            }
-        }
-    }
-
-    TerrainMap::from_cells(cells).with_layers(0b0001, 0b0001)
+    TerrainMap::from_cells(cells).with_layers(0b0011, 0b0010)
 }
 
 #[cfg(test)]
@@ -643,11 +668,16 @@ mod tests {
         let map = generate_warehouse_map();
         let stats = map.validate().expect("warehouse map must pass all core rules");
         assert_eq!(stats.layers, 4);
-        assert_eq!(stats.blocked_share(), 0.0, "layer 0 sales floor stays unobstructed");
+        assert_eq!(map.free, 0b0011);
+        assert_eq!(map.hot, 0b0010);
+        assert_eq!(stats.blocked_share(), 0.0, "zero blocked cells across entire warehouse");
         assert!(map.cells.contains(&1), "must have L0-only cells for REJECT 16");
-        assert!(map.cells.iter().any(|&m| m & 0b0010 != 0), "must have L1 Employees Only");
-        assert!(map.cells.iter().any(|&m| m & 0b0100 != 0), "must have L2 Catwalk");
-        assert!(map.cells.iter().any(|&m| m & 0b1000 != 0), "must have L3 VIP Roof");
+        assert!(map.cells.iter().any(|&m| m & 0b0010 != 0), "must have L1 Flash Sale Atriums");
+        assert!(map.cells.iter().any(|&m| m & 0b0100 != 0), "must have L2 Catwalk elevators");
+        assert!(map.cells.iter().any(|&m| m & 0b1000 != 0), "must have L3 VIP Roof pavilions");
+        for (cx, cy) in checkout_plazas() {
+            assert!(map.allowed(TerrainMap::cell_of(cx, cy), 0), "checkout plaza ({cx}, {cy}) must be on open L0");
+        }
         let text = map.to_text();
         let parsed = TerrainMap::parse(&text).expect("roundtrip parse");
         assert_eq!(parsed, map);
@@ -656,12 +686,17 @@ mod tests {
     #[test]
     fn hotspot_path_matches_spec() {
         let map = generate_warehouse_map();
-        let mut p = HotspotPath::new(42, &map);
-        assert!(map.hot_at(p.x, p.y));
-        for _ in 0..50 {
-            p.advance(&map);
+        for seed in 1u64..=30 {
+            let mut p = HotspotPath::new(seed, &map);
             assert!(map.hot_at(p.x, p.y));
-            assert!(p.x >= 500.0 && p.x <= 9500.0 && p.y >= 500.0 && p.y <= 9500.0);
+            for _ in 0..5 {
+                let (x0, y0) = (p.x, p.y);
+                p.advance(&map);
+                assert!(map.hot_at(p.x, p.y));
+                assert!(p.x >= 500.0 && p.x <= 9500.0 && p.y >= 500.0 && p.y <= 9500.0);
+                let dist = ((p.x - x0).powi(2) + (p.y - y0).powi(2)).sqrt();
+                assert!(dist >= 2750.0, "seed {seed} jumped only {dist:.1}u (expected ~3000u between atriums)");
+            }
         }
     }
 }

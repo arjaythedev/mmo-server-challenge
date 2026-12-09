@@ -321,7 +321,7 @@ impl World {
                 p.cart_tier,
                 p.stolen > 0,
                 self.tick < p.busted_until,
-                (p.unlocked_layers & !1) != 0,
+                (p.unlocked_layers & !self.map.free) != 0,
                 self.layers[slot],
             );
         }
@@ -1464,10 +1464,10 @@ mod tests {
         let s1 = *w.conn_slot.get(&1).unwrap();
         let s2 = *w.conn_slot.get(&2).unwrap();
         let s3 = *w.conn_slot.get(&3).unwrap();
-        // Put all 3 at Checkout Plaza (1250, 1250)
+        // Put all 3 at Checkout Plaza (3150, 3150)
         for s in [s1, s2, s3] {
-            w.xs[s] = 1250.0;
-            w.ys[s] = 1250.0;
+            w.xs[s] = 3150.0;
+            w.ys[s] = 3150.0;
         }
         // Victim presses USE -> earns unbanked loot
         w.on_use(s1, 1);
@@ -1484,9 +1484,11 @@ mod tests {
         assert_ne!(w.flags[s2] & FLAG_BUSTED, 0);
         assert!(w.players[s3].as_ref().unwrap().cash >= WHISTLE_BOUNTY);
         assert_eq!(w.players[s3].as_ref().unwrap().busts, 1);
-        // Cop buys Badge 1 ($50) -> unlocks Layer 1!
-        w.on_buy_badge(s3, 1);
-        assert_ne!(w.players[s3].as_ref().unwrap().unlocked_layers & 2, 0);
+        // Cop checks out enough cash and buys locked Badge 2 ($250 Catwalk) -> unlocks Layer 2 & FLAG_VIP!
+        assert_eq!(w.flags[s3] & FLAG_VIP, 0, "free layers must not falsely set FLAG_VIP");
+        w.players[s3].as_mut().unwrap().cash += 250;
+        w.on_buy_badge(s3, 2);
+        assert_ne!(w.players[s3].as_ref().unwrap().unlocked_layers & 4, 0);
         assert_ne!(w.flags[s3] & FLAG_VIP, 0);
     }
 
@@ -1530,10 +1532,10 @@ mod tests {
         w.add_player(2, dummy_session(2, 1), "Pickpocket");
         let s1 = *w.conn_slot.get(&1).unwrap();
         let s2 = *w.conn_slot.get(&2).unwrap();
-        w.xs[s1] = 1250.0;
-        w.ys[s1] = 1250.0;
-        w.xs[s2] = 1255.0;
-        w.ys[s2] = 1250.0;
+        w.xs[s1] = 3150.0;
+        w.ys[s1] = 3150.0;
+        w.xs[s2] = 3155.0;
+        w.ys[s2] = 3150.0;
         {
             let p1 = w.players[s1].as_mut().unwrap();
             p1.unbanked = 100;

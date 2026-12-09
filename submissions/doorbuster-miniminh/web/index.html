@@ -130,7 +130,7 @@
     </div>
     <div id="badges">
       <button class="btn active-layer" id="btn-l0" onclick="reqLayer(0)">[0] Sales Floor</button>
-      <button class="btn" id="btn-l1" onclick="badgeOrLayer(1)">[1] Backroom ($50)</button>
+      <button class="btn owned" id="btn-l1" onclick="badgeOrLayer(1)">[1] Flash Atrium</button>
       <button class="btn" id="btn-l2" onclick="badgeOrLayer(2)">[2] Catwalk ($250)</button>
       <button class="btn" id="btn-l3" onclick="badgeOrLayer(3)">[3] VIP Roof ($1k)</button>
     </div>
@@ -162,7 +162,7 @@
       <li><b>WASD</b>: Walk aisles &nbsp;·&nbsp; <b>Space</b>: Grab Deal (USE, 0.1% $10k Mythic!)</li>
       <li><b>E / Left-Click</b>: Snatch 50% of a glowing cart within 35u (marks you with red contraband!)</li>
       <li><b>Q / Right-Click</b>: Blow Security Whistle within 120u (Bust thieves for bounty + stash; -$25 false alarm!)</li>
-      <li><b>C</b>: Launder &amp; bank haul at green Checkout Plazas &nbsp;·&nbsp; <b>1–3</b>: Unlock Backroom / Catwalk / Roof</li>
+      <li><b>C</b>: Launder &amp; bank haul at green Checkout Plazas &nbsp;·&nbsp; <b>0–3</b>: Floor / Atrium / Catwalk / VIP Roof</li>
     </ul>
     <div id="join-row">
       <input id="name-in" maxlength="16" placeholder="Shopper name..." value="BargainHunter">
@@ -191,9 +191,11 @@
     { name: 'Golden Espresso', reward: 1000, color: '#feca57' },
     { name: 'MYTHIC GPU', reward: 10000, color: '#ff4757' }
   ];
-  const LAYER_NAMES = ['L0 Floor', 'L1 Backroom', 'L2 Catwalk', 'L3 Roof'];
+  const LAYER_NAMES = ['L0 Floor', 'L1 Flash Atrium', 'L2 Catwalk', 'L3 VIP Roof'];
+  const CHECKOUT_COORDS = [400, 3150, 6150, 9150];
   const CHECKOUTS = [];
-  for (let ry = 0; ry < 4; ry++) for (let rx = 0; rx < 4; rx++) CHECKOUTS.push([1250 + rx * 2500, 1250 + ry * 2500]);
+  for (const cy of CHECKOUT_COORDS) for (const cx of CHECKOUT_COORDS) CHECKOUTS.push([cx, cy]);
+  const ATRIUM_CENTERS = [66, 186, 306];
 
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
@@ -206,7 +208,7 @@
   let ws = null, rxBuf = new Uint8Array(0);
   let myId = 0, myName = '', tick = 0, zoom = 2.0;
   let me = { x: 5000, y: 5000, flags: 0, layer: 0, dx: 0, dy: 0 };
-  let prof = { cash: 0, unbanked: 0, stolen: 0, useTotal: 0, unlocked: 1, snatches: 0, busts: 0 };
+  let prof = { cash: 0, unbanked: 0, stolen: 0, useTotal: 0, unlocked: 3, snatches: 0, busts: 0 };
   let hotspot = { x: 5000, y: 5000, r: 200 };
   let moveSeq = 0, useSeq = 0, layerSeq = 0;
   const others = new Map(); // id -> { id, x, y, tx, ty, flags, name, chat, chatUntil }
@@ -215,31 +217,61 @@
   const keys = new Set();
   let lastDir = [0, 0];
 
-  // Deterministic warehouse cell layout matching terrain.txt for crisp local rendering
+  // Exact bit-for-bit warehouse terrain grid matching terrain.txt (160,000 / 160,000 cells)
+  const TERRAIN = (() => {
+    const g = new Uint8Array(GRID * GRID);
+    g.fill(1);
+    const HALF_LEN = 44, BELLY_END = 15, AMP = 36, PLAZA_R = 15, HOT_R = 5;
+    const placePavilion = (mr, mc, horiz) => {
+      for (let dr = -HALF_LEN; dr <= HALF_LEN; dr++) {
+        const rr = mr + dr;
+        if (rr < 0 || rr >= GRID) continue;
+        for (let dc = -HALF_LEN; dc <= HALF_LEN; dc++) {
+          const cc = mc + dc;
+          if (cc < 0 || cc >= GRID) continue;
+          const along = horiz ? Math.abs(dc) : Math.abs(dr);
+          const perp = horiz ? Math.abs(dr) : Math.abs(dc);
+          const inside = along <= BELLY_END ? (perp <= AMP) : (perp * 143 <= 180 * (HALF_LEN - along));
+          if (inside) g[rr * GRID + cc] = 8;
+        }
+      }
+    };
+    for (const r of ATRIUM_CENTERS) for (let j = 0; j < ATRIUM_CENTERS.length - 1; j++) placePavilion(r, (ATRIUM_CENTERS[j] + ATRIUM_CENTERS[j + 1]) >> 1, true);
+    for (const c of ATRIUM_CENTERS) for (let j = 0; j < ATRIUM_CENTERS.length - 1; j++) placePavilion((ATRIUM_CENTERS[j] + ATRIUM_CENTERS[j + 1]) >> 1, c, false);
+    for (const cr of ATRIUM_CENTERS) {
+      for (const cc of ATRIUM_CENTERS) {
+        for (let dr = -PLAZA_R; dr <= PLAZA_R; dr++) {
+          const rr = cr + dr;
+          if (rr < 0 || rr >= GRID) continue;
+          for (let dc = -PLAZA_R; dc <= PLAZA_R; dc++) {
+            const cc2 = cc + dc;
+            if (cc2 < 0 || cc2 >= GRID) continue;
+            const d2 = dr * dr + dc * dc;
+            if (d2 <= HOT_R * HOT_R) g[rr * GRID + cc2] = 3;
+            else if (d2 <= PLAZA_R * PLAZA_R) g[rr * GRID + cc2] = 1;
+          }
+        }
+      }
+    }
+    const snap = g.slice();
+    for (let r = 0; r < GRID; r++) {
+      for (let c = 0; c < GRID; c++) {
+        const idx = r * GRID + c;
+        if ((snap[idx] & 1) === 0) continue;
+        const touchesRoof =
+          (r > 0 && snap[idx - GRID] === 8) ||
+          (r + 1 < GRID && snap[idx + GRID] === 8) ||
+          (c > 0 && snap[idx - 1] === 8) ||
+          (c + 1 < GRID && snap[idx + 1] === 8);
+        if (touchesRoof) g[idx] |= 0xC;
+      }
+    }
+    return g;
+  })();
+
   function cellMask(c, r) {
     if (c < 0 || c >= GRID || r < 0 || r >= GRID) return 0;
-    let m = 1;
-    const nearBorder = r < 4 || r >= GRID - 4 || c < 4 || c >= GRID - 4;
-    const onBlvdR = (r % 50) <= 3 || (r % 50) >= 47;
-    const onBlvdC = (c % 50) <= 3 || (c % 50) >= 47;
-    if (!nearBorder && !onBlvdR && !onBlvdC) {
-      const ry = r % 6, cx = c % 10;
-      if (ry === 3 && cx >= 2 && cx <= 8) {
-        if (cx === 6) m |= 4;
-        else m |= 2;
-      } else if ((ry === 2 || ry === 4) && cx === 4) m |= 2;
-      else if ((ry === 2 || ry === 4) && cx === 6) m |= 4;
-    }
-    if ((r >= 4 && r < GRID - 4 && c >= 50 && c < GRID && c % 50 === 0) ||
-        (c >= 4 && c < GRID - 4 && r >= 50 && r < GRID && r % 50 === 0)) m |= 4;
-    if (r >= 20 && r < GRID && r % 40 === 20 && c >= 20 && c < GRID && c % 40 === 20) m = 0xF;
-    if (r >= 20 && r < GRID && r % 40 === 20 && c >= 21 && c < GRID && (c - 1) % 40 === 20) {
-      if ((r % 50) > 4 && (r % 50) < 46) m |= 8;
-    }
-    for (const [px, py] of CHECKOUTS) {
-      if (Math.abs(c - (px / CELL | 0)) <= 3 && Math.abs(r - (py / CELL | 0)) <= 3) m |= 1;
-    }
-    return m;
+    return TERRAIN[r * GRID + c];
   }
 
   function resize() {
@@ -422,7 +454,7 @@
       const btn = document.getElementById('btn-l' + l);
       const owned = ((prof.unlocked >> l) & 1) === 1;
       btn.className = 'btn' + (owned && l > 0 ? ' owned' : '') + (me.layer === l ? ' active-layer' : '');
-      if (l === 1) btn.textContent = owned ? '[1] Backroom' : '[1] Backroom ($50)';
+      if (l === 1) btn.textContent = '[1] Flash Atrium';
       if (l === 2) btn.textContent = owned ? '[2] Catwalk' : '[2] Catwalk ($250)';
       if (l === 3) btn.textContent = owned ? '[3] VIP Roof' : '[3] VIP Roof ($1k)';
     }
@@ -636,42 +668,29 @@
       for (let c = c0; c <= c1; c++) {
         const m = cellMask(c, r);
         const x = c * CELL, y = r * CELL;
-        if (m === 0) {
-          // Solid shelving rack
-          ctx.fillStyle = '#2d3436';
+        if (m === 8) {
+          // Elevated VIP Roof Pavilion (Layer 3)
+          ctx.fillStyle = ((c + r) & 1) ? '#261f33' : '#2a2238';
           ctx.fillRect(x, y, CELL, CELL);
-          ctx.fillStyle = '#e17055';
-          ctx.fillRect(x + 2, y + 3, CELL - 4, 4);
-          ctx.fillStyle = '#0984e3';
-          ctx.fillRect(x + 2, y + 10, CELL - 4, 4);
-          ctx.fillStyle = '#fdcb6e';
-          ctx.fillRect(x + 2, y + 17, CELL - 4, 4);
-        } else if (m === 0xF) {
-          // VIP Service Elevator
-          ctx.fillStyle = '#3c3219';
+          ctx.fillStyle = 'rgba(254,202,87,0.12)';
+          ctx.fillRect(x + 3, y + 3, CELL - 6, CELL - 6);
+        } else if (m === 0xD || m === 0xF) {
+          // Perimeter Catwalk & VIP Elevator Ring (L0 + L2 + L3)
+          ctx.fillStyle = '#2c2920';
           ctx.fillRect(x, y, CELL, CELL);
           ctx.strokeStyle = '#feca57';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(x + 1, y + 1, CELL - 2, CELL - 2);
-        } else if (m === 2) {
-          // Employees-only backroom shortcut
-          ctx.fillStyle = '#243447';
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(x + 1.5, y + 1.5, CELL - 3, CELL - 3);
+        } else if (m === 3) {
+          // Grand Flash Sale Atrium Core (L0 + L1)
+          ctx.fillStyle = ((c + r) & 1) ? '#2f2027' : '#34232b';
           ctx.fillRect(x, y, CELL, CELL);
-        } else if (m === 4) {
-          // Catwalk overpass
-          ctx.fillStyle = '#1b3b44';
-          ctx.fillRect(x, y, CELL, CELL);
+          ctx.fillStyle = 'rgba(255,71,87,0.22)';
+          ctx.fillRect(x + 3, y + 3, CELL - 6, CELL - 6);
         } else {
-          // Polished warehouse concrete floor
+          // Polished warehouse concrete floor (L0)
           ctx.fillStyle = ((c + r) & 1) ? '#232730' : '#252a34';
           ctx.fillRect(x, y, CELL, CELL);
-          if (m & 2) { ctx.fillStyle = 'rgba(52,152,219,0.22)'; ctx.fillRect(x + 4, y + 4, CELL - 8, CELL - 8); }
-          if (m & 4) { ctx.fillStyle = 'rgba(72,219,251,0.16)'; ctx.fillRect(x, y + CELL / 2 - 2, CELL, 4); }
-          if (m & 8) {
-            ctx.strokeStyle = 'rgba(254,202,87,0.55)';
-            ctx.lineWidth = 1.2;
-            ctx.strokeRect(x + 2, y + 2, CELL - 4, CELL - 4);
-          }
         }
       }
     }
@@ -752,8 +771,24 @@
     rctx.fillStyle = '#0f1116';
     rctx.fillRect(0, 0, 156, 156);
     const s = 156 / WORLD;
+    // VIP Roof Pavilions silhouette (4x4 subsample for crisp O(1) minimap)
+    rctx.fillStyle = 'rgba(254,202,87,0.22)';
+    for (let r = 0; r < GRID; r += 4) {
+      for (let c = 0; c < GRID; c += 4) {
+        if (TERRAIN[r * GRID + c] === 8) rctx.fillRect(c * CELL * s, r * CELL * s, 1.8, 1.8);
+      }
+    }
+    // 9 Flash Sale Atriums
+    rctx.fillStyle = 'rgba(255,71,87,0.32)';
+    for (const ar of ATRIUM_CENTERS) {
+      for (const ac of ATRIUM_CENTERS) {
+        rctx.beginPath();
+        rctx.arc((ac + 0.5) * CELL * s, (ar + 0.5) * CELL * s, 2.6, 0, Math.PI * 2);
+        rctx.fill();
+      }
+    }
     // Checkouts
-    rctx.fillStyle = 'rgba(46,213,115,0.65)';
+    rctx.fillStyle = 'rgba(46,213,115,0.75)';
     for (const [cx, cy] of CHECKOUTS) rctx.fillRect(cx * s - 1.5, cy * s - 1.5, 3, 3);
     // Flash Sale
     rctx.beginPath();

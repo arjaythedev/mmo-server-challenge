@@ -11,11 +11,11 @@ Every player—human or bot—runs through the exact same core code path:
 - **Snatch (`0xA1`)**: Walk within `35u` of any glowing cart and press `E` (or Left-Click) to siphon 50% of their unbanked haul. Doing so tags you with **Contraband** (`STATE.flags` bit 3) until you launder it at a green **Checkout Plaza**.
 - **Security Whistle / Reverse Turing Test (`0xA2`)**: Spot someone acting suspiciously in the crowd and press `Q` (or Right-Click) within `120u`. Busting a thief carrying Contraband confiscates their entire stolen stash plus a `$50` bounty; blowing the whistle on an innocent shopper costs a `$25` false-alarm fine.
 - **Checkout (`0xA3`)**: Stand inside any of the 16 green Checkout Plazas (`85u` radius) and press `C` to safely bank your unbanked cart & launder stolen loot into spendable `cash` (kept strictly separate from core `USE` running balance).
-- **4 Warehouse Terrain Layers (`0xA4` + core `LAYER 0x04`)**:
-  - **Layer 0 (Free)**: Unobstructed Main Sales Floor (`0.00%` blocked so crowds disperse naturally without line-of-sight bottlenecks).
-  - **Layer 1 ($50 Badge)**: *Employees Only* elevated backroom mezzanine lanes (`3`).
-  - **Layer 2 ($250 Badge)**: *Overhead Catwalk* spans along major cross-avenues & row overpasses (`5`).
-  - **Layer 3 ($1,000 Badge)**: *VIP Roof Deck* (`9`) accessible via 100 service elevators (`F`).
+- **4 Warehouse Terrain Layers (`0xA4` + core `LAYER 0x04`, `free 3`, `hotspot 2`, `0.00%` blocked)**:
+  - **Layer 0 (Free)**: Wide-open Main Sales Floor (`67.7%` of the 10,000 × 10,000 warehouse) connecting 16 open Checkout Plazas and 9 circular **Grand Flash Sale Atriums** (`375u` radius).
+  - **Layer 1 (Free)**: *Flash Sale Atrium Cores* (`3`, `125u` radius) placed on a `3 × 3` grid spaced exactly `3,000u` apart — Flash Sales rotate cleanly between Atriums with zero dead-ends.
+  - **Layer 2 ($250 Badge)**: *Perimeter Catwalk* rings (`D`) wrapping every VIP Roof Pavilion edge.
+  - **Layer 3 ($1,000 Badge)**: 12 *VIP Roof Pavilions* (`8`) sitting cleanly between adjacent Atriums, accessible via their perimeter elevator rings (`D`).
 
 ## Controls (Browser Client)
 
