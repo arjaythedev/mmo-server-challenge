@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Net;
 
 namespace FantasyPilotMikeTests;
@@ -14,6 +15,8 @@ public sealed class WireGoldenTests
         Wire.AppendTickEnd(buf, tick: 7, lastMoveSeq: 0, x: 1.5f, y: 2.5f, flags: 0, layer: 0);
         Wire.AppendLeave(buf, tick: 7, ids: new uint[] { 42, 99 });
         Wire.AppendInfo(buf, id: 99, name: "Bob");
+        Wire.AppendResult(buf, seq: 3, outcome: 1, balance: 5);
+        Wire.AppendReject(buf, Opcodes.Use, ProtocolConstants.RejectUseTooSoon);
         var ids = new uint[] { 7 };
         var xs = new float[] { 1f };
         var ys = new float[] { 2f };
@@ -29,7 +32,8 @@ public sealed class WireGoldenTests
 
         Assert.That(frames.Select(f => f.op), Is.EqualTo(new byte[]
         {
-            Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd, Opcodes.Leave, Opcodes.Info, Opcodes.State,
+            Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd, Opcodes.Leave, Opcodes.Info,
+            Opcodes.Result, Opcodes.Reject, Opcodes.State,
         }));
 
         // WELCOME: u32 id, u32 tick, f32 x, f32 y, str
@@ -45,9 +49,18 @@ public sealed class WireGoldenTests
         // INFO: id + str
         Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[4].payload), Is.EqualTo(99u));
 
-        // STATE: tick + n + records
-        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[5].payload), Is.EqualTo(7u));
+        // RESULT: u32 seq, u16 outcome, u64 balance
+        Assert.That(frames[5].payload.Length, Is.EqualTo(14));
+        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[5].payload), Is.EqualTo(3u));
         Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[5].payload.AsSpan(4)), Is.EqualTo(1));
+        Assert.That(BinaryPrimitives.ReadUInt64LittleEndian(frames[5].payload.AsSpan(6)), Is.EqualTo(5ul));
+
+        // REJECT: opcode + reason
+        Assert.That(frames[6].payload, Is.EqualTo(new byte[] { Opcodes.Use, ProtocolConstants.RejectUseTooSoon }));
+
+        // STATE: tick + n + records
+        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[7].payload), Is.EqualTo(7u));
+        Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[7].payload.AsSpan(4)), Is.EqualTo(1));
     }
 
     [Test]

@@ -46,7 +46,8 @@ public readonly record struct ReliableInput(
     uint Ack,
     byte Layer,
     IPEndPoint? Endpoint,
-    string? Name);
+    string? Name,
+    uint PayloadSeq = 0);
 
 public enum ReliableKind
 {

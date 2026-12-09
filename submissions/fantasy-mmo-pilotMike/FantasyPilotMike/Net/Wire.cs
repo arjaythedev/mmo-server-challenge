@@ -138,6 +138,23 @@ public static class Wire
         EndFrame(buf, at);
     }
 
+    public static void AppendResult(List<byte> buf, uint seq, ushort outcome, ulong balance)
+    {
+        var at = BeginFrame(buf, Opcodes.Result);
+        AppendU32(buf, seq);
+        AppendU16(buf, outcome);
+        AppendU64(buf, balance);
+        EndFrame(buf, at);
+    }
+
+    public static void AppendReject(List<byte> buf, byte opcode, byte reason)
+    {
+        var at = BeginFrame(buf, Opcodes.Reject);
+        buf.Add(opcode);
+        buf.Add(reason);
+        EndFrame(buf, at);
+    }
+
     /// <summary>Append one STATE frame for <paramref name="count"/> records starting at <paramref name="offset"/>.</summary>
     public static void AppendState(
         List<byte> buf,
@@ -179,6 +196,12 @@ public static class Wire
         buf.Add((byte)((value >> 8) & 0xFF));
         buf.Add((byte)((value >> 16) & 0xFF));
         buf.Add((byte)((value >> 24) & 0xFF));
+    }
+
+    public static void AppendU64(List<byte> buf, ulong value)
+    {
+        AppendU32(buf, (uint)(value & 0xFFFF_FFFFu));
+        AppendU32(buf, (uint)(value >> 32));
     }
 
     public static void AppendF32(List<byte> buf, float value)

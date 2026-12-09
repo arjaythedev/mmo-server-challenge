@@ -83,5 +83,29 @@ internal sealed class WorldTestContext
         }
     }
 
+    public void Use(uint sessionId, uint reliableSeq, uint payloadSeq, int portIndex = 0)
+    {
+        Assert.That(
+            ReliableLanes[portIndex].Writer.TryWrite(
+                new ReliableInput(sessionId, ReliableKind.Use, reliableSeq, 0, 0, null, null, payloadSeq)),
+            Is.True);
+    }
+
+    public void Layer(uint sessionId, uint reliableSeq, byte layer, int portIndex = 0)
+    {
+        Assert.That(
+            ReliableLanes[portIndex].Writer.TryWrite(
+                new ReliableInput(sessionId, ReliableKind.Layer, reliableSeq, 0, layer, null, null)),
+            Is.True);
+    }
+
     public PortBatch[] Step(uint tick) => World.Step(tick);
+
+    public void Welcome(uint sessionId, string name = "Ada", uint tick = 0)
+    {
+        Connect(sessionId);
+        Step(tick);
+        GameHello(sessionId, name);
+        Step(tick + 1);
+    }
 }
