@@ -31,12 +31,20 @@ public sealed class EgressActor : UntypedActor
                     _telemetry.NoteMailbox(Stopwatch.GetTimestamp() - batch.EnqueuedTimestamp);
                 if (_udp is null)
                     return;
+                var rejectFrames = batch.LayerRejectFrames;
+                var tellStart = Stopwatch.GetTimestamp();
                 foreach (var datagram in batch.Datagrams)
                 {
                     _udp.Tell(Udp.Send.Create(
                         ByteString.FromBytes(datagram.Buffer, 0, datagram.Length),
                         datagram.Endpoint));
                 }
+
+                _telemetry.NoteTellLoop(Stopwatch.GetTimestamp() - tellStart);
+                GameMetrics.NoteRejectHandedOff(rejectFrames);
+                break;
+            case Udp.CommandFailed:
+                GameMetrics.NoteUdpSendFailed();
                 break;
         }
     }

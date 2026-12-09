@@ -3,34 +3,48 @@ using System.Diagnostics;
 namespace FantasyPilotMike.Hosting;
 
 /// <summary>
-/// M5 live tick stats. Tick thread records Step/pairs/dgrams; egress actors record mailbox lag.
-/// Periodic stdout only — no metrics framework.
+/// One-line stdout view of tick latency and <see cref="GameMetrics"/> deltas.
+/// The tick thread only stores samples. A timer sorts and prints.
 /// </summary>
-public sealed class TickTelemetry
+public sealed class TickTelemetry : IDisposable
 {
     private const int Window = 512;
-    private const int ReportEveryTicks = 20;
 
     private readonly long[] _stepTicks = new long[Window];
     private readonly long[] _lateTicks = new long[Window];
     private readonly long[] _mailboxTicks = new long[Window];
-    private readonly object _mailboxLock = new();
+    private readonly long[] _tellTicks = new long[Window];
+    private readonly object _stepLock = new();
+    private readonly object _egressLock = new();
+    private readonly Timer _timer;
 
     private int _stepWrite;
     private int _stepCount;
     private int _mailboxWrite;
     private int _mailboxCount;
+    private int _tellWrite;
+    private int _tellCount;
 
     private long _dgramsWindow;
     private long _bytesWindow;
     private long _pairsSum;
     private long _stateSum;
     private int _pairsSamples;
-    private int _ticksSinceReport;
     private long _lastReportTimestamp = Stopwatch.GetTimestamp();
 
     private long _ingressHeldPeak;
-    private long _ingressPauseCount;
+    private long _ingressPauseTicks;
+    private long _moveDropped;
+
+    private TimeSpan _lastGcPause = GC.GetTotalPauseDuration();
+    private long _lastAlloc = GC.GetTotalAllocatedBytes(false);
+    private int _lastGen2 = GC.CollectionCount(2);
+    private int _disposed;
+
+    public TickTelemetry()
+    {
+        _timer = new Timer(_ => Report(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+    }
 
     public void NoteStep(
         long stepDurationTicks,
@@ -40,92 +54,168 @@ public sealed class TickTelemetry
         int datagrams,
         long bytes)
     {
-        var i = _stepWrite++ % Window;
-        _stepTicks[i] = stepDurationTicks;
-        _lateTicks[i] = latenessTicks;
-        if (_stepCount < Window)
-            _stepCount++;
+        lock (_stepLock)
+        {
+            var i = _stepWrite++ % Window;
+            _stepTicks[i] = stepDurationTicks;
+            _lateTicks[i] = latenessTicks;
+            if (_stepCount < Window)
+                _stepCount++;
 
-        _dgramsWindow += datagrams;
-        _bytesWindow += bytes;
-        _pairsSum += visiblePairs;
-        _stateSum += stateRecords;
-        _pairsSamples++;
-        _ticksSinceReport++;
+            _dgramsWindow += datagrams;
+            _bytesWindow += bytes;
+            _pairsSum += visiblePairs;
+            _stateSum += stateRecords;
+            _pairsSamples++;
+        }
 
-        if (_ticksSinceReport < ReportEveryTicks)
-            return;
-
-        Report();
-        _ticksSinceReport = 0;
-        _dgramsWindow = 0;
-        _bytesWindow = 0;
-        _pairsSum = 0;
-        _stateSum = 0;
-        _pairsSamples = 0;
-        _lastReportTimestamp = Stopwatch.GetTimestamp();
+        GameMetrics.RecordTickDurations(stepDurationTicks, latenessTicks);
     }
 
     public void NoteMailbox(long enqueueToDequeueTicks)
     {
-        lock (_mailboxLock)
+        lock (_egressLock)
         {
             var i = _mailboxWrite++ % Window;
             _mailboxTicks[i] = enqueueToDequeueTicks;
             if (_mailboxCount < Window)
                 _mailboxCount++;
         }
+
+        GameMetrics.RecordMailbox(enqueueToDequeueTicks);
     }
 
-    public void NoteIngressPressure(int heldDepth, bool wasPaused)
+    public void NoteTellLoop(long ticks)
     {
-        if (heldDepth > _ingressHeldPeak)
+        lock (_egressLock)
+        {
+            var i = _tellWrite++ % Window;
+            _tellTicks[i] = ticks;
+            if (_tellCount < Window)
+                _tellCount++;
+        }
+
+        GameMetrics.RecordTellLoop(ticks);
+    }
+
+    public void NoteIngressPressure(int heldDepth, bool wasPaused, long moveDrops)
+    {
+        if (heldDepth > Volatile.Read(ref _ingressHeldPeak))
             Interlocked.Exchange(ref _ingressHeldPeak, heldDepth);
         if (wasPaused)
-            Interlocked.Increment(ref _ingressPauseCount);
+            Interlocked.Increment(ref _ingressPauseTicks);
+        if (moveDrops > 0)
+            Interlocked.Add(ref _moveDropped, moveDrops);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        _timer.Dispose();
+        Report();
     }
 
     private void Report()
     {
-        var now = Stopwatch.GetTimestamp();
-        var elapsedSec = (now - _lastReportTimestamp) / (double)Stopwatch.Frequency;
-        if (elapsedSec <= 0)
-            elapsedSec = ReportEveryTicks / 20.0;
+        long[] stepCopy;
+        long[] lateCopy;
+        int stepCount;
+        long dgrams;
+        long bytes;
+        long pairsSum;
+        long stateSum;
+        int pairSamples;
+        long elapsedTicks;
 
-        var stepMs = CopyMs(_stepTicks, _stepCount);
-        var lateMs = CopyMs(_lateTicks, _stepCount);
-        long[] mailboxMs;
-        int mailboxCount;
-        lock (_mailboxLock)
+        lock (_stepLock)
         {
-            mailboxMs = CopyMs(_mailboxTicks, _mailboxCount);
-            mailboxCount = _mailboxCount;
+            stepCount = _stepCount;
+            stepCopy = Copy(_stepTicks, stepCount);
+            lateCopy = Copy(_lateTicks, stepCount);
+            dgrams = _dgramsWindow;
+            bytes = _bytesWindow;
+            pairsSum = _pairsSum;
+            stateSum = _stateSum;
+            pairSamples = _pairsSamples;
+            _dgramsWindow = 0;
+            _bytesWindow = 0;
+            _pairsSum = 0;
+            _stateSum = 0;
+            _pairsSamples = 0;
+            var now = Stopwatch.GetTimestamp();
+            elapsedTicks = now - _lastReportTimestamp;
+            _lastReportTimestamp = now;
         }
 
-        var pairs = _pairsSamples > 0 ? _pairsSum / (double)_pairsSamples : 0;
-        var state = _pairsSamples > 0 ? _stateSum / (double)_pairsSamples : 0;
-        var dgramsPerSec = _dgramsWindow / elapsedSec;
-        var bytesPerSec = _bytesWindow / elapsedSec;
+        long[] mailboxCopy;
+        long[] tellCopy;
+        int mailboxCount;
+        int tellCount;
+        lock (_egressLock)
+        {
+            mailboxCount = _mailboxCount;
+            tellCount = _tellCount;
+            mailboxCopy = Copy(_mailboxTicks, mailboxCount);
+            tellCopy = Copy(_tellTicks, tellCount);
+        }
+
+        var stepMs = ToSortedMs(stepCopy);
+        var lateMs = ToSortedMs(lateCopy);
+        var mailboxMs = ToSortedMs(mailboxCopy);
+        var tellMs = ToSortedMs(tellCopy);
+
+        var elapsedSec = elapsedTicks / (double)Stopwatch.Frequency;
+        if (elapsedSec <= 0)
+            elapsedSec = 1;
+
+        var pairs = pairSamples > 0 ? pairsSum / (double)pairSamples : 0;
+        var state = pairSamples > 0 ? stateSum / (double)pairSamples : 0;
         var heldPeak = Interlocked.Exchange(ref _ingressHeldPeak, 0);
-        var pauses = Interlocked.Exchange(ref _ingressPauseCount, 0);
+        var pauses = Interlocked.Exchange(ref _ingressPauseTicks, 0);
+        var moveDrop = Interlocked.Exchange(ref _moveDropped, 0);
+
+        var gcPauseMs = (GC.GetTotalPauseDuration() - _lastGcPause).TotalMilliseconds;
+        _lastGcPause = GC.GetTotalPauseDuration();
+        var alloc = GC.GetTotalAllocatedBytes(false) - _lastAlloc;
+        _lastAlloc = GC.GetTotalAllocatedBytes(false);
+        var gen2 = GC.CollectionCount(2) - _lastGen2;
+        _lastGen2 = GC.CollectionCount(2);
+
+        var w = GameMetrics.ConsumeWindow();
 
         Console.WriteLine(
             $"tick stats step_ms p50={Pct(stepMs, 0.50):F2} p95={Pct(stepMs, 0.95):F2} p99={Pct(stepMs, 0.99):F2} " +
             $"late_ms p99={Pct(lateMs, 0.99):F2} " +
             $"egress_mb_ms p50={Pct(mailboxMs, 0.50):F2} p99={Pct(mailboxMs, 0.99):F2} (n={mailboxCount}) " +
-            $"pairs={pairs:F0} state={state:F0} dgrams/s={dgramsPerSec:F0} bytes/s={bytesPerSec:F0} " +
-            $"ingress_held_peak={heldPeak} pauses={pauses}");
+            $"tell_ms p99={Pct(tellMs, 0.99):F2} (n={tellCount}) " +
+            $"pairs={pairs:F0} state={state:F0} dgrams/s={dgrams / elapsedSec:F0} bytes/s={bytes / elapsedSec:F0} " +
+            $"ingress_held_peak={heldPeak} pauses={pauses} move_drop={moveDrop} " +
+            $"layer_enq={w.LayerEnqueued} layer_park={w.LayerParked} layer_ooo_drop={w.LayerOooDropped} ooo_max={w.OooMax} " +
+            $"rej_q={w.RejectQueued} rej_sent={w.RejectSent} rej_resent={w.RejectResent} rej_skip={w.RejectResendSkipped} " +
+            $"rej_hand={w.RejectHandedOff} rej_ack={w.RejectAcked} rej_slow={w.RejectSlow} " +
+            $"rej_age_ms p99={w.RejectAgeP99Ms:F0} rej_depth p99={w.RejectDepthP99} " +
+            $"nseg_max={w.NsegMax} aged_sent={w.AgedSent} aged_skip={w.AgedSkipped} nseg_trunc={w.NsegTruncated} " +
+            $"gc_pause_ms={gcPauseMs:F2} alloc_B={alloc} ingress_alloc_B={w.IngressAllocBytes} gen2={gen2} udp_fail={w.UdpSendFailed}");
     }
 
-    private static long[] CopyMs(long[] src, int count)
+    private static long[] Copy(long[] src, int count)
     {
         if (count <= 0)
             return Array.Empty<long>();
-
         var n = Math.Min(count, src.Length);
-        var ms = new long[n];
-        for (var i = 0; i < n; i++)
-            ms[i] = (long)(src[i] * 1000.0 / Stopwatch.Frequency);
+        var dst = new long[n];
+        Array.Copy(src, dst, n);
+        return dst;
+    }
+
+    private static long[] ToSortedMs(long[] ticks)
+    {
+        if (ticks.Length == 0)
+            return ticks;
+        var ms = new long[ticks.Length];
+        for (var i = 0; i < ticks.Length; i++)
+            ms[i] = (long)(ticks[i] * 1000.0 / Stopwatch.Frequency);
         Array.Sort(ms);
         return ms;
     }

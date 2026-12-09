@@ -73,6 +73,8 @@ public sealed class LaneStats
 
     public void NoteDroppedMove() => Interlocked.Increment(ref _inboundDroppedMove);
 
+    public long ExchangeDroppedMove() => Interlocked.Exchange(ref _inboundDroppedMove, 0);
+
     public void NoteReliablePause() => Interlocked.Increment(ref _reliablePauseCount);
 
     public void NoteHeldDepth(int depth)

@@ -2,6 +2,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using FantasyPilotMike.Contracts;
+using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Net;
 using FantasyPilotMike.Transport;
 using FantasyPilotMike.World;
@@ -45,6 +46,7 @@ public sealed class World
     private readonly List<(int Offset, int Length)> _reliableChunks = new(8);
     /// <summary>Outbound indices due this tick (new or ≥ ReliableResendTicks old).</summary>
     private readonly List<int> _dueOutbound = new(16);
+    private GameMetrics.TickCounts _stepMetrics;
 
     // Hot SoA — index matches _sessions[i].
     private float[] _x = new float[InitialCapacity];
@@ -204,12 +206,22 @@ public sealed class World
 
     public PortBatch[] Step(uint tick)
     {
-        DrainIngress(tick);
-        CloseExpiredSessions(tick);
-        ApplyInputsThenMove(tick);
-        RebuildGrid();
-        AdvanceHotspot(tick);
-        return SnapshotAndPack(tick);
+        _stepMetrics = default;
+        MaxNsegThisTick = 0;
+        try
+        {
+            DrainIngress(tick);
+            CloseExpiredSessions(tick);
+            ApplyInputsThenMove(tick);
+            RebuildGrid();
+            AdvanceHotspot(tick);
+            return SnapshotAndPack(tick);
+        }
+        finally
+        {
+            _stepMetrics.MaxNseg = MaxNsegThisTick;
+            GameMetrics.FlushTick(_stepMetrics);
+        }
     }
 
     private void DrainIngress(uint tick)
@@ -280,7 +292,7 @@ public sealed class World
                     var ackRow = _sessions[ackSlot];
                     ackRow.LastActivityTick = tick;
                     ackRow.PeerAck = Math.Max(ackRow.PeerAck, input.Ack);
-                    TrimAcked(ackRow);
+                    TrimAcked(ackRow, tick);
                 }
                 break;
 
@@ -316,7 +328,11 @@ public sealed class World
         row.LastActivityTick = tick;
 
         if (input.Seq < row.RecvNext)
+        {
+            if (input.Kind == ReliableKind.Layer)
+                _stepMetrics.LayerDuplicate++;
             return;
+        }
 
         if (input.Seq > row.RecvNext)
         {
@@ -329,12 +345,24 @@ public sealed class World
                     if (v.Kind != ReliableKind.RecvAdvance)
                         continue;
                     row.Ooo.Remove(k);
+                    _stepMetrics.OooEvictRecvAdvance++;
                     break;
                 }
             }
 
-            if (row.Ooo.Count < MaxOooBuffered)
-                row.Ooo.TryAdd(input.Seq, input);
+            if (row.Ooo.Count < MaxOooBuffered && row.Ooo.TryAdd(input.Seq, input))
+            {
+                if (input.Kind == ReliableKind.Layer)
+                {
+                    _stepMetrics.LayerOooBuffered++;
+                    GameMetrics.NoteOooDepth(row.Ooo.Count);
+                }
+            }
+            else if (input.Kind == ReliableKind.Layer)
+            {
+                _stepMetrics.LayerOooDropped++;
+            }
+
             return;
         }
 
@@ -347,7 +375,7 @@ public sealed class World
         }
     }
 
-    private static void ApplySequencedExact(SessionRow row, in ReliableInput input)
+    private void ApplySequencedExact(SessionRow row, in ReliableInput input)
     {
         switch (input.Kind)
         {
@@ -362,16 +390,19 @@ public sealed class World
                 break;
             case ReliableKind.Layer:
                 row.ParkedLayers.Add(input.Layer);
+                _stepMetrics.LayerParked++;
                 break;
         }
     }
 
-    private void TrimAcked(SessionRow row)
+    private void TrimAcked(SessionRow row, uint tick)
     {
         while (row.Outbound.Count > 0 && row.Outbound[0].Seq < row.PeerAck)
         {
             var head = row.Outbound[0];
             row.Outbound.RemoveAt(0);
+            if (head.LayerRejectFrames > 0)
+                GameMetrics.NoteRejectAcked(head.LayerRejectFrames, head.CreatedTick, tick);
             if (head.Pooled)
                 ReturnReliableBody(head.Body);
             if (row.HotspotOutboundIndex == 0)
@@ -439,6 +470,7 @@ public sealed class World
             var row = _sessions[i];
             if (row.Phase == SessionPhase.Closing)
             {
+                _stepMetrics.LayerDroppedClosing += row.ParkedLayers.Count;
                 row.ParkedLayers.Clear();
                 row.ParkedUses.Clear();
                 continue;
@@ -501,10 +533,12 @@ public sealed class World
             if (layer == 0)
             {
                 _layer[slot] = 0;
+                _stepMetrics.LayerApplied++;
                 continue;
             }
 
             Wire.AppendReject(row.PendingReply, Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed);
+            _stepMetrics.RejectQueued++;
         }
 
         row.ParkedLayers.Clear();
@@ -813,8 +847,24 @@ public sealed class World
                 var chunk = _reliableChunks[i];
                 var rented = RentReliableBody(chunk.Length);
                 frames.Slice(chunk.Offset, chunk.Length).CopyTo(rented);
-                var isHotspotOnly = IsHotspotOnlyFrame(rented.AsSpan(0, chunk.Length));
-                row.Outbound.Add(new OutboundReliable(row.SendNext, rented, chunk.Length, tick, Pooled: true));
+                var body = rented.AsSpan(0, chunk.Length);
+                var isHotspotOnly = IsHotspotOnlyFrame(body);
+                var rejectFrames = CountLayerRejects(body);
+                if (rejectFrames > 0)
+                {
+                    _stepMetrics.RejectPacked += rejectFrames;
+                    GameMetrics.RecordRejectChunk(row.Outbound.Count, UnackedReliableBytes(row));
+                }
+
+                row.Outbound.Add(new OutboundReliable(
+                    row.SendNext,
+                    rented,
+                    chunk.Length,
+                    tick,
+                    Pooled: true,
+                    CreatedTick: tick,
+                    InitialSendTick: tick,
+                    LayerRejectFrames: rejectFrames));
                 if (isHotspotOnly)
                     row.HotspotOutboundIndex = row.Outbound.Count - 1;
                 row.SendNext++;
@@ -843,9 +893,22 @@ public sealed class World
             if (isAged)
             {
                 if (aged >= MaxAgedResendsPerTick)
+                {
+                    _stepMetrics.AgedSkipped++;
+                    _stepMetrics.RejectResendSkipped += queued.LayerRejectFrames;
                     continue;
+                }
+
                 aged++;
+                _stepMetrics.AgedSent++;
+                _stepMetrics.RejectResent += queued.LayerRejectFrames;
+                // FirstSentTick is the last send. Resend cadence depends on overwriting it.
+                // CreatedTick and InitialSendTick stay at the original apply/send tick.
                 row.Outbound[i] = queued with { FirstSentTick = tick };
+            }
+            else
+            {
+                _stepMetrics.RejectSent += queued.LayerRejectFrames;
             }
 
             _dueOutbound.Add(i);
@@ -896,6 +959,27 @@ public sealed class World
         return 2 + len == body.Length && body[2] == Opcodes.Hotspot;
     }
 
+    /// <summary>Count REJECT frames whose rejected opcode is LAYER. No allocation.</summary>
+    private static int CountLayerRejects(ReadOnlySpan<byte> body)
+    {
+        var n = 0;
+        var cursor = 0;
+        while (cursor + 2 <= body.Length)
+        {
+            var len = body[cursor] | (body[cursor + 1] << 8);
+            var frame = cursor + 2;
+            if (frame + len > body.Length)
+                break;
+            if (len >= 3
+                && body[frame] == Opcodes.Reject
+                && body[frame + 1] == Opcodes.Layer)
+                n++;
+            cursor = frame + len;
+        }
+
+        return n;
+    }
+
     private byte[] RentReliableBody(int length)
     {
         for (var i = _reliableFree.Count - 1; i >= 0; i--)
@@ -930,6 +1014,9 @@ public sealed class World
         if (nseg == 0)
             nseg = 1; // TICK_END only
 
+        if (nseg > 255)
+            _stepMetrics.NsegTruncated++;
+
         if (nseg > MaxNsegThisTick)
             MaxNsegThisTick = nseg;
         if (reliableCount > MaxReliableChunksThisTick)
@@ -948,7 +1035,8 @@ public sealed class World
                 AppendTickEndScratch();
             AddPackedDatagram(
                 batch, row, tick, relNext, (byte)seg, (byte)nseg,
-                queued.Seq, queued.Body.AsSpan(0, queued.Length));
+                queued.Seq, queued.Body.AsSpan(0, queued.Length),
+                queued.LayerRejectFrames);
             seg++;
         }
 
@@ -977,7 +1065,8 @@ public sealed class World
 
             AddPackedDatagram(
                 batch, row, tick, relNext, (byte)seg, (byte)nseg,
-                reliableSeq: null, reliableBody: ReadOnlySpan<byte>.Empty);
+                reliableSeq: null, reliableBody: ReadOnlySpan<byte>.Empty,
+                layerRejectFrames: 0);
             seg++;
         }
     }
@@ -999,7 +1088,8 @@ public sealed class World
         byte seg,
         byte nseg,
         uint? reliableSeq,
-        ReadOnlySpan<byte> reliableBody)
+        ReadOnlySpan<byte> reliableBody,
+        int layerRejectFrames)
     {
         var slot = batch.TakeSlot();
         var length = Wire.PackData(
@@ -1014,6 +1104,11 @@ public sealed class World
             reliableBody,
             CollectionsMarshal.AsSpan(_unreliableScratch));
         batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, slot, length, pooled: false));
+        if (layerRejectFrames > 0)
+        {
+            batch.LayerRejectDatagrams++;
+            batch.LayerRejectFrames += layerRejectFrames;
+        }
     }
 
     /// <summary>Split frame bytes into ≤ REL_MAX chunks on frame boundaries.</summary>
@@ -1173,6 +1268,8 @@ public sealed class World
     {
         foreach (var o in row.Outbound)
         {
+            if (o.LayerRejectFrames > 0)
+                GameMetrics.NoteRejectDropped(o.LayerRejectFrames);
             if (o.Pooled)
                 ReturnReliableBody(o.Body);
         }
@@ -1257,7 +1354,10 @@ public sealed class World
         byte[] Body,
         int Length,
         uint FirstSentTick,
-        bool Pooled);
+        bool Pooled,
+        uint CreatedTick = 0,
+        uint InitialSendTick = 0,
+        int LayerRejectFrames = 0);
 }
 
 public enum SessionPhase : byte

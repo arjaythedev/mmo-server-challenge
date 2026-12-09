@@ -51,6 +51,12 @@ public sealed class PortBatch
     /// <summary>Stopwatch timestamp when the tick thread <c>Tell</c>s this batch (egress mailbox lag).</summary>
     public long EnqueuedTimestamp { get; set; }
 
+    /// <summary>Datagrams in this batch whose reliable body contains a LAYER REJECT.</summary>
+    public int LayerRejectDatagrams { get; set; }
+
+    /// <summary>LAYER REJECT frames handed to egress in this batch, including resends.</summary>
+    public int LayerRejectFrames { get; set; }
+
     public List<OutboundDatagram> Datagrams { get; } = new(64);
 
     /// <summary>Next retained MTU buffer for packing. Grows once to high-water, then 0 alloc.</summary>
@@ -75,5 +81,7 @@ public sealed class PortBatch
 
         Datagrams.Clear();
         _slotCursor = 0;
+        LayerRejectDatagrams = 0;
+        LayerRejectFrames = 0;
     }
 }

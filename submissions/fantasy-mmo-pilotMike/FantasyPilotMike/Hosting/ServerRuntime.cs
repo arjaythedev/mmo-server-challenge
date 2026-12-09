@@ -111,7 +111,10 @@ public sealed class ServerRuntime
                 datagrams,
                 bytes);
             var pauses = _laneStats.ExchangeReliablePauseCount();
-            _telemetry.NoteIngressPressure(_laneStats.ExchangeHeldPeak(), pauses > 0);
+            _telemetry.NoteIngressPressure(
+                _laneStats.ExchangeHeldPeak(),
+                pauses > 0,
+                _laneStats.ExchangeDroppedMove());
 
             tick = TickSchedule.NextIndex(tick);
         }

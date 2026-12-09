@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using Akka.Actor;
 using Akka.IO;
 using Akka.Util;
+using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Net;
 
 namespace FantasyPilotMike.Transport;
@@ -74,6 +75,7 @@ public sealed class IngressActor : UntypedActor
                 {
                     _held.Enqueue(received);
                     _stats.NoteHeldDepth(_held.Count);
+                    GameMetrics.NoteHeldDepth(_held.Count);
                     return;
                 }
 
@@ -92,6 +94,7 @@ public sealed class IngressActor : UntypedActor
     private void HandleDatagram(Udp.Received received)
     {
         var bytes = received.Data.ToArray();
+        GameMetrics.NoteIngressDatagram(bytes.Length);
         if (bytes.Length == 0 || received.Sender is not IPEndPoint endpoint)
             return;
 
@@ -245,7 +248,10 @@ public sealed class IngressActor : UntypedActor
 
                         // Direction is lossy/coalesced; reliable cursor advances even if the write drops.
                         if (!_moves.TryWrite(new MoveInput(sessionId, moveSeq, dx, dy)))
+                        {
                             _stats.NoteDroppedMove();
+                            GameMetrics.NoteMoveDropped();
+                        }
                         ok = EnqueueOrPause(new ReliableInput(
                             sessionId, ReliableKind.RecvAdvance, seq, 0, 0, null, null));
                         return ok;
@@ -271,6 +277,8 @@ public sealed class IngressActor : UntypedActor
 
                         ok = EnqueueOrPause(new ReliableInput(
                             sessionId, ReliableKind.Layer, seq, 0, payload[4], null, null));
+                        if (ok)
+                            GameMetrics.NoteLayerEnqueued();
                         return ok;
 
                     default:
@@ -306,6 +314,7 @@ public sealed class IngressActor : UntypedActor
             return true;
         _paused = true;
         _stats.NoteReliablePause();
+        GameMetrics.NoteReliablePause();
         return false;
     }
 

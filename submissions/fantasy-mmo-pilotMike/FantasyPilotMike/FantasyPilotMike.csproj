@@ -12,6 +12,8 @@
         <PackageReference Include="Akka" Version="1.5.76" />
         <PackageReference Include="Akka.Hosting" Version="1.5.76" />
         <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.0" />
+        <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
+        <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
     </ItemGroup>
 
     <ItemGroup>

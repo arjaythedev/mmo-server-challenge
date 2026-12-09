@@ -7,6 +7,7 @@ using FantasyPilotMike.Transport;
 using TickTelemetry = FantasyPilotMike.Hosting.TickTelemetry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using OpenTelemetry.Metrics;
 using SimWorld = FantasyPilotMike.Simulation.World;
 
 var port = int.TryParse(Environment.GetEnvironmentVariable("PORT"), out var parsedPort) ? parsedPort : 7000;
@@ -25,6 +26,17 @@ var cookies = new CookieJar();
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddSingleton(world);
 builder.Services.AddSingleton(cookies);
+
+var otlpEndpoint = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT");
+if (!string.IsNullOrWhiteSpace(otlpEndpoint))
+{
+    builder.Services.AddOpenTelemetry()
+        .WithMetrics(metrics => metrics
+            .AddMeter(GameMetrics.MeterName)
+            .AddMeter("System.Runtime")
+            .AddOtlpExporter());
+    Console.WriteLine($"metrics OTLP {otlpEndpoint}");
+}
 
 ServerRuntime? runtime = null;
 
@@ -64,4 +76,5 @@ try
 finally
 {
     runtime?.StopClock();
+    telemetry.Dispose();
 }

@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using FantasyPilotMike.Contracts;
+using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Net;
 
 namespace FantasyPilotMikeTests;
@@ -92,5 +94,46 @@ public sealed class LayerTests
         Assert.That(reject.Payload, Is.EqualTo(new byte[] { Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed }));
         Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
         Assert.That(snap.Layer, Is.EqualTo((byte)0));
+    }
+
+    [Test]
+    [NonParallelizable]
+    public void Layer1_RejectQueuedAndSentSameStep_AckedOnPeerAck()
+    {
+        var ctx = new WorldTestContext();
+        ctx.Welcome(sessionId: 1);
+        GameMetrics.ResetForTests();
+
+        ctx.Layer(sessionId: 1, reliableSeq: 2, layer: 1);
+        var batches = ctx.Step(2);
+
+        Assert.That(GameMetrics.RejectQueued, Is.EqualTo(1));
+        Assert.That(GameMetrics.RejectSent, Is.EqualTo(1));
+        Assert.That(GameMetrics.RejectAcked, Is.EqualTo(0));
+        Assert.That(GameMetrics.RejectResent, Is.EqualTo(0));
+
+        var rejectDatagram = batches
+            .SelectMany(b => b.Datagrams)
+            .Single(d => FrameInspector.ExtractGameFrames(d.Span).Any(f => f.Opcode == Opcodes.Reject));
+        Assert.That(TryReadReliableSeq(rejectDatagram.Span, out var rejectSeq), Is.True);
+
+        ctx.Ack(sessionId: 1, ack: rejectSeq + 1);
+        ctx.Step(3);
+
+        Assert.That(GameMetrics.RejectAcked, Is.EqualTo(1));
+        Assert.That(GameMetrics.RejectSent, Is.EqualTo(1));
+        Assert.That(GameMetrics.RejectResent, Is.EqualTo(0));
+    }
+
+    private static bool TryReadReliableSeq(ReadOnlySpan<byte> datagram, out uint seq)
+    {
+        seq = 0;
+        if (!Wire.TryParseDataHeader(
+                datagram, out _, out _, out _, out _, out _, out _, out var nrel, out var offset))
+            return false;
+        if (nrel == 0 || offset + 4 > datagram.Length)
+            return false;
+        seq = BinaryPrimitives.ReadUInt32LittleEndian(datagram.Slice(offset));
+        return true;
     }
 }
