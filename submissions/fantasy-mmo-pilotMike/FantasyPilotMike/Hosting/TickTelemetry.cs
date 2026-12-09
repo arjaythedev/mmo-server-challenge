@@ -12,8 +12,12 @@ public sealed class TickTelemetry : IDisposable
 
     private readonly long[] _stepTicks = new long[Window];
     private readonly long[] _lateTicks = new long[Window];
+    private readonly long[] _drainTicks = new long[Window];
+    private readonly long[] _gridTicks = new long[Window];
+    private readonly long[] _interestTicks = new long[Window];
+    private readonly long[] _packTicks = new long[Window];
     private readonly long[] _mailboxTicks = new long[Window];
-    private readonly long[] _tellTicks = new long[Window];
+    private readonly long[] _sendTicks = new long[Window];
     private readonly object _stepLock = new();
     private readonly object _egressLock = new();
     private readonly Timer _timer;
@@ -22,8 +26,8 @@ public sealed class TickTelemetry : IDisposable
     private int _stepCount;
     private int _mailboxWrite;
     private int _mailboxCount;
-    private int _tellWrite;
-    private int _tellCount;
+    private int _sendWrite;
+    private int _sendCount;
 
     private long _dgramsWindow;
     private long _bytesWindow;
@@ -49,6 +53,10 @@ public sealed class TickTelemetry : IDisposable
     public void NoteStep(
         long stepDurationTicks,
         long latenessTicks,
+        long drainTicks,
+        long gridTicks,
+        long interestTicks,
+        long packTicks,
         int visiblePairs,
         int stateRecords,
         int datagrams,
@@ -59,6 +67,10 @@ public sealed class TickTelemetry : IDisposable
             var i = _stepWrite++ % Window;
             _stepTicks[i] = stepDurationTicks;
             _lateTicks[i] = latenessTicks;
+            _drainTicks[i] = drainTicks;
+            _gridTicks[i] = gridTicks;
+            _interestTicks[i] = interestTicks;
+            _packTicks[i] = packTicks;
             if (_stepCount < Window)
                 _stepCount++;
 
@@ -70,6 +82,7 @@ public sealed class TickTelemetry : IDisposable
         }
 
         GameMetrics.RecordTickDurations(stepDurationTicks, latenessTicks);
+        GameMetrics.RecordStepPhases(drainTicks, gridTicks, interestTicks, packTicks);
     }
 
     public void NoteMailbox(long enqueueToDequeueTicks)
@@ -85,17 +98,18 @@ public sealed class TickTelemetry : IDisposable
         GameMetrics.RecordMailbox(enqueueToDequeueTicks);
     }
 
-    public void NoteTellLoop(long ticks)
+    public void NoteSend(long ticks, int syscalls, int datagrams)
     {
         lock (_egressLock)
         {
-            var i = _tellWrite++ % Window;
-            _tellTicks[i] = ticks;
-            if (_tellCount < Window)
-                _tellCount++;
+            var i = _sendWrite++ % Window;
+            _sendTicks[i] = ticks;
+            if (_sendCount < Window)
+                _sendCount++;
         }
 
-        GameMetrics.RecordTellLoop(ticks);
+        GameMetrics.RecordSend(ticks);
+        GameMetrics.NoteSendBatch(syscalls, datagrams);
     }
 
     public void NoteIngressPressure(int heldDepth, bool wasPaused, long moveDrops)
@@ -120,6 +134,10 @@ public sealed class TickTelemetry : IDisposable
     {
         long[] stepCopy;
         long[] lateCopy;
+        long[] drainCopy;
+        long[] gridCopy;
+        long[] interestCopy;
+        long[] packCopy;
         int stepCount;
         long dgrams;
         long bytes;
@@ -133,6 +151,10 @@ public sealed class TickTelemetry : IDisposable
             stepCount = _stepCount;
             stepCopy = Copy(_stepTicks, stepCount);
             lateCopy = Copy(_lateTicks, stepCount);
+            drainCopy = Copy(_drainTicks, stepCount);
+            gridCopy = Copy(_gridTicks, stepCount);
+            interestCopy = Copy(_interestTicks, stepCount);
+            packCopy = Copy(_packTicks, stepCount);
             dgrams = _dgramsWindow;
             bytes = _bytesWindow;
             pairsSum = _pairsSum;
@@ -149,21 +171,25 @@ public sealed class TickTelemetry : IDisposable
         }
 
         long[] mailboxCopy;
-        long[] tellCopy;
+        long[] sendCopy;
         int mailboxCount;
-        int tellCount;
+        int sendCount;
         lock (_egressLock)
         {
             mailboxCount = _mailboxCount;
-            tellCount = _tellCount;
+            sendCount = _sendCount;
             mailboxCopy = Copy(_mailboxTicks, mailboxCount);
-            tellCopy = Copy(_tellTicks, tellCount);
+            sendCopy = Copy(_sendTicks, sendCount);
         }
 
         var stepMs = ToSortedMs(stepCopy);
         var lateMs = ToSortedMs(lateCopy);
+        var drainMs = ToSortedMs(drainCopy);
+        var gridMs = ToSortedMs(gridCopy);
+        var interestMs = ToSortedMs(interestCopy);
+        var packMs = ToSortedMs(packCopy);
         var mailboxMs = ToSortedMs(mailboxCopy);
-        var tellMs = ToSortedMs(tellCopy);
+        var sendMs = ToSortedMs(sendCopy);
 
         var elapsedSec = elapsedTicks / (double)Stopwatch.Frequency;
         if (elapsedSec <= 0)
@@ -187,8 +213,11 @@ public sealed class TickTelemetry : IDisposable
         Console.WriteLine(
             $"tick stats step_ms p50={Pct(stepMs, 0.50):F2} p95={Pct(stepMs, 0.95):F2} p99={Pct(stepMs, 0.99):F2} " +
             $"late_ms p99={Pct(lateMs, 0.99):F2} " +
+            $"drain_ms p99={Pct(drainMs, 0.99):F2} grid_ms p99={Pct(gridMs, 0.99):F2} " +
+            $"interest_ms p99={Pct(interestMs, 0.99):F2} pack_ms p99={Pct(packMs, 0.99):F2} " +
             $"egress_mb_ms p50={Pct(mailboxMs, 0.50):F2} p99={Pct(mailboxMs, 0.99):F2} (n={mailboxCount}) " +
-            $"tell_ms p99={Pct(tellMs, 0.99):F2} (n={tellCount}) " +
+            $"send_ms p99={Pct(sendMs, 0.99):F2} (n={sendCount}) " +
+            $"send_calls={w.SendSyscalls} send_dgrams={w.SendDatagrams} " +
             $"pairs={pairs:F0} state={state:F0} dgrams/s={dgrams / elapsedSec:F0} bytes/s={bytes / elapsedSec:F0} " +
             $"ingress_held_peak={heldPeak} pauses={pauses} move_drop={moveDrop} " +
             $"layer_enq={w.LayerEnqueued} layer_park={w.LayerParked} layer_ooo_drop={w.LayerOooDropped} ooo_max={w.OooMax} " +

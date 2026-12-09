@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
@@ -115,6 +116,12 @@ public sealed class World
     /// <summary>Sum of STATE records written this tick (after far-tier stripe skips).</summary>
     public int StateRecordsThisTick { get; private set; }
 
+    /// <summary>Stopwatch ticks inside the last <see cref="Step"/>, split by phase.</summary>
+    public long LastDrainTicks { get; private set; }
+    public long LastGridTicks { get; private set; }
+    public long LastInterestTicks { get; private set; }
+    public long LastPackTicks { get; private set; }
+
     /// <summary>Largest <c>nseg</c> among welcomed sessions this tick.</summary>
     public int MaxNsegThisTick { get; private set; }
 
@@ -215,14 +222,17 @@ public sealed class World
     {
         _stepMetrics = default;
         MaxNsegThisTick = 0;
+        var drainStart = Stopwatch.GetTimestamp();
         try
         {
             DrainIngress(tick);
             CloseExpiredSessions(tick);
             ApplyInputsThenMove(tick);
+            var gridStart = Stopwatch.GetTimestamp();
             RebuildGrid();
             AdvanceHotspot(tick);
-            return SnapshotAndPack(tick);
+            var gridEnd = Stopwatch.GetTimestamp();
+            return SnapshotAndPack(tick, gridStart - drainStart, gridEnd - gridStart);
         }
         finally
         {
@@ -666,7 +676,7 @@ public sealed class World
         }
     }
 
-    private PortBatch[] SnapshotAndPack(uint tick)
+    private PortBatch[] SnapshotAndPack(uint tick, long drainTicks, long gridTicks)
     {
         var batches = _useA ? _batchA : _batchB;
         _useA = !_useA;
@@ -677,6 +687,7 @@ public sealed class World
         StateRecordsThisTick = 0;
         MaxNsegThisTick = 0;
         MaxReliableChunksThisTick = 0;
+        var interestStart = Stopwatch.GetTimestamp();
         for (var i = 0; i < _sessions.Count; i++)
         {
             var row = _sessions[i];
@@ -686,6 +697,7 @@ public sealed class World
             StateRecordsThisTick += row.StateCount;
         }
 
+        var packStart = Stopwatch.GetTimestamp();
         for (var i = 0; i < _sessions.Count; i++)
         {
             var row = _sessions[i];
@@ -719,6 +731,10 @@ public sealed class World
             _sessions.RemoveAt(last);
         }
 
+        LastDrainTicks = drainTicks;
+        LastGridTicks = gridTicks;
+        LastInterestTicks = packStart - interestStart;
+        LastPackTicks = Stopwatch.GetTimestamp() - packStart;
         return batches;
     }
 
@@ -1135,7 +1151,7 @@ public sealed class World
         ReadOnlySpan<byte> reliableBody,
         int layerRejectFrames)
     {
-        var slot = batch.TakeSlot();
+        var (slot, pinned) = batch.TakeSlot();
         var length = Wire.PackData(
             slot,
             row.SessionId,
@@ -1147,7 +1163,7 @@ public sealed class World
             reliableSeq,
             reliableBody,
             CollectionsMarshal.AsSpan(_unreliableScratch));
-        batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, slot, length, pooled: false));
+        batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, slot, length, pooled: false, pinned: pinned));
         if (layerRejectFrames > 0)
         {
             batch.LayerRejectDatagrams++;

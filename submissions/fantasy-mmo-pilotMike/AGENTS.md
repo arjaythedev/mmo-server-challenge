@@ -63,6 +63,6 @@ dotnet run --project tools/GenProtocolJs
 
 ## Current work
 
-M6 landed: `PublishReadyToRun`, a throwaway 400-player disc for 100 ticks before the clock, and validated `terrain.txt`. Q2 stays `Udp.Send`. The snapshot stays one thread. `tide-bot --mode check --terrain submissions/fantasy-mmo-pilotMike/terrain.txt` on port 7200 passed every check except `illegal LAYER rejected` 6/408. The server acked those rejects inside 250 ms (`rej_slow` 0). That gap is the M5 probe timeout, now on the density map.
+M6 landed: `PublishReadyToRun`, a throwaway 400-player disc for 100 ticks before the clock, and validated `terrain.txt`. The snapshot stays one thread. `tide-bot --mode check --terrain submissions/fantasy-mmo-pilotMike/terrain.txt` on port 7200 passed every check except `illegal LAYER rejected` 6/408. The server acked those rejects inside 250 ms (`rej_slow` 0). That gap is the M5 probe timeout, now on the density map.
 
-Next: the reliable-lane performance work for those LAYER probe misses. M7 packaging (`install.sh`, `build.sh`, `run.sh`) stays after that. Do not start those scripts until then.
+Send path is on this branch: one `Socket` per port, `recvfrom` on an ingress thread, `sendmmsg` (Linux) or `sendto` (macOS) from the egress actor. Phase timers gate `Parallel.For`. The 5k disc probe shows interest + pack at about 44 ms, and `Step` still allocates every tick. M7 packaging (`install.sh`, `build.sh`, `run.sh`) stays after that. Do not start those scripts until then.

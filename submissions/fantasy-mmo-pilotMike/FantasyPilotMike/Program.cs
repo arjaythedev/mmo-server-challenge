@@ -46,6 +46,20 @@ ServerRuntime? runtime = null;
 
 builder.Services.AddAkka("FantasyPilotMike", (akka, _) =>
 {
+    akka.AddHocon(
+        """
+        akka.actor.egress-dispatcher {
+          type = Dispatcher
+          executor = fork-join-executor
+          fork-join-executor {
+            parallelism-min = 2
+            parallelism-factor = 1.0
+            parallelism-max = 8
+          }
+          throughput = 3
+        }
+        """,
+        HoconAddMode.Prepend);
     akka.WithActors((system, _) =>
     {
         var ingress = new IActorRef[ProtocolConstants.PortCount];

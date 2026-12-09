@@ -13,6 +13,12 @@ if (args is ["--alloc-probe", ..])
     return;
 }
 
+if (args is ["--phase-probe", ..])
+{
+    PhaseProbe.Run();
+    return;
+}
+
 if (args is ["--counters-probe", ..])
 {
     var seconds = 30;
