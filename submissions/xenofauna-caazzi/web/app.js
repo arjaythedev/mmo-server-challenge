@@ -50,6 +50,35 @@
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
   const nowMs = () => performance.now();
 
+  // ---- performance telemetry ---------------------------------------------
+  // Hot-path state is preallocated: frame() only writes one float and updates
+  // counters. Sorted copies and the public snapshot happen once per second.
+
+  const FRAME_RING = 240;
+  const frameRing = new Float32Array(FRAME_RING);
+  const frameSort = new Float32Array(FRAME_RING);
+  let frameCursor = 0;
+  let frameFilled = 0;
+  let longFrames = 0;
+
+  const RTT_RING = 32;
+  const rttRing = new Float32Array(RTT_RING);
+  const rttSort = new Float32Array(RTT_RING);
+  let rttCursor = 0;
+  let rttFilled = 0;
+
+  let frameP50 = 0;
+  let frameP95 = 0;
+  let frameP99 = 0;
+  let rttP50 = 0;
+  let rttP95 = 0;
+  let perfAcc = 0;
+
+  function percentile(sorted, n, q) {
+    if (!n) return 0;
+    return sorted[Math.min(n - 1, Math.floor(q * n))];
+  }
+
   // ---- callsign -----------------------------------------------------------
 
   const CALL_A = [
@@ -328,6 +357,7 @@
   let nearestScannableDist = Infinity;
   let creatureTrailAcc = 0;
   let creatureDrawn = 0;
+  let playersDrawn = 0;
   const creatureKinds = [0, 0, 0];
   let contactEvents = 0;
 
@@ -930,6 +960,9 @@
       if (ackedAt !== null) {
         const rtt = Math.max(0, now - ackedAt - TICK_MS * 0.5);
         pingEwma = pingEwma === null ? rtt : pingEwma + (rtt - pingEwma) * 0.22;
+        rttRing[rttCursor] = rtt;
+        rttCursor = (rttCursor + 1) % RTT_RING;
+        if (rttFilled < RTT_RING) rttFilled++;
       }
     }
 
@@ -2050,6 +2083,7 @@
   let labelCount = 0;
 
   function drawPlayers(now) {
+    playersDrawn = 0;
     const rx = me.hasPos ? me.predX + me.offsetX : WORLD / 2;
     const ry = me.hasPos ? me.predY + me.offsetY : WORLD / 2;
     const z = zoomNow();
@@ -2067,6 +2101,7 @@
       const sy = w2sy(ry);
       if (sx > -margin && sx < view.w + margin && sy > -margin && sy < view.h + margin) {
         drawAvatar(sx, sy, PALETTE[0], true, now);
+        playersDrawn++;
         const label = me.name;
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(2,4,12,0.8)';
@@ -2087,6 +2122,7 @@
 
       const pal = PALETTE[p.color % PALETTE.length];
       drawAvatar(sx, sy, pal, false, now);
+      playersDrawn++;
 
       const dist = Math.hypot(sampleOut.x - rx, sampleOut.y - ry);
       if (labels < MAX_LABELS && dist < 950) {
@@ -2122,8 +2158,63 @@
   let fpsAcc = 0;
   let fpsFrames = 0;
 
+  function updatePerf() {
+    const n = frameFilled;
+    if (n > 0) {
+      for (let i = 0; i < n; i++) frameSort[i] = frameRing[i];
+      for (let i = n; i < FRAME_RING; i++) frameSort[i] = Infinity;
+      frameSort.sort();
+      frameP50 = percentile(frameSort, n, 0.5);
+      frameP95 = percentile(frameSort, n, 0.95);
+      frameP99 = percentile(frameSort, n, 0.99);
+    } else {
+      frameP50 = 0;
+      frameP95 = 0;
+      frameP99 = 0;
+    }
+
+    const rn = rttFilled;
+    if (rn > 0) {
+      for (let i = 0; i < rn; i++) rttSort[i] = rttRing[i];
+      for (let i = rn; i < RTT_RING; i++) rttSort[i] = Infinity;
+      rttSort.sort();
+      rttP50 = percentile(rttSort, rn, 0.5);
+      rttP95 = percentile(rttSort, rn, 0.95);
+    } else {
+      rttP50 = 0;
+      rttP95 = 0;
+    }
+
+    window.__xfPerf = {
+      ts: Date.now(),
+      fps: Math.round(fps),
+      frameP50: Math.round(frameP50 * 10) / 10,
+      frameP95: Math.round(frameP95 * 10) / 10,
+      frameP99: Math.round(frameP99 * 10) / 10,
+      longFrames: longFrames,
+      frames: frameFilled,
+      playersDrawn: playersDrawn,
+      creaturesDrawn: creatureDrawn,
+      labels: labelCount,
+      creatures: creatures.size,
+      pendingMoves: pending.length,
+      rttP50: Math.round(rttP50 * 10) / 10,
+      rttP95: Math.round(rttP95 * 10) / 10,
+      correction: Math.round(Math.hypot(me.offsetX, me.offsetY) * 10) / 10,
+      interpDelayMs: INTERP_MS,
+      codex: codexCount,
+      beaconPct: Math.round(beacon.charge / 10),
+      contactEvents: contactEvents,
+    };
+  }
+
   function updateDebug() {
     if (!ui.debug || ui.debug.hidden) return;
+    const correction = Math.hypot(me.offsetX, me.offsetY);
+    const rttLine = rttFilled > 0
+      ? 'rtt p50 ' + rttP50.toFixed(1) + ' p95 ' + rttP95.toFixed(1) +
+        ' ms, correction ' + correction.toFixed(1) + ' u, interp ' + INTERP_MS.toFixed(1) + ' ms'
+      : 'rtt -';
     const lines = [
       'tick      ' + (lastTickEnd >= 0 ? lastTickEnd : '-') + '   state ' + (lastStateTick >= 0 ? lastStateTick : '-'),
       'move seq  ' + moveSeq + '   pending ' + pending.length,
@@ -2133,6 +2224,10 @@
       'creatures ' + creatures.size + ' (' + creatureKinds[0] + '/' + creatureKinds[1] + '/' + creatureKinds[2] + ') drawn ' + creatureDrawn + '   nearest ' + (nearestCreature ? Math.round(nearestDistance) : '-'),
       'codex     ' + codexCount + '/9   beacon ' + Math.round(beacon.charge / 10) + '% stage ' + beacon.stage + '   contact events ' + contactEvents,
       'camera    ' + Math.round(cam.x) + ', ' + Math.round(cam.y) + '   zoom ' + view.zoom.toFixed(2),
+      'frame p50 ' + frameP50.toFixed(1) + ' p95 ' + frameP95.toFixed(1) + ' p99 ' + frameP99.toFixed(1) + ' ms, long ' + longFrames + '/' + frameFilled,
+      'draw players ' + playersDrawn + ' creatures ' + creatureDrawn + ' labels ' + labelCount,
+      rttLine,
+      'pending moves ' + pending.length,
     ];
     ui.debug.textContent = lines.join('\n');
   }
@@ -2218,13 +2313,21 @@
 
   // ---- main loop ----------------------------------------------------------
 
-  let lastFrame = nowMs();
+  let lastFrameTimestamp = nowMs();
 
   function frame(now) {
     window.requestAnimationFrame(frame);
 
-    let dt = (now - lastFrame) / 1000;
-    lastFrame = now;
+    const frameMs = now - lastFrameTimestamp;
+    lastFrameTimestamp = now;
+    if (frameMs > 0 && frameMs <= 250) {
+      frameRing[frameCursor] = frameMs;
+      frameCursor = (frameCursor + 1) % FRAME_RING;
+      if (frameFilled < FRAME_RING) frameFilled++;
+      if (frameMs > 25) longFrames++;
+    }
+
+    let dt = frameMs / 1000;
     if (!(dt > 0)) dt = 1 / 60;
     if (dt > 0.1) dt = 0.1;
 
@@ -2245,6 +2348,12 @@
     pruneRemotes(dt, now);
     draw(now);
     updateHud(now, dt);
+
+    perfAcc += dt;
+    if (perfAcc >= 1) {
+      perfAcc = 0;
+      updatePerf();
+    }
   }
 
   // ---- boot ---------------------------------------------------------------
