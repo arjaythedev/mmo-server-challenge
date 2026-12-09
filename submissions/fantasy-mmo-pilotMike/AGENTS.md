@@ -53,6 +53,6 @@ F-Window, F-Tick, F-Hello, F-Bye, and F-Move are green. A milestone is not done 
 
 ## Current work
 
-M2 interest management is implemented: §7.1 grid rebuild, §7.2 hysteresis/stripe/INFO/LEAVE/STATE, `seg`/`nseg` split, pooled datagram buffers, `VisiblePairsThisTick`. Fixtures F-Window, F-FarSkip, F-Leave, F-Info, F-Budget.
+M2 interest management is implemented: §7.1 grid rebuild, §7.2 hysteresis/stripe/INFO/LEAVE/STATE, `seg`/`nseg` split, retained MTU buffers, `VisiblePairsThisTick` / `StateRecordsThisTick`. Fixtures F-Window, F-FarSkip, F-Leave, F-Info, F-Budget. Benches: WorldStep, RebuildGrid, PackData, WorldStepRecords (ns/record), SnapshotSegmentation, ReliableChunk; probes `--alloc-probe` and `--counters-probe`.
 
 Next is M3 (hotspot/USE/LAYER gameplay signals) once M2 fixtures stay green. Do not start the web client or `install.sh` until then. `web/`, `install.sh`, `build.sh`, and `run.sh` arrive at M4 and M7.

@@ -98,6 +98,15 @@ public sealed class World
     /// <summary>Sum of visible-set sizes across welcomed observers after the last <see cref="Step"/>.</summary>
     public int VisiblePairsThisTick { get; private set; }
 
+    /// <summary>Sum of STATE records written this tick (after far-tier stripe skips).</summary>
+    public int StateRecordsThisTick { get; private set; }
+
+    /// <summary>Largest <c>nseg</c> among welcomed sessions this tick.</summary>
+    public int MaxNsegThisTick { get; private set; }
+
+    /// <summary>Largest reliable-group chunk count among welcomed sessions this tick.</summary>
+    public int MaxReliableChunksThisTick { get; private set; }
+
     public int WelcomedCount
     {
         get
@@ -170,6 +179,17 @@ public sealed class World
             if (row.Phase != SessionPhase.Closing)
                 row.LastActivityTick = tick;
         }
+    }
+
+    /// <summary>Bench seam: drop a session's visible set so the next Step re-emits INFO.</summary>
+    internal bool TryClearVisible(uint sessionId)
+    {
+        if (!_bySession.TryGetValue(sessionId, out var slot))
+            return false;
+        if (_sessions[slot].Phase != SessionPhase.Welcomed)
+            return false;
+        _sessions[slot].Visible.Clear();
+        return true;
     }
 
     public PortBatch[] Step(uint tick)
@@ -469,12 +489,16 @@ public sealed class World
             batch.Clear();
 
         VisiblePairsThisTick = 0;
+        StateRecordsThisTick = 0;
+        MaxNsegThisTick = 0;
+        MaxReliableChunksThisTick = 0;
         for (var i = 0; i < _sessions.Count; i++)
         {
             var row = _sessions[i];
             if (row.Phase != SessionPhase.Welcomed)
                 continue;
             BuildInterest(i, row, tick);
+            StateRecordsThisTick += row.StateCount;
         }
 
         for (var i = 0; i < _sessions.Count; i++)
@@ -788,6 +812,11 @@ public sealed class World
         var nseg = reliableCount + stateSegs;
         if (nseg == 0)
             nseg = 1; // TICK_END only
+
+        if (nseg > MaxNsegThisTick)
+            MaxNsegThisTick = nseg;
+        if (reliableCount > MaxReliableChunksThisTick)
+            MaxReliableChunksThisTick = reliableCount;
 
         var seg = 0;
         var recordOffset = 0;

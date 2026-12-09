@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using FantasyPilotMike.Simulation;
 
 namespace FantasyPilotMikeBenchmarks;
@@ -26,6 +27,8 @@ internal static class AllocProbe
             long max = 0;
             var datagrams = 0;
             var nonzero = 0;
+            long records = 0;
+            var sw = Stopwatch.StartNew();
             const int iters = 64;
             for (var i = 0; i < iters; i++)
             {
@@ -39,6 +42,7 @@ internal static class AllocProbe
                 var after = GC.GetAllocatedBytesForCurrentThread();
                 var delta = after - before;
                 sum += delta;
+                records += world.StateRecordsThisTick;
                 if (delta > max)
                     max = delta;
                 if (delta > 0)
@@ -51,7 +55,7 @@ internal static class AllocProbe
                             dCount += b.Datagrams.Count;
                         Console.WriteLine(
                             $"  alloc tick={tick - 1} delta={delta} datagrams={dCount} " +
-                            $"pairs={world.VisiblePairsThisTick}");
+                            $"pairs={world.VisiblePairsThisTick} stateRecords={world.StateRecordsThisTick}");
                     }
                 }
 
@@ -59,9 +63,41 @@ internal static class AllocProbe
                     datagrams += b.Datagrams.Count;
             }
 
+            sw.Stop();
+            var avgRecords = records / iters;
+            var nsPerRecord = avgRecords > 0
+                ? sw.Elapsed.TotalNanoseconds / iters / avgRecords
+                : 0;
             Console.WriteLine(
                 $"swarmers={n} avgAlloc={sum / iters} maxAlloc={max} nonzero={nonzero}/{iters} " +
-                $"avgDatagrams={datagrams / iters} visiblePairs={world.VisiblePairsThisTick}");
+                $"avgDatagrams={datagrams / iters} visiblePairs={world.VisiblePairsThisTick} " +
+                $"avgStateRecords={avgRecords} nsPerRecord≈{nsPerRecord:F1} " +
+                $"maxNseg={world.MaxNsegThisTick}");
+        }
+
+        // Segmentation + reliable-chunk smoke (must stay 0-alloc after warm paths).
+        {
+            var near = DiscWorldSetup.CreateNearCrowd(120);
+            uint tick = 20_000;
+            near.TouchAll(tick);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            near.Step(tick);
+            var after = GC.GetAllocatedBytesForCurrentThread();
+            Console.WriteLine(
+                $"nearCrowd120 alloc={after - before} maxNseg={near.MaxNsegThisTick} " +
+                $"stateRecords={near.StateRecordsThisTick}");
+        }
+
+        {
+            var burst = DiscWorldSetup.CreateInfoBurstCrowd(160);
+            uint tick = 30_000;
+            burst.TryClearVisible(1);
+            burst.TouchAll(tick);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            burst.Step(tick);
+            var after = GC.GetAllocatedBytesForCurrentThread();
+            Console.WriteLine(
+                $"infoBurst160 alloc={after - before} maxReliableChunks={burst.MaxReliableChunksThisTick}");
         }
 
         foreach (var n in new[] { 100, 1_000, 4_000 })

@@ -76,6 +76,57 @@ internal static class DiscWorldSetup
         return world;
     }
 
+    /// <summary>
+    /// Dense near-tier crowd (all ≤50 of center) so one observer's STATE exceeds a single datagram.
+    /// </summary>
+    public static World CreateNearCrowd(int nearCount, ulong seed = 7)
+    {
+        var world = CreateSettled(nearCount, seed, rngSeed: 7);
+        const uint observer = 1;
+        world.TrySetPosition(observer, 5000f, 5000f);
+        var rng = new Random(7);
+        for (var i = 0; i < nearCount; i++)
+        {
+            var session = (uint)(i + 2);
+            var angle = rng.NextDouble() * Math.PI * 2;
+            var radius = rng.NextDouble() * 45.0; // stay inside NearRadius (50)
+            world.TrySetPosition(
+                session,
+                5000f + (float)(Math.Cos(angle) * radius),
+                5000f + (float)(Math.Sin(angle) * radius));
+        }
+
+        uint tick = 100;
+        world.TouchAll(tick);
+        world.Step(tick++);
+        world.TouchAll(tick);
+        world.Step(tick);
+        return world;
+    }
+
+    /// <summary>
+    /// Observer plus <paramref name="burstCount"/> targets co-located for INFO fan-out / REL_MAX chunking.
+    /// </summary>
+    public static World CreateInfoBurstCrowd(int burstCount, ulong seed = 11)
+    {
+        var world = CreateSettled(burstCount, seed, rngSeed: 11);
+        const uint observer = 1;
+        world.TrySetPosition(observer, 5000f, 5000f);
+        for (var i = 0; i < burstCount; i++)
+        {
+            var session = (uint)(i + 2);
+            // Slight offset so ids differ but all enter ≤50.
+            world.TrySetPosition(session, 5000f + (i % 7), 5000f + (i % 5));
+        }
+
+        uint tick = 100;
+        world.TouchAll(tick);
+        world.Step(tick++);
+        world.TouchAll(tick);
+        world.Step(tick);
+        return world;
+    }
+
     private static void WriteConnect(Channel<ReliableInput>[] lanes, uint session, int port)
     {
         var ep = new IPEndPoint(IPAddress.Loopback, 40_000 + (int)session);
