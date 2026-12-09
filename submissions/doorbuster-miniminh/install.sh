@@ -4,7 +4,8 @@
 set -euo pipefail
 if ! command -v cargo >/dev/null 2>&1; then
   apt-get update -qq
-  apt-get install -y -qq curl ca-certificates build-essential pkg-config
+  apt-get install -y -qq --no-install-recommends curl ca-certificates build-essential pkg-config \
+    || (apt-get update -qq && apt-get install -y -qq --no-install-recommends --fix-missing curl ca-certificates build-essential pkg-config)
   export RUSTUP_HOME=/usr/local/rustup
   export CARGO_HOME=/usr/local/cargo
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
