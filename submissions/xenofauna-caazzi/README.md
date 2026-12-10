@@ -11,10 +11,10 @@ for first contact.
 
 Feature complete for v1 and conformant. The Go server passes the official
 200-bot check locally: every row PASS (`CONFORMANT`), with 100% tick slots,
-jitter p95 13 ms / p99 20 ms, 0 of 481,278 movement errors, 0 of 3,682 USE
-errors, 0 protocol violations and 100% visibility across 572,321 checks. That
-run is on a 2-core laptop, so the official benchmark box has not been
-measured.
+jitter p95 6 ms / p99 11 ms, 0 of 481,178 movement errors, 0 USE errors of
+3,784 checks, 0 protocol violations and 100% visibility across 532,830 checks. A
+second independent run is the freeze gate; both are on a 2-core laptop, so the
+official benchmark box has not been measured.
 
 The browser client is playable through the official Rust bridge: predicted
 movement, scanning, a 3 x 3 codex and the shared beacon. Species, scan cards,
@@ -32,15 +32,21 @@ that ignore unknown opcodes are unaffected; the exact layouts are in
 
 ## Server optimizations
 
-- One goroutine owns the world and the tick; sockets only read and write.
-  No locks in the simulation path.
-- Sixteen sockets with one reader and one writer each, so no socket is shared
-  across goroutines.
+- One goroutine owns the world and the tick; each of the sixteen UDP sockets
+  has one reader and one writer, so nothing is shared across sockets.
+- Each socket has 4 MiB send and receive buffers, `IP_MTU_DISCOVER=IP_PMTUDISC_DO`
+  (every datagram stays under 1,400 bytes) and a 2,048-datagram writer queue.
+- The writer drains its queue with `sendmmsg` in batches of 64;
+  `XF_SEND_BATCH=0` falls back to one `sendto` per datagram.
+- Snapshot frames are built in parallel: viewers are sharded across
+  `min(GOMAXPROCS, 8)` workers with one scratch buffer per worker.
 - A 25-unit spatial grid partitions visibility; each viewer considers only its
   neighbourhood and the near/far radius rules.
-- `STATE` is assembled per viewer straight from the grid and chunked at 100
-  records per frame, with the send buffers reused every tick instead of
-  reallocated.
+- `STATE` is assembled per viewer straight from the grid and chunked at 95
+  records, so the last chunk still fits `TICK_END` in the same datagram.
+  Datagram buffers are pooled and recycled by the writer.
+- Acks ride the next tick snapshot; the reliable scheduler only wakes a session
+  for a due resend or a newly queued reliable frame, and never during a gather.
 - Reliable messages use a small ordered lane with acks, resend and a 512 KB
   backlog cap; the rest stays fire-and-forget.
 - Extension frames are encoded once and coalesced: species at 5 Hz, beacon
@@ -80,12 +86,35 @@ protocol or the disabled path.
   `window.__xfPerf` and a frame-time line in the debug overlay.
 
 Baseline on the 2-core development host, 200 bots for 120 s, telemetry on and
-conformant: server tick p50 2 ms, p95 5 ms, p99 10 ms, max 12.7 ms; snapshot
-phase p50 1 ms; send phase p50 2 ms; 15% of one core; 2.7 KB/s and 24
-datagrams/s per player; 0 reliable resends and 0 backlog. A 2,000-bot probe on
-the same host saturates UDP send syscalls and misses ticks, so the 200-bot gate
-is a regression baseline, not a scale forecast; the official benchmark box is
-the scale measurement.
+conformant: server tick p50 2 ms, p95 5 ms, p99 10 ms; snapshot p50 1 ms; send
+p50 2 ms; 15% of one core; 2.7 KB/s and 24 datagrams/s per player; 0 reliable
+resends and 0 backlog.
+
+Scale probes on the same host, all with 100% visibility, 0 protocol violations
+and 0 send drops:
+
+| Bots | Server CPU | Datagrams per player per tick | Tick p95 | Missed ticks |
+|---|---|---|---|---|
+| 1,000 | 0.39 core | 1.0 | 20 ms | 0 |
+| 2,000 | 0.90 core | 1.03 | 50 to 100 ms | host-bound |
+
+At 2,000 bots the 2-core host is saturated by the server plus the bot, so wall
+jitter measures the host, not the server: three runs of the same tree produced
+5, 11 and 37 missed ticks. A 30-minute 1,000-bot soak held 19.99 Hz with a flat
+18 MB heap, 42 goroutines, 0 send drops and 0 write errors; its 0.43% missed
+ticks came from the host slowing the load generator, not from the server. The
+meaningful figure is per-core cost, about 0.45
+of an Ivy Bridge core per 1,000 players, with traffic at the
+one-datagram-per-player-per-tick floor (206 bytes per datagram, 4.2 KB/s per
+player at that density). Ten thousand players extrapolate to roughly 4 to 5
+Ivy Bridge cores, well inside the official 8-vCPU box, and about 42 MB/s of
+egress against a 12.5 Gbps link. The official benchmark box is still
+unmeasured.
+
+The exact CI path was rehearsed in a clean `ubuntu:24.04` container:
+`install.sh` as root, `build.sh` as a normal user, `run.sh` with host
+networking, then the official 200-bot check. PASS, jitter p95 5 / p99 8 ms,
+0 of 481,052 movement errors, 100% visibility of 639,720 checks.
 
 ## Layout
 

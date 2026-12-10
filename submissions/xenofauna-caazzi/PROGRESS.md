@@ -261,3 +261,89 @@ Local scale probe, 2,000 bots on the same 2-core host: the bot is cheap
 of server CPU in UDP `sendto` across the write loops, 17.7% in `sendView` and
 5.5% in `flushTick`. The host is the immediate limit; the send syscall count
 is the first optimization target for 5,000-scale headroom.
+
+## 2026-12-10
+
+### Send path: to the one-datagram-per-tick floor
+
+Target: 10,000 players at 20 Hz on the official 8-vCPU box. Every change below
+lives inside the submission; `CONTRACT.md`, `proto`, `sim` and `data/core.json`
+were not touched, and the 200-bot conformance gate passed after each step.
+
+| Step | Change | Measured effect (2,000 bots unless noted) |
+|---|---|---|
+| P0 | send drop, queue high-water, pack phase metrics | proved the earlier failure was lateness, not a dropped `TICK_END` (`send_drops_total 0`) |
+| P1/P2 | `udp4`, 4 MiB socket buffers, DF, cached session handles, atomic tick flags, `sendmmsg(64)` | write errors 0, send phase p95 100 -> 50 ms |
+| P5 | parallel `sendAll`, viewers sharded across `min(GOMAXPROCS, 8)` workers | 1,000 bots: 0 missed ticks at 0.39 core |
+| P3/P4 | pooled datagrams, no inbound copy, `sameAddr`, `RWMutex` lookup | missed ticks 5.64% -> 0.4% |
+| Ack coalescing | acks ride the next tick snapshot | 2,000-bot datagrams 2.92M -> 2.73M (-6%) |
+| 95-record chunks | last `STATE` chunk still fits `TICK_END` | 2,000-bot datagrams 2.73M -> 2.65M (-3%) |
+| Gather gate | scheduler never sends between `BeginTick` and `EndTick` | 2,000-bot datagrams 2.65M -> 2.08M (-21%), 0 drops, 0 write errors |
+| Queue depth | per-socket writer queue 1,024 -> 2,048 | high-water 404 at 2,000 bots; linear extrapolation about 2,020 at 10,000 |
+
+Traffic is now at the protocol floor. The bot reports 4,242 bytes/player/s and
+the wire averages 206 bytes per datagram, so a player receives 20.5
+datagrams/s: 1.03 per 20 Hz tick. No further packing win exists without
+changing the contract.
+
+GC is not a bottleneck either: a 62 s, 2,000-bot run did 186 GC cycles with a
+158 us last pause and 25 MB heap in use, so no `GOGC` tuning was added.
+Inbound p99 is 2 ms, so `recvmmsg` was deliberately not added.
+
+The remaining wall jitter is the host. Three runs of the same tree at 2,000
+bots produced 5, 11 and 37 missed ticks; the server and the bot together
+saturate two cores, and the bot itself needs 46% of a core. The stable metric
+is per-core cost: 0.39 core per 1,000 bots at 1,000, and 0.90 core at 2,000
+(0.45 per 1,000). Ten thousand players extrapolate to 4 to 5 Ivy Bridge cores,
+inside the official 8-vCPU box, at about 42 MB/s of egress. The official box
+is still unmeasured.
+
+`EndTick` still packs sessions serially: about 2.5 us per session, p50 5 ms at
+2,000 bots. That extrapolates to roughly 25 ms at 10,000 on this CPU, inside
+the 50 ms tick budget, and the official Ice Lake cores are faster. Parallel
+packing was rejected for the freeze: the measured headroom does not justify
+another concurrency change before the single official attempt. The official
+ramp steps down on a failed hold, so the 10,000 floor is the safe target and
+15,000 is the stretch.
+
+### 30-minute soak
+
+Command: `bash /tmp/opencode/xf-scale/soak.sh 1800`, 1,000 bots in hold mode for
+30 minutes with a 60 s heartbeat, on the shared 2-core host.
+
+Result: 36,647 ticks over 1,833 s (19.99 Hz), 159 missed ticks (0.43%). The bot
+marked the run VOID because the host also slowed the load generator (1.4% slow
+loop iterations) while the editor was running; the misses were evenly spread,
+not accelerating.
+
+Stability over the run:
+
+- heap 18 MB and 42 goroutines at the end (40 at the start); 3,978 GC cycles,
+  last pause 352 us
+- 4,355,757 reliable frames, 4,355,636 acks, 228 resends (0.005%), 0 timeouts
+- backlog 611 B, oldest inflight 94 ms, send queue high-water 198
+- 0 send drops, 0 write errors, 0 would-block
+- 989 s of server CPU over 1,833 s (0.54 core at 1,000 bots on a contended
+  host); 10.1 GB out, 5.5 MB/s, 5,495 bytes/player/s
+
+No leak, no reliable-lane drift and no queue pressure. The 0.43% missed ticks
+are scheduling on the shared host; the official box runs a dedicated 8-vCPU
+server with the load generator on a separate machine.
+
+### Freeze state
+
+- `make check`: PASS (`go build`, `go vet`, `go test`, `go test -race`, and the
+  7 `node --test web/*.test.js` cases).
+- Gate 1: `CONFORMANT`, jitter p95 6 / p99 11 ms, 0 of 481,178 movement
+  errors, 0 of 3,784 USE checks, visibility 100% of 532,830 checks.
+- Gate 2: `CONFORMANT`, jitter p95 5 / p99 10 ms, 0 of 481,173 movement
+  errors, 0 of 3,840 USE checks, visibility 100% of 523,206 checks.
+- Clean `ubuntu:24.04` rehearsal, mirroring CI: `install.sh` as root,
+  `build.sh` as a normal user, `run.sh` with host networking, then the
+  200-bot check. PASS, jitter p95 5 / p99 8 ms, 0 of 481,052 movement errors,
+  0 of 3,713 USE checks, visibility 100% of 639,720 checks.
+- Frozen files have no diff: `CONTRACT.md`, `EXTENSIONS.md`, `web/proto.js`,
+  `web/proto.test.js`, `internal/proto/`, `internal/sim/`, `data/core.json`.
+- Every changed path is under `submissions/xenofauna-caazzi/`. The branch is
+  ready for the single official benchmark attempt; the official box itself is
+  still unmeasured.
