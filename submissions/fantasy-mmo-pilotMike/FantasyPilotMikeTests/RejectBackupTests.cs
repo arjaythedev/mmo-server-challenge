@@ -53,8 +53,12 @@ public sealed class RejectBackupTests
         var firstTick = burstTick + (uint)ProtocolConstants.ReliableResendTicks;
         var first = ReadReliable(ctx.Step(firstTick), Observer);
         var reject = first.Single(m => m.Frames.Any(f => f.Op == Opcodes.Reject));
-        Assert.That(reject.Frames.Any(IsLayerReject16), Is.True);
-        Assert.That(first.Count, Is.EqualTo(17), "16 aged INFO chunks plus the new REJECT");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(reject.Frames.Any(IsLayerReject16), Is.True);
+            Assert.That(first.Count, Is.EqualTo(17), "16 aged INFO chunks plus the new REJECT");
+        }
+
 
         for (uint dt = 1; dt < ProtocolConstants.ReliableResendTicks; dt++)
         {
@@ -74,8 +78,12 @@ public sealed class RejectBackupTests
         var resentReject = resent.Single(m => m.Seq == reject.Seq);
         releaser.Offer(resentReject.Seq, resentReject.Body);
 
-        Assert.That(releaser.HasLayerReject16, Is.True);
-        Assert.That(resendTick - firstTick, Is.LessThanOrEqualTo(40));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(releaser.HasLayerReject16, Is.True);
+            Assert.That(resendTick - firstTick, Is.LessThanOrEqualTo(40));
+        }
+
 
         var ackTick = resendTick + 1;
         ctx.Ack(Observer, reject.Seq + 1);
@@ -83,11 +91,15 @@ public sealed class RejectBackupTests
 
         Assert.That(ctx.World.TryGetSession(Observer, out var snap), Is.True);
         var probe = GameMetrics.ProbeLogForTests().Single(p => p.Sequence == reject.Seq);
-        Assert.That(probe.PlayerId, Is.EqualTo(snap.PlayerId));
-        Assert.That(probe.CreatedTick, Is.EqualTo(firstTick));
-        Assert.That(probe.ChunksAhead, Is.EqualTo(16));
-        Assert.That(probe.AckTick, Is.EqualTo(ackTick));
-        Assert.That(probe.Trimmed, Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(probe.PlayerId, Is.EqualTo(snap.PlayerId));
+            Assert.That(probe.CreatedTick, Is.EqualTo(firstTick));
+            Assert.That(probe.ChunksAhead, Is.EqualTo(16));
+            Assert.That(probe.AckTick, Is.EqualTo(ackTick));
+            Assert.That(probe.Trimmed, Is.True);
+        }
+
     }
 
     [Test]
@@ -147,9 +159,13 @@ public sealed class RejectBackupTests
         var firstTick = burstTick + (uint)ProtocolConstants.ReliableResendTicks;
         var first = ReadReliable(ctx.Step(firstTick), Observer);
         var reply = first.Single(m => m.Frames.Any(f => f.Op == Opcodes.Reject || f.Op == Opcodes.Result));
-        Assert.That(reply.Frames.Any(f => f.Op == Opcodes.Result), Is.True);
-        Assert.That(reply.Frames.Any(IsUseReject15), Is.True);
-        Assert.That(first.Count, Is.EqualTo(17));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(reply.Frames.Any(f => f.Op == Opcodes.Result), Is.True);
+            Assert.That(reply.Frames.Any(IsUseReject15), Is.True);
+            Assert.That(first.Count, Is.EqualTo(17));
+        }
+
 
         for (uint dt = 1; dt < ProtocolConstants.ReliableResendTicks; dt++)
         {

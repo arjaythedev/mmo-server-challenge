@@ -24,43 +24,47 @@ public sealed class WireGoldenTests
         Wire.AppendState(buf, tick: 7, ids, xs, ys, flags, offset: 0, count: 1);
 
         var frames = new List<(byte op, byte[] payload)>();
-        Assert.That(Wire.ForEachFrame(buf.ToArray(), (op, payload) =>
+        using (Assert.EnterMultipleScope())
         {
-            frames.Add((op, payload.ToArray()));
-            return true;
-        }), Is.True);
+            Assert.That(Wire.ForEachFrame(buf.ToArray(), (op, payload) =>
+                {
+                    frames.Add((op, payload.ToArray()));
+                    return true;
+                }), Is.True);
 
-        Assert.That(frames.Select(f => f.op), Is.EqualTo(new byte[]
-        {
+            Assert.That(frames.Select(f => f.op), Is.EqualTo(new byte[]
+            {
             Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd, Opcodes.Leave, Opcodes.Info,
             Opcodes.Result, Opcodes.Reject, Opcodes.State,
-        }));
+            }));
 
-        // WELCOME: u32 id, u32 tick, f32 x, f32 y, str
-        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[0].payload), Is.EqualTo(42u));
-        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[0].payload.AsSpan(4)), Is.EqualTo(7u));
+            // WELCOME: u32 id, u32 tick, f32 x, f32 y, str
+            Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[0].payload), Is.EqualTo(42u));
+            Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[0].payload.AsSpan(4)), Is.EqualTo(7u));
 
-        // TICK_END payload is 18 bytes.
-        Assert.That(frames[2].payload.Length, Is.EqualTo(18));
+            // TICK_END payload is 18 bytes.
+            Assert.That(frames[2].payload.Length, Is.EqualTo(18));
 
-        // LEAVE: tick + count + ids
-        Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[3].payload.AsSpan(4)), Is.EqualTo(2));
+            // LEAVE: tick + count + ids
+            Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[3].payload.AsSpan(4)), Is.EqualTo(2));
 
-        // INFO: id + str
-        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[4].payload), Is.EqualTo(99u));
+            // INFO: id + str
+            Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[4].payload), Is.EqualTo(99u));
 
-        // RESULT: u32 seq, u16 outcome, u64 balance
-        Assert.That(frames[5].payload.Length, Is.EqualTo(14));
-        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[5].payload), Is.EqualTo(3u));
-        Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[5].payload.AsSpan(4)), Is.EqualTo(1));
-        Assert.That(BinaryPrimitives.ReadUInt64LittleEndian(frames[5].payload.AsSpan(6)), Is.EqualTo(5ul));
+            // RESULT: u32 seq, u16 outcome, u64 balance
+            Assert.That(frames[5].payload.Length, Is.EqualTo(14));
+            Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[5].payload), Is.EqualTo(3u));
+            Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[5].payload.AsSpan(4)), Is.EqualTo(1));
+            Assert.That(BinaryPrimitives.ReadUInt64LittleEndian(frames[5].payload.AsSpan(6)), Is.EqualTo(5ul));
 
-        // REJECT: opcode + reason
-        Assert.That(frames[6].payload, Is.EqualTo(new byte[] { Opcodes.Use, ProtocolConstants.RejectUseTooSoon }));
+            // REJECT: opcode + reason
+            Assert.That(frames[6].payload, Is.EqualTo(new byte[] { Opcodes.Use, ProtocolConstants.RejectUseTooSoon }));
 
-        // STATE: tick + n + records
-        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[7].payload), Is.EqualTo(7u));
-        Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[7].payload.AsSpan(4)), Is.EqualTo(1));
+            // STATE: tick + n + records
+            Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[7].payload), Is.EqualTo(7u));
+            Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[7].payload.AsSpan(4)), Is.EqualTo(1));
+        }
+
     }
 
     [Test]
@@ -80,13 +84,17 @@ public sealed class WireGoldenTests
             unreliableFrames: unreliable.ToArray(),
             out var length);
 
-        Assert.That(d[0], Is.EqualTo(Opcodes.UdpData));
-        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(1)), Is.EqualTo(11u));
-        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(9)), Is.EqualTo(3u));
-        Assert.That(d[17], Is.EqualTo(0));
-        Assert.That(d[18], Is.EqualTo(1));
-        Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(19)), Is.EqualTo(0));
-        Assert.That(length, Is.GreaterThanOrEqualTo(21));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(d[0], Is.EqualTo(Opcodes.UdpData));
+            Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(1)), Is.EqualTo(11u));
+            Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(9)), Is.EqualTo(3u));
+            Assert.That(d[17], Is.Zero);
+            Assert.That(d[18], Is.EqualTo(1));
+            Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(19)), Is.Zero);
+            Assert.That(length, Is.GreaterThanOrEqualTo(21));
+        }
+
         Wire.ReturnPackData(d);
     }
 }

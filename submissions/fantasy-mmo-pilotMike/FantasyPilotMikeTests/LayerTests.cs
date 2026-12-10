@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Net;
+using FantasyPilotMike.Simulation;
 using FantasyPilotMike.Transport;
 
 namespace FantasyPilotMikeTests;
@@ -18,8 +19,12 @@ public sealed class LayerTests
         ctx.Layer(sessionId: 1, reliableSeq: 2, layer: 0);
         var batches = ctx.Step(2);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+        }
+
 
         var frames = batches.SelectMany(b => b.Datagrams)
             .SelectMany(d => FrameInspector.ExtractGameFrames(d.Span));
@@ -35,8 +40,12 @@ public sealed class LayerTests
         ctx.Layer(sessionId: 1, reliableSeq: 2, layer: 1);
         var batches = ctx.Step(2);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+        }
+
 
         var frames = batches.SelectMany(b => b.Datagrams)
             .SelectMany(d => FrameInspector.ExtractGameFrames(d.Span))
@@ -57,17 +66,21 @@ public sealed class LayerTests
         ctx.Move(sessionId: 1, moveSeq: 1, dx: 1f, dy: 0f, reliableSeq: 3);
         var batches = ctx.Step(2);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
-        Assert.That(snap.X, Is.EqualTo(105f).Within(1e-4f));
-        Assert.That(snap.Y, Is.EqualTo(100f).Within(1e-4f));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+            Assert.That(snap.X, Is.EqualTo(105f).Within(1e-4f));
+            Assert.That(snap.Y, Is.EqualTo(100f).Within(1e-4f));
+        }
+
 
         var frames = batches.SelectMany(b => b.Datagrams)
             .SelectMany(d => FrameInspector.ExtractGameFrames(d.Span))
             .ToList();
         Assert.That(frames.Any(f => f.Opcode == Opcodes.Reject), Is.True);
         var tickEnd = frames.Last(f => f.Opcode == Opcodes.TickEnd);
-        Assert.That(tickEnd.Payload[^1], Is.EqualTo((byte)0)); // layer byte
+        Assert.That(tickEnd.Payload[^1], Is.Zero); // layer byte
     }
 
     [Test]
@@ -92,9 +105,13 @@ public sealed class LayerTests
             .SelectMany(d => FrameInspector.ExtractGameFrames(d.Span))
             .ToList();
         var reject = frames.Single(f => f.Opcode == Opcodes.Reject);
-        Assert.That(reject.Payload, Is.EqualTo(new byte[] { Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed }));
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(reject.Payload, Is.EqualTo(new byte[] { Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed }));
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+        }
+
     }
 
     [Test]
@@ -108,10 +125,14 @@ public sealed class LayerTests
         ctx.Layer(sessionId: 1, reliableSeq: 2, layer: 1);
         var batches = ctx.Step(2);
 
-        Assert.That(GameMetrics.RejectQueued, Is.EqualTo(1));
-        Assert.That(GameMetrics.RejectSent, Is.EqualTo(1));
-        Assert.That(GameMetrics.RejectAcked, Is.EqualTo(0));
-        Assert.That(GameMetrics.RejectResent, Is.EqualTo(0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(GameMetrics.RejectQueued, Is.EqualTo(1));
+            Assert.That(GameMetrics.RejectSent, Is.EqualTo(1));
+            Assert.That(GameMetrics.RejectAcked, Is.Zero);
+            Assert.That(GameMetrics.RejectResent, Is.Zero);
+        }
+
 
         var rejectDatagram = batches
             .SelectMany(b => b.Datagrams)
@@ -121,9 +142,13 @@ public sealed class LayerTests
         ctx.Ack(sessionId: 1, ack: rejectSeq + 1);
         ctx.Step(3);
 
-        Assert.That(GameMetrics.RejectAcked, Is.EqualTo(1));
-        Assert.That(GameMetrics.RejectSent, Is.EqualTo(1));
-        Assert.That(GameMetrics.RejectResent, Is.EqualTo(0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(GameMetrics.RejectAcked, Is.EqualTo(1));
+            Assert.That(GameMetrics.RejectSent, Is.EqualTo(1));
+            Assert.That(GameMetrics.RejectResent, Is.Zero);
+        }
+
     }
 
     [Test]
@@ -138,16 +163,25 @@ public sealed class LayerTests
         ctx.CommitReliable(sessionId: 1, seq: 2);
         var batches = ctx.Step(2);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
-        Assert.That(snap.Balance, Is.GreaterThan(0ul));
+        SessionSnapshot snap;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+            Assert.That(snap.Balance, Is.GreaterThan(0ul));
+        }
+
         AssertSingleLayerReject(batches);
 
         // Cursor advanced by one, so seq 3 is the next body, not a duplicate and not a gap.
         ctx.Layer(sessionId: 1, reliableSeq: 3, layer: 1);
         var next = ctx.Step(3);
-        Assert.That(ctx.World.TryGetSession(1, out snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+        }
+
         AssertSingleLayerReject(next);
     }
 
@@ -163,10 +197,14 @@ public sealed class LayerTests
         ctx.CommitReliable(sessionId: 1, seq: 2);
         var batches = ctx.Step(2);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
-        Assert.That(snap.X, Is.EqualTo(105f).Within(1e-4f));
-        Assert.That(snap.Y, Is.EqualTo(100f).Within(1e-4f));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+            Assert.That(snap.X, Is.EqualTo(105f).Within(1e-4f));
+            Assert.That(snap.Y, Is.EqualTo(100f).Within(1e-4f));
+        }
+
         AssertSingleLayerReject(batches);
 
         ctx.Layer(sessionId: 1, reliableSeq: 3, layer: 1);
@@ -185,16 +223,24 @@ public sealed class LayerTests
         ctx.CommitReliable(sessionId: 1, seq: 3);
         var mid = ctx.Step(2);
 
-        Assert.That(CountOpcode(mid, Opcodes.Reject), Is.EqualTo(0));
-        Assert.That(ctx.World.TryGetSession(1, out var held), Is.True);
-        Assert.That(held.Balance, Is.EqualTo(0ul));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(CountOpcode(mid, Opcodes.Reject), Is.Zero);
+            Assert.That(ctx.World.TryGetSession(1, out var held), Is.True);
+            Assert.That(held.Balance, Is.Zero);
+        }
+
 
         ctx.Move(sessionId: 1, moveSeq: 1, dx: 0f, dy: 0f, reliableSeq: 2);
         var batches = ctx.Step(3);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
-        Assert.That(snap.Balance, Is.GreaterThan(0ul));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+            Assert.That(snap.Balance, Is.GreaterThan(0ul));
+        }
+
         AssertSingleLayerReject(batches);
         Assert.That(CountOpcode(batches, Opcodes.Result), Is.EqualTo(1));
     }
@@ -209,10 +255,14 @@ public sealed class LayerTests
         EnqueueUseAndIllegalLayer(ctx, seq: 2);
         var batches = ctx.Step(2);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
-        Assert.That(snap.Balance, Is.GreaterThan(0ul));
-        Assert.That(CountOpcode(batches, Opcodes.Result), Is.EqualTo(1));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+            Assert.That(snap.Balance, Is.GreaterThan(0ul));
+            Assert.That(CountOpcode(batches, Opcodes.Result), Is.EqualTo(1));
+        }
+
         AssertSingleLayerReject(batches);
     }
 

@@ -34,9 +34,13 @@ public sealed class TerrainHotspotTests
 
         Assert.That(map, Is.Not.Null, "expected a seed whose first two draws land in different cells");
         var path = new HotspotPath(seedUsed, map);
-        Assert.That(path.X, Is.EqualTo(second.X));
-        Assert.That(path.Y, Is.EqualTo(second.Y));
-        Assert.That(path.Period, Is.EqualTo(0ul));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(path.X, Is.EqualTo(second.X));
+            Assert.That(path.Y, Is.EqualTo(second.Y));
+            Assert.That(path.Period, Is.Zero);
+        }
+
     }
 
     [Test]
@@ -70,13 +74,21 @@ public sealed class TerrainHotspotTests
 
         Assert.That(map, Is.Not.Null, "expected a seed whose first jump misses a different cell");
         var path = new HotspotPath(seedUsed, map);
-        Assert.That(path.X, Is.EqualTo(period0.X));
-        Assert.That(path.Y, Is.EqualTo(period0.Y));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(path.X, Is.EqualTo(period0.X));
+            Assert.That(path.Y, Is.EqualTo(period0.Y));
+        }
+
 
         path.Advance();
-        Assert.That(path.Period, Is.EqualTo(1ul));
-        Assert.That(path.X, Is.EqualTo(secondJump.X));
-        Assert.That(path.Y, Is.EqualTo(secondJump.Y));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(path.Period, Is.EqualTo(1ul));
+            Assert.That(path.X, Is.EqualTo(secondJump.X));
+            Assert.That(path.Y, Is.EqualTo(secondJump.Y));
+        }
+
     }
 
     [Test]
@@ -88,9 +100,13 @@ public sealed class TerrainHotspotTests
         var map = TerrainMap.FromCells(cells, freeMask: 1, hotspotMask: 1);
 
         var path = new HotspotPath(seed: 1, map);
-        Assert.That(path.Period, Is.EqualTo(0ul));
-        Assert.That(path.X, Is.EqualTo(12.5));
-        Assert.That(path.Y, Is.EqualTo(12.5));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(path.Period, Is.Zero);
+            Assert.That(path.X, Is.EqualTo(12.5));
+            Assert.That(path.Y, Is.EqualTo(12.5));
+        }
+
     }
 
     [Test]
@@ -102,8 +118,12 @@ public sealed class TerrainHotspotTests
         var map = TerrainMap.FromCells(cells, freeMask: 1, hotspotMask: 1);
 
         var (x, y) = HotspotPath.SnapToNearest(12.5, 25.0, map);
-        Assert.That(x, Is.EqualTo(12.5));
-        Assert.That(y, Is.EqualTo(12.5));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(x, Is.EqualTo(12.5));
+            Assert.That(y, Is.EqualTo(12.5));
+        }
+
     }
 
     [Test]
@@ -115,8 +135,12 @@ public sealed class TerrainHotspotTests
         var map = TerrainMap.FromCells(cells, freeMask: 1, hotspotMask: 1);
 
         var (x, y) = HotspotPath.SnapToNearest(12.5, 30.0, map);
-        Assert.That(x, Is.EqualTo(12.5));
-        Assert.That(y, Is.EqualTo(37.5));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(x, Is.EqualTo(12.5));
+            Assert.That(y, Is.EqualTo(37.5));
+        }
+
     }
 
     private static int Cell((double X, double Y) point) =>

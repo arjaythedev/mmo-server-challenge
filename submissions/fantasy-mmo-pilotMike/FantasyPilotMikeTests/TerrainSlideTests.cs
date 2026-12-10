@@ -15,12 +15,20 @@ public sealed class TerrainSlideTests
         const float x = 20f;
         const float y = 22f;
         var (tx, ty) = Movement.StepPos(x, y, dx, dy);
-        Assert.That(map.Allows(tx, ty, 0), Is.False);
-        Assert.That(map.Allows(tx, y, 0), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(map.Allows(tx, ty, 0), Is.False);
+            Assert.That(map.Allows(tx, y, 0), Is.True);
+        }
+
 
         var (actualX, actualY) = Movement.StepTerrain(x, y, dx, dy, 0, map);
-        Assert.That(actualX, Is.EqualTo(tx));
-        Assert.That(actualY, Is.EqualTo(y));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(actualX, Is.EqualTo(tx));
+            Assert.That(actualY, Is.EqualTo(y));
+        }
+
     }
 
     [Test]
@@ -33,13 +41,21 @@ public sealed class TerrainSlideTests
         var (tx, ty) = Movement.StepPos(x, y, dx, dy);
         var size = (float)ProtocolConstants.WorldSize;
         var sy = Math.Clamp(y + dy * ProtocolConstants.StepUnits, 0f, size);
-        Assert.That(map.Allows(tx, ty, 0), Is.False);
-        Assert.That(map.Allows(tx, y, 0), Is.False);
-        Assert.That(map.Allows(x, sy, 0), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(map.Allows(tx, ty, 0), Is.False);
+            Assert.That(map.Allows(tx, y, 0), Is.False);
+            Assert.That(map.Allows(x, sy, 0), Is.True);
+        }
+
 
         var (actualX, actualY) = Movement.StepTerrain(x, y, dx, dy, 0, map);
-        Assert.That(actualX, Is.EqualTo(x));
-        Assert.That(actualY, Is.EqualTo(sy));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(actualX, Is.EqualTo(x));
+            Assert.That(actualY, Is.EqualTo(sy));
+        }
+
     }
 
     [Test]
@@ -52,13 +68,21 @@ public sealed class TerrainSlideTests
         var (tx, ty) = Movement.StepPos(x, y, dx, dy);
         var size = (float)ProtocolConstants.WorldSize;
         var sy = Math.Clamp(y + dy * ProtocolConstants.StepUnits, 0f, size);
-        Assert.That(map.Allows(tx, ty, 0), Is.False);
-        Assert.That(map.Allows(tx, y, 0), Is.False);
-        Assert.That(map.Allows(x, sy, 0), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(map.Allows(tx, ty, 0), Is.False);
+            Assert.That(map.Allows(tx, y, 0), Is.False);
+            Assert.That(map.Allows(x, sy, 0), Is.False);
+        }
+
 
         var (actualX, actualY) = Movement.StepTerrain(x, y, dx, dy, 0, map);
-        Assert.That(actualX, Is.EqualTo(x));
-        Assert.That(actualY, Is.EqualTo(y));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(actualX, Is.EqualTo(x));
+            Assert.That(actualY, Is.EqualTo(y));
+        }
+
     }
 
     [Test]
@@ -75,8 +99,12 @@ public sealed class TerrainSlideTests
 
         Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
         var (expectedX, expectedY) = Movement.StepTerrain(20f, 22f, dx, dy, 0, map);
-        Assert.That(snap.X, Is.EqualTo(expectedX));
-        Assert.That(snap.Y, Is.EqualTo(expectedY));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(snap.X, Is.EqualTo(expectedX));
+            Assert.That(snap.Y, Is.EqualTo(expectedY));
+        }
+
         Assert.That(snap.Y, Is.EqualTo(22f));
     }
 

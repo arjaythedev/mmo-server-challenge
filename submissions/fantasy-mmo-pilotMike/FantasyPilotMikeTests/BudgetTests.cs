@@ -38,8 +38,12 @@ public sealed class BudgetTests
         }
 
         ctx.Step(tick++);
-        Assert.That(ctx.World.WelcomedCount, Is.EqualTo(SwarmerCount + 1));
-        Assert.That(ctx.World.TrySetPosition(observerSession, 5000f, 5000f), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.WelcomedCount, Is.EqualTo(SwarmerCount + 1));
+            Assert.That(ctx.World.TrySetPosition(observerSession, 5000f, 5000f), Is.True);
+        }
+
 
         // 40% clustered within radius 300 of center; rest scattered on the map.
         var clustered = (int)(SwarmerCount * 0.4);

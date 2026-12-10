@@ -23,14 +23,18 @@ public sealed class CookieJarTests
         const ulong nonce = 99;
 
         var epoch0 = jar.Epoch(1_000);
-        Assert.That(epoch0, Is.EqualTo(0u));
+        Assert.That(epoch0, Is.Zero);
         var cookie0 = jar.Cookie(ep, nonce, epoch0);
         Assert.That(jar.Validate(ep, nonce, cookie0, 1_000), Is.True);
 
         // Advance into epoch 1; previous epoch cookie still accepted.
         var nowEpoch1 = 1_000 + 10;
-        Assert.That(jar.Epoch(nowEpoch1), Is.EqualTo(1u));
-        Assert.That(jar.Validate(ep, nonce, cookie0, nowEpoch1), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(jar.Epoch(nowEpoch1), Is.EqualTo(1u));
+            Assert.That(jar.Validate(ep, nonce, cookie0, nowEpoch1), Is.True);
+        }
+
 
         var cookie1 = jar.Cookie(ep, nonce, 1);
         Assert.That(jar.Validate(ep, nonce, cookie1, nowEpoch1), Is.True);
@@ -40,8 +44,12 @@ public sealed class CookieJarTests
         Assert.That(jar.Validate(ep, nonce, cookie0, nowEpoch2), Is.False);
 
         var other = new IPEndPoint(IPAddress.Loopback, 7001);
-        Assert.That(jar.Validate(other, nonce, cookie1, nowEpoch1), Is.False);
-        Assert.That(jar.Validate(ep, nonce + 1, cookie1, nowEpoch1), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(jar.Validate(other, nonce, cookie1, nowEpoch1), Is.False);
+            Assert.That(jar.Validate(ep, nonce + 1, cookie1, nowEpoch1), Is.False);
+        }
+
     }
 
     [Test]

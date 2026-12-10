@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Net;
+using FantasyPilotMike.Simulation;
 
 namespace FantasyPilotMikeTests;
 
@@ -17,16 +18,25 @@ public sealed class UseTests
         ctx.Use(sessionId: 1, reliableSeq: 2, payloadSeq: 42);
         var batches = ctx.Step(2);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Balance, Is.GreaterThan(0ul));
+        SessionSnapshot snap;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out snap), Is.True);
+            Assert.That(snap.Balance, Is.GreaterThan(0ul));
+        }
+
 
         var frames = batches.SelectMany(b => b.Datagrams)
             .SelectMany(d => FrameInspector.ExtractGameFrames(d.Span))
             .ToList();
         var result = frames.Single(f => f.Opcode == Opcodes.Result);
-        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(result.Payload), Is.EqualTo(42u));
-        Assert.That(BinaryPrimitives.ReadUInt64LittleEndian(result.Payload.AsSpan(6)), Is.EqualTo(snap.Balance));
-        Assert.That(frames.Any(f => f.Opcode == Opcodes.Reject), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(result.Payload), Is.EqualTo(42u));
+            Assert.That(BinaryPrimitives.ReadUInt64LittleEndian(result.Payload.AsSpan(6)), Is.EqualTo(snap.Balance));
+            Assert.That(frames.Any(f => f.Opcode == Opcodes.Reject), Is.False);
+        }
+
     }
 
     [Test]
@@ -44,13 +54,17 @@ public sealed class UseTests
         ctx.Use(sessionId: 1, reliableSeq: 2, payloadSeq: 7);
         ctx.Step(3);
 
-        Assert.That(ctx.World.TryGetSession(1, out var afterDup), Is.True);
-        Assert.That(afterDup.Balance, Is.EqualTo(balance));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var afterDup), Is.True);
+            Assert.That(afterDup.Balance, Is.EqualTo(balance));
+        }
+
 
         var frames = ctx.Step(4).SelectMany(b => b.Datagrams)
             .SelectMany(d => FrameInspector.ExtractGameFrames(d.Span));
         // No new RESULT from the duplicate (tick 3 had none either beyond TICK_END).
-        Assert.That(frames.Count(f => f.Opcode == Opcodes.Result), Is.EqualTo(0));
+        Assert.That(frames.Count(f => f.Opcode == Opcodes.Result), Is.Zero);
     }
 
     [Test]
@@ -67,14 +81,22 @@ public sealed class UseTests
         ctx.Use(sessionId: 1, reliableSeq: 3, payloadSeq: 2);
         var batches = ctx.Step(3);
 
-        Assert.That(ctx.World.TryGetSession(1, out var still), Is.True);
-        Assert.That(still.Balance, Is.EqualTo(balance));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var still), Is.True);
+            Assert.That(still.Balance, Is.EqualTo(balance));
+        }
+
 
         var frames = batches.SelectMany(b => b.Datagrams)
             .SelectMany(d => FrameInspector.ExtractGameFrames(d.Span))
             .ToList();
         var reject = frames.Single(f => f.Opcode == Opcodes.Reject);
-        Assert.That(reject.Payload, Is.EqualTo(new byte[] { Opcodes.Use, ProtocolConstants.RejectUseTooSoon }));
-        Assert.That(frames.Any(f => f.Opcode == Opcodes.Result), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(reject.Payload, Is.EqualTo(new byte[] { Opcodes.Use, ProtocolConstants.RejectUseTooSoon }));
+            Assert.That(frames.Any(f => f.Opcode == Opcodes.Result), Is.False);
+        }
+
     }
 }
