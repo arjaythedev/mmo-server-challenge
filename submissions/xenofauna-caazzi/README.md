@@ -35,9 +35,14 @@ that ignore unknown opcodes are unaffected; the exact layouts are in
 - One goroutine owns the world and the tick; each of the sixteen UDP sockets
   has one reader and one writer, so nothing is shared across sockets.
 - Each socket has 4 MiB send and receive buffers, `IP_MTU_DISCOVER=IP_PMTUDISC_DO`
-  (every datagram stays under 1,400 bytes) and a 2,048-datagram writer queue.
+  (every datagram stays under 1,400 bytes) and a 4,096-datagram writer queue.
 - The writer drains its queue with `sendmmsg` in batches of 64;
-  `XF_SEND_BATCH=0` falls back to one `sendto` per datagram.
+  `XF_SEND_BATCH=0` falls back to one `sendto` per datagram. The reader drains
+  up to 64 datagrams per `recvmmsg` call with the same fallback.
+- `EndTick` packs sessions in parallel across `min(GOMAXPROCS, 8)` workers when
+  there are enough sessions to amortise the fan-out. The packer reuses each
+  session's segment, chunk and datagram scratch, so a steady-state tick does
+  not allocate per player.
 - Snapshot frames are built in parallel: viewers are sharded across
   `min(GOMAXPROCS, 8)` workers with one scratch buffer per worker.
 - A 25-unit spatial grid partitions visibility; each viewer considers only its
@@ -95,16 +100,16 @@ and 0 send drops:
 
 | Bots | Server CPU | Datagrams per player per tick | Tick p95 | Missed ticks |
 |---|---|---|---|---|
-| 1,000 | 0.39 core | 1.0 | 20 ms | 0 |
+| 1,000 | 0.46 core | 1.0 | 20 ms | 0 |
 | 2,000 | 0.90 core | 1.03 | 50 to 100 ms | host-bound |
 
 At 2,000 bots the 2-core host is saturated by the server plus the bot, so wall
 jitter measures the host, not the server: three runs of the same tree produced
-5, 11 and 37 missed ticks. A 30-minute 1,000-bot soak held 19.99 Hz with a flat
-18 MB heap, 42 goroutines, 0 send drops and 0 write errors; its 0.43% missed
-ticks came from the host slowing the load generator, not from the server. The
-meaningful figure is per-core cost, about 0.45
-of an Ivy Bridge core per 1,000 players, with traffic at the
+5, 11 and 37 missed ticks. A 30-minute 1,000-bot soak held 20.00 Hz with 0
+missed ticks, a flat 29 MB heap, 41 goroutines, 161 GC cycles, 0 send drops and
+0 write errors. The server spent 0.455 of a core at 1,000 bots, down from 0.54
+before the post-freeze package. The meaningful figure is per-core cost, about
+0.45 of an Ivy Bridge core per 1,000 players, with traffic at the
 one-datagram-per-player-per-tick floor (206 bytes per datagram, 4.2 KB/s per
 player at that density). Ten thousand players extrapolate to roughly 4 to 5
 Ivy Bridge cores, well inside the official 8-vCPU box, and about 42 MB/s of

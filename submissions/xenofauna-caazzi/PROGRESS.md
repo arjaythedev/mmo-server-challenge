@@ -288,7 +288,8 @@ changing the contract.
 
 GC is not a bottleneck either: a 62 s, 2,000-bot run did 186 GC cycles with a
 158 us last pause and 25 MB heap in use, so no `GOGC` tuning was added.
-Inbound p99 is 2 ms, so `recvmmsg` was deliberately not added.
+Inbound p99 is 2 ms, so `recvmmsg` was not needed for latency. It was added
+later for CPU, as the post-freeze package below records.
 
 The remaining wall jitter is the host. Three runs of the same tree at 2,000
 bots produced 5, 11 and 37 missed ticks; the server and the bot together
@@ -301,10 +302,11 @@ is still unmeasured.
 `EndTick` still packs sessions serially: about 2.5 us per session, p50 5 ms at
 2,000 bots. That extrapolates to roughly 25 ms at 10,000 on this CPU, inside
 the 50 ms tick budget, and the official Ice Lake cores are faster. Parallel
-packing was rejected for the freeze: the measured headroom does not justify
-another concurrency change before the single official attempt. The official
-ramp steps down on a failed hold, so the 10,000 floor is the safe target and
-15,000 is the stretch.
+packing was rejected for the first freeze: the measured headroom did not
+justify another concurrency change before the single official attempt. It was
+reopened the same day for the 10,000 floor; see the post-freeze package below.
+The official ramp steps down on a failed hold, so the 10,000 floor is the safe
+target and 15,000 is the stretch.
 
 ### 30-minute soak
 
@@ -347,3 +349,87 @@ server with the load generator on a separate machine.
 - Every changed path is under `submissions/xenofauna-caazzi/`. The branch is
   ready for the single official benchmark attempt; the official box itself is
   still unmeasured.
+
+### Post-freeze package: parallel pack, zero-alloc flush, batched receive
+
+The freeze was reopened once, after the scale study, to raise the wall-clock
+ceiling for the 10,000 floor and the 15,000 stretch. Four changes, committed
+separately; no frozen file was touched.
+
+| Step | Change | Evidence |
+|---|---|---|
+| Q | per-socket writer queue 2,048 -> 4,096 | 2,000-bot high-water 391 to 531, 0 drops; about 2x headroom over the 10,000 extrapolation |
+| P | `EndTick` pack sharded across `min(GOMAXPROCS, 8)` workers, serial below 256 sessions | 2,000-bot `send_pack` p50 5-10 ms -> 1-5 ms; 10,000-session benchmark 12.0 ms serial vs 12.5 ms on 2 workers |
+| A | `flushTick` reuses segment, body, chunk and outbound scratch; the datagram pool stores a pointer so `Put` does not box a slice header | `BenchmarkFlushTick` 668.8 ns, 24 B, 1 alloc -> 287.6 ns, 0 B, 0 alloc |
+| R | `readLoop` drains up to 64 datagrams per `recvmmsg`, with the `ReadFromUDP` fallback | 1,000-bot A/B with all four changes: CPU per tick -9% |
+
+Measurement method: alternating baseline (`1c1154d`) and current runs on the
+same 2-core host, 120 s each at 1,000 bots, and 90 s each at 2,000 bots, with
+the server metrics sampled once per second. The host was shared, so wall-clock
+hold results are not evidence: the bot itself missed up to 20% of ticks in
+some runs. Per-tick server CPU and the phase histograms are the stable
+signals.
+
+1,000-bot A/B (baseline run 1/2 -> current run 1/2):
+
+- CPU per tick: 27.31 / 26.21 ms -> 24.45 / 24.08 ms (-9%)
+- GC cycles: 2.34 / 2.61 per s -> 0.11 / 0.11 per s (-95%)
+- heap in use: 18.6 / 20.2 MB -> 31.3 / 34.1 MB. Fewer collections let the
+  heap grow toward the 2x live-set target; it is flat, not leaking, and the
+  soak below confirms it.
+- `send_pack` p50: 2 / 2 ms -> 1 / 1 ms; `send` p50 unchanged at 5 ms
+- queue high-water: 275 / 152 -> 185 / 263; 0 drops, 0 read errors,
+  0 write errors in all four runs
+
+2,000-bot A/B: `send_pack` p50 10 / 5 ms -> 2 / 5 ms, GC 3.98 / 4.55 per s ->
+0.35 / 0.36 per s. CPU per tick was 57.8 / 56.4 ms baseline versus 48.6 /
+66.9 ms current; the second current run lost its core to the host, so the pair
+is not used as a CPU claim.
+
+The 10,000-session pack benchmark spreads sessions over 16 sockets, like
+production. On this 2-core host it is flat (12.0 ms serial, 12.5 ms with two
+workers), because pack is memory-bound and the host is shared; it does not
+demonstrate the 8-vCPU target. The fan-out is therefore guarded: ticks below
+256 sessions stay serial, and the worker count is capped at 8 to match the
+official box. The conformance and soak gates below run the same code with the
+guard active.
+
+Tests added: `TestEndTickParallel` (1,024 sessions, 4 workers, run under
+`-race`), `TestEndTickSerialFallback`, `TestFlushTickReusesScratch`,
+`TestFlushTickNoAllocs` (`testing.AllocsPerRun`), a 10,000-session pack
+benchmark, and an 8-datagram burst in the socket integration test to exercise
+`recvmmsg` returning several messages per wakeup.
+
+Gate results on the final tree:
+
+- `make check`: PASS.
+- Gate 1: `CONFORMANT`, jitter p95 41 / p99 59 ms (limits 50 / 100), 0 of
+  481,362 movement errors, 0 of 3,376 USE checks, visibility 100% of 562,516
+  checks.
+- Gate 2: `CONFORMANT`, jitter p95 8 / p99 14 ms, 0 of 481,132 movement
+  errors, 0 of 3,672 USE checks, visibility 100% of 641,919 checks.
+- Frozen files have no diff from `1c1154d`; every changed path is under the
+  submission.
+
+#### 30-minute soak after the package
+
+Command: `bash /tmp/opencode/xf-scale/soak.sh 1800`, 1,000 bots in hold mode for
+30 minutes with a 60 s heartbeat, on the same shared 2-core host.
+
+Result: 36,665 ticks over 1,833.7 s (20.00 Hz), 0 missed ticks. The bot
+reported PASS at 1,000 players: jitter p50 7 / p95 20 / p99 30 ms, input p95
+60 ms, 100% visibility of 38,345,954 checks, 36,014,185 moves and 268,647 USE.
+
+- heap 28.8 MB at the end, plateau around 29 MB (max 37.8), 161 GC cycles
+  (0.088/s), last pause 176 us, 41 goroutines
+- 4,955,787 reliable frames, 4,955,644 acks, 0 resends, 0 timeouts
+- backlog 1.1 KB, oldest inflight 97 ms, send queue high-water 176
+- 0 send drops, 0 write errors, 0 would-block, 0 read errors
+- 835 s of server CPU over 1,834 s (0.455 core at 1,000 bots); 10.6 GB out,
+  5.76 MB/s, 5,821 bytes/player/s
+
+Against the pre-package soak: CPU 0.54 -> 0.455 core, GC 3,978 -> 161 cycles,
+queue high-water 198 -> 176, missed ticks 159 -> 0. The host was quieter this
+time, so the wall result is not a code claim. Heap is higher by design: with
+95% fewer collections it grows toward the 2x live-set target and stays flat
+after the ramp, which is the intended trade for a lower pause rate.
