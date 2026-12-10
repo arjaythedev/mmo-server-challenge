@@ -318,7 +318,10 @@ func (s *session) flushTick(tick uint32, now time.Time) []outbound {
 	flush()
 	s.tickChunks = chunks[:0]
 	if cap(s.pendingUnrel) > maxRetainUnrel {
+		// Drop both the oversized buffer and the chunk headers that alias it,
+		// so the cap actually bounds retained memory.
 		s.pendingUnrel = nil
+		s.tickChunks = nil
 	} else {
 		s.pendingUnrel = s.pendingUnrel[:0]
 	}

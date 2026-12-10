@@ -1,6 +1,7 @@
 package net
 
 import (
+	"fmt"
 	"testing"
 
 	"xenofauna/internal/proto"
@@ -12,9 +13,9 @@ import (
 func TestEndTickParallel(t *testing.T) {
 	s := newTestServer(nil)
 	s.packWorkers = 4
-	sock := &socket{out: make(chan outbound, 256)}
+	sock := &socket{out: make(chan outbound, 2048)}
 
-	const n = 64
+	const n = 1024
 	s.BeginTick(7)
 	for i := 0; i < n; i++ {
 		sess := newSession(uint32(i+1), testAddr("203.0.113.50", 44000+i), sock, uint64(i+1), testNow)
@@ -61,5 +62,43 @@ func TestEndTickSerialFallback(t *testing.T) {
 	s.EndTick()
 	if got := len(sock.out); got != 4 {
 		t.Fatalf("EndTick queued %d datagrams, want 4", got)
+	}
+}
+
+// BenchmarkPackSessions compares serial and parallel pack for a 10,000-session
+// tick with one 1 KiB unreliable frame per session, the shape of a real tick
+// near the target scale.
+func BenchmarkPackSessions(b *testing.B) {
+	const nsess = 10000
+	frames := stateFrame(1000)
+	for _, workers := range []int{1, defaultPackWorkers()} {
+		b.Run(fmt.Sprintf("workers=%d", workers), func(b *testing.B) {
+			s := newTestServer(nil)
+			s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
+			s.packWorkers = workers
+			sock := &socket{server: s, out: make(chan outbound, nsess+8)}
+			sessions := make([]*session, 0, nsess)
+			for i := 0; i < nsess; i++ {
+				sess := newSession(uint32(i+1), testAddr("203.0.113.80", 46000+i), sock, uint64(i+1), testNow)
+				sess.pendingUnrel = append(sess.pendingUnrel, frames...)
+				sessions = append(sessions, sess)
+			}
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				for _, sess := range sessions {
+					sess.mu.Lock()
+					sess.pendingUnrel = append(sess.pendingUnrel[:0], frames...)
+					sess.mu.Unlock()
+				}
+				b.StartTimer()
+				s.packSessions(uint32(i), testNow, sessions)
+				for len(sock.out) > 0 {
+					s.release(<-sock.out)
+				}
+			}
+		})
 	}
 }

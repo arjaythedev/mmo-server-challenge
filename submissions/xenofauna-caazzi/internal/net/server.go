@@ -551,13 +551,18 @@ func (s *Server) EndTick() {
 	s.lastTick.Store(tick)
 }
 
+// minSessionsPerPackWorker keeps small ticks serial. Spawning a worker costs
+// more than packing a few hundred sessions, so fan out only when each worker
+// has enough work to amortise the wakeup.
+const minSessionsPerPackWorker = 256
+
 // packSessions flushes every session's tick traffic, sharded across packWorkers.
 // Sessions are independent and each worker takes a disjoint slice, so the only
 // shared state is the per-session lock and the socket writer queue.
 func (s *Server) packSessions(tick uint32, now time.Time, sessions []*session) {
 	workers := s.packWorkers
-	if workers > len(sessions) {
-		workers = len(sessions)
+	if max := len(sessions) / minSessionsPerPackWorker; workers > max {
+		workers = max
 	}
 	if workers <= 1 {
 		for _, sess := range sessions {
