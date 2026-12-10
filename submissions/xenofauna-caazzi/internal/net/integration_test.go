@@ -142,4 +142,33 @@ func TestIntegrationHandshakeWelcome(t *testing.T) {
 	if !gotInput {
 		t.Fatal("MOVE frame did not reach Handler.Input")
 	}
+
+	// A burst exercises the batched reader: one recvmmsg wakeup can return
+	// several datagrams, and every one must reach Handler.Input.
+	const burst = 8
+	for i := 0; i < burst; i++ {
+		seq := uint32(3 + i)
+		mv := encodeClientData(session, seq, 0, seq+1,
+			[]proto.RelMsg{{Seq: seq, Body: moveFrame(seq, 1, 0)}}, nil, 0)
+		if _, err := conn.Write(mv); err != nil {
+			t.Fatalf("send burst move %d: %v", i, err)
+		}
+	}
+	missing := make(map[uint32]bool, burst)
+	for i := 0; i < burst; i++ {
+		missing[uint32(3+i)] = true
+	}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline) && len(missing) > 0; {
+		h.mu.Lock()
+		for _, in := range h.inputs {
+			if in.Kind == proto.KindMove {
+				delete(missing, in.Seq)
+			}
+		}
+		h.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(missing) > 0 {
+		t.Fatalf("burst moves missing: %v", missing)
+	}
 }

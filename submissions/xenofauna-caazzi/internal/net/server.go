@@ -25,6 +25,15 @@ import (
 // IOV_MAX and amortise the syscall over a whole tick burst.
 const sendBatchMax = 64
 
+// readBatchMax caps one recvmmsg call. A busy socket usually has several
+// datagrams queued per wakeup, so one syscall drains the burst instead of one
+// per datagram.
+const readBatchMax = 64
+
+// readBufSize is the per-datagram receive buffer. Inbound frames are small;
+// 2 KiB matches the previous single-datagram buffer.
+const readBufSize = 2048
+
 // sendQueueDepth is the per-socket writer backlog. At 10,000 players a tick
 // queues roughly 625 datagrams per socket; the measured high-water at 2,000
 // scales to about 2,020, so 4,096 leaves 2x headroom for a burst.
@@ -129,6 +138,9 @@ type socket struct {
 	msgs  []ipv4.Message
 	bufs  [][1][]byte
 	batch []outbound
+
+	// Reader-owned scratch reused by every batch. Only readLoop touches it.
+	rmsgs []ipv4.Message
 }
 
 type outbound struct {
@@ -199,6 +211,10 @@ func New(cfg Config) (*Server, error) {
 			sock.pc = ipv4.NewPacketConn(conn)
 			sock.msgs = make([]ipv4.Message, sendBatchMax)
 			sock.bufs = make([][1][]byte, sendBatchMax)
+			sock.rmsgs = make([]ipv4.Message, readBatchMax)
+			for i := range sock.rmsgs {
+				sock.rmsgs[i].Buffers = [][]byte{make([]byte, readBufSize)}
+			}
 		}
 		s.sockets = append(s.sockets, sock)
 	}
@@ -254,7 +270,11 @@ func (s *Server) Run(ctx context.Context) error {
 }
 
 func (s *Server) readLoop(ctx context.Context, sock *socket) {
-	buf := make([]byte, 2048)
+	if sock.pc != nil {
+		s.readBatchLoop(ctx, sock)
+		return
+	}
+	buf := make([]byte, readBufSize)
 	for {
 		n, addr, err := sock.conn.ReadFromUDP(buf)
 		if err != nil {
@@ -277,6 +297,44 @@ func (s *Server) readLoop(ctx context.Context, sock *socket) {
 		// Every consumer either copies what it keeps or runs synchronously,
 		// so the read buffer can be reused without a per-datagram allocation.
 		s.handleDatagram(sock, addr, buf[:n])
+	}
+}
+
+// readBatchLoop drains up to readBatchMax datagrams per recvmmsg call. The
+// syscall returns as soon as one datagram is available, so latency matches the
+// single-datagram loop; the batch only saves syscalls when several are queued.
+// Each message owns its buffer, and consumers copy or run synchronously, so
+// the buffers are safe to reuse on the next call.
+func (s *Server) readBatchLoop(ctx context.Context, sock *socket) {
+	msgs := sock.rmsgs
+	for {
+		n, err := sock.pc.ReadBatch(msgs, 0)
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			s.obs.Add(obs.CounterReadErrors, 1)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+			continue
+		}
+		for i := 0; i < n; i++ {
+			m := &msgs[i]
+			if m.N == 0 {
+				continue
+			}
+			addr, _ := m.Addr.(*net.UDPAddr)
+			if addr == nil {
+				s.obs.Add(obs.CounterReadErrors, 1)
+				continue
+			}
+			s.obs.Add(obs.CounterDatagramsIn, 1)
+			s.obs.Add(obs.CounterBytesIn, uint64(m.N))
+			s.handleDatagram(sock, addr, m.Buffers[0][:m.N])
+		}
 	}
 }
 
