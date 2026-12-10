@@ -251,6 +251,7 @@ func (e *Engine) tick() {
 	for _, v := range e.viewers {
 		e.sendView(v, tick, moved, hx, hy, sendBeacon, beaconFlags)
 	}
+	e.obs.Mark(obs.PhaseSendPack)
 	e.srv.EndTick()
 	e.obs.SetGauge(obs.GaugePlayers, int64(len(e.viewers)))
 	e.obs.EndTick()

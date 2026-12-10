@@ -10,7 +10,8 @@ func TestHistogramBuckets(t *testing.T) {
 		{0, 0}, {50, 0}, {51, 1}, {100, 1}, {101, 2}, {250, 2}, {251, 3},
 		{500, 3}, {501, 4}, {1000, 4}, {1001, 5}, {2000, 5}, {2001, 6},
 		{5000, 6}, {5001, 7}, {10000, 7}, {10001, 8}, {20000, 8},
-		{20001, 9}, {50000, 9}, {50001, 10}, {1 << 20, 10},
+		{20001, 9}, {50000, 9}, {50001, 10}, {100000, 10}, {100001, 11},
+		{250000, 11}, {250001, 12}, {1 << 20, 12},
 	}
 	for _, c := range cases {
 		var h Histogram
@@ -71,12 +72,12 @@ func TestHistogramPercentile(t *testing.T) {
 		{0.26, 250},
 		{0.5, 250},
 		{0.75, 5000},
-		{0.76, 60000},
-		{0.95, 60000},
-		{0.99, 60000},
-		{1, 60000},
+		{0.76, 100000},
+		{0.95, 100000},
+		{0.99, 100000},
+		{1, 100000},
 		{-1, 50},
-		{2, 60000},
+		{2, 100000},
 	}
 	for _, c := range cases {
 		if got := h.Percentile(c.q); got != c.want {
@@ -87,8 +88,8 @@ func TestHistogramPercentile(t *testing.T) {
 
 func TestHistogramPercentileOverflow(t *testing.T) {
 	var h Histogram
-	h.Observe(50001)
-	if got := h.Percentile(0.5); got != 50001 {
-		t.Fatalf("overflow percentile = %d, want Max 50001", got)
+	h.Observe(300001)
+	if got := h.Percentile(0.5); got != 300001 {
+		t.Fatalf("overflow percentile = %d, want Max 300001", got)
 	}
 }

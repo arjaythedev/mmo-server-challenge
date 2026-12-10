@@ -71,9 +71,10 @@ type Server struct {
 
 // socket owns one bound UDP socket, its writer queue and its reader state.
 type socket struct {
-	server *Server
-	conn   *net.UDPConn
-	out    chan outbound
+	server    *Server
+	conn      *net.UDPConn
+	out       chan outbound
+	highWater atomic.Int64
 }
 
 type outbound struct {
@@ -297,8 +298,10 @@ func (s *Server) BeginTick(tick uint32) {
 // EndTick packs and sends every session's queued tick traffic and records T as
 // the last completed tick used by standalone traffic.
 func (s *Server) EndTick() {
+	lockStart := time.Now()
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
+	s.obs.SetGauge(obs.GaugeSendLockWaitMicros, time.Since(lockStart).Microseconds())
 
 	s.mu.Lock()
 	if !s.batching {
@@ -313,6 +316,7 @@ func (s *Server) EndTick() {
 	}
 	s.mu.Unlock()
 
+	packStart := time.Now()
 	now := s.now()
 	for _, sess := range sessions {
 		sess.mu.Lock()
@@ -326,6 +330,15 @@ func (s *Server) EndTick() {
 			sess.sock.send(sess.addr, d)
 		}
 	}
+	s.obs.SetGauge(obs.GaugeSendPackMicros, time.Since(packStart).Microseconds())
+
+	var highWater int64
+	for _, sock := range s.sockets {
+		if hw := sock.highWater.Load(); hw > highWater {
+			highWater = hw
+		}
+	}
+	s.obs.SetGauge(obs.GaugeSendQueueHighWater, highWater)
 
 	s.mu.Lock()
 	s.lastTick = tick
@@ -621,6 +634,14 @@ func (s *socket) send(addr *net.UDPAddr, data []byte) {
 	}
 	select {
 	case s.out <- outbound{addr: addr, data: data}:
+		n := int64(len(s.out))
+		for {
+			hw := s.highWater.Load()
+			if n <= hw || s.highWater.CompareAndSwap(hw, n) {
+				break
+			}
+		}
 	default:
+		s.server.obs.Add(obs.CounterSendDrops, 1)
 	}
 }

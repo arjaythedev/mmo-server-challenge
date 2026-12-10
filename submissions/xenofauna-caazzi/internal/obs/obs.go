@@ -27,6 +27,7 @@ const (
 	PhaseSnapshot
 	PhaseReliable
 	PhaseSend
+	PhaseSendPack
 	NumPhases
 )
 
@@ -57,6 +58,7 @@ const (
 	CounterReadErrors
 	CounterWriteErrors
 	CounterWouldBlock
+	CounterSendDrops
 	CounterHandshakeRejects
 	CounterMalformedFrames
 	NumCounters
@@ -70,6 +72,9 @@ const (
 	GaugeSessions
 	GaugeReliableBacklogBytes
 	GaugeReliableOldestMs
+	GaugeSendQueueHighWater
+	GaugeSendLockWaitMicros
+	GaugeSendPackMicros
 	NumGauges
 )
 

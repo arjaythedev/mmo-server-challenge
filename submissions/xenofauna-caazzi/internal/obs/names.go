@@ -9,6 +9,7 @@ var phaseNames = [NumPhases]string{
 	"snapshot",
 	"reliable",
 	"send",
+	"send_pack",
 }
 
 // counterNames is indexed by Counter. Metric output appends "_total".
@@ -36,6 +37,7 @@ var counterNames = [NumCounters]string{
 	"read_errors",
 	"write_errors",
 	"would_block",
+	"send_drops",
 	"handshake_rejects",
 	"malformed_frames",
 }
@@ -46,4 +48,7 @@ var gaugeNames = [NumGauges]string{
 	"sessions",
 	"reliable_backlog_bytes",
 	"reliable_oldest_ms",
+	"send_queue_high_water",
+	"send_lock_wait_microseconds",
+	"send_pack_microseconds",
 }
