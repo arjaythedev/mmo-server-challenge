@@ -22,6 +22,12 @@ const (
 	maxInboundBuffer = 1 << 20
 	// maxPendingUnrel caps one tick's queued unreliable frames.
 	maxPendingUnrel = 256 * 1024
+	// maxTickBodies bounds per-session segment scratch kept between ticks. A
+	// normal tick emits one datagram; two cover a dense AOI. Extra segments are
+	// allocated for that tick only.
+	maxTickBodies = 2
+	// maxRetainUnrel caps the unreliable frame buffer kept between ticks.
+	maxRetainUnrel = 64 * 1024
 	// rateBytesPerSec and rateDgramsPerSec are the per-player inbound limits.
 	rateBytesPerSec  = 100 * 1024
 	rateDgramsPerSec = 100
@@ -69,6 +75,13 @@ type session struct {
 
 	// Unreliable frames waiting for the current tick to close.
 	pendingUnrel []byte
+
+	// Scratch reused by flushTick. A session is flushed by at most one worker
+	// per tick, so mu already covers it.
+	tickSegs   []segment
+	tickBodies [][]byte
+	tickChunks [][]byte
+	tickOut    []outbound
 
 	// Rolling one-second inbound limiter.
 	rateStart  time.Time
@@ -258,12 +271,12 @@ func (s *session) flushTick(tick uint32, now time.Time) []outbound {
 	if s.closed {
 		return nil
 	}
-	var segs []segment
-	cur := segment{}
+	segs := s.tickSegs[:0]
+	cur := segment{body: s.tickBody(0)}
 	flush := func() {
 		if len(cur.body) > 0 || cur.nrel > 0 {
 			segs = append(segs, cur)
-			cur = segment{}
+			cur = segment{body: s.tickBody(len(segs))}
 		}
 	}
 
@@ -289,8 +302,11 @@ func (s *session) flushTick(tick uint32, now time.Time) []outbound {
 		s.inflight[seq] = &relMessage{seq: seq, body: body, sentAt: now}
 	}
 
-	// Then the unreliable frame run, split at frame boundaries.
-	for _, chunk := range splitFrameRun(s.pendingUnrel, maxPayload) {
+	// Then the unreliable frame run, split at frame boundaries. The chunks are
+	// subslices of pendingUnrel, so the pack below copies them once into the
+	// datagram instead of building a second temporary buffer.
+	chunks := splitFrameRunAppend(s.tickChunks[:0], s.pendingUnrel, maxPayload)
+	for _, chunk := range chunks {
 		if len(chunk) == 0 {
 			continue
 		}
@@ -300,10 +316,16 @@ func (s *session) flushTick(tick uint32, now time.Time) []outbound {
 		cur.body = append(cur.body, chunk...)
 	}
 	flush()
-	s.pendingUnrel = nil
+	s.tickChunks = chunks[:0]
+	if cap(s.pendingUnrel) > maxRetainUnrel {
+		s.pendingUnrel = nil
+	} else {
+		s.pendingUnrel = s.pendingUnrel[:0]
+	}
 
 	if len(segs) == 0 {
 		if !s.needAck {
+			s.tickSegs = segs[:0]
 			return nil
 		}
 		segs = append(segs, segment{})
@@ -312,6 +334,7 @@ func (s *session) flushTick(tick uint32, now time.Time) []outbound {
 		segs = segs[:255]
 	}
 	s.needAck = false
+	s.tickSegs = segs[:0]
 	return s.pack(tick, segs)
 }
 
@@ -414,11 +437,27 @@ type segment struct {
 // pack turns segment bodies into complete DATA datagrams for one tick.
 func (s *session) pack(tick uint32, segs []segment) []outbound {
 	nseg := uint8(len(segs))
-	out := make([]outbound, 0, len(segs))
+	out := s.tickOut[:0]
 	for i, seg := range segs {
 		out = append(out, s.wrap(tick, uint8(i), nseg, uint16(seg.nrel), seg.body))
 	}
+	s.tickOut = out[:0]
 	return out
+}
+
+// tickBody returns a reusable segment body. Bodies beyond maxTickBodies are
+// allocated for this tick only, so pathological segmentation cannot pin
+// unbounded memory per session.
+func (s *session) tickBody(i int) []byte {
+	if i < len(s.tickBodies) {
+		return s.tickBodies[i][:0]
+	}
+	if i < maxTickBodies {
+		b := make([]byte, 0, maxPayload)
+		s.tickBodies = append(s.tickBodies, b)
+		return b
+	}
+	return make([]byte, 0, maxPayload)
 }
 
 // wrap encodes one DATA segment, taking its datagram buffer from the server
@@ -426,16 +465,17 @@ func (s *session) pack(tick uint32, segs []segment) []outbound {
 // allocation that nobody returns, which is fine.
 func (s *session) wrap(tick uint32, seg, nseg uint8, nrel uint16, payload []byte) outbound {
 	var buf []byte
-	pooled := s.sock != nil && s.sock.server != nil
-	if pooled {
-		buf = s.sock.server.pool.Get().([]byte)
+	var ref *dgramBuf
+	if s.sock != nil && s.sock.server != nil {
+		ref = s.sock.server.pool.Get().(*dgramBuf)
+		buf = ref.b[:0]
 	} else {
 		buf = make([]byte, 0, proto.DgramMax)
 	}
 	return outbound{
-		addr:   s.addr,
-		data:   buildData(buf, s.id, s.inNext, tick, s.nextSeq, seg, nseg, nrel, payload),
-		pooled: pooled,
+		addr: s.addr,
+		data: buildData(buf, s.id, s.inNext, tick, s.nextSeq, seg, nseg, nrel, payload),
+		ref:  ref,
 	}
 }
 
@@ -487,37 +527,33 @@ func splitReliableFrames(frames []byte) [][]byte {
 
 // splitFrameRun splits a run of encoded frames into chunks no larger than max,
 // splitting only at frame boundaries. A single frame larger than max is emitted
-// alone so it is never truncated.
+// alone so it is never truncated. Chunks alias frames, so callers must copy
+// them before the input is reused.
 func splitFrameRun(frames []byte, max int) [][]byte {
-	var out [][]byte
-	var cur []byte
-	flush := func() {
-		if len(cur) > 0 {
-			out = append(out, cur)
-			cur = nil
-		}
-	}
+	return splitFrameRunAppend(nil, frames, max)
+}
+
+// splitFrameRunAppend is splitFrameRun with a reusable destination slice.
+func splitFrameRunAppend(dst [][]byte, frames []byte, max int) [][]byte {
+	start, end := 0, 0
 	for p := 0; p+2 <= len(frames); {
 		n := int(binary.LittleEndian.Uint16(frames[p:]))
 		if n == 0 {
 			break
 		}
-		end := p + 2 + n
-		if end > len(frames) {
+		e := p + 2 + n
+		if e > len(frames) {
 			break
 		}
-		frame := frames[p:end]
-		p = end
-		if len(frame) > max {
-			flush()
-			out = append(out, frame)
-			continue
+		if end > start && e-start > max {
+			dst = append(dst, frames[start:end])
+			start = end
 		}
-		if len(cur) > 0 && len(cur)+len(frame) > max {
-			flush()
-		}
-		cur = append(cur, frame...)
+		p = e
+		end = e
 	}
-	flush()
-	return out
+	if end > start {
+		dst = append(dst, frames[start:end])
+	}
+	return dst
 }

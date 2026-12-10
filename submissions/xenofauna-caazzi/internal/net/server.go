@@ -132,9 +132,15 @@ type socket struct {
 }
 
 type outbound struct {
-	addr   *net.UDPAddr
-	data   []byte
-	pooled bool // data came from Server.pool and must be returned after send
+	addr *net.UDPAddr
+	data []byte
+	ref  *dgramBuf // non-nil when data came from Server.pool
+}
+
+// dgramBuf is the pooled unit. Storing a pointer instead of a []byte keeps
+// sync.Pool.Put from boxing a slice header on every datagram.
+type dgramBuf struct {
+	b []byte
 }
 
 // Session is an opaque handle to one connected client. Look it up once when a
@@ -167,7 +173,7 @@ func New(cfg Config) (*Server, error) {
 	if _, err := rand.Read(s.key[:]); err != nil {
 		return nil, fmt.Errorf("net: cookie key: %w", err)
 	}
-	s.pool.New = func() any { return make([]byte, 0, proto.DgramMax) }
+	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
 	for i := 0; i < cfg.Ports; i++ {
 		addr, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port)+i)))
 		if err != nil {
@@ -360,8 +366,9 @@ func (s *Server) writeBatch(sock *socket, pkts []outbound) {
 
 // release returns a pooled datagram buffer to the server pool.
 func (s *Server) release(p outbound) {
-	if p.pooled {
-		s.pool.Put(p.data[:0])
+	if p.ref != nil {
+		p.ref.b = p.data[:0]
+		s.pool.Put(p.ref)
 	}
 }
 
@@ -882,8 +889,9 @@ func (s *socket) sendOut(d outbound) {
 	default:
 		if s.server != nil {
 			s.server.obs.Add(obs.CounterSendDrops, 1)
-			if d.pooled {
-				s.server.pool.Put(d.data[:0])
+			if d.ref != nil {
+				d.ref.b = d.data[:0]
+				s.server.pool.Put(d.ref)
 			}
 		}
 	}
