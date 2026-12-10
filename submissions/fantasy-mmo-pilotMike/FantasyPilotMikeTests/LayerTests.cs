@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Net;
+using FantasyPilotMike.Transport;
 
 namespace FantasyPilotMikeTests;
 
@@ -124,6 +125,117 @@ public sealed class LayerTests
         Assert.That(GameMetrics.RejectSent, Is.EqualTo(1));
         Assert.That(GameMetrics.RejectResent, Is.EqualTo(0));
     }
+
+    [Test]
+    public void UseAndLayer_SameReliableSeq_RejectsAndLeavesCursorAtNext()
+    {
+        var ctx = new WorldTestContext();
+        ctx.Welcome(sessionId: 1);
+
+        // USE is earlier in the same body. It must not consume the sequence out from under LAYER.
+        ctx.Use(sessionId: 1, reliableSeq: 2, payloadSeq: 1, commit: false);
+        ctx.Layer(sessionId: 1, reliableSeq: 2, layer: 1, commit: false);
+        ctx.CommitReliable(sessionId: 1, seq: 2);
+        var batches = ctx.Step(2);
+
+        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+        Assert.That(snap.Layer, Is.EqualTo((byte)0));
+        Assert.That(snap.Balance, Is.GreaterThan(0ul));
+        AssertSingleLayerReject(batches);
+
+        // Cursor advanced by one, so seq 3 is the next body, not a duplicate and not a gap.
+        ctx.Layer(sessionId: 1, reliableSeq: 3, layer: 1);
+        var next = ctx.Step(3);
+        Assert.That(ctx.World.TryGetSession(1, out snap), Is.True);
+        Assert.That(snap.Layer, Is.EqualTo((byte)0));
+        AssertSingleLayerReject(next);
+    }
+
+    [Test]
+    public void MoveAndLayer_SameReliableSeq_StepsAndRejectsOnce()
+    {
+        var ctx = new WorldTestContext();
+        ctx.Welcome(sessionId: 1);
+        Assert.That(ctx.World.TrySetPosition(1, 100f, 100f), Is.True);
+
+        ctx.Move(sessionId: 1, moveSeq: 1, dx: 1f, dy: 0f, reliableSeq: 2, commit: false);
+        ctx.Layer(sessionId: 1, reliableSeq: 2, layer: 1, commit: false);
+        ctx.CommitReliable(sessionId: 1, seq: 2);
+        var batches = ctx.Step(2);
+
+        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+        Assert.That(snap.Layer, Is.EqualTo((byte)0));
+        Assert.That(snap.X, Is.EqualTo(105f).Within(1e-4f));
+        Assert.That(snap.Y, Is.EqualTo(100f).Within(1e-4f));
+        AssertSingleLayerReject(batches);
+
+        ctx.Layer(sessionId: 1, reliableSeq: 3, layer: 1);
+        var next = ctx.Step(3);
+        AssertSingleLayerReject(next);
+    }
+
+    [Test]
+    public void UseAndLayer_SameReliableSeq_WaitsForGapThenBothApply()
+    {
+        var ctx = new WorldTestContext();
+        ctx.Welcome(sessionId: 1);
+
+        ctx.Use(sessionId: 1, reliableSeq: 3, payloadSeq: 1, commit: false);
+        ctx.Layer(sessionId: 1, reliableSeq: 3, layer: 1, commit: false);
+        ctx.CommitReliable(sessionId: 1, seq: 3);
+        var mid = ctx.Step(2);
+
+        Assert.That(CountOpcode(mid, Opcodes.Reject), Is.EqualTo(0));
+        Assert.That(ctx.World.TryGetSession(1, out var held), Is.True);
+        Assert.That(held.Balance, Is.EqualTo(0ul));
+
+        ctx.Move(sessionId: 1, moveSeq: 1, dx: 0f, dy: 0f, reliableSeq: 2);
+        var batches = ctx.Step(3);
+
+        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+        Assert.That(snap.Layer, Is.EqualTo((byte)0));
+        Assert.That(snap.Balance, Is.GreaterThan(0ul));
+        AssertSingleLayerReject(batches);
+        Assert.That(CountOpcode(batches, Opcodes.Result), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void UseAndLayer_SameReliableSeq_ResendInOneDrainAppliesOnce()
+    {
+        var ctx = new WorldTestContext();
+        ctx.Welcome(sessionId: 1);
+
+        EnqueueUseAndIllegalLayer(ctx, seq: 2);
+        EnqueueUseAndIllegalLayer(ctx, seq: 2);
+        var batches = ctx.Step(2);
+
+        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+        Assert.That(snap.Layer, Is.EqualTo((byte)0));
+        Assert.That(snap.Balance, Is.GreaterThan(0ul));
+        Assert.That(CountOpcode(batches, Opcodes.Result), Is.EqualTo(1));
+        AssertSingleLayerReject(batches);
+    }
+
+    private static void EnqueueUseAndIllegalLayer(WorldTestContext ctx, uint seq)
+    {
+        ctx.Use(sessionId: 1, reliableSeq: seq, payloadSeq: 1, commit: false);
+        ctx.Layer(sessionId: 1, reliableSeq: seq, layer: 1, commit: false);
+        ctx.CommitReliable(sessionId: 1, seq: seq);
+    }
+
+    private static void AssertSingleLayerReject(IEnumerable<PortBatch> batches)
+    {
+        var reject = Frames(batches).Single(f => f.Opcode == Opcodes.Reject);
+        Assert.That(reject.Payload, Is.EqualTo(new byte[] { Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed }));
+    }
+
+    private static int CountOpcode(IEnumerable<PortBatch> batches, byte opcode) =>
+        Frames(batches).Count(f => f.Opcode == opcode);
+
+    private static IEnumerable<(byte Opcode, byte[] Payload)> Frames(IEnumerable<PortBatch> batches) =>
+        batches.SelectMany(b => b.Datagrams)
+            .SelectMany(d => FrameInspector.ExtractGameFrames(d.Span))
+            .Select(f => (f.Opcode, f.Payload));
 
     private static bool TryReadReliableSeq(ReadOnlySpan<byte> datagram, out uint seq)
     {

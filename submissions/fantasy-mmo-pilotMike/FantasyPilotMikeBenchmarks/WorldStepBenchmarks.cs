@@ -28,7 +28,7 @@ public class WorldStepBenchmarks
     private World _world = null!;
     private uint _tick;
 
-    [Params(500, 2_000)]
+    [Params(500, 2_000, 5_000)]
     public int Swarmers { get; set; }
 
     [GlobalSetup]

@@ -1,17 +1,18 @@
 using System.Net;
 using System.Threading.Channels;
 using FantasyPilotMike.Simulation;
+using FantasyPilotMike.Terrain;
 using FantasyPilotMike.Transport;
 
 namespace FantasyPilotMikeTests;
 
 internal sealed class WorldTestContext
 {
-    public WorldTestContext(ulong seed = 1)
+    public WorldTestContext(ulong seed = 1, TerrainMap? terrain = null)
     {
         MoveLanes = PortChannels.CreateMoveLanes();
         ReliableLanes = PortChannels.CreateReliableLanes();
-        World = new World(seed, MoveLanes, ReliableLanes);
+        World = new World(seed, MoveLanes, ReliableLanes, terrain);
     }
 
     public World World { get; }
@@ -27,12 +28,14 @@ internal sealed class WorldTestContext
             Is.True);
     }
 
-    public void GameHello(uint sessionId, string name, uint seq = 1, int portIndex = 0)
+    public void GameHello(uint sessionId, string name, uint seq = 1, int portIndex = 0, bool commit = true)
     {
         Assert.That(
             ReliableLanes[portIndex].Writer.TryWrite(
                 new ReliableInput(sessionId, ReliableKind.GameHello, seq, 0, 0, null, name)),
             Is.True);
+        if (commit)
+            CommitReliable(sessionId, seq, portIndex);
     }
 
     public void Ack(uint sessionId, uint ack, int portIndex = 0)
@@ -60,8 +63,9 @@ internal sealed class WorldTestContext
     }
 
     /// <summary>
-    /// Enqueue a MOVE direction. Optionally also advance the inbound reliable cursor
-    /// the way IngressActor does for a MOVE reliable group.
+    /// Enqueue a MOVE direction. When <paramref name="reliableSeq"/> is set, also enqueue
+    /// the reliable-body cursor advance IngressRouter writes for that MOVE, and by default
+    /// the commit that closes the body.
     /// </summary>
     public void Move(
         uint sessionId,
@@ -69,7 +73,8 @@ internal sealed class WorldTestContext
         float dx,
         float dy,
         int portIndex = 0,
-        uint? reliableSeq = null)
+        uint? reliableSeq = null,
+        bool commit = true)
     {
         Assert.That(
             MoveLanes[portIndex].Writer.TryWrite(new MoveInput(sessionId, moveSeq, dx, dy)),
@@ -80,22 +85,37 @@ internal sealed class WorldTestContext
                 ReliableLanes[portIndex].Writer.TryWrite(
                     new ReliableInput(sessionId, ReliableKind.RecvAdvance, seq, 0, 0, null, null)),
                 Is.True);
+            if (commit)
+                CommitReliable(sessionId, seq, portIndex);
         }
     }
 
-    public void Use(uint sessionId, uint reliableSeq, uint payloadSeq, int portIndex = 0)
+    public void Use(uint sessionId, uint reliableSeq, uint payloadSeq, int portIndex = 0, bool commit = true)
     {
         Assert.That(
             ReliableLanes[portIndex].Writer.TryWrite(
                 new ReliableInput(sessionId, ReliableKind.Use, reliableSeq, 0, 0, null, null, payloadSeq)),
             Is.True);
+        if (commit)
+            CommitReliable(sessionId, reliableSeq, portIndex);
     }
 
-    public void Layer(uint sessionId, uint reliableSeq, byte layer, int portIndex = 0)
+    public void Layer(uint sessionId, uint reliableSeq, byte layer, int portIndex = 0, bool commit = true)
     {
         Assert.That(
             ReliableLanes[portIndex].Writer.TryWrite(
                 new ReliableInput(sessionId, ReliableKind.Layer, reliableSeq, 0, layer, null, null)),
+            Is.True);
+        if (commit)
+            CommitReliable(sessionId, reliableSeq, portIndex);
+    }
+
+    /// <summary>Close one reliable body so every frame that shared <paramref name="seq"/> is applied once.</summary>
+    public void CommitReliable(uint sessionId, uint seq, int portIndex = 0)
+    {
+        Assert.That(
+            ReliableLanes[portIndex].Writer.TryWrite(
+                new ReliableInput(sessionId, ReliableKind.ChunkCommit, seq, 0, 0, null, null)),
             Is.True);
     }
 

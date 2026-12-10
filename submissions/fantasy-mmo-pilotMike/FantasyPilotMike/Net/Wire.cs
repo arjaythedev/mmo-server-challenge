@@ -327,26 +327,70 @@ public static class Wire
     }
 
     /// <summary>
-    /// Walk frames in <paramref name="buf"/>. Returns false on malformed core content.
+    /// Walk frames in <paramref name="buf"/> without allocating a delegate.
+    /// <see cref="StoppedClean"/> is false when a length is zero or a truncated
+    /// tail is not zero padding. Callers that stop early leave it false.
+    /// </summary>
+    public ref struct FrameReader
+    {
+        private readonly ReadOnlySpan<byte> _buf;
+        private int _p;
+        private bool _done;
+
+        public FrameReader(ReadOnlySpan<byte> buf) => _buf = buf;
+
+        public byte Opcode { get; private set; }
+        public ReadOnlySpan<byte> Payload { get; private set; }
+        public bool StoppedClean { get; private set; }
+
+        public bool MoveNext()
+        {
+            if (_done)
+                return false;
+
+            if (_buf.Length - _p < 2)
+            {
+                _done = true;
+                StoppedClean = _p == _buf.Length || RemainingAreZero(_buf[_p..]);
+                return false;
+            }
+
+            var len = ReadU16(_buf.Slice(_p));
+            if (len == 0)
+            {
+                _done = true;
+                StoppedClean = false;
+                return false;
+            }
+
+            if (_buf.Length - _p - 2 < len)
+            {
+                _done = true;
+                StoppedClean = RemainingAreZero(_buf[_p..]);
+                return false;
+            }
+
+            Opcode = _buf[_p + 2];
+            Payload = _buf.Slice(_p + 3, len - 1);
+            _p += 2 + len;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Walk frames in <paramref name="buf"/>. Returns false on malformed core content
+    /// or when <paramref name="onFrame"/> returns false.
     /// </summary>
     public static bool ForEachFrame(ReadOnlySpan<byte> buf, Func<byte, ReadOnlySpan<byte>, bool> onFrame)
     {
-        var p = 0;
-        while (buf.Length - p >= 2)
+        var reader = new FrameReader(buf);
+        while (reader.MoveNext())
         {
-            var len = ReadU16(buf.Slice(p));
-            if (len == 0)
+            if (!onFrame(reader.Opcode, reader.Payload))
                 return false;
-            if (buf.Length - p - 2 < len)
-                break;
-            var op = buf[p + 2];
-            var payload = buf.Slice(p + 3, len - 1);
-            if (!onFrame(op, payload))
-                return false;
-            p += 2 + len;
         }
 
-        return p == buf.Length || RemainingAreZero(buf.Slice(p));
+        return reader.StoppedClean;
     }
 
     private static bool RemainingAreZero(ReadOnlySpan<byte> rest)

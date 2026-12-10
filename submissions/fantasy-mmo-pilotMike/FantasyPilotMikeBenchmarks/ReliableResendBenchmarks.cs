@@ -45,6 +45,7 @@ public class ReliableResendBenchmarks
         _reliable[0].Writer.TryWrite(new ReliableInput(Session, ReliableKind.Connect, 0, 0, 0, ep, null));
         _world.Step(0);
         _reliable[0].Writer.TryWrite(new ReliableInput(Session, ReliableKind.GameHello, 1, 0, 0, null, "Bench"));
+        _reliable[0].Writer.TryWrite(new ReliableInput(Session, ReliableKind.ChunkCommit, 1, 0, 0, null, null));
         _world.Step(1);
         // Leave unacked. Advance to first resend eligibility.
         _tick = 1 + (uint)ProtocolConstants.ReliableResendTicks;

@@ -57,7 +57,7 @@ Frozen by the challenge. The design in this file exists to satisfy these, not to
 - `HOTSPOT` also goes out on the tick the period changes (`tick % 1200 == 0`), not only to joiners. The bot marks it missing 40 ticks after a jump.
 - A malformed or unknown core opcode (`< 0xA0`) drops that client. Opcodes `0xA0–0xFF` are ignored until the game exists.
 - Five seconds of silence, or `BYE`, removes the player. Everyone who could see them gets `LEAVE`.
-- Client reliable sequences (`USE`, `LAYER`, game `HELLO`) are applied once, in order. A second apply of the same `USE` breaks the balance.
+- A client reliable sequence names one body of whole frames (`USE`, `LAYER`, game `HELLO`, `MOVE`). Each frame in that body is applied once, in order, and then the cursor advances by one. A second apply of the same `USE` breaks the balance.
 - The ack in a client `DATA` header is applied even when the `MOVE` body is discarded.
 
 ---
@@ -74,7 +74,7 @@ per-port channels: reliable lane, move lane
 TickSchedule  →  World.Step(tick)     plain class, no mailbox
     │  returns 16 already-ordered snapshots
     ▼
-EgressActor × 16   copy bytes, send, return buffers
+EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 ```
 
 1. **The tick thread owns the world.** `World.Step` is the only mutator. Actors own sockets and cookies. There is no `WorldActor`, and there is no actor for hotspot or USE.
@@ -112,7 +112,7 @@ EgressActor × 16   copy bytes, send, return buffers
 - A session is a row in `World`: slot, monotonic player id, port, stripe, position, direction, reliable cursors, visible-id list.
 - Sixteen ingress actors and sixteen egress actors, one pair per bound port. Clients stay on the port they picked.
 - Player ids are never reused. A slot is not recycled until the snapshot that emits its `LEAVE` has been packed.
-- Snapshot parallelism, if a profile ever demands it, is `Parallel.For` over observers writing into the per-port buffers, still inside one `Step`. Region actors are not the plan: a boundary exchange delays a neighbor who just walked inside 50 units, and that appearance has to be the same tick.
+- Snapshot parallelism is `Parallel.For` over the 16 ports. Each port gets private scratch (stamp, distance list, frame buffers, reliable-body buckets). Still one `Step`, still one handoff per port. The 16 egress actors already send those sockets concurrently. Region actors are not the plan: a boundary exchange delays a neighbor who just walked inside 50 units, and that appearance has to be the same tick.
 
 ### ADR-005 — The clock calls `World.Step`
 **Status:** accepted.
@@ -130,11 +130,11 @@ EgressActor × 16   copy bytes, send, return buffers
 ### ADR-007 — Dataflow stays off the tick
 **Status:** accepted.
 **Decision:** the tick is a barrier pull (`Channel.Reader.TryRead` in a loop). Dataflow is not used for ingress, the snapshot, packing, or resend. A later chat or feed fan-out may use it. M0 does not add that pipeline.
-**Decode** happens on the ingress actor, into plain structs, before the channel write. The tick thread does not run `Parallel.For` over datagrams and does not share the SoA arrays with any other thread.
+**Decode** happens on the receive thread the ingress actor starts, into plain structs, before the channel write. That thread is the lane's single writer. The tick thread does not run `Parallel.For` over datagrams and does not share the SoA arrays with any other thread.
 
 ### ADR-008 — Two inbound lanes per port
 **Status:** accepted.
-**Decision:** 16 ports. Each lane is `SingleWriter` (its ingress actor) and `SingleReader` (the tick thread). `TryWrite` only. `FullMode = DropWrite`, so a mistaken `WriteAsync` cannot block the socket. `AllowSynchronousContinuations = false`.
+**Decision:** 16 ports. Each lane is `SingleWriter` (the receive thread for that port) and `SingleReader` (the tick thread). `TryWrite` only. `FullMode = DropWrite`, so a mistaken `WriteAsync` cannot block the socket. `AllowSynchronousContinuations = false`. The channel's deque starts empty and doubles, so each lane is filled to capacity and drained once at creation. After that, a `TryWrite` that fits does not allocate.
 - **Move lane**, capacity 1024. `TryWrite` returning false is a counted drop of the direction only.
 - **Reliable lane**, capacity 16384. Carries acks, `USE`, `LAYER`, game `HELLO`, `BYE`, and malformed-frame signals. `TryWrite` returning false means the actor stops reading that socket until the next tick drains it. It does not discard the datagram. `inbound_dropped_reliable` must stay 0.
 - UDP `HELLO` / `CHALLENGE` never enter these lanes. `CONNECT`, once the cookie checks out, is a reliable-lane signal that asks `Step` to allocate a row.
@@ -152,10 +152,10 @@ EgressActor × 16   copy bytes, send, return buffers
 **Status:** accepted.
 **Decision:** these are a few dozen instructions with a same-tick ordering constraint. They are methods on `World`.
 - **Direction.** `f32` length. If `len > 1e-6` and finite, divide. Otherwise `(0, 0)`. Greatest `MOVE` sequence in the tick wins; an older sequence is ignored. `TICK_END` echoes the sequence that was applied.
-- **LAYER, then movement.** `LAYER` is applied when the tick reads it, before the step. Open world (no map): every cell allows layer 0 only. Layer 0 again is a no-op. Any other layer is `REJECT(0x04, 16)`. `layer >= 4` is also 16. Reason 17 waits for a real map with a locked layer the cell does allow.
-- **Step.** `clamp(x + dx * 5, 0, 10000)` in `f32`, same for `y`. With no map this is the whole movement rule.
+- **LAYER, then movement.** `LAYER` is applied when the tick reads it, before the step. The current layer again is a no-op. The map is checked first: `layer >= 4`, or a cell that does not allow the layer, is `REJECT(0x04, 16)`. A cell that allows it but the player has not unlocked it is `REJECT(0x04, 17)`. Both is 16. Open world (no map): every cell allows layer 0 only and every layer is free, so any other layer is 16. A new player’s unlock mask is the map’s `free` mask. Core messages never unlock a layer.
+- **Step.** `clamp(x + dx * 5, 0, 10000)` in `f32`, same for `y`. With no map that point is the move. With a map, take it if the cell allows the player’s layer; otherwise slide on x, otherwise on y, otherwise stay (`step_terrain`).
 - **USE.** Accept when `tick >= nextUseTick`; otherwise `REJECT(0x03, 15)`. On accept, `nextUseTick = tick + 20`, roll one weighted outcome from the copied `data/core.json` (any RNG), add that reward and nothing else to the balance, and queue `RESULT` in the same tick. Same-tick is the target because the latency gate is p95 < 100 ms and two ticks is already 100 ms.
-- **Hotspot.** `f64` for the whole path, cast to `f32` only when writing the frame. Period `k = tick / 1200`. Period 0 draws `u` then `v`: `x = 500 + 9000u`, same for `y`. Later periods draw one `u`, `angle = 2πu`, step 3000, and reflect into `[500, 9500]` with the formula in CORE.md (`rem_euclid` into `[0, 18000]`, fold above 9000). Advance the generator one period at a time so the draw count stays aligned with the seed. Queue `HOTSPOT` to every welcomed player on the tick the period changes, and to a player on the tick they are welcomed. Radius 200.
+- **Hotspot.** `f64` for the whole path, cast to `f32` only when writing the frame. Period `k = tick / 1200`. Period 0 draws `u` then `v`: `x = 500 + 9000u`, same for `y`. Later periods draw one `u`, `angle = 2πu`, step 3000, and reflect into `[500, 9500]` with the formula in CORE.md (`rem_euclid` into `[0, 18000]`, fold above 9000). Advance the generator one period at a time so the draw count stays aligned with the seed. On a terrain map, a draw whose cell (f64 `floor(x / 25)`, clamped) allows no hotspot layer is drawn again, up to 1,000 tries, then snapped to the centre of the nearest hotspot cell (ties: lower `r * 400 + c`). The open map accepts the first draw. Queue `HOTSPOT` to every welcomed player on the tick the period changes, and to a player on the tick they are welcomed. Radius 200.
 
 ---
 
@@ -163,12 +163,12 @@ EgressActor × 16   copy bytes, send, return buffers
 
 | # | Question | Default | Revisit |
 |---|---|---|---|
-| Q1 | Ingress: `Akka.IO.Udp` or a raw socket? | **Keep Akka.IO for now.** Local M5: ingress pauses/held peak stayed 0; tick jitter was not the binder | reopen if OTel shows ingress mailbox wall |
-| Q2 | Egress: `Udp.Send` or `sendmmsg`? | **Keep `Udp.Send` for now.** Egress mailbox p99 was ~1–7 ms locally; schedule `sendmmsg` in M6 if OTel shows send wall at scale | M6 |
+| Q1 | Ingress: `Akka.IO.Udp` or a raw socket? | **Closed.** One blocking `Socket` per port. The ingress actor binds it and runs `recvfrom` on a dedicated thread. Akka.IO is off the data path | reopen if receive threads show up in the wall |
+| Q2 | Egress: `Udp.Send` or `sendmmsg`? | **Closed.** Same socket. Linux `sendmmsg` from the egress actor. macOS `sendto` loop, same batch, for local runs. No per-datagram `ByteString` | reopen if `send_ms` is the wall at 5k |
 | Q3 | Visible-set structure | **Closed.** ADR-009 | — |
 | Q4 | Reliable lane: port Rust or reimplement? | Reimplement from PROTOCOL.md, golden frames beside it | M3 |
 | Q5 | SoA or AoS? | **Closed.** SoA for x, y, dx, dy, layer, flags, sequences. AoS for the cold row (name, endpoint) | — |
-| Q6 | Terrain map? | Open world through M4 | M6, and only after a validator exists |
+| Q6 | Terrain map? | **Closed at M6.** `terrain.txt`: `free 1`, `hotspot 1`, layer 0 on cells `[160, 240)`, row 239 is `3`, every other cell is `2`. The validator runs before that file is trusted. No file is the open map | — |
 | Q7 | Spawn policy | **Keep uniform spawn.** Disc microbench + live pairs track §6; wanderer thinning is not the local ceiling | — |
 | Q8 | Web rendering | **Closed at M4.** Canvas, `requestAnimationFrame`, interpolate, camera on the player | — |
 | Q9 | Cluster.Sharding as a learning exercise? | No | after the entry is submitted |
@@ -218,7 +218,8 @@ So at 2,000–5,000 the conformance risk is a gen-2 pause, a drifting clock, or 
    Rejects join the reliable prefix. A player gets at most one HOTSPOT this tick.
 4. Rebuild the grid from live, welcomed slots only. Cell index is SpatialGrid.CellOf.
 5. Hotspot. The path is constructed at period 0 when the process starts.
-   When tick / 1200 increases, advance exactly one period. Queue HOTSPOT
+   When tick / 1200 increases, advance exactly one period. On a terrain map,
+   redraw a miss up to 1,000 times, then snap (ADR-010). Queue HOTSPOT
    to every welcomed player on that tick, and to a player on the tick they
    are welcomed.
 6. Snapshot. 9×9 window, hysteresis, stripe, INFO, LEAVE, STATE bytes.
@@ -228,7 +229,7 @@ So at 2,000–5,000 the conformance risk is a gen-2 pause, a drifting clock, or 
    Return the 16 port batches. The clock thread Tells egress. Step does not send.
 ```
 
-A player is excluded from step 6 until game `HELLO` has been applied and `WELCOME` is in that same snapshot's reliable prefix. `WELCOME.tick` is this tick. Spawn position is the uniform draw from Q7.
+A player is excluded from step 6 until game `HELLO` has been applied and `WELCOME` is in that same snapshot's reliable prefix. `WELCOME.tick` is this tick. Spawn is the uniform draw from Q7, redrawn until the cell allows layer 0. On the open map the first draw stands.
 
 ### 7.1 Grid rebuild
 
@@ -253,7 +254,9 @@ for (int i = 0; i < _live; i++)
 
 ### 7.2 Snapshot, per observer
 
-`_current` and `session.Visible` are two different `List<int>` instances. Swap the references at the end so the steady state does not allocate; the next observer starts by clearing `_current`, which is then the list the previous observer gave up. `_stamp` is indexed by player id and cleared from `_touched` before the next observer. `_scratchGen` increases by 2; if it would pass `int.MaxValue - 2`, zero `_stamp` and start again at 2.
+Each session owns two `List<uint>` buffers, `Visible` and `VisibleScratch`, and swaps those two with itself at the end of its scan. A single scratch list handed from a small observer to a crowded one reallocates every tick (the 5k probe was ~400 KB/step, almost all of it in interest). `_stamp`, the distance list, and the touched list are per port, indexed by player id, and cleared from that port's touched list before the next observer on the same port. The generation increases by 2; if it would pass `int.MaxValue - 2`, zero that port's stamp and start again at 2.
+
+The 9×9 window is still the maximum. Each row is clipped to the keep-radius circle (one extra cell of slack) before the inner scan. The grid stores x, y, and id in cell order so that scan reads them sequentially. Pair counts on the settled disc did not change.
 
 ```csharp
 const float EnterR2 = 150f * 150f;
@@ -305,22 +308,23 @@ for (int n = 0; n < _current.Count; n++)
 
 foreach (var id in _touched) _stamp[id] = 0;
 _touched.Clear();
-(session.Visible, _current) = (_current, session.Visible);
+// _current is this session's VisibleScratch. Do not reuse it for the next observer.
+(session.Visible, session.VisibleScratch) = (_current, session.Visible);
 ```
 
-`QueueInfo` / `QueueLeave` append to the reliable prefix. They do not write a socket.
+`QueueInfo` / `QueueLeave` append to the reliable prefix. They do not write a socket. Every new reliable chunk enqueues the same way: `REJECT` / `RESULT` first in the tick, then `INFO` / `LEAVE` / a new `HOTSPOT` (Tidepool's `events` then `view.out`). In-place `HOTSPOT` coalesce does not add a chunk. An aged resend waits 5 ticks, then every unacked chunk rides the snapshot — no per-tick aged-resend budget and no REJECT priority lane. Past 512 KB unacked, the session is dropped.
 
 ### 7.3 Who owns what
 
 | Piece | Count | Owns |
 |---|---|---|
-| `IngressActor` | 16 | one socket, the stateless cookie, parsing into the two lanes |
+| `IngressActor` | 16 | one socket, the stateless cookie, a receive thread that parses into the two lanes |
 | Tick thread + `World` | 1 | every row, the grid, visible lists, hotspot path, USE balances, snapshot bytes |
-| `EgressActor` | 16 | one socket. Copies a finished batch and returns the buffer. Does not decide who is visible |
+| `EgressActor` | 16 | one socket. `sendmmsg` or `sendto` of a finished batch. Does not decide who is visible |
 
-That is 32 actors plus one thread. Say this in the README when it exists, so the actor count reads as a choice.
+That is 32 actors, the tick thread, and 16 receive threads blocked in `recvfrom`. Say this in the README when it exists, so the actor count reads as a choice.
 
-**Buffers.** A batch has one owner. The clock does not wait for egress, and the next `Step` can start before the previous `Tell` has run, so `Step` must hand off a buffer it will not write again. Keep two batch sets and flip each tick. Egress copies into the socket buffer and returns its set, or holds that set until the send completes. Two owners of one array is a use-after-return.
+**Buffers.** A batch has one owner. The clock does not wait for egress, and the next `Step` can start before the previous `Tell` has run, so `Step` must hand off a buffer it will not write again. Keep two batch sets and flip each tick. The egress handler sends synchronously from the retained slots, so the kernel copy finishes before that handler returns. The other set is the one `Step` writes. Two owners of one array is a use-after-return.
 
 **Backlog.** If a session's unacked reliable bytes exceed 512 KB, drop the session through the same `LEAVE` path. One client does not get to stall the port.
 
@@ -337,7 +341,7 @@ That is 32 actors plus one thread. Say this in the README when it exists, so the
 
 Name rules on game `HELLO`: keep ASCII letters, digits, space, `_`, `-`, `.`. If the result is empty or longer than 16 bytes, the server picks a name. Spawn on a point the open map allows (any point in range). `flags` are 0 until the game defines them. Layer on the wire is 0.
 
-The reliable cursor moves forward when the ack arrives, including acks whose `MOVE` was dropped or whose datagram carried no game frame. A reliable sequence already applied is ignored. A gap waits. Do not apply `USE` number 4 because number 3 has not arrived, and do not apply number 3 twice when the resend shows up.
+The reliable cursor moves forward when the ack arrives, including acks whose `MOVE` was dropped or whose datagram carried no game frame. A sequence number names one reliable body of whole frames. Each frame in that body is applied once, then the cursor advances by one. A sequence already applied is ignored. A gap waits. Do not apply `USE` number 4 because number 3 has not arrived, and do not apply number 3 twice when the resend shows up.
 
 ---
 
@@ -377,13 +381,19 @@ Ramp 1,000 → 2,000 → 5,000. Publish jitter, mailbox time, datagrams/s, bytes
 | 500 (ramp half-step) | 2 / 3 / 3 | ~2.0–2.6 KB | PASS; score so far |
 | 1000 (ramp) | 3 / 6 / 7 | ~1.6 KB | FAIL: LAYER probe timeouts ~3–5 / ~500–600 |
 
-**Ceiling (local):** On this laptop the conformance ceiling is **~500 bots**, and it is **not** tick jitter or snapshot CPU — p99 stays ≪ 50 ms while `World.Step` is ~0 ms and Server GC is on. The binder is **reliable-lane LAYER probe answers under load** (REJECT applied/`layer_fail=0` but bots time out waiting). Next: instrument apply → queue → egress send → peer ack (OTel/metrics) before trusting 1k→5k or deciding Q1/Q2 socket swaps. Official 8 vCPU numbers still TBD.
+**Ceiling (local):** On this laptop the conformance ceiling is **~500 bots**, and it is **not** tick jitter or snapshot CPU. The binder is **reliable-lane LAYER probe answers under load** (REJECT applied/`layer_fail=0` but bots time out waiting). Q1 and Q2 are closed on the raw socket so the steady send path does not allocate a `ByteString` per datagram. The 5k settled-disc step is about 10 ms after the port split. Official 8 vCPU numbers still TBD.
 
-### M6 — Optimisation, in this order
-1. ReadyToRun on the scoring-box publish, plus a warmup before the ramp. Server GC is already on.
-2. `sendmmsg` behind the same egress actor.
-3. `Parallel.For` over observers if, and only if, the snapshot is the measured wall. Still one `Step`, still one handoff per port.
-4. A terrain map, validator first, as a density lever. Not a substitute for a slow tick.
+### M6 — Optimisation
+OTel on the 1,000-bot ramp did not show a send wall (`docs/layer-reject-metrics.md`). `rej_age_ms` p99 was 100–250 ms and step / mailbox / tell p99 stayed about 0–2 ms. The later 5k disc probe put interest + pack at about 44 ms of the 50 ms budget, and `Step` still allocated on every tick after the first.
+
+1. `PublishReadyToRun` is set. It applies when M7 `build.sh` publishes on the scoring box, so crossgen targets Ice Lake. Server GC is already on. Before the clock starts, a throwaway world welcomes 400 disc players and steps 100 ticks. The live world’s player ids stay empty.
+2. **Send path.** One socket per port. Linux `sendmmsg`, macOS `sendto`, retained slots, no per-datagram `ByteString`. `send_ms`, `send_calls`, and `send_dgrams` are the readout. A syscall count of one per batch is a Linux measurement.
+3. **`Parallel.For` over the 16 ports is on.** The allocation in the 5k probe was the shared visible-list swap, not the snapshot itself. After each session kept its own pair of lists, the first measured step allocated 0 B and interest + pack was still ~41 ms. Splitting ports dropped that to ~10 ms (interest ~6, pack ~4) at 5,000 swarmers on this laptop, with the same pair and record counts. `Parallel.For` itself leaves about 5 KB/step. Probe: `dotnet run -c Release --project FantasyPilotMikeBenchmarks -- --phase-probe`.
+4. Terrain, validator first. `terrain.txt` is the density lever: `free 1`, `hotspot 1`, layer 0 on cells `[160, 240)` (world `[4000, 6000)²`), row 239 is `3` so a locked layer 1 is in walking range, every other cell is `2`. Nothing is blocked. Spawn and the hotspot both stay on that square. The 50% chase hold is a bot measurement, not a static check.
+
+**Gate:** F-Slide, F-Layer17, F-SpawnCell, F-HotspotSnap, and the validator fixtures are green. Open-map fixtures stay green.
+
+**Local check** (`PORT=7200`, seed 1, `--terrain terrain.txt`, 200 bots, 120 s): terrain, movement, positions, hotspot, USE, and locked `REJECT 17` (31/31) passed. Chasers within 1.5 radii were 100% at both jumps. The one red check is `illegal LAYER rejected` 6/408. Server counters for that run were `rej_q/sent/hand/ack` 417/417/417/417, `rej_slow` 0, `rej_age_ms` p99 250. Same probe-timeout gap as the M5 ramp, not a wrong layer in `TICK_END` (`layer switches exact` 0 wrong). The send path does not explain that gap.
 
 ### M7 — Submission packaging
 `install.sh`, `build.sh` (10 minutes, network), `run.sh` (`PORT`, `HOTSPOT_SEED`), `web/` committed, README with this architecture in a few paragraphs. Rehearse `build.sh` on a clean Ubuntu 24.04. That rehearsal is the point at which a container is worth having. Until then, debug on the host.
@@ -398,9 +408,11 @@ submissions/fantasy-mmo-pilotMike/
   Plan.md
   data/core.json              copied contract
   FantasyPilotMike.slnx
+  terrain.txt                 density map (M6). Copied to the build output
   FantasyPilotMike/           console exe, net11.0, server GC
     Program.cs
     Contracts/ProtocolConstants.cs
+    Terrain/                   parser, validator, density generator
     World/SpatialGrid.cs
     Simulation/World.cs
     Simulation/TickSchedule.cs
@@ -428,13 +440,13 @@ submissions/fantasy-mmo-pilotMike/
 | Risk | Mitigation |
 |---|---|
 | `build.sh` has 10 minutes and no preinstalled SDK | `dotnet-install.sh` channel 11.0, then a self-contained publish. Rehearse at M7, not the night before |
-| Akka.IO send rate | Measure at M5. Replace the socket call, keep the actor |
+| Send path allocates or stalls | Egress actor calls `sendmmsg` / `sendto` on the retained slots. `send_ms` and `alloc_B` are the readout. The actor stays |
 | GC pauses on the first ramp | Server GC is on. No allocations in `Step`. Warm up before M5. Pool the send path |
 | Snapshot cost at the hotspot | Track visible pairs. The disc in section 6 is the bench. Do not "fix" it by skipping records |
 | An actor creeps into `Step` | Review rule: `Step` calls methods and returns batches. It does not `Tell` |
 | A resend stamped with the in-progress tick | F-Resend. One send per tick, resends live inside a finished snapshot |
 | Reliable lane grows a second protocol | Golden frames first. The spec is a few hundred lines |
-| Terrain validator | Not until M6, and the validator comes before the art |
+| Terrain validator | Runs at startup on `terrain.txt`. An invalid file refuses to boot. The chase hold is still a bot measurement |
 
 ---
 
@@ -457,6 +469,10 @@ Each one fails if the named rule regresses. F-Window and F-Tick are already in t
 | F-Use | The same `USE` sequence applied twice does not change the balance. An accepted `USE` on tick T has `RESULT` in tick T. A `USE` before `nextUseTick` is `REJECT(0x03, 15)` | M3 |
 | F-Layer | On the open map, `LAYER` 0 is a no-op and `LAYER` 1 is `REJECT(0x04, 16)`, applied before movement | M3 |
 | F-Resend | A reliable group still unacked after 5 ticks is carried in that later snapshot. No datagram is built for the tick `Step` is currently filling except by that `Step` | M3 |
+| F-Slide | A step into a disallowed cell slides on x when that cell allows the layer, otherwise on y, otherwise the player stays | M6 |
+| F-Layer17 | A layer the cell allows but the player has not unlocked is `REJECT(0x04, 17)`. A disallowed cell, or `layer >= 4`, is 16. The current layer is a no-op. Open-map F-Layer stays 16 | M6 |
+| F-SpawnCell | A welcomed player stands on a cell that allows layer 0. The open map still consumes one uniform draw | M6 |
+| F-HotspotSnap | A draw on a cell with no hotspot layer is drawn again. After 1,000 misses the hotspot snaps to the nearest hotspot cell, ties to the lower `r * 400 + c` | M6 |
 
 ---
 

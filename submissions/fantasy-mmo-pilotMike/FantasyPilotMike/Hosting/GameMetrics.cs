@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using FantasyPilotMike.Contracts;
 
@@ -20,7 +21,11 @@ public static class GameMetrics
     private static readonly Histogram<double> StepMs = CreateMsHistogram("tick_step_ms");
     private static readonly Histogram<double> LateMs = CreateMsHistogram("tick_lateness_ms");
     private static readonly Histogram<double> MailboxMs = CreateMsHistogram("egress_mailbox_ms");
-    private static readonly Histogram<double> TellLoopMs = CreateMsHistogram("egress_tell_loop_ms");
+    private static readonly Histogram<double> SendMs = CreateMsHistogram("egress_send_ms");
+    private static readonly Histogram<double> DrainMs = CreateMsHistogram("tick_drain_ms");
+    private static readonly Histogram<double> GridMs = CreateMsHistogram("tick_grid_ms");
+    private static readonly Histogram<double> InterestMs = CreateMsHistogram("tick_interest_ms");
+    private static readonly Histogram<double> PackMs = CreateMsHistogram("tick_pack_ms");
     private static readonly Histogram<double> RejectAgeMs = Meter.CreateHistogram<double>(
         "reject_age_ms",
         unit: "ms",
@@ -70,6 +75,8 @@ public static class GameMetrics
     private static long _moveDropped;
     private static long _reliablePauses;
     private static long _udpSendFailed;
+    private static long _sendSyscalls;
+    private static long _sendDatagrams;
     private static int _heldDepth;
     private static int _oooMaxWindow;
     private static int _oooMaxLifetime;
@@ -106,6 +113,8 @@ public static class GameMetrics
     private static long _markMoveDropped;
     private static long _markReliablePauses;
     private static long _markUdpSendFailed;
+    private static long _markSendSyscalls;
+    private static long _markSendDatagrams;
 
     static GameMetrics()
     {
@@ -134,6 +143,8 @@ public static class GameMetrics
         Counter("move_dropped", () => Volatile.Read(ref _moveDropped));
         Counter("reliable_pauses", () => Volatile.Read(ref _reliablePauses));
         Counter("udp_send_failed", () => Volatile.Read(ref _udpSendFailed));
+        Counter("egress_send_syscalls", () => Volatile.Read(ref _sendSyscalls));
+        Counter("egress_send_datagrams", () => Volatile.Read(ref _sendDatagrams));
         Meter.CreateObservableGauge(
             "ingress_held_depth",
             () => Volatile.Read(ref _heldDepth),
@@ -152,6 +163,17 @@ public static class GameMetrics
     internal static long RejectSent => Volatile.Read(ref _rejectSent);
     internal static long RejectResent => Volatile.Read(ref _rejectResent);
     internal static long RejectAcked => Volatile.Read(ref _rejectAcked);
+
+    /// <summary>One LAYER REJECT chunk, logged once when it is acked or still unacked after 2 seconds.</summary>
+    internal readonly record struct LayerRejectProbe(
+        uint PlayerId,
+        uint Sequence,
+        uint CreatedTick,
+        int ChunksAhead,
+        uint AckTick,
+        bool Trimmed);
+
+    private static readonly ConcurrentQueue<LayerRejectProbe> ProbeLog = new();
 
     internal static void ResetForTests()
     {
@@ -180,6 +202,8 @@ public static class GameMetrics
         Set(ref _moveDropped, ref _markMoveDropped);
         Set(ref _reliablePauses, ref _markReliablePauses);
         Set(ref _udpSendFailed, ref _markUdpSendFailed);
+        Set(ref _sendSyscalls, ref _markSendSyscalls);
+        Set(ref _sendDatagrams, ref _markSendDatagrams);
         Volatile.Write(ref _heldDepth, 0);
         Volatile.Write(ref _oooMaxWindow, 0);
         Volatile.Write(ref _oooMaxLifetime, 0);
@@ -189,13 +213,17 @@ public static class GameMetrics
         Array.Clear(DepthBuckets);
         Array.Clear(AgeMarked);
         Array.Clear(DepthMarked);
+        while (ProbeLog.TryDequeue(out _))
+        {
+        }
     }
 
     internal static void NoteLayerEnqueued() => Interlocked.Increment(ref _layerEnqueued);
 
-    internal static void NoteIngressDatagram(int bytes)
+    internal static void NoteIngressDatagram() => Interlocked.Increment(ref _ingressDatagrams);
+
+    internal static void NoteIngressAlloc(int bytes)
     {
-        Interlocked.Increment(ref _ingressDatagrams);
         if (bytes > 0)
             Interlocked.Add(ref _ingressAllocBytes, bytes);
     }
@@ -206,7 +234,19 @@ public static class GameMetrics
 
     internal static void NoteHeldDepth(int depth) => Raise(ref _heldDepth, depth);
 
-    internal static void NoteUdpSendFailed() => Interlocked.Increment(ref _udpSendFailed);
+    internal static void NoteUdpSendFailed(int count = 1)
+    {
+        if (count > 0)
+            Interlocked.Add(ref _udpSendFailed, count);
+    }
+
+    internal static void NoteSendBatch(int syscalls, int datagrams)
+    {
+        if (syscalls > 0)
+            Interlocked.Add(ref _sendSyscalls, syscalls);
+        if (datagrams > 0)
+            Interlocked.Add(ref _sendDatagrams, datagrams);
+    }
 
     internal static void NoteRejectHandedOff(int frames)
     {
@@ -218,6 +258,18 @@ public static class GameMetrics
     {
         if (frames > 0)
             Interlocked.Add(ref _rejectDroppedUnacked, frames);
+    }
+
+    internal static void NoteLayerRejectProbe(LayerRejectProbe probe) => ProbeLog.Enqueue(probe);
+
+    internal static LayerRejectProbe[] ProbeLogForTests() => ProbeLog.ToArray();
+
+    internal static List<LayerRejectProbe> DrainProbeLog()
+    {
+        var drained = new List<LayerRejectProbe>();
+        while (ProbeLog.TryDequeue(out var probe))
+            drained.Add(probe);
+        return drained;
     }
 
     internal static void NoteRejectAcked(int frames, uint createdTick, uint ackTick)
@@ -247,7 +299,15 @@ public static class GameMetrics
 
     internal static void RecordMailbox(long ticks) => MailboxMs.Record(TicksToMs(ticks));
 
-    internal static void RecordTellLoop(long ticks) => TellLoopMs.Record(TicksToMs(ticks));
+    internal static void RecordSend(long ticks) => SendMs.Record(TicksToMs(ticks));
+
+    internal static void RecordStepPhases(long drainTicks, long gridTicks, long interestTicks, long packTicks)
+    {
+        DrainMs.Record(TicksToMs(drainTicks));
+        GridMs.Record(TicksToMs(gridTicks));
+        InterestMs.Record(TicksToMs(interestTicks));
+        PackMs.Record(TicksToMs(packTicks));
+    }
 
     internal static void NoteOooDepth(int depth)
     {
@@ -308,6 +368,8 @@ public static class GameMetrics
             MoveDropped = Delta(ref _moveDropped, ref _markMoveDropped),
             ReliablePauses = Delta(ref _reliablePauses, ref _markReliablePauses),
             UdpSendFailed = Delta(ref _udpSendFailed, ref _markUdpSendFailed),
+            SendSyscalls = Delta(ref _sendSyscalls, ref _markSendSyscalls),
+            SendDatagrams = Delta(ref _sendDatagrams, ref _markSendDatagrams),
             OooMax = Interlocked.Exchange(ref _oooMaxWindow, 0),
             NsegMax = Interlocked.Exchange(ref _nsegMaxWindow, 0),
             RejectAgeP99Ms = Percentile(age, AgeEdges, 0.99),
@@ -451,6 +513,8 @@ public static class GameMetrics
         public long MoveDropped;
         public long ReliablePauses;
         public long UdpSendFailed;
+        public long SendSyscalls;
+        public long SendDatagrams;
         public int OooMax;
         public int NsegMax;
         public double RejectAgeP99Ms;

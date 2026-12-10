@@ -106,6 +106,10 @@ public sealed class ServerRuntime
             _telemetry.NoteStep(
                 stepEnd - stepStart,
                 lateness,
+                World.LastDrainTicks,
+                World.LastGridTicks,
+                World.LastInterestTicks,
+                World.LastPackTicks,
                 World.VisiblePairsThisTick,
                 World.StateRecordsThisTick,
                 datagrams,

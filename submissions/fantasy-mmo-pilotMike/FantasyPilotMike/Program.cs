@@ -3,27 +3,47 @@ using Akka.Actor;
 using Akka.Hosting;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Hosting;
+using FantasyPilotMike.Simulation;
+using FantasyPilotMike.Terrain;
 using FantasyPilotMike.Transport;
 using TickTelemetry = FantasyPilotMike.Hosting.TickTelemetry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using OpenTelemetry.Metrics;
 using SimWorld = FantasyPilotMike.Simulation.World;
+using Microsoft.Extensions.Configuration;
 
-var port = int.TryParse(Environment.GetEnvironmentVariable("PORT"), out var parsedPort) ? parsedPort : 7000;
-var seed = ulong.TryParse(Environment.GetEnvironmentVariable("HOTSPOT_SEED"), out var parsedSeed) ? parsedSeed : 1UL;
+
+var builder = Host.CreateApplicationBuilder(args);
+
+var configuration = new ConfigurationBuilder()
+    .AddJsonFile("appsettings.json");
+if (builder.Environment.IsDevelopment())
+{
+    configuration.AddJsonFile("appsettings.Development.json");
+}
+configuration.AddEnvironmentVariables();
+
+builder.Configuration.AddConfiguration(configuration.Build());
+
+var port = builder.Configuration.GetSection("PORT")?.Get<int>() ?? 7000;
+var seed = builder.Configuration.GetSection("HOTSPOT_SEED")?.Get<ulong>() ?? 1U;
+var logTickTelemetry = builder.Configuration.GetValue("Features:LogTickTelemetry", false);
 
 Console.WriteLine(
     $"FantasyPilotMike .NET {Environment.Version} UDP {port}-{port + ProtocolConstants.PortCount - 1} seed {seed}");
 
+var terrain = LoadTerrain();
 var moveLanes = PortChannels.CreateMoveLanes();
 var reliableLanes = PortChannels.CreateReliableLanes();
 var laneStats = new LaneStats();
-var telemetry = new TickTelemetry();
-var world = new SimWorld(seed, moveLanes, reliableLanes);
+var telemetry = new TickTelemetry(logTickTelemetry);
+var world = new SimWorld(seed, moveLanes, reliableLanes, terrain);
+TickWarmup.Run(terrain);
 var cookies = new CookieJar();
 
-var builder = Host.CreateApplicationBuilder(args);
+
+
 builder.Services.AddSingleton(world);
 builder.Services.AddSingleton(cookies);
 
@@ -42,6 +62,20 @@ ServerRuntime? runtime = null;
 
 builder.Services.AddAkka("FantasyPilotMike", (akka, _) =>
 {
+    akka.AddHocon(
+        """
+        akka.actor.egress-dispatcher {
+          type = Dispatcher
+          executor = fork-join-executor
+          fork-join-executor {
+            parallelism-min = 2
+            parallelism-factor = 1.0
+            parallelism-max = 8
+          }
+          throughput = 3
+        }
+        """,
+        HoconAddMode.Prepend);
     akka.WithActors((system, _) =>
     {
         var ingress = new IActorRef[ProtocolConstants.PortCount];
@@ -61,6 +95,29 @@ builder.Services.AddAkka("FantasyPilotMike", (akka, _) =>
 });
 
 using var host = builder.Build();
+
+static TerrainMap? LoadTerrain()
+{
+    var terrainEnv = Environment.GetEnvironmentVariable("TERRAIN");
+    var terrainPath = string.IsNullOrWhiteSpace(terrainEnv)
+        ? Path.Combine(AppContext.BaseDirectory, "terrain.txt")
+        : terrainEnv;
+    if (!File.Exists(terrainPath))
+    {
+        if (!string.IsNullOrWhiteSpace(terrainEnv))
+            throw new FileNotFoundException($"TERRAIN file not found: {terrainPath}", terrainPath);
+        Console.WriteLine("terrain open map");
+        return null;
+    }
+
+    var map = TerrainMap.Parse(File.ReadAllText(terrainPath));
+    var errors = TerrainValidator.Validate(map);
+    if (errors.Count > 0)
+        throw new InvalidOperationException(
+            $"Terrain map {terrainPath} is invalid: {string.Join("; ", errors)}");
+    Console.WriteLine($"terrain {terrainPath} free 0x{map.FreeMask:X} hotspot 0x{map.HotspotMask:X}");
+    return map;
+}
 
 Console.CancelKeyPress += (_, eventArgs) =>
 {

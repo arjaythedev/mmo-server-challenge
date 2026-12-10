@@ -39,15 +39,17 @@ public class ReliableChunkBenchmarks
         _world = DiscWorldSetup.CreateInfoBurstCrowd(BurstCount);
         _tick = 10_000;
         // Prove the chunk path once before timed iterations.
+        // Admission keeps a fresh burst between 2 and 16 reliable chunks.
+        _world.AckAllForBench(_tick);
         if (!_world.TryClearVisible(Observer))
             throw new InvalidOperationException("observer missing");
         _world.TouchAll(_tick);
         _world.Step(_tick++);
-        if (_world.MaxReliableChunksThisTick < 2)
+        var chunks = _world.MaxReliableChunksThisTick;
+        if (chunks < 2 || chunks > 16)
         {
             throw new InvalidOperationException(
-                $"Expected MaxReliableChunks>=2; got {_world.MaxReliableChunksThisTick} " +
-                $"(burst={BurstCount}).");
+                $"Expected MaxReliableChunks in 2..16; got {chunks} (burst={BurstCount}).");
         }
 
         Console.WriteLine(
@@ -57,6 +59,7 @@ public class ReliableChunkBenchmarks
     [Benchmark]
     public int Step_ReliableChunks()
     {
+        _world.AckAllForBench(_tick);
         _world.TryClearVisible(Observer);
         _world.TouchAll(_tick);
         _world.Step(_tick++);

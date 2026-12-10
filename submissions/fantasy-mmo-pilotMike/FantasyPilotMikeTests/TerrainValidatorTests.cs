@@ -1,0 +1,74 @@
+using FantasyPilotMike.Terrain;
+
+namespace FantasyPilotMikeTests;
+
+/// <summary>Validator accepts the committed density map and rejects each broken rule.</summary>
+public sealed class TerrainValidatorTests
+{
+    [Test]
+    public void DensityMap_MatchesCommittedFile_AndValidates()
+    {
+        var map = TerrainMap.CreateDensity();
+        var path = Path.Combine(AppContext.BaseDirectory, "terrain.txt");
+        var text = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.That(text, Is.EqualTo(map.ToFileText()));
+
+        var parsed = TerrainMap.Parse(text);
+        Assert.That(TerrainValidator.Validate(parsed), Is.Empty);
+        Assert.That(parsed.FreeMask, Is.EqualTo((byte)1));
+        Assert.That(parsed.HotspotMask, Is.EqualTo((byte)1));
+    }
+
+    [Test]
+    public void DisconnectedLockedLayer_Fails()
+    {
+        var cells = new byte[TerrainMap.CellCount];
+        Array.Fill(cells, (byte)1);
+        cells[0] = 2;
+        var errors = TerrainValidator.Validate(TerrainMap.FromCells(cells, freeMask: 1, hotspotMask: 1));
+        Assert.That(errors, Does.Contain(TerrainValidator.Disconnected));
+    }
+
+    [Test]
+    public void OverTwentyPercentBlocked_Fails()
+    {
+        var cells = new byte[TerrainMap.CellCount];
+        Array.Fill(cells, (byte)1);
+        for (var r = 0; r < TerrainMap.GridSize; r++)
+        {
+            for (var c = 0; c < TerrainMap.GridSize; c++)
+            {
+                if ((c % 10) < 5 && (r % 10) < 5)
+                    cells[r * TerrainMap.GridSize + c] = 0;
+            }
+        }
+
+        var errors = TerrainValidator.Validate(TerrainMap.FromCells(cells, freeMask: 1, hotspotMask: 1));
+        Assert.That(errors, Does.Contain(TerrainValidator.TooBlocked));
+    }
+
+    [Test]
+    public void AllZeroWindow_Fails()
+    {
+        var cells = new byte[TerrainMap.CellCount];
+        Array.Fill(cells, (byte)1);
+        for (var r = 0; r < 10; r++)
+        {
+            for (var c = 0; c < 10; c++)
+                cells[r * TerrainMap.GridSize + c] = 0;
+        }
+
+        var errors = TerrainValidator.Validate(TerrainMap.FromCells(cells, freeMask: 1, hotspotMask: 1));
+        Assert.That(errors, Does.Contain(TerrainValidator.DeadZone));
+    }
+
+    [Test]
+    public void HotspotBitOutsideFree_Fails()
+    {
+        var cells = new byte[TerrainMap.CellCount];
+        Array.Fill(cells, (byte)1);
+        cells[0] = 3;
+        var errors = TerrainValidator.Validate(TerrainMap.FromCells(cells, freeMask: 1, hotspotMask: 2));
+        Assert.That(errors, Does.Contain(TerrainValidator.HotspotMask));
+    }
+}

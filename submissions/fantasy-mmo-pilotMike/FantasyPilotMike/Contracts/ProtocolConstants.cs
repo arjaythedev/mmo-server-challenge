@@ -30,6 +30,7 @@ public static class ProtocolConstants
     public const int UseReplyTicks = 2;
     public const byte RejectUseTooSoon = 15;
     public const byte RejectLayerNotAllowed = 16;
+    public const byte RejectLayerLocked = 17;
 
     public const int SessionTimeoutMs = 5_000;
     public const int ReliableResendTicks = 5;

@@ -20,20 +20,41 @@ public static class PortChannels
 
     public static Channel<ReliableInput>[] CreateReliableLanes() => Create<ReliableInput>(ReliableCapacity);
 
-    private static Channel<T>[] Create<T>(int capacity)
+    private static Channel<T>[] Create<T>(int capacity) where T : struct
     {
         var lanes = new Channel<T>[ProtocolConstants.PortCount];
         for (int i = 0; i < lanes.Length; i++)
-        {
-            lanes[i] = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity)
-            {
-                SingleReader = true,
-                SingleWriter = true,
-                FullMode = BoundedChannelFullMode.DropWrite,
-                AllowSynchronousContinuations = false,
-            });
-        }
+            lanes[i] = CreateLane<T>(capacity);
         return lanes;
+    }
+
+    /// <summary>
+    /// The bounded channel stores items in a deque that starts empty and doubles.
+    /// Fill it to capacity once so the steady-state <c>TryWrite</c> does not allocate.
+    /// The fill is drained before the lane is returned.
+    /// </summary>
+    internal static Channel<T> CreateLane<T>(int capacity) where T : struct
+    {
+        var channel = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity)
+        {
+            SingleReader = true,
+            SingleWriter = true,
+            FullMode = BoundedChannelFullMode.DropWrite,
+            AllowSynchronousContinuations = false,
+        });
+        var writer = channel.Writer;
+        var reader = channel.Reader;
+        for (var i = 0; i < capacity; i++)
+        {
+            if (!writer.TryWrite(default))
+                throw new InvalidOperationException("Lane warmup failed to fill.");
+        }
+
+        while (reader.TryRead(out _))
+        {
+        }
+
+        return channel;
     }
 }
 
@@ -58,8 +79,10 @@ public enum ReliableKind
     Bye = 4,
     Malformed = 5,
     Connect = 6,
-    /// <summary>Inbound reliable-group sequence that contained a MOVE (advances RecvNext).</summary>
+    /// <summary>MOVE inside a reliable body. The direction is on the move lane; <see cref="ChunkCommit"/> advances RecvNext.</summary>
     RecvAdvance = 7,
+    /// <summary>End of one reliable body. Every frame in the body is applied, then RecvNext advances by one.</summary>
+    ChunkCommit = 8,
 }
 
 /// <summary>Shared ingress diagnostics. Move-lane drops are counted here; reliable never drops.</summary>

@@ -1,5 +1,7 @@
 # LAYER reject metrics
 
+Later runs and the working plan are in `docs/layer-probe-findings.md`. This file is the counter definitions and the first instrumented ramp.
+
 The 1,000-bot ramp fails on `illegal LAYER accepted` while `layer_fail` stays 0. That counter is the bot's 2-second "nobody answered" timeout, not an illegal layer stored in `TICK_END`. This note is the instrumentation added to see whether the server queued the `REJECT`, sent it, and saw an ack, and what the first instrumented ramp showed.
 
 `System.Diagnostics.Metrics` is the source of truth (meter `FantasyPilotMike`). The process still prints one stdout line a second. An OTLP exporter starts only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. There are no traces. `FirstSentTick` is still overwritten on resend, so the resend cadence is unchanged. `CreatedTick` on each outbound chunk is the apply tick used for age.
@@ -15,15 +17,15 @@ High-rate world events accumulate on the tick thread and flush once at the end o
 | `layer_ooo_drop`, `ooo_max` | Gap buffer drop, and the deepest gap buffer seen in the second |
 | `rej_q` | `ApplyParkedLayers` appended `REJECT` 0x04/16 |
 | `rej_sent` | That chunk was packed into a datagram this tick |
-| `rej_hand` | Egress handed those frames to Akka.IO |
+| `rej_hand` | Egress handed those frames to the socket |
 | `rej_ack` | Cumulative `PeerAck` passed the sequence |
 | `rej_skip` | The 16-per-tick aged-resend cap walked past a reject |
 | `rej_age_ms` p99 | Apply tick to ack. Bucket upper bounds. `rej_slow` is acks older than 2 s |
 | `rej_depth` p99 | Unacked sequences ahead of the reject chunk. 16 is the resend cap |
 | `nseg_max`, `nseg_trunc` | Largest `nseg` before the wire byte cast, and casts above 255 |
 | `aged_sent`, `aged_skip` | Aged resends included, and ones the cap skipped |
-| `tell_ms` | Time in the egress `Udp.Send` Tell loop, not the socket syscall |
-| `gc_pause_ms`, `alloc_B`, `ingress_alloc_B`, `gen2` | Runtime sample on the report timer |
+| `send_ms` | Time in the egress `sendmmsg` / `sendto` loop. `send_calls` is syscall count, `send_dgrams` is datagrams that entered the kernel. `drain_ms`, `grid_ms`, `interest_ms`, and `pack_ms` split `step_ms` |
+| `gc_pause_ms`, `alloc_B`, `ingress_alloc_B`, `gen2` | Runtime sample on the report timer. `ingress_alloc_B` counts extra payload copies. Steady-state DATA parses the receive buffer in place, so this stays 0 |
 
 `step_ms`, `late_ms`, and `egress_mb_ms` are the same rings as the M5 line. Sorting and `Console.WriteLine` run on a one-second timer, not inside `Step`.
 

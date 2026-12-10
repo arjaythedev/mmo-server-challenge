@@ -20,7 +20,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 - Visibility uses a 50-unit grid and a 9×9 window (`SpatialGrid.CellRing` is 4). Each session owns its visible-id list. A far-tier skip omits a `STATE` record and does not emit `LEAVE`.
 - Two batch buffers, flipped each tick, because the next `Step` can start before egress has copied the last one.
 - Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` (Q7).
-- Open world until M6. No terrain map yet.
+- Terrain is a separate 25-unit map in `terrain.txt` (M6). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 on cells `[160, 240)`, north edge `3`, everywhere else locked layer 1 (`2`). No map file means the open world.
 
 ## Where the code is
 
@@ -31,6 +31,8 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 | `FantasyPilotMike/Simulation/Movement.cs` | `UnitDir` / `StepPos` (f32, match core.rs) |
 | `FantasyPilotMike/Simulation/TickSchedule.cs` | Absolute 50 ms deadlines. The tick index never skips |
 | `FantasyPilotMike/World/SpatialGrid.cs` | Cell size and the 9×9 window |
+| `FantasyPilotMike/Terrain/` | 25-unit map, validator, density generator |
+| `terrain.txt` | Committed density map. Server loads it; bots get the same file via `--terrain` |
 | `FantasyPilotMike/Transport/PortChannels.cs` | Per-port move lane and reliable lane |
 | `FantasyPilotMike/Contracts/ProtocolConstants.cs` | Frozen numbers |
 | `FantasyPilotMikeTests/` | Fixtures from `Plan.md` section 12 |
@@ -61,6 +63,6 @@ dotnet run --project tools/GenProtocolJs
 
 ## Current work
 
-M5 measurement checkpoint: `TickTelemetry`, reliable OOO + REJECT-before-INFO + aged resends, `bench/ramp-m5.json` (local score **500**; 1k fails LAYER probe timeouts, not jitter). `tide-bot --mode check` green. Disc `--alloc-probe` still 0 B/Step.
+M6 landed: `PublishReadyToRun`, a throwaway 400-player disc for 100 ticks before the clock, validated `terrain.txt`, and `Parallel.For` over the 16 ports for interest and pack. Each session swaps its own two visible-id lists. A shared list handed from a small observer to a crowded one was the per-tick allocation. The 5k disc probe is about 10 ms/step after the split (it was about 42 ms on one thread). `Parallel.For` leaves about 5 KB/step. The open problem is still the bot's 2-second `LAYER` probe timeout, not the tick budget. Read `docs/layer-probe-findings.md` before changing the reliable lane.
 
-Next: deeper diagnostics (OTel / metrics) on LAYER apply→send→ack before chasing 1k→5k or M6 `sendmmsg`. Packaging scripts stay M7 — do not start `install.sh` until then.
+Send path is on this branch: one `Socket` per port, `recvfrom` on an ingress thread, `sendmmsg` (Linux) or `sendto` (macOS) from the egress actor. M7 packaging (`install.sh`, `build.sh`, `run.sh`) stays next. Do not start those scripts until then.
