@@ -125,7 +125,7 @@ There is **no** “drop or replace a stale `PortBatch` sitting in the Akka mailb
 
 ### Recommendation
 
-Locked into **Plan.md M6.1–M6.4**: measure mailbox lag → fix `PortBatch` ownership → split reliable FIFO vs latest-wins STATE → adaptive STATE shed under lag. Do **not** pursue “REJECT supersedes older messages in the pipe” — counters and probe semantics say reliable delivery must stay ordered and retained until ack; the Timeline says the cliff is **sendto / mailbox**, not reject priority.
+Locked into **Plan.md M6.1–M6.4**: measure mailbox lag → fix `PortBatch` ownership → pack-time STATE omission (split `LEAVE`, cap `nseg` at 255; one batch per tick; egress stays a sender) → skip interest under lag. Do **not** pursue “REJECT supersedes older messages in the pipe” — counters and probe semantics say reliable delivery must stay ordered and retained until ack; the Timeline says the cliff is **sendto / mailbox**, not reject priority. The mailbox drop of an unsent STATE suffix (option 2 above) is not the spec: the first datagram a client sees freezes `nseg`.
 
 The Dec 9 exception at 27.3 s hinted that `PortBatch.Clear` races egress once a batch is still in the mailbox. The M6.1 ramp confirmed it below the mailbox-p99 gate: `Collection was modified` fired at 3k while mailbox p99 was 14–32 ms and `send_ms` p99 was 40–43 ms.
 
@@ -168,9 +168,9 @@ The process then aborted (`exit 134`) about five seconds after the bot wrote the
 Tracked under **Plan.md §9 M6.1–M6.4** (egress flow). Summary:
 
 1. **M6.1** — Done. Mailbox p99 stayed under one tick through 3k; STATE is ~72% of datagrams and ~97% of bytes. The depth-2 `Clear` race fired at 3k (see the M6.1 section above).
-2. **M6.2** — Done. Checkout replaces A/B. The same ramp scores 3000 with no `Collection was modified` and `udp_fail` 0. Send cost is unchanged. The process still aborts when a resend datagram exceeds 1400 bytes.
-3. **M6.3** — Split FIFO reliable vs latest-wins snapshot lanes; never drop / supersede `REJECT`. This is the next step.
-4. **M6.4** — Skip STATE pack when mailbox lag high; re-measure cliff.
+2. **M6.2** — Done. Checkout replaces A/B. The same ramp scores 3000 with no `Collection was modified` and `udp_fail` 0. Send cost is unchanged. The process still aborts: one `LEAVE` of 445 ids is a single frame, and `PackData` throws `DATA datagram 1816 exceeds 1400`.
+3. **M6.3** — Spec is in Plan.md §9. Implementation has not started. Split `LEAVE` onto frames of at most 322 ids. Cap a tick at 255 datagrams and leave the tail queued. While a handed-off batch is still unreleased, pack reliable + `TICK_END` only and count `snapshot_omit`. One `PortBatch` per tick. Egress sends the batch it is given. There is no REJECT priority lane.
+4. **M6.4** — M6.3 still builds interest. Skip that work when mailbox lag is high, then re-measure the cliff.
 
 ## Reproduce (profile)
 

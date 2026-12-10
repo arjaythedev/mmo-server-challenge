@@ -64,8 +64,10 @@ dotnet run --project tools/GenProtocolJs
 
 ## Current work
 
-M6.2 is on this branch. `PortBatchPool` replaces the depth-2 A/B flip. The clock `HandOff`s a batch before `Tell`; egress `Release`s it after send. F-BatchHold is green. `Parallel.For` still leaves about 5 KB/step; an unpublished `Acquire` does not.
+This branch is the M6.3 spec. Implementation has not started. `Plan.md` §9 is the design: split `LEAVE` so every datagram is ≤ 1,400, cap a tick at 255 segments, and omit STATE while a handed-off batch is still unreleased. One batch per tick. Egress stays a sender. Do not start M7 `install.sh`, `build.sh`, or `run.sh` until the M6.3 gate is green.
+
+M6.2 is the parent. `PortBatchPool` replaces the depth-2 A/B flip. The clock `HandOff`s a batch before `Tell`; egress `Release`s it after send. F-BatchHold is green. `Parallel.For` still leaves about 5 KB/step; an unpublished `Acquire` does not.
 
 Release ramp, 2026-12-10, `PORT=7200`, seed 1, `terrain.txt`, same bot command as M6.1 (`docs/egress-timeline-findings.md`): **1000 PASS** (tick p99 11 ms), **2000 PASS** (tick p99 16 ms), **3000 PASS** (tick p99 32 ms, 0 drops, 0 missed ticks). Score 3000. Settled mailbox p99 about 3 / 8 / 14 ms and send p99 about 4 / 10 / 17 ms. No `Collection was modified`. `udp_fail` stayed 0. Send cost did not fall versus M6.1.
 
-The process aborted at the end of the 3000 step (`exit 134`): aged resends ran away and pack threw `DATA datagram 1816 exceeds 1400`. That abort is the open defect. M6.3 (reliable FIFO versus latest-wins STATE) is next. Do not start M7 `install.sh`, `build.sh`, or `run.sh` until then.
+The process aborted at the end of the 3000 step (`exit 134`). One `LEAVE` of 445 ids is a single frame, and pack threw `DATA datagram 1816 exceeds 1400`. The resend storm wrapped `nseg` on the same window. That abort is the open defect.
