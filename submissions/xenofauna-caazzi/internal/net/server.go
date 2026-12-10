@@ -7,15 +7,22 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"golang.org/x/net/ipv4"
+
 	"xenofauna/internal/obs"
 	"xenofauna/internal/proto"
 )
+
+// sendBatchMax caps one sendmmsg call. 64 small datagrams stay well under
+// IOV_MAX and amortise the syscall over a whole tick burst.
+const sendBatchMax = 64
 
 // Config configures a Server. New binds Port through Port+Ports-1 on Host.
 type Config struct {
@@ -63,23 +70,41 @@ type Server struct {
 	sessions map[uint32]*session
 	byAddr   map[string]*session
 	nextID   uint32
+	sessBuf  []*session
 
-	batching  bool
-	batchTick uint32
-	lastTick  uint32
+	batching  atomic.Bool
+	batchTick atomic.Uint32
+	lastTick  atomic.Uint32
+
+	// batchSend selects sendmmsg on the writer path. XF_SEND_BATCH=0 keeps
+	// the serial WriteToUDP fallback for A/B comparison and debugging.
+	batchSend bool
 }
 
 // socket owns one bound UDP socket, its writer queue and its reader state.
 type socket struct {
 	server    *Server
 	conn      *net.UDPConn
+	pc        *ipv4.PacketConn
 	out       chan outbound
 	highWater atomic.Int64
+
+	// Writer-owned scratch reused by every batch. Only writeLoop touches it.
+	msgs  []ipv4.Message
+	bufs  [][1][]byte
+	batch []outbound
 }
 
 type outbound struct {
 	addr *net.UDPAddr
 	data []byte
+}
+
+// Session is an opaque handle to one connected client. Look it up once when a
+// player joins and pass it to SendReliableTo or SendUnreliableTo; the handle
+// avoids the global session map and its mutex on every frame.
+type Session struct {
+	sess *session
 }
 
 // New binds the configured sockets. It does not start any goroutines; call Run.
@@ -94,31 +119,43 @@ func New(cfg Config) (*Server, error) {
 		cfg.Obs = obs.New(false)
 	}
 	s := &Server{
-		cfg:      cfg,
-		now:      time.Now,
-		obs:      cfg.Obs,
-		sessions: make(map[uint32]*session),
-		byAddr:   make(map[string]*session),
+		cfg:       cfg,
+		now:       time.Now,
+		obs:       cfg.Obs,
+		sessions:  make(map[uint32]*session),
+		byAddr:    make(map[string]*session),
+		batchSend: os.Getenv("XF_SEND_BATCH") != "0",
 	}
 	if _, err := rand.Read(s.key[:]); err != nil {
 		return nil, fmt.Errorf("net: cookie key: %w", err)
 	}
 	for i := 0; i < cfg.Ports; i++ {
-		addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port)+i)))
+		addr, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port)+i)))
 		if err != nil {
 			s.closeSockets()
 			return nil, fmt.Errorf("net: resolve port %d: %w", int(cfg.Port)+i, err)
 		}
-		conn, err := net.ListenUDP("udp", addr)
+		conn, err := net.ListenUDP("udp4", addr)
 		if err != nil {
 			s.closeSockets()
 			return nil, fmt.Errorf("net: bind %s: %w", addr, err)
 		}
-		s.sockets = append(s.sockets, &socket{
+		// The benchmark box allows 16 MB per direction. Ask for 4 MB so a
+		// whole tick burst fits without dropping; ignore a lower local limit.
+		_ = conn.SetReadBuffer(4 << 20)
+		_ = conn.SetWriteBuffer(4 << 20)
+		tuneSocket(conn)
+		sock := &socket{
 			server: s,
 			conn:   conn,
 			out:    make(chan outbound, 1024),
-		})
+		}
+		if s.batchSend {
+			sock.pc = ipv4.NewPacketConn(conn)
+			sock.msgs = make([]ipv4.Message, sendBatchMax)
+			sock.bufs = make([][1][]byte, sendBatchMax)
+		}
+		s.sockets = append(s.sockets, sock)
 	}
 	return s, nil
 }
@@ -204,19 +241,77 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 		case <-ctx.Done():
 			return
 		case pkt := <-sock.out:
-			// A dropped datagram is fine: reliable traffic is retransmitted
-			// and handshake traffic is retried by the client.
-			n, err := sock.conn.WriteToUDP(pkt.data, pkt.addr)
-			if err != nil {
-				s.obs.Add(obs.CounterWriteErrors, 1)
-				if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
-					s.obs.Add(obs.CounterWouldBlock, 1)
-				}
+			if sock.pc == nil {
+				s.writeSerial(sock, pkt)
 				continue
 			}
-			s.obs.Add(obs.CounterDatagramsOut, 1)
-			s.obs.Add(obs.CounterBytesOut, uint64(n))
+			batch := sock.batch[:0]
+			batch = append(batch, pkt)
+		drain:
+			for len(batch) < sendBatchMax {
+				select {
+				case p := <-sock.out:
+					batch = append(batch, p)
+				default:
+					break drain
+				}
+			}
+			s.writeBatch(sock, batch)
+			sock.batch = batch
 		}
+	}
+}
+
+// writeSerial sends one datagram with a plain syscall. It is the fallback when
+// batching is disabled.
+func (s *Server) writeSerial(sock *socket, pkt outbound) {
+	// A dropped datagram is fine: reliable traffic is retransmitted and
+	// handshake traffic is retried by the client.
+	n, err := sock.conn.WriteToUDP(pkt.data, pkt.addr)
+	if err != nil {
+		s.obs.Add(obs.CounterWriteErrors, 1)
+		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
+			s.obs.Add(obs.CounterWouldBlock, 1)
+		}
+		return
+	}
+	s.obs.Add(obs.CounterDatagramsOut, 1)
+	s.obs.Add(obs.CounterBytesOut, uint64(n))
+}
+
+// writeBatch sends up to sendBatchMax datagrams with sendmmsg. A partial write
+// is retried for the remainder; whatever still cannot be sent is counted and
+// dropped, because every reliable datagram is retransmitted.
+func (s *Server) writeBatch(sock *socket, pkts []outbound) {
+	off := 0
+	for attempt := 0; attempt < 3 && off < len(pkts); attempt++ {
+		rest := pkts[off:]
+		msgs := sock.msgs[:len(rest)]
+		for i := range rest {
+			sock.bufs[i][0] = rest[i].data
+			msgs[i].Buffers = sock.bufs[i][:]
+			msgs[i].Addr = rest[i].addr
+			msgs[i].N = 0
+			msgs[i].NN = 0
+		}
+		n, err := sock.pc.WriteBatch(msgs, 0)
+		for i := 0; i < n && i < len(rest); i++ {
+			s.obs.Add(obs.CounterDatagramsOut, 1)
+			s.obs.Add(obs.CounterBytesOut, uint64(len(rest[i].data)))
+		}
+		off += n
+		if err == nil {
+			continue
+		}
+		s.obs.Add(obs.CounterWriteErrors, 1)
+		if !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EWOULDBLOCK) {
+			break
+		}
+		s.obs.Add(obs.CounterWouldBlock, 1)
+		time.Sleep(100 * time.Microsecond)
+	}
+	if off < len(pkts) {
+		s.obs.Add(obs.CounterSendDrops, uint64(len(pkts)-off))
 	}
 }
 
@@ -237,12 +332,13 @@ func (s *Server) schedule(now time.Time) {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
 
+	tick := s.lastTick.Load()
 	s.mu.Lock()
-	tick := s.lastTick
-	sessions := make([]*session, 0, len(s.sessions))
+	sessions := s.sessBuf[:0]
 	for _, sess := range s.sessions {
 		sessions = append(sessions, sess)
 	}
+	s.sessBuf = sessions
 	s.mu.Unlock()
 
 	backlogBytes := int64(0)
@@ -289,10 +385,8 @@ func (s *Server) closeAll() {
 // BeginTick starts the snapshot for tick T. Follow it with SendReliable and
 // SendUnreliable calls and finish with EndTick.
 func (s *Server) BeginTick(tick uint32) {
-	s.mu.Lock()
-	s.batching = true
-	s.batchTick = tick
-	s.mu.Unlock()
+	s.batchTick.Store(tick)
+	s.batching.Store(true)
 }
 
 // EndTick packs and sends every session's queued tick traffic and records T as
@@ -303,17 +397,16 @@ func (s *Server) EndTick() {
 	defer s.sendMu.Unlock()
 	s.obs.SetGauge(obs.GaugeSendLockWaitMicros, time.Since(lockStart).Microseconds())
 
-	s.mu.Lock()
-	if !s.batching {
-		s.mu.Unlock()
+	if !s.batching.Swap(false) {
 		return
 	}
-	tick := s.batchTick
-	s.batching = false
-	sessions := make([]*session, 0, len(s.sessions))
+	tick := s.batchTick.Load()
+	s.mu.Lock()
+	sessions := s.sessBuf[:0]
 	for _, sess := range s.sessions {
 		sessions = append(sessions, sess)
 	}
+	s.sessBuf = sessions
 	s.mu.Unlock()
 
 	packStart := time.Now()
@@ -340,9 +433,17 @@ func (s *Server) EndTick() {
 	}
 	s.obs.SetGauge(obs.GaugeSendQueueHighWater, highWater)
 
-	s.mu.Lock()
-	s.lastTick = tick
-	s.mu.Unlock()
+	s.lastTick.Store(tick)
+}
+
+// Session returns an opaque handle for id, or nil if the session is gone.
+// Call it once when a player joins and reuse the handle for every frame.
+func (s *Server) Session(id uint32) *Session {
+	sess := s.lookup(id)
+	if sess == nil {
+		return nil
+	}
+	return &Session{sess: sess}
 }
 
 // SendReliable queues whole frames on the reliable lane for session. Frames are
@@ -352,14 +453,26 @@ func (s *Server) SendReliable(session uint32, frames []byte) {
 	if len(frames) == 0 {
 		return
 	}
-	sess := s.lookup(session)
-	if sess == nil {
+	s.sendReliable(s.lookup(session), frames)
+}
+
+// SendReliableTo is SendReliable without the global session lookup.
+func (s *Server) SendReliableTo(h *Session, frames []byte) {
+	if h == nil {
+		return
+	}
+	s.sendReliable(h.sess, frames)
+}
+
+func (s *Server) sendReliable(sess *session, frames []byte) {
+	if sess == nil || len(frames) == 0 {
 		return
 	}
 	bodies := splitReliableFrames(frames)
 	if len(bodies) == 0 {
 		return
 	}
+	s.obs.Add(obs.CounterReliableFrames, 1)
 	if sess.queueReliable(bodies) {
 		s.closeSession(sess, true)
 	}
@@ -369,14 +482,22 @@ func (s *Server) SendReliable(session uint32, frames []byte) {
 // ignored outside a tick because unreliable frames may not travel outside a
 // snapshot.
 func (s *Server) SendUnreliable(session uint32, frames []byte) {
-	sess := s.lookup(session)
-	if sess == nil || len(frames) == 0 {
+	if len(frames) == 0 || !s.batching.Load() {
 		return
 	}
-	s.mu.Lock()
-	batching := s.batching
-	s.mu.Unlock()
-	if !batching {
+	s.sendUnreliable(s.lookup(session), frames)
+}
+
+// SendUnreliableTo is SendUnreliable without the global session lookup.
+func (s *Server) SendUnreliableTo(h *Session, frames []byte) {
+	if h == nil {
+		return
+	}
+	s.sendUnreliable(h.sess, frames)
+}
+
+func (s *Server) sendUnreliable(sess *session, frames []byte) {
+	if sess == nil || len(frames) == 0 || !s.batching.Load() {
 		return
 	}
 	sess.queueUnreliable(frames)

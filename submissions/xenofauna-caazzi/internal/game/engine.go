@@ -107,6 +107,7 @@ type inputReq struct {
 // viewer is one joined session's engine state.
 type viewer struct {
 	session  uint32
+	sess     *net.Session
 	playerID uint32
 	name     string
 	// seen maps player id -> tick it was last within aoiKeep. The value is
@@ -275,6 +276,7 @@ func (e *Engine) drainJoins() {
 		}
 		v := &viewer{
 			session:     j.session,
+			sess:        e.srv.Session(j.session),
 			playerID:    j.id,
 			name:        j.name,
 			seen:        make(map[uint32]uint32),
@@ -312,16 +314,16 @@ func (e *Engine) applyInput(in inputReq) {
 		outcome, balance, ok := e.world.Use(v.playerID, in.msg.Seq)
 		if !ok {
 			e.obs.Add(obs.CounterUsesRejected, 1)
-			e.sendReliable(v.session, proto.AppendReject(nil, proto.CUse, sim.ReasonUseCooldown))
+			e.sendReliable(v.sess, proto.AppendReject(nil, proto.CUse, sim.ReasonUseCooldown))
 			return
 		}
 		e.obs.Add(obs.CounterUses, 1)
-		e.sendReliable(v.session, proto.AppendResult(nil, in.msg.Seq, uint16(outcome), balance))
+		e.sendReliable(v.sess, proto.AppendResult(nil, in.msg.Seq, uint16(outcome), balance))
 		e.scanSpecies(v, in.msg.Seq)
 	case proto.KindLayer:
 		reason, ok := e.world.SetLayer(v.playerID, in.msg.Seq, in.msg.Layer)
 		if !ok {
-			e.sendReliable(v.session, proto.AppendReject(nil, proto.CLayer, reason))
+			e.sendReliable(v.sess, proto.AppendReject(nil, proto.CLayer, reason))
 		}
 	case proto.KindExt:
 		// Extensions are ignored by the core engine.
@@ -345,7 +347,7 @@ func (e *Engine) drainLefts() {
 			e.obs.Add(obs.CounterLeaveFrames, 1)
 			for _, other := range e.viewers {
 				delete(other.seen, id)
-				e.sendReliable(other.session, e.relBuf)
+				e.sendReliable(other.sess, e.relBuf)
 			}
 		default:
 			return
@@ -502,14 +504,13 @@ func (e *Engine) sendView(v *viewer, tick uint32, hotspotMoved bool, hx, hy floa
 
 	e.unrelBuf = proto.AppendTickEnd(e.unrelBuf, tick, p.MoveSeq, p.X, p.Y, p.Flags, p.Layer)
 
-	e.sendReliable(v.session, e.relBuf)
-	e.srv.SendUnreliable(v.session, e.unrelBuf)
+	e.sendReliable(v.sess, e.relBuf)
+	e.srv.SendUnreliableTo(v.sess, e.unrelBuf)
 }
 
-// sendReliable counts one reliable submission and forwards it to the transport.
-func (e *Engine) sendReliable(session uint32, frames []byte) {
-	e.obs.Add(obs.CounterReliableFrames, 1)
-	e.srv.SendReliable(session, frames)
+// sendReliable forwards one reliable run to the transport handle.
+func (e *Engine) sendReliable(sess *net.Session, frames []byte) {
+	e.srv.SendReliableTo(sess, frames)
 }
 
 func (e *Engine) appendRecord(tick uint32, id uint32, x, y float32) {

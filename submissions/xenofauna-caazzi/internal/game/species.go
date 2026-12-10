@@ -327,7 +327,7 @@ func (e *Engine) scanSpecies(v *viewer, seq uint32) {
 	}
 	v.codexDirty = true
 	e.extBuf = appendScanCard(e.extBuf[:0], seq, c.id, c.kind, c.variant, flags, e.beacon)
-	e.srv.SendReliable(v.session, e.extBuf)
+	e.srv.SendReliableTo(v.sess, e.extBuf)
 }
 
 // addBeacon raises the shared meter and updates the stage. Contact is sticky:
