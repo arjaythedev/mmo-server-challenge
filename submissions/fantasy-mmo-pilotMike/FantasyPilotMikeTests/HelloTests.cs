@@ -16,11 +16,15 @@ public sealed class HelloTests
 
         var batches = ctx.Step(0);
 
-        Assert.That(ctx.World.SessionCount, Is.EqualTo(1));
-        Assert.That(ctx.World.WelcomedCount, Is.EqualTo(0));
-        Assert.That(ctx.World.TryGetSession(7, out var snap), Is.True);
-        Assert.That(snap.Phase, Is.EqualTo(SessionPhase.Connected));
-        Assert.That(batches.Sum(b => b.Datagrams.Count), Is.EqualTo(0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.SessionCount, Is.EqualTo(1));
+            Assert.That(ctx.World.WelcomedCount, Is.Zero);
+            Assert.That(ctx.World.TryGetSession(7, out var snap), Is.True);
+            Assert.That(snap.Phase, Is.EqualTo(SessionPhase.Connected));
+            Assert.That(batches.Sum(b => b.Datagrams.Count), Is.Zero);
+        }
+
     }
 
     [Test]
@@ -36,16 +40,20 @@ public sealed class HelloTests
         Assert.That(datagrams, Has.Count.EqualTo(1));
 
         var frames = FrameInspector.ExtractGameFrames(datagrams[0].Span);
-        Assert.That(
-            FrameInspector.HasOpcodeInOrder(frames, Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd),
-            Is.True,
-            $"frame order: {string.Join(',', frames.Select(f => f.Opcode.ToString("X2")))}");
-        Assert.That(frames.Any(f => f.Opcode == Opcodes.State), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(
+                    FrameInspector.HasOpcodeInOrder(frames, Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd),
+                    Is.True,
+                    $"frame order: {string.Join(',', frames.Select(f => f.Opcode.ToString("X2")))}");
+            Assert.That(frames.Any(f => f.Opcode == Opcodes.State), Is.False);
 
-        Assert.That(ctx.World.TryGetSession(9, out var snap), Is.True);
-        Assert.That(snap.Phase, Is.EqualTo(SessionPhase.Welcomed));
-        Assert.That(snap.Name, Is.EqualTo("Ada"));
-        Assert.That(snap.X, Is.GreaterThanOrEqualTo(0f).And.LessThanOrEqualTo(ProtocolConstants.WorldSize));
-        Assert.That(snap.Y, Is.GreaterThanOrEqualTo(0f).And.LessThanOrEqualTo(ProtocolConstants.WorldSize));
+            Assert.That(ctx.World.TryGetSession(9, out var snap), Is.True);
+            Assert.That(snap.Phase, Is.EqualTo(SessionPhase.Welcomed));
+            Assert.That(snap.Name, Is.EqualTo("Ada"));
+            Assert.That(snap.X, Is.GreaterThanOrEqualTo(0f).And.LessThanOrEqualTo(ProtocolConstants.WorldSize));
+            Assert.That(snap.Y, Is.GreaterThanOrEqualTo(0f).And.LessThanOrEqualTo(ProtocolConstants.WorldSize));
+        }
+
     }
 }

@@ -29,6 +29,8 @@ builder.Configuration.AddConfiguration(configuration.Build());
 var port = builder.Configuration.GetSection("PORT")?.Get<int>() ?? 7000;
 var seed = builder.Configuration.GetSection("HOTSPOT_SEED")?.Get<ulong>() ?? 1U;
 var logTickTelemetry = builder.Configuration.GetValue("Features:LogTickTelemetry", false);
+if (logTickTelemetry)
+    Console.SetOut(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
 
 Console.WriteLine(
     $"FantasyPilotMike .NET {Environment.Version} UDP {port}-{port + ProtocolConstants.PortCount - 1} seed {seed}");

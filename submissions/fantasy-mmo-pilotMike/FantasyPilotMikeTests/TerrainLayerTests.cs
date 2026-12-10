@@ -18,9 +18,13 @@ public sealed class TerrainLayerTests
         ctx.Layer(sessionId: 1, reliableSeq: 2, layer: 1);
         var batches = ctx.Step(2);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
-        Assert.That(RejectPayload(batches), Is.EqualTo(new byte[] { Opcodes.Layer, ProtocolConstants.RejectLayerLocked }));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+            Assert.That(RejectPayload(batches), Is.EqualTo(new byte[] { Opcodes.Layer, ProtocolConstants.RejectLayerLocked }));
+        }
+
     }
 
     [Test]
@@ -33,9 +37,13 @@ public sealed class TerrainLayerTests
         ctx.Layer(sessionId: 1, reliableSeq: 2, layer: 1);
         var batches = ctx.Step(2);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
-        Assert.That(RejectPayload(batches), Is.EqualTo(new byte[] { Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed }));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+            Assert.That(RejectPayload(batches), Is.EqualTo(new byte[] { Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed }));
+        }
+
     }
 
     [Test]
@@ -48,9 +56,13 @@ public sealed class TerrainLayerTests
         ctx.Layer(sessionId: 1, reliableSeq: 2, layer: 4);
         var batches = ctx.Step(2);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
-        Assert.That(RejectPayload(batches), Is.EqualTo(new byte[] { Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed }));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+            Assert.That(RejectPayload(batches), Is.EqualTo(new byte[] { Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed }));
+        }
+
     }
 
     [Test]
@@ -63,8 +75,12 @@ public sealed class TerrainLayerTests
         ctx.Layer(sessionId: 1, reliableSeq: 2, layer: 0);
         var batches = ctx.Step(2);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.Layer, Is.EqualTo((byte)0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.Layer, Is.Zero);
+        }
+
         var frames = batches.SelectMany(b => b.Datagrams)
             .SelectMany(d => FrameInspector.ExtractGameFrames(d.Span));
         Assert.That(frames.Any(f => f.Opcode == Opcodes.Reject), Is.False);

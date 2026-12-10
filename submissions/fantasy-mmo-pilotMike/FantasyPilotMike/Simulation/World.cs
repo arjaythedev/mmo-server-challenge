@@ -115,6 +115,24 @@ public sealed class World
     /// <summary>Sum of STATE records written this tick (after far-tier stripe skips).</summary>
     public int StateRecordsThisTick { get; private set; }
 
+    /// <summary>Packed datagrams this tick whose body is a due reliable chunk. TICK_END may ride the last one.</summary>
+    public int ReliableDatagramsThisTick { get; private set; }
+
+    /// <summary>Packed datagrams this tick that carry STATE. TICK_END rides the last one.</summary>
+    public int StateDatagramsThisTick { get; private set; }
+
+    /// <summary>Packed datagrams this tick that are TICK_END with no reliable body and no STATE.</summary>
+    public int TickEndDatagramsThisTick { get; private set; }
+
+    /// <summary>Bytes in <see cref="ReliableDatagramsThisTick"/>.</summary>
+    public int ReliableBytesThisTick { get; private set; }
+
+    /// <summary>Bytes in <see cref="StateDatagramsThisTick"/>.</summary>
+    public int StateBytesThisTick { get; private set; }
+
+    /// <summary>Bytes in <see cref="TickEndDatagramsThisTick"/>.</summary>
+    public int TickEndBytesThisTick { get; private set; }
+
     /// <summary>Stopwatch ticks inside the last <see cref="Step"/>, split by phase.</summary>
     public long LastDrainTicks { get; private set; }
     public long LastGridTicks { get; private set; }
@@ -790,6 +808,12 @@ public sealed class World
 
         VisiblePairsThisTick = 0;
         StateRecordsThisTick = 0;
+        ReliableDatagramsThisTick = 0;
+        StateDatagramsThisTick = 0;
+        TickEndDatagramsThisTick = 0;
+        ReliableBytesThisTick = 0;
+        StateBytesThisTick = 0;
+        TickEndBytesThisTick = 0;
         MaxNsegThisTick = 0;
         MaxReliableChunksThisTick = 0;
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
@@ -853,6 +877,13 @@ public sealed class World
             if (scratch.MaxReliable > MaxReliableChunksThisTick)
                 MaxReliableChunksThisTick = scratch.MaxReliable;
         }
+
+        ReliableDatagramsThisTick = _stepMetrics.ReliableDatagrams;
+        StateDatagramsThisTick = _stepMetrics.StateDatagrams;
+        TickEndDatagramsThisTick = _stepMetrics.TickEndDatagrams;
+        ReliableBytesThisTick = _stepMetrics.ReliableBytes;
+        StateBytesThisTick = _stepMetrics.StateBytes;
+        TickEndBytesThisTick = _stepMetrics.TickEndBytes;
 
         // Free closed slots after the leave snapshot has been packed for observers.
         // Swap-remove keeps hot arrays dense with the cold list.
@@ -1314,6 +1345,7 @@ public sealed class World
                 batch, row, tick, relNext, (byte)seg, (byte)nseg,
                 queued.Seq, queued.Body.AsSpan(0, queued.Length),
                 queued.LayerRejectFrames,
+                stateBearing: false,
                 scratch);
             seg++;
         }
@@ -1345,6 +1377,7 @@ public sealed class World
                 batch, row, tick, relNext, (byte)seg, (byte)nseg,
                 reliableSeq: null, reliableBody: ReadOnlySpan<byte>.Empty,
                 layerRejectFrames: 0,
+                stateBearing: take > 0,
                 scratch: scratch);
             seg++;
         }
@@ -1369,6 +1402,7 @@ public sealed class World
         uint? reliableSeq,
         ReadOnlySpan<byte> reliableBody,
         int layerRejectFrames,
+        bool stateBearing,
         PortScratch scratch)
     {
         var (slot, pinned) = batch.TakeSlot();
@@ -1384,6 +1418,21 @@ public sealed class World
             reliableBody,
             CollectionsMarshal.AsSpan(scratch.Unreliable));
         batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, slot, length, pooled: false, pinned: pinned));
+        if (reliableBody.Length > 0)
+        {
+            scratch.Counts.ReliableDatagrams++;
+            scratch.Counts.ReliableBytes += length;
+        }
+        else if (stateBearing)
+        {
+            scratch.Counts.StateDatagrams++;
+            scratch.Counts.StateBytes += length;
+        }
+        else
+        {
+            scratch.Counts.TickEndDatagrams++;
+            scratch.Counts.TickEndBytes += length;
+        }
         if (layerRejectFrames > 0)
         {
             batch.LayerRejectDatagrams++;
@@ -1611,6 +1660,12 @@ public sealed class World
         dest.RejectResent += src.RejectResent;
         dest.AgedSent += src.AgedSent;
         dest.NsegTruncated += src.NsegTruncated;
+        dest.ReliableDatagrams += src.ReliableDatagrams;
+        dest.StateDatagrams += src.StateDatagrams;
+        dest.TickEndDatagrams += src.TickEndDatagrams;
+        dest.ReliableBytes += src.ReliableBytes;
+        dest.StateBytes += src.StateBytes;
+        dest.TickEndBytes += src.TickEndBytes;
     }
 
     /// <summary>

@@ -15,16 +15,24 @@ public sealed class MovementTests
     public void UnitDir_ThreeMinusFour_IsExactPointSixMinusPointEight()
     {
         var (dx, dy) = Movement.UnitDir(3f, -4f);
-        Assert.That(dx, Is.EqualTo(0.6f));
-        Assert.That(dy, Is.EqualTo(-0.8f));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(dx, Is.EqualTo(0.6f));
+            Assert.That(dy, Is.EqualTo(-0.8f));
+        }
+
     }
 
     [Test]
     public void UnitDir_NearZero_Stops()
     {
         var (dx, dy) = Movement.UnitDir(0f, 0f);
-        Assert.That(dx, Is.EqualTo(0f));
-        Assert.That(dy, Is.EqualTo(0f));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(dx, Is.Zero);
+            Assert.That(dy, Is.Zero);
+        }
+
     }
 
     [Test]
@@ -32,8 +40,12 @@ public sealed class MovementTests
     {
         var (dx, dy) = Movement.UnitDir(3f, -4f);
         var (x, y) = Movement.StepPos(100f, 200f, dx, dy);
-        Assert.That(x, Is.EqualTo(100f + 3f));
-        Assert.That(y, Is.EqualTo(200f - 4f));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(x, Is.EqualTo(100f + 3f));
+            Assert.That(y, Is.EqualTo(200f - 4f));
+        }
+
     }
 
     [Test]
@@ -41,12 +53,20 @@ public sealed class MovementTests
     {
         var size = (float)ProtocolConstants.WorldSize;
         var (xLo, yLo) = Movement.StepPos(1f, 1f, -1f, -1f);
-        Assert.That(xLo, Is.EqualTo(0f));
-        Assert.That(yLo, Is.EqualTo(0f));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(xLo, Is.Zero);
+            Assert.That(yLo, Is.Zero);
+        }
+
 
         var (xHi, yHi) = Movement.StepPos(size - 1f, size - 1f, 1f, 1f);
-        Assert.That(xHi, Is.EqualTo(size));
-        Assert.That(yHi, Is.EqualTo(size));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(xHi, Is.EqualTo(size));
+            Assert.That(yHi, Is.EqualTo(size));
+        }
+
     }
 
     [Test]
@@ -59,11 +79,15 @@ public sealed class MovementTests
         Assert.That(ctx.World.TryGetSession(session, out var after), Is.True);
         var (edx, edy) = Movement.UnitDir(3f, -4f);
         var (ex, ey) = Movement.StepPos(before.X, before.Y, edx, edy);
-        Assert.That(after.X, Is.EqualTo(ex));
-        Assert.That(after.Y, Is.EqualTo(ey));
-        Assert.That(after.Dx, Is.EqualTo(edx));
-        Assert.That(after.Dy, Is.EqualTo(edy));
-        Assert.That(after.LastMoveSeq, Is.EqualTo(1u));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(after.X, Is.EqualTo(ex));
+            Assert.That(after.Y, Is.EqualTo(ey));
+            Assert.That(after.Dx, Is.EqualTo(edx));
+            Assert.That(after.Dy, Is.EqualTo(edy));
+            Assert.That(after.LastMoveSeq, Is.EqualTo(1u));
+        }
+
     }
 
     [Test]
@@ -79,10 +103,14 @@ public sealed class MovementTests
         Assert.That(ctx.World.TryGetSession(session, out var after), Is.True);
         var (edx, edy) = Movement.UnitDir(3f, -4f);
         var (ex, ey) = Movement.StepPos(mid.X, mid.Y, edx, edy);
-        Assert.That(after.X, Is.EqualTo(ex));
-        Assert.That(after.Y, Is.EqualTo(ey));
-        Assert.That(after.LastMoveSeq, Is.EqualTo(1u));
-        Assert.That(spawn.LastMoveSeq, Is.EqualTo(0u));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(after.X, Is.EqualTo(ex));
+            Assert.That(after.Y, Is.EqualTo(ey));
+            Assert.That(after.LastMoveSeq, Is.EqualTo(1u));
+            Assert.That(spawn.LastMoveSeq, Is.Zero);
+        }
+
     }
 
     [Test]
@@ -95,17 +123,25 @@ public sealed class MovementTests
 
         Assert.That(ctx.World.TryGetSession(session, out var afterFirst), Is.True);
         var (edx, edy) = Movement.UnitDir(3f, -4f);
-        Assert.That(afterFirst.Dx, Is.EqualTo(edx));
-        Assert.That(afterFirst.Dy, Is.EqualTo(edy));
-        Assert.That(afterFirst.LastMoveSeq, Is.EqualTo(2u));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(afterFirst.Dx, Is.EqualTo(edx));
+            Assert.That(afterFirst.Dy, Is.EqualTo(edy));
+            Assert.That(afterFirst.LastMoveSeq, Is.EqualTo(2u));
+        }
+
 
         ctx.Move(session, moveSeq: 1, dx: 0f, dy: 1f);
         ctx.Step(tick);
 
-        Assert.That(ctx.World.TryGetSession(session, out var afterOld), Is.True);
-        Assert.That(afterOld.Dx, Is.EqualTo(edx));
-        Assert.That(afterOld.Dy, Is.EqualTo(edy));
-        Assert.That(afterOld.LastMoveSeq, Is.EqualTo(2u));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(session, out var afterOld), Is.True);
+            Assert.That(afterOld.Dx, Is.EqualTo(edx));
+            Assert.That(afterOld.Dy, Is.EqualTo(edy));
+            Assert.That(afterOld.LastMoveSeq, Is.EqualTo(2u));
+        }
+
     }
 
     [Test]
@@ -119,9 +155,13 @@ public sealed class MovementTests
 
         Assert.That(ctx.World.TryGetSession(session, out var snap), Is.True);
         var (edx, edy) = Movement.UnitDir(3f, -4f);
-        Assert.That(snap.Dx, Is.EqualTo(edx));
-        Assert.That(snap.Dy, Is.EqualTo(edy));
-        Assert.That(snap.LastMoveSeq, Is.EqualTo(3u));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(snap.Dx, Is.EqualTo(edx));
+            Assert.That(snap.Dy, Is.EqualTo(edy));
+            Assert.That(snap.LastMoveSeq, Is.EqualTo(3u));
+        }
+
     }
 
     [Test]
@@ -134,17 +174,26 @@ public sealed class MovementTests
 
         ctx.Move(session, moveSeq: 2, dx: 0f, dy: 0f);
         ctx.Step(tick++);
-        Assert.That(ctx.World.TryGetSession(session, out var stopped), Is.True);
-        Assert.That(stopped.Dx, Is.EqualTo(0f));
-        Assert.That(stopped.Dy, Is.EqualTo(0f));
-        // Stop tick applies (0,0) then steps: position equals end of previous tick.
-        Assert.That(stopped.X, Is.EqualTo(moving.X));
-        Assert.That(stopped.Y, Is.EqualTo(moving.Y));
+        SessionSnapshot stopped;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(session, out stopped), Is.True);
+            Assert.That(stopped.Dx, Is.Zero);
+            Assert.That(stopped.Dy, Is.Zero);
+            // Stop tick applies (0,0) then steps: position equals end of previous tick.
+            Assert.That(stopped.X, Is.EqualTo(moving.X));
+            Assert.That(stopped.Y, Is.EqualTo(moving.Y));
+        }
+
 
         ctx.Step(tick);
-        Assert.That(ctx.World.TryGetSession(session, out var still), Is.True);
-        Assert.That(still.X, Is.EqualTo(stopped.X));
-        Assert.That(still.Y, Is.EqualTo(stopped.Y));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(session, out var still), Is.True);
+            Assert.That(still.X, Is.EqualTo(stopped.X));
+            Assert.That(still.Y, Is.EqualTo(stopped.Y));
+        }
+
     }
 
     [Test]
@@ -159,9 +208,13 @@ public sealed class MovementTests
             ctx.Step(tick++);
         }
 
-        Assert.That(ctx.World.TryGetSession(session, out var snap), Is.True);
-        Assert.That(snap.X, Is.EqualTo(0f));
-        Assert.That(snap.Y, Is.EqualTo(0f));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(session, out var snap), Is.True);
+            Assert.That(snap.X, Is.Zero);
+            Assert.That(snap.Y, Is.Zero);
+        }
+
     }
 
     [Test]
@@ -182,16 +235,20 @@ public sealed class MovementTests
 
         var (edx, edy) = Movement.UnitDir(3f, -4f);
         var (ex, ey) = Movement.StepPos(before.X, before.Y, edx, edy);
-        Assert.That(lastMoveSeq, Is.EqualTo(7u));
-        Assert.That(x, Is.EqualTo(ex));
-        Assert.That(y, Is.EqualTo(ey));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lastMoveSeq, Is.EqualTo(7u));
+            Assert.That(x, Is.EqualTo(ex));
+            Assert.That(y, Is.EqualTo(ey));
+        }
+
     }
 
     [Test]
     public void LaneStats_NoteDroppedMove_Increments()
     {
         var stats = new LaneStats();
-        Assert.That(stats.InboundDroppedMove, Is.EqualTo(0));
+        Assert.That(stats.InboundDroppedMove, Is.Zero);
         stats.NoteDroppedMove();
         stats.NoteDroppedMove();
         Assert.That(stats.InboundDroppedMove, Is.EqualTo(2));
@@ -207,8 +264,13 @@ public sealed class MovementTests
         ctx.Step(tick++);
         ctx.GameHello(sessionId, "Mover");
         ctx.Step(tick++);
-        Assert.That(ctx.World.TryGetSession(sessionId, out var snap), Is.True);
-        Assert.That(snap.Phase, Is.EqualTo(SessionPhase.Welcomed));
+        SessionSnapshot snap;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(sessionId, out snap), Is.True);
+            Assert.That(snap.Phase, Is.EqualTo(SessionPhase.Welcomed));
+        }
+
         return (ctx, sessionId, tick, snap);
     }
 }

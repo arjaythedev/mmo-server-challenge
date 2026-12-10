@@ -14,9 +14,13 @@ public sealed class TerrainValidatorTests
         Assert.That(text, Is.EqualTo(map.ToFileText()));
 
         var parsed = TerrainMap.Parse(text);
-        Assert.That(TerrainValidator.Validate(parsed), Is.Empty);
-        Assert.That(parsed.FreeMask, Is.EqualTo((byte)1));
-        Assert.That(parsed.HotspotMask, Is.EqualTo((byte)1));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(TerrainValidator.Validate(parsed), Is.Empty);
+            Assert.That(parsed.FreeMask, Is.EqualTo((byte)1));
+            Assert.That(parsed.HotspotMask, Is.EqualTo((byte)1));
+        }
+
     }
 
     [Test]

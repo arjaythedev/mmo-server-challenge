@@ -235,6 +235,8 @@ public sealed class TickTelemetry : IDisposable
             $"egress_mb_ms p50={Pct(mailboxMs, 0.50):F2} p99={Pct(mailboxMs, 0.99):F2} (n={mailboxCount}) " +
             $"send_ms p99={Pct(sendMs, 0.99):F2} (n={sendCount}) " +
             $"send_calls={w.SendSyscalls} send_dgrams={w.SendDatagrams} " +
+            $"dgram_rel={w.PackedReliableDatagrams} dgram_state={w.PackedStateDatagrams} dgram_end={w.PackedTickEndDatagrams} " +
+            $"bytes_rel={w.PackedReliableBytes} bytes_state={w.PackedStateBytes} bytes_end={w.PackedTickEndBytes} " +
             $"pairs={pairs:F0} state={state:F0} dgrams/s={dgrams / elapsedSec:F0} bytes/s={bytes / elapsedSec:F0} " +
             $"ingress_held_peak={heldPeak} pauses={pauses} move_drop={moveDrop} " +
             $"layer_enq={w.LayerEnqueued} layer_park={w.LayerParked} layer_ooo_drop={w.LayerOooDropped} ooo_max={w.OooMax} " +

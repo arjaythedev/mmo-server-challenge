@@ -164,7 +164,7 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 | # | Question | Default | Revisit |
 |---|---|---|---|
 | Q1 | Ingress: `Akka.IO.Udp` or a raw socket? | **Closed.** One blocking `Socket` per port. The ingress actor binds it and runs `recvfrom` on a dedicated thread. Akka.IO is off the data path | reopen if receive threads show up in the wall |
-| Q2 | Egress: `Udp.Send` or `sendmmsg`? | **Closed.** Same socket. Linux `sendmmsg` from the egress actor. macOS `sendto` loop, same batch, for local runs. No per-datagram `ByteString` | reopen if `send_ms` is the wall at 5k |
+| Q2 | Egress: `Udp.Send` or `sendmmsg`? | **Closed.** Same socket. Linux `sendmmsg` from the egress actor. macOS `sendto` loop, same batch, for local runs. No per-datagram `ByteString` | M6.1+ if mailbox / `send_ms` wall at 3k (`docs/egress-timeline-findings.md`) |
 | Q3 | Visible-set structure | **Closed.** ADR-009 | — |
 | Q4 | Reliable lane: port Rust or reimplement? | Reimplement from PROTOCOL.md, golden frames beside it | M3 |
 | Q5 | SoA or AoS? | **Closed.** SoA for x, y, dx, dy, layer, flags, sequences. AoS for the cold row (name, endpoint) | — |
@@ -386,14 +386,40 @@ Ramp 1,000 → 2,000 → 5,000. Publish jitter, mailbox time, datagrams/s, bytes
 ### M6 — Optimisation
 OTel on the 1,000-bot ramp did not show a send wall (`docs/layer-reject-metrics.md`). `rej_age_ms` p99 was 100–250 ms and step / mailbox / tell p99 stayed about 0–2 ms. The later 5k disc probe put interest + pack at about 44 ms of the 50 ms budget, and `Step` still allocated on every tick after the first.
 
+**Done (baseline):**
+
 1. `PublishReadyToRun` is set. It applies when M7 `build.sh` publishes on the scoring box, so crossgen targets Ice Lake. Server GC is already on. Before the clock starts, a throwaway world welcomes 400 disc players and steps 100 ticks. The live world’s player ids stay empty.
 2. **Send path.** One socket per port. Linux `sendmmsg`, macOS `sendto`, retained slots, no per-datagram `ByteString`. `send_ms`, `send_calls`, and `send_dgrams` are the readout. A syscall count of one per batch is a Linux measurement.
 3. **`Parallel.For` over the 16 ports is on.** The allocation in the 5k probe was the shared visible-list swap, not the snapshot itself. After each session kept its own pair of lists, the first measured step allocated 0 B and interest + pack was still ~41 ms. Splitting ports dropped that to ~10 ms (interest ~6, pack ~4) at 5,000 swarmers on this laptop, with the same pair and record counts. `Parallel.For` itself leaves about 5 KB/step. Probe: `dotnet run -c Release --project FantasyPilotMikeBenchmarks -- --phase-probe`.
 4. Terrain, validator first. `terrain.txt` is the density lever: `free 1`, `hotspot 1`, layer 0 on cells `[160, 240)` (world `[4000, 6000)²`), row 239 is `3` so a locked layer 1 is in walking range, every other cell is `2`. Nothing is blocked. Spawn and the hotspot both stay on that square. The 50% chase hold is a bot measurement, not a static check.
 
-**Gate:** F-Slide, F-Layer17, F-SpawnCell, F-HotspotSnap, and the validator fixtures are green. Open-map fixtures stay green.
+**Gate (baseline):** F-Slide, F-Layer17, F-SpawnCell, F-HotspotSnap, and the validator fixtures are green. Open-map fixtures stay green.
 
 **Local check** (`PORT=7200`, seed 1, `--terrain terrain.txt`, 200 bots, 120 s): terrain, movement, positions, hotspot, USE, and locked `REJECT 17` (31/31) passed. Chasers within 1.5 radii were 100% at both jumps. The one red check is `illegal LAYER rejected` 6/408. Server counters for that run were `rej_q/sent/hand/ack` 417/417/417/417, `rej_slow` 0, `rej_age_ms` p99 250. Same probe-timeout gap as the M5 ramp, not a wrong layer in `TICK_END` (`layer switches exact` 0 wrong). The send path does not explain that gap.
+
+Timeline at ~3k bots (`docs/egress-timeline-findings.md`) shows a different wall: egress `sendto` / mailbox saturation. Reliable and STATE share one `PortBatch`; A/B reuse can `Clear` a batch still in the mailbox when lag exceeds ~one tick. The track below keeps messages flowing without superseding sequenced `REJECT` / RESULT.
+
+#### M6.1 — Egress performance analysis
+Release density-map ramp (not Debug+Timeline for scoring numbers). Export `egress_mailbox_ms` p50/p99, `send_ms` / `send_calls` / `send_dgrams`, step / interest / pack, and `rej_*` / `rej_age_ms` as player count climbs 1k→3k (`tide-bot --mode ramp --start 1000 --step 1000 --step-secs 60 --max 3000`). Correlate mailbox p99 with datagrams/tick and reject age. Classify cliff traffic: reliable-only vs STATE-bearing share. Attach Timeline late around the cliff only.
+
+**Gate:** Note the player count where mailbox p99 crosses ~50 ms (one tick) and ~100 ms. If p99 stays under one tick through 3k, next work is datagram reduction / packing; if it exceeds one tick at N, proceed M6.2 then M6.3. Record the note in `docs/egress-timeline-findings.md`.
+
+**Result (macOS Release, 2026-12-10):** mailbox p99 stayed under 50 ms through 3k (median about 3 / 9 / 14 ms at 1k / 2k / 3k), crossed ~50 ms only as the 2500 half-step tore down (72 then 89 ms), and never reached 100 ms, so next work is datagram reduction / packing. STATE was about 72% of packed datagrams and about 97% of packed bytes. `Collection was modified` still fired at 3k while `send_ms` p99 was 40–43 ms (`docs/egress-timeline-findings.md`).
+
+#### M6.2 — PortBatch ownership
+Replace depth-2 A/B reuse with a model egress can finish before the tick reclaims the buffer (per-port ring of N≥3, or hand-off with release after send). Keep retained MTU slots and Linux pin behavior; no per-datagram `ByteString`.
+
+**Gate:** No `Collection was modified` under forced slow egress / mailbox lag &gt; one tick.
+
+#### M6.3 — Must-send vs droppable lanes
+Split the tick handoff: due reliable (new + aged resends, including `REJECT`) → FIFO `ReliableBatch`; STATE (+ TICK_END rules per PROTOCOL) → `SnapshotBatch`. Egress drains all pending reliable; keeps at most one pending snapshot and discards older unsent on a newer snapshot (`egress_snapshot_dropped`). Never drop reliable to shed load. Do **not** coalesce LAYER `REJECT` in the pipe.
+
+**Gate:** Fixture suite still green. Under artificial mailbox backlog, `rej_hand` / `rej_ack` still advance while snapshot drops rise and STATE eventually refreshes.
+
+#### M6.4 — Adaptive shed under lag
+When per-port mailbox lag exceeds ~one tick: skip packing STATE for that tick; still emit due reliable (and minimal TICK_END as PROTOCOL requires). Re-run the M6.1 ramp; cliff should move. Capture a short Timeline at the new cliff. Further STATE packing / interest thinning only after this lane split is stable.
+
+**Non-goals for this track:** superseding sequenced `REJECT` / RESULT / INFO; region actors or splitting `World.Step`; treating macOS `sendto` vs Linux `sendmmsg` as the primary fix (measure both; Linux remains the scoring path).
 
 ### M7 — Submission packaging
 `install.sh`, `build.sh` (10 minutes, network), `run.sh` (`PORT`, `HOTSPOT_SEED`), `web/` committed, README with this architecture in a few paragraphs. Rehearse `build.sh` on a clean Ubuntu 24.04. That rehearsal is the point at which a container is worth having. Until then, debug on the host.
@@ -441,6 +467,7 @@ submissions/fantasy-mmo-pilotMike/
 |---|---|
 | `build.sh` has 10 minutes and no preinstalled SDK | `dotnet-install.sh` channel 11.0, then a self-contained publish. Rehearse at M7, not the night before |
 | Send path allocates or stalls | Egress actor calls `sendmmsg` / `sendto` on the retained slots. `send_ms` and `alloc_B` are the readout. The actor stays |
+| Egress mailbox backs up at ~3k; A/B `PortBatch.Clear` races send | M6.1 measure `egress_mailbox_ms`; M6.2 ownership ring/hand-off; M6.3 split reliable FIFO vs latest-wins STATE (`docs/egress-timeline-findings.md`) |
 | GC pauses on the first ramp | Server GC is on. No allocations in `Step`. Warm up before M5. Pool the send path |
 | Snapshot cost at the hotspot | Track visible pairs. The disc in section 6 is the bench. Do not "fix" it by skipping records |
 | An actor creeps into `Step` | Review rule: `Step` calls methods and returns batches. It does not `Tell` |

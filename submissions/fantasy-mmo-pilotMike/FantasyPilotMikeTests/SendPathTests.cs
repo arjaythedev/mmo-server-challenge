@@ -27,7 +27,7 @@ public class SendPathTests
         }
 
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.That(allocated, Is.EqualTo(0));
+        Assert.That(allocated, Is.Zero);
     }
 
     [Test]
@@ -45,9 +45,13 @@ public class SendPathTests
         WriteMoveFrame(body, 0, 3);
         WriteMoveFrame(body, 15, 4);
         var reader = new Wire.FrameReader(body[..30]);
-        Assert.That(reader.MoveNext(), Is.True);
-        Assert.That(reader.Opcode, Is.EqualTo(Opcodes.Move));
-        Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(reader.Payload), Is.EqualTo(3u));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(reader.MoveNext(), Is.True);
+            Assert.That(reader.Opcode, Is.EqualTo(Opcodes.Move));
+            Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(reader.Payload), Is.EqualTo(3u));
+        }
+
         Assert.That(reader.MoveNext(), Is.True);
         Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(reader.Payload), Is.EqualTo(4u));
         Assert.That(reader.MoveNext(), Is.False);
@@ -87,16 +91,20 @@ public class SendPathTests
         for (var i = 0; i < 32; i++)
             ok &= router.Handle(copy, id, null, server);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.That(ok, Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ok, Is.True);
 
-        Assert.That(allocated, Is.EqualTo(0));
-        Assert.That(moves.Reader.TryRead(out var move), Is.True);
-        Assert.That(move.Seq, Is.EqualTo(9u));
-        Assert.That(move.Dx, Is.EqualTo(1f));
-        Assert.That(reliable.Reader.TryRead(out var ack), Is.True);
-        Assert.That(ack.Kind, Is.EqualTo(ReliableKind.Ack));
-        Assert.That(reliable.Reader.TryRead(out var advance), Is.True);
-        Assert.That(advance.Kind, Is.EqualTo(ReliableKind.RecvAdvance));
+            Assert.That(allocated, Is.Zero);
+            Assert.That(moves.Reader.TryRead(out var move), Is.True);
+            Assert.That(move.Seq, Is.EqualTo(9u));
+            Assert.That(move.Dx, Is.EqualTo(1f));
+            Assert.That(reliable.Reader.TryRead(out var ack), Is.True);
+            Assert.That(ack.Kind, Is.EqualTo(ReliableKind.Ack));
+            Assert.That(reliable.Reader.TryRead(out var advance), Is.True);
+            Assert.That(advance.Kind, Is.EqualTo(ReliableKind.RecvAdvance));
+        }
+
     }
 
     [Test]
@@ -123,8 +131,12 @@ public class SendPathTests
         var length = PackMove(packet, sessionId, moveSeq: 1, dx: 0f, dy: 1f);
         var copy = packet[..length].ToArray();
 
-        Assert.That(router.Handle(copy, id, null, server), Is.False);
-        Assert.That(router.Paused, Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(router.Handle(copy, id, null, server), Is.False);
+            Assert.That(router.Paused, Is.True);
+        }
+
 
         router.Resume();
         Assert.That(router.Paused, Is.False);
@@ -149,28 +161,40 @@ public class SendPathTests
         var vectors = new SendVectors();
         vectors.Ensure(3);
         var warmup = PortIo.Send(source, batch, vectors);
-        Assert.That(warmup.Datagrams, Is.EqualTo(3));
-        Assert.That(warmup.Failures, Is.EqualTo(0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(warmup.Datagrams, Is.EqualTo(3));
+            Assert.That(warmup.Failures, Is.Zero);
+        }
+
         Drain(sink, 3);
 
         var before = GC.GetAllocatedBytesForCurrentThread();
         var report = PortIo.Send(source, batch, vectors);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
-        Assert.That(report.Failures, Is.EqualTo(0));
-        Assert.That(report.Datagrams, Is.EqualTo(3));
-        Assert.That(report.Syscalls, Is.EqualTo(OperatingSystem.IsLinux() ? 1 : 3));
-        Assert.That(allocated, Is.EqualTo(0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(report.Failures, Is.Zero);
+            Assert.That(report.Datagrams, Is.EqualTo(3));
+            Assert.That(report.Syscalls, Is.EqualTo(OperatingSystem.IsLinux() ? 1 : 3));
+            Assert.That(allocated, Is.EqualTo(0));
+        }
+
 
         var received = new byte[64];
         var addr = new byte[128];
         for (var i = 0; i < 3; i++)
         {
             var n = PortIo.RecvFrom(sink, received, addr, out var id);
-            Assert.That(n, Is.EqualTo(32), $"datagram {i}");
-            Assert.That(received[0], Is.EqualTo((byte)(10 + i)));
-            Assert.That(received[1], Is.EqualTo(0x5A));
-            Assert.That(id.Port, Is.EqualTo(((IPEndPoint)source.LocalEndPoint!).Port));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(n, Is.EqualTo(32), $"datagram {i}");
+                Assert.That(received[0], Is.EqualTo((byte)(10 + i)));
+                Assert.That(received[1], Is.EqualTo(0x5A));
+                Assert.That(id.Port, Is.EqualTo(((IPEndPoint)source.LocalEndPoint!).Port));
+            }
+
         }
     }
 
@@ -187,10 +211,14 @@ public class SendPathTests
         ctx.World.Step(1);
         ctx.World.Step(2);
 
-        Assert.That(ctx.World.LastInterestTicks, Is.GreaterThan(0));
-        Assert.That(ctx.World.LastPackTicks, Is.GreaterThan(0));
-        Assert.That(ctx.World.LastDrainTicks, Is.GreaterThanOrEqualTo(0));
-        Assert.That(ctx.World.LastGridTicks, Is.GreaterThan(0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.LastInterestTicks, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastPackTicks, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastDrainTicks, Is.GreaterThanOrEqualTo(0));
+            Assert.That(ctx.World.LastGridTicks, Is.GreaterThan(0));
+        }
+
     }
 
     private static uint Connect(
@@ -213,8 +241,12 @@ public class SendPathTests
         Span<byte> accept = stackalloc byte[Opcodes.AcceptBytes];
         var remote = (EndPoint)new IPEndPoint(IPAddress.Any, 0);
         var n = client.ReceiveFrom(accept, ref remote);
-        Assert.That(n, Is.EqualTo(Opcodes.AcceptBytes));
-        Assert.That(accept[0], Is.EqualTo(Opcodes.UdpAccept));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(n, Is.EqualTo(Opcodes.AcceptBytes));
+            Assert.That(accept[0], Is.EqualTo(Opcodes.UdpAccept));
+        }
+
         return BinaryPrimitives.ReadUInt32LittleEndian(accept.Slice(9));
     }
 

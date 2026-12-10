@@ -17,11 +17,19 @@ public sealed class ByeTests
         var batches = ctx.Step(tick);
         var bySession = IndexBySession(batches);
 
-        Assert.That(bySession.ContainsKey(1), Is.False, "leaver must not receive frames");
-        Assert.That(bySession.ContainsKey(2), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(bySession.ContainsKey(1), Is.False, "leaver must not receive frames");
+            Assert.That(bySession.ContainsKey(2), Is.True);
+        }
+
         var observerFrames = FrameInspector.ExtractGameFrames(bySession[2]);
-        Assert.That(observerFrames.Any(f => f.Opcode == Opcodes.Leave), Is.True);
-        Assert.That(ctx.World.TryGetSession(1, out _), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(observerFrames.Any(f => f.Opcode == Opcodes.Leave), Is.True);
+            Assert.That(ctx.World.TryGetSession(1, out _), Is.False);
+        }
+
     }
 
     [Test]
@@ -44,9 +52,13 @@ public sealed class ByeTests
                 sawLeave = true;
         }
 
-        Assert.That(ctx.World.TryGetSession(3, out _), Is.False);
-        Assert.That(ctx.World.TryGetSession(4, out _), Is.True);
-        Assert.That(sawLeave, Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(3, out _), Is.False);
+            Assert.That(ctx.World.TryGetSession(4, out _), Is.True);
+            Assert.That(sawLeave, Is.True);
+        }
+
     }
 
     [Test]
@@ -78,8 +90,12 @@ public sealed class ByeTests
         ctx.Step(tick++);
         ctx.Ack(observer, ack: 2);
 
-        Assert.That(ctx.World.TrySetPosition(leaver, 100f, 100f), Is.True);
-        Assert.That(ctx.World.TrySetPosition(observer, 110f, 100f), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TrySetPosition(leaver, 100f, 100f), Is.True);
+            Assert.That(ctx.World.TrySetPosition(observer, 110f, 100f), Is.True);
+        }
+
         ctx.Step(tick++);
         return tick;
     }

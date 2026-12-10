@@ -14,15 +14,23 @@ public sealed class HotspotTests
         const ulong seed = 1;
         var path = new HotspotPath(seed);
         var expected0 = ExpectedPeriod0(seed);
-        Assert.That(path.X, Is.EqualTo(expected0.X).Within(0.5));
-        Assert.That(path.Y, Is.EqualTo(expected0.Y).Within(0.5));
-        Assert.That(path.Period, Is.EqualTo(0ul));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(path.X, Is.EqualTo(expected0.X).Within(0.5));
+            Assert.That(path.Y, Is.EqualTo(expected0.Y).Within(0.5));
+            Assert.That(path.Period, Is.Zero);
+        }
+
 
         path.Advance();
         var expected1 = ExpectedPeriod1(seed);
-        Assert.That(path.X, Is.EqualTo(expected1.X).Within(0.5));
-        Assert.That(path.Y, Is.EqualTo(expected1.Y).Within(0.5));
-        Assert.That(path.Period, Is.EqualTo(1ul));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(path.X, Is.EqualTo(expected1.X).Within(0.5));
+            Assert.That(path.Y, Is.EqualTo(expected1.Y).Within(0.5));
+            Assert.That(path.Period, Is.EqualTo(1ul));
+        }
+
     }
 
     [Test]
@@ -52,8 +60,12 @@ public sealed class HotspotTests
         var hotspot = frames.First(f => f.Opcode == Opcodes.Hotspot);
         var wireX = BinaryPrimitives.ReadSingleLittleEndian(hotspot.Payload.AsSpan(4));
         var wireY = BinaryPrimitives.ReadSingleLittleEndian(hotspot.Payload.AsSpan(8));
-        Assert.That(wireX, Is.EqualTo((float)hx));
-        Assert.That(wireY, Is.EqualTo((float)hy));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(wireX, Is.EqualTo((float)hx));
+            Assert.That(wireY, Is.EqualTo((float)hy));
+        }
+
     }
 
     private static (double X, double Y) ExpectedPeriod0(ulong seed)

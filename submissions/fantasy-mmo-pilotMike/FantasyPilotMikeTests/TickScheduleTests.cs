@@ -18,7 +18,11 @@ public sealed class TickScheduleTests
     [Test]
     public void NextIndex_AfterACompletedTick_IncrementsByOne()
     {
-        Assert.That(TickSchedule.NextIndex(0), Is.EqualTo(1));
-        Assert.That(TickSchedule.NextIndex(41), Is.EqualTo(42));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(TickSchedule.NextIndex(0), Is.EqualTo(1));
+            Assert.That(TickSchedule.NextIndex(41), Is.EqualTo(42));
+        }
+
     }
 }

@@ -14,9 +14,13 @@ public sealed class TerrainSpawnTests
         ctx.Welcome(sessionId: 1);
         var expected = FirstDraw(seed: 1);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(snap.X, Is.EqualTo(expected.X));
-        Assert.That(snap.Y, Is.EqualTo(expected.Y));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
+            Assert.That(snap.X, Is.EqualTo(expected.X));
+            Assert.That(snap.Y, Is.EqualTo(expected.Y));
+        }
+
     }
 
     [Test]
@@ -33,8 +37,13 @@ public sealed class TerrainSpawnTests
 
         for (uint id = 1; id <= 8; id++)
         {
-            Assert.That(ctx.World.TryGetSession(id, out var snap), Is.True);
-            Assert.That(map.Allows(snap.X, snap.Y, 0), Is.True);
+            SessionSnapshot snap;
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(ctx.World.TryGetSession(id, out snap), Is.True);
+                Assert.That(map.Allows(snap.X, snap.Y, 0), Is.True);
+            }
+
         }
     }
 
@@ -52,8 +61,13 @@ public sealed class TerrainSpawnTests
         var ctx = new WorldTestContext(seed: 1, map);
         ctx.Welcome(sessionId: 1);
 
-        Assert.That(ctx.World.TryGetSession(1, out var snap), Is.True);
-        Assert.That(map.Allows(snap.X, snap.Y, 0), Is.True);
+        SessionSnapshot snap;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out snap), Is.True);
+            Assert.That(map.Allows(snap.X, snap.Y, 0), Is.True);
+        }
+
         var landed = TerrainMap.RowF32(snap.Y) * TerrainMap.GridSize + TerrainMap.ColumnF32(snap.X);
         var blocked = row * TerrainMap.GridSize + column;
         Assert.That(landed, Is.Not.EqualTo(blocked));

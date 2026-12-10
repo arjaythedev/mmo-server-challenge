@@ -5,7 +5,7 @@
       "commandName": "Project",
       "dotnetRunMessages": true,
       "environmentVariables": {
-        "PORT": "7000",
+        "PORT": "7200",
         "HOTSPOT_SEED": "1"
       }
     }
