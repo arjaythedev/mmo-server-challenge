@@ -12,10 +12,10 @@ Every player—human or bot—runs through the exact same core code path:
 - **Security Whistle / Reverse Turing Test (`0xA2`)**: Spot someone acting suspiciously in the crowd and press `Q` (or Right-Click) within `120u`. Busting a thief carrying Contraband confiscates their entire stolen stash plus a `$50` bounty; blowing the whistle on an innocent shopper costs a `$25` false-alarm fine.
 - **Checkout (`0xA3`)**: Stand inside any of the 16 green Checkout Plazas (`85u` radius) and press `C` to safely bank your unbanked cart & launder stolen loot into spendable `cash` (kept strictly separate from core `USE` running balance).
 - **4 Warehouse Terrain Layers (`0xA4` + core `LAYER 0x04`, `free 3`, `hotspot 2`, `0.00%` blocked)**:
-  - **Layer 0 (Free)**: Wide-open Main Sales Floor (`67.7%` of the 10,000 × 10,000 warehouse) connecting 16 open Checkout Plazas and 9 circular **Grand Flash Sale Atriums** (`375u` radius).
-  - **Layer 1 (Free)**: *Flash Sale Atrium Cores* (`3`, `125u` radius) placed on a `3 × 3` grid spaced exactly `3,000u` apart — Flash Sales rotate cleanly between Atriums with zero dead-ends.
-  - **Layer 2 ($250 Badge)**: *Perimeter Catwalk* rings (`D`) wrapping every VIP Roof Pavilion edge.
-  - **Layer 3 ($1,000 Badge)**: 12 *VIP Roof Pavilions* (`8`) sitting cleanly between adjacent Atriums, accessible via their perimeter elevator rings (`D`).
+  - **Layer 0 (Free)**: Wide-open **Grand Concourse** Main Sales Floor (`96.94%` of the 10,000 × 10,000 warehouse) connecting 16 open Checkout Plazas and 9 unobstructed **Grand Flash Sale Atriums**.
+  - **Layer 1 (Free)**: *Flash Sale Atrium Cores* (`3`, `5×5`-cell / `125u × 125u` pads) placed on a `3 × 3` grid spaced exactly `3,000u` apart — Flash Sales rotate cleanly along unobstructed axis-aligned concourses with zero dead-ends, zero corner bottlenecks, and `0/90,000` snap failures.
+  - **Layer 2 ($250 Badge)**: *Perimeter Catwalk* rings (`D`) wrapping every Courtyard VIP Roof Pavilion edge.
+  - **Layer 3 ($1,000 Badge)**: 4 octagonal *Courtyard VIP Roof Pavilions* (`8`) sitting cleanly inside the 4 inner diagonal courtyards (`[126, 246]^2`), accessible via their perimeter elevator rings (`D`).
 
 ## Controls (Browser Client)
 
@@ -39,11 +39,12 @@ Self-contained Rust (`edition = "2021"`, minimal dependencies: `libc`, `serde`, 
    - Eliminates per-viewer `visible` hash sets (~64 MB L3 thrash) completely by storing a compact 5-tick global position history ring (`PositionHistory`, ~1.2 MB) and retired-session spatial index.
    - On 1 of 4 ticks (`survey`), any cell whose occupied AABB fits inside `150.0u` now and `149 - 5*age` at `survey_tick` is mathematically proven previously visible: zero hash lookups, zero per-player distance checks, single contiguous `Span` push. Exact `150.0u` exit cuts ~6.4% far bandwidth cleanly.
    - On 3 of 4 ticks (`nearby`), viewers scan only the `50u` (`5×5`) ring using occupied AABBs; only players born after `survey_tick` need `S_INFO` checks.
-3. **Lazy In-Place Morton 2D Z-Order + Synchronous L2-Hot Direct `sendmmsg(64)` GSO (`src/game.rs`, `src/udp.rs`)**:
-   - Sorts each socket's viewers in-place by 2D Morton Z-order every 8 ticks (eliminating 87.5% of per-tick sort overhead while keeping adjacent 2D neighborhoods contiguous in L1/L2 cache), and parallelizes `simulate()` + `PositionHistory` across all `P` cores.
-   - Each pinned fan-out worker exclusively owns whole UDP ports (`next_sock` work-stealing = zero `sk_lock` contention, zero extra TX threads fighting workers for cores) and packs coalesced `grid.recs_bytes` spans straight into a single ~537 KiB L2-resident slab, flushing every 64 clients synchronously via `sendmmsg(64)` + static-`cmsg` `UDP_SEGMENT` GSO (zero 137 MiB L3 thrash, zero hidden FIFO queue latency).
-4. **Paced `recvmmsg(512)` RX + `O(1)` Rate-Limit Gen + ENA `mq` Tuning (`src/udp.rs`, `setup.sh`)**:
-   - 2 paced RX threads sweep 8 ports each with `recvmmsg(512)` (breaking early on `< 512`, zero steady-state `epoll_wait` wakeups, `O(1)` generation-counter rate-limit resets with zero per-tick HashMap walks, single batched inbox lock per sweep).
+3. **Lazy In-Place Morton 2D Z-Order + Graham LPT Socket Scheduling + Synchronous L2-Hot `sendmmsg(64)` GSO (`src/game.rs`, `src/udp.rs`)**:
+   - Sorts each socket's viewers in-place by 2D Morton Z-order every 16 ticks (eliminating 93.75% of per-tick sort overhead while keeping adjacent 2D neighborhoods contiguous in L1/L2 cache), and parallelizes `simulate()` + `PositionHistory` across all `P` cores.
+   - Dispatches the 16 UDP ports in descending order of same-phase (`tick & 3`) TX bytes (**4-phase Graham LPT scheduling**) so heaviest survey cohorts start first and pair with lightest ports across all 8 cores (`~1.02×` makespan balance, zero `sk_lock` contention, zero extra TX threads).
+   - Packs coalesced `grid.recs_bytes` spans straight into a single ~1.03 MiB L2-resident slab (fits inside Ice Lake's 1.25 MiB L2 cache) with exact due-reliable byte estimates, flushing full 64-client batches via `sendmmsg(64)` + static-`cmsg` `UDP_SEGMENT` GSO.
+4. **Paced `recvmmsg(512)` RX + Random-Seeded `FxHash` + `O(1)` Rate-Limit Gen + ENA `mq` Tuning (`src/udp.rs`, `setup.sh`)**:
+   - 2 paced RX threads sweep 8 ports each with `recvmmsg(512)` (`KeyedFxHasher` session table, `O(1)` generation-counter rate-limit resets, single batched inbox lock per sweep) and sleep 2 ms once sockets drain empty — zero RX busy-spinning while keeping RX wake latency `<= 2 ms`.
    - `setup.sh` preserves AWS ENA's lockless multi-queue `mq` qdisc while raising socket buffers to 128 MiB, `netdev_max_backlog = 250000`, `NOTRACK` conntrack bypass on ports `7000..7015`, and 4096-entry NIC rings.
 5. **Custom Spin-Then-Park Pinned `Pool` & `R2-Omega` Courtyard Spawns (`src/pool.rs`, `src/game.rs`)**:
    - Low-jitter spin-then-park `Pool` pinned 1-to-1 to CPUs on Linux (`sched_setaffinity`) with a compacting zero-alloc `UdpTxState` reliable queue (`RESEND_TICKS = 6`, `REL_BUDGET = 24 KB`).

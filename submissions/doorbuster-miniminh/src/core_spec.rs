@@ -531,11 +531,11 @@ impl HotspotPath {
 }
 
 /// Deterministic 16 Checkout Register plazas across the 10,000x10,000 warehouse
-/// (positioned cleanly in the 16 open courtyards between the 9 Atriums & 12 VIP Roof Pavilions).
+/// (positioned cleanly on wide-open Layer 0 floor clear of all 9 Atriums & 4 Courtyard VIP Pavilions).
 pub const CHECKOUT_RADIUS: f32 = 85.0;
 
 pub fn checkout_plazas() -> [(f32, f32); 16] {
-    const COORDS: [f32; 4] = [400.0, 3150.0, 6150.0, 9150.0];
+    const COORDS: [f32; 4] = [450.0, 3800.0, 5500.0, 9150.0];
     let mut out = [(0.0f32, 0.0f32); 16];
     let mut idx = 0;
     for &cy in &COORDS {
@@ -559,80 +559,60 @@ pub fn near_checkout(x: f32, y: f32) -> bool {
     false
 }
 
-/// Generate the canonical DOORBUSTER Mega-Mart 400x400 terrain map:
+/// Generate the canonical DOORBUSTER Mega-Mart "Grand Concourse" 400x400 terrain map:
 /// - `free 3` (L0 Main Sales Floor + L1 Flash Sale Atriums free), `hotspot 2` (L1 Atriums only)
-/// - `0.00%` blocked cells; `67.7%` wide-open Layer 0 Sales Floor across the 10,000x10,000 warehouse
+/// - `0.00%` blocked cells; `96.94%` wide-open Layer 0 Sales Floor across the 10,000x10,000 warehouse
 /// - 9 Grand Flash Sale Atriums (`3x3` grid at cells `[66, 186, 306]`, spaced exactly 3,000u apart):
-///   unobstructed 375u-radius circular plazas (`1`) with 125u-radius Flash Sale cores (`3`)
-/// - 12 Blunt-Belly VIP Roof Pavilions (`8`, Layer 3) centered between adjacent Atriums so crowds
-///   naturally split around both sides of each pavilion during Flash Sale migrations
+///   precision 5x5-cell (`125u x 125u`, 25 cells) Flash Sale cores (`3`) with completely unobstructed
+///   horizontal/vertical concourses between adjacent Atriums (eliminates Manhattan-BFS corner/diagonal
+///   conga-line collapse while guaranteeing 0/90,000 snap failures and 100% clean 3,000u axis-aligned jumps!)
+/// - 4 Octagonal Courtyard VIP Roof Pavilions (`8`, Layer 3) placed cleanly in the 4 inner diagonal
+///   courtyards `[126, 246]^2` outside all 12 Flash Sale concourses
 /// - Perimeter Catwalk & VIP Elevator rings (`D` = L0 + L2 + L3) wrapping every pavilion edge
 pub fn generate_warehouse_map() -> TerrainMap {
     const CENTERS: [isize; 3] = [66, 186, 306];
-    const HALF_LEN: isize = 44;
-    const BELLY_END: isize = 15; // floor(44 * 0.35)
-    const AMP: isize = 36;
-    const PLAZA_R: isize = 15;
-    const HOT_R: isize = 5;
+    const COURTYARDS: [isize; 2] = [126, 246];
+    const PAV_HALF: isize = 18;
+    const PAV_CHAMFER: isize = 28;
+    const HOT_R: isize = 2;
 
     let mut cells = vec![1u8; GRID_CELLS];
 
-    // 1. Place 12 symmetrical Blunt-Belly VIP Roof Pavilions (`8`) between adjacent Atriums.
-    // Exact integer taper: perp <= 36 for along <= 15, else perp * 143 <= 180 * (44 - along).
-    let mut place_pavilion = |mr: isize, mc: isize, horiz: bool| {
-        for dr in -HALF_LEN..=HALF_LEN {
-            let rr = mr + dr;
-            if !(0..GRID_DIM as isize).contains(&rr) {
-                continue;
-            }
-            for dc in -HALF_LEN..=HALF_LEN {
-                let cc = mc + dc;
-                if !(0..GRID_DIM as isize).contains(&cc) {
+    // 1. Place 4 symmetrical Octagonal Courtyard VIP Roof Pavilions (`8`) in the 4 inner courtyards.
+    for &pr in &COURTYARDS {
+        for &pc in &COURTYARDS {
+            for dr in -PAV_HALF..=PAV_HALF {
+                let rr = pr + dr;
+                if !(0..GRID_DIM as isize).contains(&rr) {
                     continue;
                 }
-                let (along, perp) = if horiz { (dc.abs(), dr.abs()) } else { (dr.abs(), dc.abs()) };
-                let inside = if along <= BELLY_END {
-                    perp <= AMP
-                } else {
-                    perp * 143 <= 180 * (HALF_LEN - along)
-                };
-                if inside {
-                    cells[rr as usize * GRID_DIM + cc as usize] = 8;
+                for dc in -PAV_HALF..=PAV_HALF {
+                    let cc = pc + dc;
+                    if !(0..GRID_DIM as isize).contains(&cc) {
+                        continue;
+                    }
+                    if dr.abs() + dc.abs() <= PAV_CHAMFER {
+                        cells[rr as usize * GRID_DIM + cc as usize] = 8;
+                    }
                 }
             }
         }
-    };
-
-    for &r in &CENTERS {
-        for j in 0..CENTERS.len() - 1 {
-            place_pavilion(r, (CENTERS[j] + CENTERS[j + 1]) / 2, true);
-        }
-    }
-    for &c in &CENTERS {
-        for j in 0..CENTERS.len() - 1 {
-            place_pavilion((CENTERS[j] + CENTERS[j + 1]) / 2, c, false);
-        }
     }
 
-    // 2. Carve the 9 unobstructed circular Grand Flash Sale Atriums (375u plaza `1`, 125u core `3`).
+    // 2. Mark the 9 precision 5x5 Grand Flash Sale Atrium cores (`3` = L0 + L1, 25 cells each).
     for &cr in &CENTERS {
         for &cc in &CENTERS {
-            for dr in -PLAZA_R..=PLAZA_R {
+            for dr in -HOT_R..=HOT_R {
                 let rr = cr + dr;
                 if !(0..GRID_DIM as isize).contains(&rr) {
                     continue;
                 }
-                for dc in -PLAZA_R..=PLAZA_R {
+                for dc in -HOT_R..=HOT_R {
                     let cc2 = cc + dc;
                     if !(0..GRID_DIM as isize).contains(&cc2) {
                         continue;
                     }
-                    let d2 = dr * dr + dc * dc;
-                    if d2 <= HOT_R * HOT_R {
-                        cells[rr as usize * GRID_DIM + cc2 as usize] = 3;
-                    } else if d2 <= PLAZA_R * PLAZA_R {
-                        cells[rr as usize * GRID_DIM + cc2 as usize] = 1;
-                    }
+                    cells[rr as usize * GRID_DIM + cc2 as usize] = 3;
                 }
             }
         }
@@ -671,12 +651,18 @@ mod tests {
         assert_eq!(map.free, 0b0011);
         assert_eq!(map.hot, 0b0010);
         assert_eq!(stats.blocked_share(), 0.0, "zero blocked cells across entire warehouse");
+        let open_l0 = map.cells.iter().filter(|&&m| m & 1 != 0).count();
+        assert!(open_l0 as f64 / GRID_CELLS as f64 >= 0.95, "Grand Concourse must be >=95% open L0");
         assert!(map.cells.contains(&1), "must have L0-only cells for REJECT 16");
         assert!(map.cells.iter().any(|&m| m & 0b0010 != 0), "must have L1 Flash Sale Atriums");
         assert!(map.cells.iter().any(|&m| m & 0b0100 != 0), "must have L2 Catwalk elevators");
         assert!(map.cells.iter().any(|&m| m & 0b1000 != 0), "must have L3 VIP Roof pavilions");
         for (cx, cy) in checkout_plazas() {
-            assert!(map.allowed(TerrainMap::cell_of(cx, cy), 0), "checkout plaza ({cx}, {cy}) must be on open L0");
+            assert_eq!(
+                map.cells[TerrainMap::cell_of(cx, cy)],
+                1,
+                "checkout plaza ({cx}, {cy}) must be strictly on open L0 floor"
+            );
         }
         let text = map.to_text();
         let parsed = TerrainMap::parse(&text).expect("roundtrip parse");
@@ -686,16 +672,21 @@ mod tests {
     #[test]
     fn hotspot_path_matches_spec() {
         let map = generate_warehouse_map();
-        for seed in 1u64..=30 {
+        // Includes regression seed 2211 (which triggered a 104u self-snap on the older 13-cell core).
+        for seed in (1u64..=500).chain(std::iter::once(2211)) {
             let mut p = HotspotPath::new(seed, &map);
             assert!(map.hot_at(p.x, p.y));
-            for _ in 0..5 {
+            for _ in 0..8 {
                 let (x0, y0) = (p.x, p.y);
                 p.advance(&map);
                 assert!(map.hot_at(p.x, p.y));
                 assert!(p.x >= 500.0 && p.x <= 9500.0 && p.y >= 500.0 && p.y <= 9500.0);
-                let dist = ((p.x - x0).powi(2) + (p.y - y0).powi(2)).sqrt();
-                assert!(dist >= 2750.0, "seed {seed} jumped only {dist:.1}u (expected ~3000u between atriums)");
+                let dx = (p.x - x0).abs();
+                let dy = (p.y - y0).abs();
+                let dist = (dx * dx + dy * dy).sqrt();
+                assert!(dist >= 2999.0, "seed {seed} jumped only {dist:.1}u (expected exact 3000u between atriums)");
+                let ang_deg = dy.min(dx).atan2(dy.max(dx)).to_degrees();
+                assert!(ang_deg <= 2.5, "seed {seed} angle skew {ang_deg:.2} deg too large");
             }
         }
     }

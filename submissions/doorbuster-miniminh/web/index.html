@@ -192,10 +192,11 @@
     { name: 'MYTHIC GPU', reward: 10000, color: '#ff4757' }
   ];
   const LAYER_NAMES = ['L0 Floor', 'L1 Flash Atrium', 'L2 Catwalk', 'L3 VIP Roof'];
-  const CHECKOUT_COORDS = [400, 3150, 6150, 9150];
+  const CHECKOUT_COORDS = [450, 3800, 5500, 9150];
   const CHECKOUTS = [];
   for (const cy of CHECKOUT_COORDS) for (const cx of CHECKOUT_COORDS) CHECKOUTS.push([cx, cy]);
   const ATRIUM_CENTERS = [66, 186, 306];
+  const COURTYARD_CENTERS = [126, 246];
 
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
@@ -217,38 +218,33 @@
   const keys = new Set();
   let lastDir = [0, 0];
 
-  // Exact bit-for-bit warehouse terrain grid matching terrain.txt (160,000 / 160,000 cells)
+  // Exact bit-for-bit Grand Concourse warehouse terrain grid matching terrain.txt (160,000 / 160,000 cells)
   const TERRAIN = (() => {
     const g = new Uint8Array(GRID * GRID);
     g.fill(1);
-    const HALF_LEN = 44, BELLY_END = 15, AMP = 36, PLAZA_R = 15, HOT_R = 5;
-    const placePavilion = (mr, mc, horiz) => {
-      for (let dr = -HALF_LEN; dr <= HALF_LEN; dr++) {
-        const rr = mr + dr;
-        if (rr < 0 || rr >= GRID) continue;
-        for (let dc = -HALF_LEN; dc <= HALF_LEN; dc++) {
-          const cc = mc + dc;
-          if (cc < 0 || cc >= GRID) continue;
-          const along = horiz ? Math.abs(dc) : Math.abs(dr);
-          const perp = horiz ? Math.abs(dr) : Math.abs(dc);
-          const inside = along <= BELLY_END ? (perp <= AMP) : (perp * 143 <= 180 * (HALF_LEN - along));
-          if (inside) g[rr * GRID + cc] = 8;
+    const PAV_HALF = 18, PAV_CHAMFER = 28, HOT_R = 2;
+    for (const pr of COURTYARD_CENTERS) {
+      for (const pc of COURTYARD_CENTERS) {
+        for (let dr = -PAV_HALF; dr <= PAV_HALF; dr++) {
+          const rr = pr + dr;
+          if (rr < 0 || rr >= GRID) continue;
+          for (let dc = -PAV_HALF; dc <= PAV_HALF; dc++) {
+            const cc = pc + dc;
+            if (cc < 0 || cc >= GRID) continue;
+            if (Math.abs(dr) + Math.abs(dc) <= PAV_CHAMFER) g[rr * GRID + cc] = 8;
+          }
         }
       }
-    };
-    for (const r of ATRIUM_CENTERS) for (let j = 0; j < ATRIUM_CENTERS.length - 1; j++) placePavilion(r, (ATRIUM_CENTERS[j] + ATRIUM_CENTERS[j + 1]) >> 1, true);
-    for (const c of ATRIUM_CENTERS) for (let j = 0; j < ATRIUM_CENTERS.length - 1; j++) placePavilion((ATRIUM_CENTERS[j] + ATRIUM_CENTERS[j + 1]) >> 1, c, false);
+    }
     for (const cr of ATRIUM_CENTERS) {
       for (const cc of ATRIUM_CENTERS) {
-        for (let dr = -PLAZA_R; dr <= PLAZA_R; dr++) {
+        for (let dr = -HOT_R; dr <= HOT_R; dr++) {
           const rr = cr + dr;
           if (rr < 0 || rr >= GRID) continue;
-          for (let dc = -PLAZA_R; dc <= PLAZA_R; dc++) {
+          for (let dc = -HOT_R; dc <= HOT_R; dc++) {
             const cc2 = cc + dc;
             if (cc2 < 0 || cc2 >= GRID) continue;
-            const d2 = dr * dr + dc * dc;
-            if (d2 <= HOT_R * HOT_R) g[rr * GRID + cc2] = 3;
-            else if (d2 <= PLAZA_R * PLAZA_R) g[rr * GRID + cc2] = 1;
+            g[rr * GRID + cc2] = 3;
           }
         }
       }

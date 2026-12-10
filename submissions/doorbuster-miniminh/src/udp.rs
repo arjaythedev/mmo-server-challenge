@@ -7,19 +7,65 @@
 //!   each player's reliable TX resend queue lives exclusively in its own `View`.
 //! - Synchronous L2-hot `WorkerTx` + `DirectPacker` packs reliable chunks, raw
 //!   contiguous 13-byte `STATE` spans, and `TICK_END` straight into a single
-//!   ~537 KiB L2-resident per-worker slab and flushes every 64 clients via
+//!   ~1.03 MiB L2-resident per-worker slab and flushes every 64 clients via
 //!   `sendmmsg(64)` + static-`cmsg` `UDP_SEGMENT` GSO directly on each worker's
 //!   exclusive UDP sockets (zero `sk_lock`, zero extra TX threads, zero L3 thrash).
 
 use crate::proto::{for_each_frame, parse_client, CMsg, STATE_RECORD, S_STATE, S_TICK_END};
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::hash::BuildHasher;
+use std::hash::{BuildHasher, Hasher};
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+/// Fast random-seeded FxHasher for hot SocketAddr session tables (~3x faster than SipHash).
+#[derive(Clone, Copy)]
+struct KeyedFxBuildHasher(u64);
+
+struct KeyedFxHasher(u64);
+
+impl BuildHasher for KeyedFxBuildHasher {
+    type Hasher = KeyedFxHasher;
+    #[inline]
+    fn build_hasher(&self) -> Self::Hasher {
+        KeyedFxHasher(self.0)
+    }
+}
+
+impl Hasher for KeyedFxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        let mut chunks = bytes.chunks_exact(8);
+        for c in &mut chunks {
+            let v = u64::from_ne_bytes(c.try_into().unwrap());
+            h = (h.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        for &b in chunks.remainder() {
+            h = (h.rotate_left(5) ^ b as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
 
 pub const K_HELLO: u8 = 1;
 pub const K_CHALLENGE: u8 = 2;
@@ -46,15 +92,19 @@ const NEVER: u32 = u32::MAX;
 const SOCK_BUF: usize = 128 << 20;
 /// `sendmmsg` batch size & per-worker L2-hot flush threshold (64 clients per flush).
 const BATCH: usize = 64;
-/// Paced RX sweep interval when sockets are idle (eliminates steady-state epoll churn).
-const RX_PACE: Duration = Duration::from_millis(3);
+/// Paced RX sweep interval after all sockets in the group are drained empty.
+/// Prevents RX threads from busy-spinning cores away from the 8 pinned fan-out workers
+/// while keeping worst-case RX wake delay <= 2 ms (~1 ms avg) for tight input latency!
+const RX_PACE: Duration = Duration::from_millis(2);
+/// Per-port per-sweep safety cap so one flooded port cannot starve its siblings.
+const MAX_SWEEP_PKTS: usize = 4096;
 /// Max UDP GSO segments per `sendmmsg` entry (44 * 1400 = 61,600 B < 65,507 B IPv4 UDP max).
 #[cfg(target_os = "linux")]
 const MAX_GSO_SEGS: usize = 44;
 /// Max protocol segments per snapshot (`nseg` is u8).
 const MAX_SNAP_SEGS: usize = 255;
-/// Single reusable L2-resident payload slab per fan-out worker (~537 KiB fits in L2 cache!).
-const SLAB_BYTES: usize = 384 * DGRAM_MAX;
+/// Single reusable L2-resident payload slab per fan-out worker (~1.03 MiB fits in Ice Lake 1.25 MiB L2!).
+const SLAB_BYTES: usize = 768 * DGRAM_MAX;
 
 static NEXT_CONN: AtomicU32 = AtomicU32::new(1);
 
@@ -356,7 +406,7 @@ struct IoThread {
     sock: UdpSocket,
     stats: Arc<NetStats>,
     secret: RandomState,
-    sessions: HashMap<SocketAddr, Local>,
+    sessions: HashMap<SocketAddr, Local, KeyedFxBuildHasher>,
     inbox: Vec<NetEv>,
     cur_tick_gen: u32,
     t0: Instant,
@@ -364,12 +414,13 @@ struct IoThread {
 
 impl IoThread {
     fn new(idx: usize, sock: UdpSocket, stats: Arc<NetStats>, secret: RandomState) -> Self {
+        let map_seed = secret.hash_one((idx as u64, 0xA5A5_5A5A_u64));
         IoThread {
             idx,
             sock,
             stats,
             secret,
-            sessions: HashMap::with_capacity(2048),
+            sessions: HashMap::with_capacity_and_hasher(2048, KeyedFxBuildHasher(map_seed)),
             inbox: Vec::with_capacity(512),
             cur_tick_gen: 1,
             t0: Instant::now(),
@@ -398,12 +449,13 @@ impl IoThread {
     }
 
     #[cfg(target_os = "linux")]
-    fn drain_socket(&mut self, rx_batch: &mut LinuxRxBatch, now: Instant) -> usize {
+    fn drain_socket(&mut self, rx_batch: &mut LinuxRxBatch, now: Instant) -> bool {
         use std::os::fd::AsRawFd;
         let fd = self.sock.as_raw_fd();
         let cap = rx_batch.msgs.len();
         let mut total_bytes = 0u64;
         let mut total_pkts = 0usize;
+        let mut capped = false;
         loop {
             let n = rx_batch.recv(fd);
             if n == 0 {
@@ -420,23 +472,32 @@ impl IoThread {
             if n < cap {
                 break;
             }
+            if total_pkts >= MAX_SWEEP_PKTS {
+                capped = true;
+                break;
+            }
         }
         if total_bytes > 0 {
             self.stats.bytes_in.fetch_add(total_bytes, Ordering::Relaxed);
         }
-        total_pkts
+        capped
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn drain_socket(&mut self, buf: &mut [u8], now: Instant) -> usize {
+    fn drain_socket(&mut self, buf: &mut [u8], now: Instant) -> bool {
         let mut total_bytes = 0u64;
         let mut total_pkts = 0usize;
+        let mut capped = false;
         loop {
             match self.sock.recv_from(buf) {
                 Ok((n, addr)) => {
                     total_bytes += n as u64;
                     total_pkts += 1;
                     self.on_datagram(&buf[..n], addr, now);
+                    if total_pkts >= MAX_SWEEP_PKTS {
+                        capped = true;
+                        break;
+                    }
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
@@ -446,7 +507,7 @@ impl IoThread {
         if total_bytes > 0 {
             self.stats.bytes_in.fetch_add(total_bytes, Ordering::Relaxed);
         }
-        total_pkts
+        capped
     }
 
     fn sweep(&mut self, now: Instant) {
@@ -637,15 +698,15 @@ fn run_rx_group(mut ports: Vec<IoThread>, h: Arc<IoHandle>) {
                 p.reset_rate_limits();
             }
         }
-        let mut total_pkts = 0usize;
+        let mut any_capped = false;
         for p in &mut ports {
             #[cfg(target_os = "linux")]
             {
-                total_pkts += p.drain_socket(&mut rx_batch, now);
+                any_capped |= p.drain_socket(&mut rx_batch, now);
             }
             #[cfg(not(target_os = "linux"))]
             {
-                total_pkts += p.drain_socket(&mut buf, now);
+                any_capped |= p.drain_socket(&mut buf, now);
             }
         }
         if now - last_sweep >= Duration::from_millis(500) {
@@ -664,10 +725,12 @@ fn run_rx_group(mut ports: Vec<IoThread>, h: Arc<IoHandle>) {
                 }
             }
         }
-        if total_pkts < 256 {
-            std::thread::sleep(RX_PACE);
-        } else {
+        // Only yield immediately if a port hit MAX_SWEEP_PKTS and still has kernel backlog;
+        // otherwise every socket is 100% drained so sleep RX_PACE (reclaims ~1.5-2 cores on 8-vCPU!).
+        if any_capped {
             std::thread::yield_now();
+        } else {
+            std::thread::sleep(RX_PACE);
         }
     }
 }
@@ -811,7 +874,7 @@ impl Default for LinuxTxScratch {
 unsafe impl Send for LinuxTxScratch {}
 
 /// Per-worker synchronous L2-hot TX batcher: packs snapshots straight into a single
-/// ~537 KiB slab (fits entirely inside each core's L2 cache!) and flushes every `BATCH`
+/// ~1.03 MiB slab (fits entirely inside each core's Ice Lake 1.25 MiB L2 cache!) and flushes every `BATCH`
 /// (64) clients directly via `sendmmsg(64)` + `UDP_SEGMENT` GSO on the worker's exclusive
 /// UDP socket. Zero extra TX threads, zero `Mutex`/`Condvar`, zero L3 slab thrashing,
 /// zero hidden FIFO queue latency!
@@ -1252,26 +1315,46 @@ pub fn send_tick(
     let recv_next = s.recv_next.load(Ordering::Acquire);
     let hdr = (s.id, recv_next, tick, tx_st.next_seq);
 
-    // Estimate worst-case bytes needed so the L2 slab flushes cleanly before growing.
-    let est_state_segs = total_rows / 100 + 2;
-    let est_rel_segs = (tx_st.backlog().min(REL_BUDGET) / 600) + 4;
-    let est_bytes = ((est_state_segs + est_rel_segs + 2).min(MAX_SNAP_SEGS)) * DGRAM_MAX;
-    wtx.ensure_room(est_bytes, stats);
-
-    let mut pk = DirectPacker::new(&mut wtx.payload, hdr);
-    let mut sent_rel = 0usize;
-    for m in tx_st.msgs.iter_mut() {
+    // Tight conservative upper bound on bytes actually due this tick so the L2 slab achieves
+    // full BATCH=64 flushes without reserving phantom segments for unacked messages still inside
+    // their 6-tick resend cooldown window.
+    let mut due_rel_msgs = 0usize;
+    let mut due_rel_bytes = 0usize;
+    for m in tx_st.msgs.iter() {
         if m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) < RESEND_TICKS {
             continue;
         }
-        if sent_rel > 0 && sent_rel + m.len as usize > REL_BUDGET {
+        if due_rel_bytes > 0 && due_rel_bytes + m.len as usize > REL_BUDGET {
             break;
         }
-        let off = m.off as usize;
-        let len = m.len as usize;
-        pk.rel(m.seq, &tx_st.buf[off..off + len]);
-        m.sent_tick = tick;
-        sent_rel += len;
+        due_rel_msgs += 1;
+        due_rel_bytes += m.len as usize;
+    }
+    let est_state_segs = if total_rows == 0 { 0 } else { total_rows.div_ceil(105) + 1 };
+    let est_rel_segs = if due_rel_msgs == 0 {
+        0
+    } else {
+        due_rel_msgs.min(due_rel_bytes.div_ceil(680) + 1)
+    };
+    let est_bytes = ((est_state_segs + est_rel_segs + 1).min(MAX_SNAP_SEGS)) * DGRAM_MAX;
+    wtx.ensure_room(est_bytes, stats);
+
+    let mut pk = DirectPacker::new(&mut wtx.payload, hdr);
+    if due_rel_msgs > 0 {
+        let mut sent_rel = 0usize;
+        for m in tx_st.msgs.iter_mut() {
+            if m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) < RESEND_TICKS {
+                continue;
+            }
+            if sent_rel > 0 && sent_rel + m.len as usize > REL_BUDGET {
+                break;
+            }
+            let off = m.off as usize;
+            let len = m.len as usize;
+            pk.rel(m.seq, &tx_st.buf[off..off + len]);
+            m.sent_tick = tick;
+            sent_rel += len;
+        }
     }
     pk.pack_spans(tick, spans, total_rows, grid_recs);
     pk.tick_end(tick, move_seq, x, y, flags, layer);
@@ -1421,5 +1504,38 @@ mod tests {
         let (n, _) = peer.recv_from(&mut rbuf).expect("BYE reply");
         assert_eq!(n, 5);
         assert_eq!(rbuf[0], K_BYE);
+    }
+
+    #[test]
+    fn unacked_reliable_cooldown_does_not_trigger_premature_slab_flush() {
+        let stats = Arc::new(NetStats::default());
+        let sess = Session {
+            id: 77,
+            addr: "127.0.0.1:40000".parse().unwrap(),
+            sock: 0,
+            kill: AtomicBool::new(false),
+            peer_ack: AtomicU32::new(1),
+            recv_next: AtomicU32::new(1),
+        };
+        let mut tx_st = UdpTxState::default();
+        let mut wtx = WorkerTx::default();
+        // Queue a 12 KB reliable burst on tick 10 (sent immediately)
+        let mut rel = Vec::new();
+        for i in 0..20u32 {
+            let a = crate::proto::begin(&mut rel, crate::proto::S_INFO);
+            crate::proto::Put::u32(&mut rel, i + 1);
+            crate::proto::Put::str(&mut rel, "ShopperLongName!");
+            crate::proto::end(&mut rel, a);
+        }
+        let b0 = send_tick(&sess, &mut tx_st, &mut wtx, &[], &[], &rel, &[], 0, &[], 10, 0, 0.0, 0.0, 0, 0, &stats);
+        assert!(b0 > 400);
+        // Simulate filling the slab nearly full (leave only 2 * DGRAM_MAX room)
+        wtx.payload.resize(SLAB_BYTES - 2 * DGRAM_MAX, 0);
+        let deliv_before = wtx.deliveries.len();
+        // On tick 11 (< RESEND_TICKS), unacked messages are NOT due, so est_rel_segs == 0
+        // and send_tick must pack into the existing slab WITHOUT prematurely flushing!
+        let b1 = send_tick(&sess, &mut tx_st, &mut wtx, &[], &[], &[], &[], 0, &[], 11, 0, 0.0, 0.0, 0, 0, &stats);
+        assert_eq!(b1, (DATA_HDR + 21) as u64, "tick 11 must send only header + TICK_END");
+        assert_eq!(wtx.deliveries.len(), deliv_before + 1, "must NOT flush slab for non-due reliable backlog");
     }
 }
