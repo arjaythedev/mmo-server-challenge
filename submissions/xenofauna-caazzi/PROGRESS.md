@@ -408,6 +408,10 @@ Gate results on the final tree:
   checks.
 - Gate 2: `CONFORMANT`, jitter p95 8 / p99 14 ms, 0 of 481,132 movement
   errors, 0 of 3,672 USE checks, visibility 100% of 641,919 checks.
+- Clean `ubuntu:24.04` rehearsal on the final tree: `install.sh` as root,
+  `build.sh` as a normal user, `run.sh` with host networking, then the
+  200-bot check. PASS, jitter p95 11 / p99 15 ms, 0 of 481,134 movement
+  errors, 0 of 3,565 USE checks, visibility 100% of 559,513 checks.
 - Frozen files have no diff from `1c1154d`; every changed path is under the
   submission.
 
