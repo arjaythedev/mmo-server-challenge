@@ -272,6 +272,11 @@ func (e *Engine) tick() {
 	tick := e.world.Step()
 	e.tickNow.Store(e.world.Tick())
 
+	// Open the gather window before any reliable frame is queued this tick.
+	// WELCOME, species and hotspot frames then ride the tick snapshot instead
+	// of racing out as standalone datagrams.
+	e.srv.BeginTick(tick)
+
 	e.obs.Mark(obs.PhaseSnapshot)
 	e.buildSnapshot()
 
@@ -285,7 +290,6 @@ func (e *Engine) tick() {
 	sendBeacon, beaconFlags := e.beaconUpdate(tick)
 
 	e.obs.Mark(obs.PhaseSend)
-	e.srv.BeginTick(tick)
 	e.sendAll(tick, moved, hx, hy, sendBeacon, beaconFlags)
 	e.obs.Mark(obs.PhaseSendPack)
 	e.srv.EndTick()
