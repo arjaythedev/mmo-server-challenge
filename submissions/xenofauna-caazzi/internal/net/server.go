@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -25,9 +26,9 @@ import (
 const sendBatchMax = 64
 
 // sendQueueDepth is the per-socket writer backlog. At 10,000 players a tick
-// queues roughly 625 datagrams per socket, so 2,048 leaves room for jitter
-// without dropping.
-const sendQueueDepth = 2048
+// queues roughly 625 datagrams per socket; the measured high-water at 2,000
+// scales to about 2,020, so 4,096 leaves 2x headroom for a burst.
+const sendQueueDepth = 4096
 
 // Config configures a Server. New binds Port through Port+Ports-1 on Host.
 type Config struct {
@@ -95,6 +96,25 @@ type Server struct {
 	// Buffers are capped at DgramMax and owned by the writer until it returns
 	// them, so no pooling happens across a tick boundary.
 	pool sync.Pool
+
+	// packWorkers shards EndTick across cores. Session state is independent,
+	// so each worker owns a disjoint slice and only the per-session lock is
+	// shared. Set once by New; zero means serial for tests that build a
+	// Server directly.
+	packWorkers int
+}
+
+// defaultPackWorkers mirrors the engine send fan-out: one worker per P, capped
+// at 8 because the official box has 8 vCPUs.
+func defaultPackWorkers() int {
+	n := runtime.GOMAXPROCS(0)
+	if n > 8 {
+		n = 8
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
 }
 
 // socket owns one bound UDP socket, its writer queue and its reader state.
@@ -136,12 +156,13 @@ func New(cfg Config) (*Server, error) {
 		cfg.Obs = obs.New(false)
 	}
 	s := &Server{
-		cfg:       cfg,
-		now:       time.Now,
-		obs:       cfg.Obs,
-		sessions:  make(map[uint32]*session),
-		byAddr:    make(map[string]*session),
-		batchSend: os.Getenv("XF_SEND_BATCH") != "0",
+		cfg:         cfg,
+		now:         time.Now,
+		obs:         cfg.Obs,
+		sessions:    make(map[uint32]*session),
+		byAddr:      make(map[string]*session),
+		batchSend:   os.Getenv("XF_SEND_BATCH") != "0",
+		packWorkers: defaultPackWorkers(),
 	}
 	if _, err := rand.Read(s.key[:]); err != nil {
 		return nil, fmt.Errorf("net: cookie key: %w", err)
@@ -451,18 +472,7 @@ func (s *Server) EndTick() {
 
 	packStart := time.Now()
 	now := s.now()
-	for _, sess := range sessions {
-		sess.mu.Lock()
-		if sess.closed {
-			sess.mu.Unlock()
-			continue
-		}
-		dgrams := sess.flushTick(tick, now)
-		sess.mu.Unlock()
-		for _, d := range dgrams {
-			sess.sock.sendOut(d)
-		}
-	}
+	s.packSessions(tick, now, sessions)
 	s.obs.SetGauge(obs.GaugeSendPackMicros, time.Since(packStart).Microseconds())
 
 	var highWater int64
@@ -474,6 +484,58 @@ func (s *Server) EndTick() {
 	s.obs.SetGauge(obs.GaugeSendQueueHighWater, highWater)
 
 	s.lastTick.Store(tick)
+}
+
+// packSessions flushes every session's tick traffic, sharded across packWorkers.
+// Sessions are independent and each worker takes a disjoint slice, so the only
+// shared state is the per-session lock and the socket writer queue.
+func (s *Server) packSessions(tick uint32, now time.Time, sessions []*session) {
+	workers := s.packWorkers
+	if workers > len(sessions) {
+		workers = len(sessions)
+	}
+	if workers <= 1 {
+		for _, sess := range sessions {
+			s.packSession(sess, tick, now)
+		}
+		return
+	}
+	chunk := (len(sessions) + workers - 1) / workers
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		lo := w * chunk
+		if lo >= len(sessions) {
+			break
+		}
+		hi := lo + chunk
+		if hi > len(sessions) {
+			hi = len(sessions)
+		}
+		wg.Add(1)
+		go func(part []*session) {
+			defer wg.Done()
+			for _, sess := range part {
+				s.packSession(sess, tick, now)
+			}
+		}(sessions[lo:hi])
+	}
+	wg.Wait()
+}
+
+// packSession flushes one session and enqueues its datagrams. The caller holds
+// no session lock; this is safe because a session belongs to exactly one worker
+// per tick.
+func (s *Server) packSession(sess *session, tick uint32, now time.Time) {
+	sess.mu.Lock()
+	if sess.closed {
+		sess.mu.Unlock()
+		return
+	}
+	dgrams := sess.flushTick(tick, now)
+	sess.mu.Unlock()
+	for _, d := range dgrams {
+		sess.sock.sendOut(d)
+	}
 }
 
 // Session returns an opaque handle for id, or nil if the session is gone.
