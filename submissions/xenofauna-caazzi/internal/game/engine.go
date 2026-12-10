@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -84,12 +85,27 @@ type Engine struct {
 	cellCursor []int32
 	items      []int32
 
+	// Snapshot send workers. Viewers are sharded across them every tick and
+	// each worker owns one scratch, so the send phase scales with cores.
+	workers int
+	shards  [][]*viewer
+	scratch []*viewScratch
+
+	// Single-threaded scratch for paths outside the send phase.
+	relBuf []byte
+	extBuf []byte
+}
+
+// viewScratch holds the frame buffers owned by one send worker. A worker
+// reuses them across ticks; nothing outlives the transport queues, which copy
+// the bytes they keep.
+type viewScratch struct {
 	relBuf     []byte
 	unrelBuf   []byte
 	chunk      []byte
-	leaveIDs   []uint32
-	extBuf     []byte
 	speciesBuf []byte
+	extBuf     []byte
+	leaveIDs   []uint32
 }
 
 type joinReq struct {
@@ -150,8 +166,27 @@ func New(cfg Config) (*Engine, error) {
 	}
 	e.nextID.Store(1)
 	e.initSpecies()
+	e.initSendWorkers()
 	srv.SetHandler(e)
 	return e, nil
+}
+
+// initSendWorkers sizes the parallel send pool. Eight workers saturate the
+// official 8-vCPU box; more would only add scheduling overhead.
+func (e *Engine) initSendWorkers() {
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 8 {
+		workers = 8
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	e.workers = workers
+	e.shards = make([][]*viewer, workers)
+	e.scratch = make([]*viewScratch, workers)
+	for i := range e.scratch {
+		e.scratch[i] = &viewScratch{}
+	}
 }
 
 // Run serves until ctx is cancelled.
@@ -249,9 +284,7 @@ func (e *Engine) tick() {
 
 	e.obs.Mark(obs.PhaseSend)
 	e.srv.BeginTick(tick)
-	for _, v := range e.viewers {
-		e.sendView(v, tick, moved, hx, hy, sendBeacon, beaconFlags)
-	}
+	e.sendAll(tick, moved, hx, hy, sendBeacon, beaconFlags)
 	e.obs.Mark(obs.PhaseSendPack)
 	e.srv.EndTick()
 	e.obs.SetGauge(obs.GaugePlayers, int64(len(e.viewers)))
@@ -401,35 +434,72 @@ func (e *Engine) buildSnapshot() {
 	}
 }
 
+// sendAll shards the viewers across the send workers and builds every
+// snapshot in parallel. Workers touch disjoint viewers and per-session
+// transport queues, so there is no shared mutable state besides atomics.
+func (e *Engine) sendAll(tick uint32, hotspotMoved bool, hx, hy float32, sendBeacon bool, beaconFlags uint8) {
+	if e.workers <= 1 || len(e.viewers) < 2 {
+		sc := e.scratch[0]
+		for _, v := range e.viewers {
+			e.sendView(v, sc, tick, hotspotMoved, hx, hy, sendBeacon, beaconFlags)
+		}
+		return
+	}
+	for i := range e.shards {
+		e.shards[i] = e.shards[i][:0]
+	}
+	n := 0
+	for _, v := range e.viewers {
+		w := n % e.workers
+		e.shards[w] = append(e.shards[w], v)
+		n++
+	}
+	var wg sync.WaitGroup
+	for w, vs := range e.shards {
+		if len(vs) == 0 {
+			continue
+		}
+		wg.Add(1)
+		go func(sc *viewScratch, vs []*viewer) {
+			defer wg.Done()
+			for _, v := range vs {
+				e.sendView(v, sc, tick, hotspotMoved, hx, hy, sendBeacon, beaconFlags)
+			}
+		}(e.scratch[w], vs)
+	}
+	wg.Wait()
+}
+
 // sendView builds one viewer's frames for tick. Reliable frames (INFO, LEAVE,
 // HOTSPOT) are queued first, then unreliable STATE chunks and TICK_END; the
 // transport packs reliable frames before unreliable ones in each snapshot.
-func (e *Engine) sendView(v *viewer, tick uint32, hotspotMoved bool, hx, hy float32, sendBeacon bool, beaconFlags uint8) {
+// sc is owned by the calling worker for the whole send phase.
+func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved bool, hx, hy float32, sendBeacon bool, beaconFlags uint8) {
 	p, ok := e.world.Player(v.playerID)
 	if !ok {
 		return
 	}
 
-	e.relBuf = e.relBuf[:0]
-	e.unrelBuf = e.unrelBuf[:0]
-	e.chunk = e.chunk[:0]
-	e.leaveIDs = e.leaveIDs[:0]
+	sc.relBuf = sc.relBuf[:0]
+	sc.unrelBuf = sc.unrelBuf[:0]
+	sc.chunk = sc.chunk[:0]
+	sc.leaveIDs = sc.leaveIDs[:0]
 
 	if v.needHotspot || hotspotMoved {
-		e.relBuf = proto.AppendHotspot(e.relBuf, tick, hx, hy, sim.HotspotRadius)
+		sc.relBuf = proto.AppendHotspot(sc.relBuf, tick, hx, hy, sim.HotspotRadius)
 		v.needHotspot = false
 	}
 
 	// Extension state travels on the reliable lane, before any INFO/LEAVE for
 	// this tick. The first view always carries the beacon and codex.
 	if sendBeacon || v.needBeacon {
-		e.extBuf = appendBeacon(e.extBuf[:0], e.beacon, e.stage, beaconFlags)
-		e.relBuf = append(e.relBuf, e.extBuf...)
+		sc.extBuf = appendBeacon(sc.extBuf[:0], e.beacon, e.stage, beaconFlags)
+		sc.relBuf = append(sc.relBuf, sc.extBuf...)
 		v.needBeacon = false
 	}
 	if v.codexDirty {
-		e.extBuf = appendCodex(e.extBuf[:0], &v.scan)
-		e.relBuf = append(e.relBuf, e.extBuf...)
+		sc.extBuf = appendCodex(sc.extBuf[:0], &v.scan)
+		sc.relBuf = append(sc.relBuf, sc.extBuf...)
 		v.codexDirty = false
 	}
 
@@ -472,40 +542,40 @@ func (e *Engine) sendView(v *viewer, tick uint32, hotspotMoved bool, hx, hy floa
 			}
 			v.seen[id] = tick
 			if !was {
-				e.relBuf = proto.AppendInfo(e.relBuf, id, e.names[q])
+				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
 				e.obs.Add(obs.CounterInfoFrames, 1)
-				e.appendRecord(tick, id, e.xs[q], e.ys[q])
+				e.appendRecord(sc, tick, id, e.xs[q], e.ys[q])
 				continue
 			}
 			if d2 <= near*near || (tick+id)%farEvery == 0 {
-				e.appendRecord(tick, id, e.xs[q], e.ys[q])
+				e.appendRecord(sc, tick, id, e.xs[q], e.ys[q])
 			}
 		}
 	}
-	e.flushChunk(tick)
+	e.flushChunk(sc, tick)
 
 	for id, seenTick := range v.seen {
 		if seenTick != tick {
-			e.leaveIDs = append(e.leaveIDs, id)
+			sc.leaveIDs = append(sc.leaveIDs, id)
 			delete(v.seen, id)
 		}
 	}
-	for len(e.leaveIDs) > 0 {
-		n := min(len(e.leaveIDs), leavePerMsg)
-		e.relBuf = proto.AppendLeave(e.relBuf, tick, e.leaveIDs[:n])
+	for len(sc.leaveIDs) > 0 {
+		n := min(len(sc.leaveIDs), leavePerMsg)
+		sc.relBuf = proto.AppendLeave(sc.relBuf, tick, sc.leaveIDs[:n])
 		e.obs.Add(obs.CounterLeaveFrames, 1)
-		e.leaveIDs = e.leaveIDs[n:]
+		sc.leaveIDs = sc.leaveIDs[n:]
 	}
 
 	if v.fresh || (tick+v.playerID)%speciesSnapEvery == 0 {
-		e.appendSpecies(v, tick)
+		e.appendSpecies(v, sc, tick)
 		v.fresh = false
 	}
 
-	e.unrelBuf = proto.AppendTickEnd(e.unrelBuf, tick, p.MoveSeq, p.X, p.Y, p.Flags, p.Layer)
+	sc.unrelBuf = proto.AppendTickEnd(sc.unrelBuf, tick, p.MoveSeq, p.X, p.Y, p.Flags, p.Layer)
 
-	e.sendReliable(v.sess, e.relBuf)
-	e.srv.SendUnreliableTo(v.sess, e.unrelBuf)
+	e.sendReliable(v.sess, sc.relBuf)
+	e.srv.SendUnreliableTo(v.sess, sc.unrelBuf)
 }
 
 // sendReliable forwards one reliable run to the transport handle.
@@ -513,34 +583,34 @@ func (e *Engine) sendReliable(sess *net.Session, frames []byte) {
 	e.srv.SendReliableTo(sess, frames)
 }
 
-func (e *Engine) appendRecord(tick uint32, id uint32, x, y float32) {
-	e.chunk = binary.LittleEndian.AppendUint32(e.chunk, id)
-	e.chunk = proto.AppendF32(e.chunk, x)
-	e.chunk = proto.AppendF32(e.chunk, y)
-	e.chunk = append(e.chunk, 0)
+func (e *Engine) appendRecord(sc *viewScratch, tick uint32, id uint32, x, y float32) {
+	sc.chunk = binary.LittleEndian.AppendUint32(sc.chunk, id)
+	sc.chunk = proto.AppendF32(sc.chunk, x)
+	sc.chunk = proto.AppendF32(sc.chunk, y)
+	sc.chunk = append(sc.chunk, 0)
 	e.obs.Add(obs.CounterStateRecords, 1)
-	if len(e.chunk)/proto.StateRecord >= statePerMsg {
-		e.flushChunk(tick)
+	if len(sc.chunk)/proto.StateRecord >= statePerMsg {
+		e.flushChunk(sc, tick)
 	}
 }
 
-func (e *Engine) flushChunk(tick uint32) {
-	if len(e.chunk) == 0 {
+func (e *Engine) flushChunk(sc *viewScratch, tick uint32) {
+	if len(sc.chunk) == 0 {
 		return
 	}
-	e.unrelBuf = proto.AppendState(e.unrelBuf, tick, e.chunk)
-	e.chunk = e.chunk[:0]
+	sc.unrelBuf = proto.AppendState(sc.unrelBuf, tick, sc.chunk)
+	sc.chunk = sc.chunk[:0]
 	e.obs.Add(obs.CounterStateFrames, 1)
 }
 
 // appendSpecies adds the creatures within 200 units of v to the unreliable
 // run, up to 64 records per 0xA1 frame. It runs at 5 Hz per viewer.
-func (e *Engine) appendSpecies(v *viewer, tick uint32) {
+func (e *Engine) appendSpecies(v *viewer, sc *viewScratch, tick uint32) {
 	p, ok := e.world.Player(v.playerID)
 	if !ok {
 		return
 	}
-	e.speciesBuf = e.speciesBuf[:0]
+	sc.speciesBuf = sc.speciesBuf[:0]
 	n := 0
 	for i := range e.creatures {
 		c := &e.creatures[i]
@@ -549,22 +619,22 @@ func (e *Engine) appendSpecies(v *viewer, tick uint32) {
 		if dx*dx+dy*dy > speciesViewRange*speciesViewRange {
 			continue
 		}
-		e.speciesBuf = binary.LittleEndian.AppendUint16(e.speciesBuf, c.id)
-		e.speciesBuf = append(e.speciesBuf, c.kind, c.variant)
-		e.speciesBuf = proto.AppendF32(e.speciesBuf, c.x)
-		e.speciesBuf = proto.AppendF32(e.speciesBuf, c.y)
-		e.speciesBuf = append(e.speciesBuf, c.state, c.face)
+		sc.speciesBuf = binary.LittleEndian.AppendUint16(sc.speciesBuf, c.id)
+		sc.speciesBuf = append(sc.speciesBuf, c.kind, c.variant)
+		sc.speciesBuf = proto.AppendF32(sc.speciesBuf, c.x)
+		sc.speciesBuf = proto.AppendF32(sc.speciesBuf, c.y)
+		sc.speciesBuf = append(sc.speciesBuf, c.state, c.face)
 		e.obs.Add(obs.CounterSpeciesRecords, 1)
 		n++
 		if n == speciesPerFrame {
-			e.unrelBuf = appendSpeciesFrame(e.unrelBuf, tick, e.speciesBuf)
+			sc.unrelBuf = appendSpeciesFrame(sc.unrelBuf, tick, sc.speciesBuf)
 			e.obs.Add(obs.CounterSpeciesFrames, 1)
-			e.speciesBuf = e.speciesBuf[:0]
+			sc.speciesBuf = sc.speciesBuf[:0]
 			n = 0
 		}
 	}
 	if n > 0 {
-		e.unrelBuf = appendSpeciesFrame(e.unrelBuf, tick, e.speciesBuf)
+		sc.unrelBuf = appendSpeciesFrame(sc.unrelBuf, tick, sc.speciesBuf)
 		e.obs.Add(obs.CounterSpeciesFrames, 1)
 	}
 }

@@ -205,8 +205,9 @@ func TestSpeciesSnapshotRange(t *testing.T) {
 		{id: 3, kind: kindGrazer, x: 1201, y: 1000}, // out
 	}
 	v := &viewer{playerID: 1}
-	e.appendSpecies(v, 5)
-	if len(e.unrelBuf) != 2+1+4+1+2*speciesRecord {
-		t.Fatalf("species run %d bytes, want two records", len(e.unrelBuf))
+	sc := &viewScratch{}
+	e.appendSpecies(v, sc, 5)
+	if len(sc.unrelBuf) != 2+1+4+1+2*speciesRecord {
+		t.Fatalf("species run %d bytes, want two records", len(sc.unrelBuf))
 	}
 }
