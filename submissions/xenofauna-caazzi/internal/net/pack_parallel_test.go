@@ -67,18 +67,24 @@ func TestEndTickSerialFallback(t *testing.T) {
 
 // BenchmarkPackSessions compares serial and parallel pack for a 10,000-session
 // tick with one 1 KiB unreliable frame per session, the shape of a real tick
-// near the target scale.
+// near the target scale. Sessions are spread over 16 sockets like production,
+// so workers do not contend on a single writer channel.
 func BenchmarkPackSessions(b *testing.B) {
 	const nsess = 10000
+	const nsock = 16
 	frames := stateFrame(1000)
 	for _, workers := range []int{1, defaultPackWorkers()} {
 		b.Run(fmt.Sprintf("workers=%d", workers), func(b *testing.B) {
 			s := newTestServer(nil)
 			s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
 			s.packWorkers = workers
-			sock := &socket{server: s, out: make(chan outbound, nsess+8)}
+			socks := make([]*socket, nsock)
+			for i := range socks {
+				socks[i] = &socket{server: s, out: make(chan outbound, nsess/nsock+64)}
+			}
 			sessions := make([]*session, 0, nsess)
 			for i := 0; i < nsess; i++ {
+				sock := socks[i%nsock]
 				sess := newSession(uint32(i+1), testAddr("203.0.113.80", 46000+i), sock, uint64(i+1), testNow)
 				sess.pendingUnrel = append(sess.pendingUnrel, frames...)
 				sessions = append(sessions, sess)
@@ -95,8 +101,10 @@ func BenchmarkPackSessions(b *testing.B) {
 				}
 				b.StartTimer()
 				s.packSessions(uint32(i), testNow, sessions)
-				for len(sock.out) > 0 {
-					s.release(<-sock.out)
+				for _, sock := range socks {
+					for len(sock.out) > 0 {
+						s.release(<-sock.out)
+					}
 				}
 			}
 		})
