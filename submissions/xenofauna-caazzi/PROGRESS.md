@@ -224,3 +224,40 @@ and 0/400 wrong, USE balances and timing 0/3,682 wrong, too-early USE 0/339,
 layer and terrain 0/481,280 and 0/481,282 wrong, illegal LAYER 0/353, 0
 protocol violations, odds within 5 sigma. This is the evidence for the PR;
 the official benchmark box is still unmeasured.
+
+### Telemetry, baseline and local scale limit
+
+The observability pass is complete and independently verified.
+
+- `internal/obs` ships the phase histograms, atomic counters and gauges, a
+  once-per-second immutable snapshot, `/metrics`, private pprof, a `SIGUSR1`
+  JSON dump and the optional heartbeat. The tick path is single-writer and
+  allocation-free except for one snapshot per published second.
+- The engine marks `inbound`, `movement`, `snapshot`, `hotspot`, `species` and
+  `send`; the transport counts datagrams, bytes, handshake and malformed
+  rejects, and reliable acks, resends, backlog and oldest inflight age.
+- The client keeps a 240-sample frame ring, reports p50/p95/p99 in the debug
+  overlay, and publishes `window.__xfPerf` once per second.
+- `scripts/bench.sh` archives a run with manifest, bot output, before/after
+  metrics and the `SIGUSR1` dump; `scripts/bench-diff.sh` prints deltas and
+  supports `--fail-on-regression`. `bench-results/` is ignored.
+
+Verifier evidence: scope and frozen files PASS, `make check` PASS, default
+20-bot PASS, telemetry surface PASS, 200-bot with telemetry
+`CONFORMANT` (jitter p95 4 / p99 6 ms, input p95 52 ms, visibility 100% of
+388,626 checks, 0 violations), client `__xfPerf` PASS, bench tooling PASS.
+
+Measured baseline, 200 bots for 120 s with telemetry on:
+
+- server tick p50 2 ms, p95 5 ms, p99 10 ms, max 12.7 ms; 0 missed ticks
+- phases p50: inbound 50 us, movement 50 us, hotspot 50 us, species 50 us,
+  snapshot 1 ms, send 2 ms; reliable phase unused
+- 15% of one core, 10.5 MB heap, 41 goroutines
+- 2.7 KB/s and 24 datagrams/s per player, 0 reliable resends, 0 backlog
+
+Local scale probe, 2,000 bots on the same 2-core host: the bot is cheap
+(55% of one core), but the server cannot hold 20 Hz. Tick p50 50 ms, p95
+155 ms, 8.43% missed ticks, score 0. A CPU profile during the hold shows 60%
+of server CPU in UDP `sendto` across the write loops, 17.7% in `sendView` and
+5.5% in `flushTick`. The host is the immediate limit; the send syscall count
+is the first optimization target for 5,000-scale headroom.

@@ -64,6 +64,29 @@ The server must bind UDP ports 7000 through 7015 within 30 seconds.
 make check
 ```
 
+## Measurement
+
+The server and client both expose local telemetry; neither changes the wire
+protocol or the disabled path.
+
+- `XF_METRICS=127.0.0.1:6060` serves Prometheus text at `/metrics` and Go
+  profiles at `/debug/pprof/`.
+- `XF_HEARTBEAT=10s` is the default one-line JSON heartbeat; set `off` to
+  disable it. `SIGUSR1` writes one JSON snapshot with phase percentiles and
+  counters.
+- `make bench` runs the official bot and archives
+  `bench-results/<UTC>_<sha>/` with a manifest, bot output, metrics and logs.
+  `scripts/bench-diff.sh` compares two runs. The browser exposes
+  `window.__xfPerf` and a frame-time line in the debug overlay.
+
+Baseline on the 2-core development host, 200 bots for 120 s, telemetry on and
+conformant: server tick p50 2 ms, p95 5 ms, p99 10 ms, max 12.7 ms; snapshot
+phase p50 1 ms; send phase p50 2 ms; 15% of one core; 2.7 KB/s and 24
+datagrams/s per player; 0 reliable resends and 0 backlog. A 2,000-bot probe on
+the same host saturates UDP send syscalls and misses ticks, so the 200-bot gate
+is a regression baseline, not a scale forecast; the official benchmark box is
+the scale measurement.
+
 ## Layout
 
 | Path | Purpose |
