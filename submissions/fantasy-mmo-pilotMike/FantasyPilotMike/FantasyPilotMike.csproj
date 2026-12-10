@@ -21,11 +21,9 @@
     <ItemGroup>
         <Content Include="..\data\core.json" Link="data\core.json" CopyToOutputDirectory="PreserveNewest" />
         <Content Include="..\terrain.txt" Link="terrain.txt" CopyToOutputDirectory="PreserveNewest" />
-        <None Remove="appsettings.json" />
         <Content Include="appsettings.json">
           <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
-        <None Remove="appsettings.Development.json" />
         <Content Include="appsettings.Development.json">
           <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
