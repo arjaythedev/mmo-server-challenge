@@ -30,7 +30,7 @@ const (
 	cellSize    = float32(25)
 	gridSide    = int(sim.WorldSize / cellSize) // 400
 	gridCells   = gridSide * gridSide
-	statePerMsg = 100
+	statePerMsg = 95 // 95 * 13 bytes leaves room for TICK_END in the same datagram
 	leavePerMsg = 256
 )
 
@@ -44,7 +44,9 @@ type Config struct {
 }
 
 // Engine implements net.Handler. World and viewer state are owned by the tick
-// goroutine; Join runs on a socket reader and only appends to a small queue.
+// goroutine; the send phase hands disjoint viewer shards to short-lived workers
+// that only read the snapshot. Join runs on a socket reader and only appends to
+// a small queue.
 type Engine struct {
 	cfg   Config
 	world *sim.World
@@ -438,6 +440,9 @@ func (e *Engine) buildSnapshot() {
 // snapshot in parallel. Workers touch disjoint viewers and per-session
 // transport queues, so there is no shared mutable state besides atomics.
 func (e *Engine) sendAll(tick uint32, hotspotMoved bool, hx, hy float32, sendBeacon bool, beaconFlags uint8) {
+	if e.workers == 0 {
+		e.initSendWorkers()
+	}
 	if e.workers <= 1 || len(e.viewers) < 2 {
 		sc := e.scratch[0]
 		for _, v := range e.viewers {
