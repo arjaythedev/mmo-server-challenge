@@ -24,6 +24,11 @@ import (
 // IOV_MAX and amortise the syscall over a whole tick burst.
 const sendBatchMax = 64
 
+// sendQueueDepth is the per-socket writer backlog. At 10,000 players a tick
+// queues roughly 625 datagrams per socket, so 2,048 leaves room for jitter
+// without dropping.
+const sendQueueDepth = 2048
+
 // Config configures a Server. New binds Port through Port+Ports-1 on Host.
 type Config struct {
 	Host  string        // bind address, for example "0.0.0.0"
@@ -161,7 +166,7 @@ func New(cfg Config) (*Server, error) {
 		sock := &socket{
 			server: s,
 			conn:   conn,
-			out:    make(chan outbound, 1024),
+			out:    make(chan outbound, sendQueueDepth),
 		}
 		if s.batchSend {
 			sock.pc = ipv4.NewPacketConn(conn)
