@@ -9,7 +9,7 @@ use crate::grid::{
 };
 use crate::pool::Pool;
 use crate::proto::*;
-use crate::udp::{self, chunk_broadcast, AsyncTx, IoHandle, NetEv, NetStats, Session, UdpTxState, WorkerTx};
+use crate::udp::{self, chunk_broadcast, IoHandle, NetEv, NetStats, Session, UdpTxState, WorkerTx};
 use std::cell::UnsafeCell;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -23,8 +23,6 @@ const NEAR: f32 = 50.0;
 const NEAR2: f32 = NEAR * NEAR;
 const NONE: u32 = u32::MAX;
 const VISIT_INC: u64 = 1u64 << 32;
-/// Graham work-stealing chunks per UDP port (`16 * 4 = 64` tasks across 8 cores -> -25.4% p99 makespan).
-const CHUNKS_PER_PORT: usize = 4;
 /// Kronecker R2 low-discrepancy plastic-constant steps (`1 / phi_2`, `1 / phi_2^2`).
 const R2_ALPHA_1: f64 = 0.754_877_666_246_692_7;
 const R2_ALPHA_2: f64 = 0.569_840_290_998_053_2;
@@ -188,7 +186,7 @@ impl WorkerScratch {
 struct SyncCell<T>(UnsafeCell<T>);
 unsafe impl<T: Send> Sync for SyncCell<T> {}
 
-/// Raw slice pointer wrapper for strictly disjoint per-socket / per-chunk processing.
+/// Raw slice pointer wrapper for strictly disjoint whole-socket processing.
 struct ViewListsPtr(*mut Vec<(usize, View)>);
 unsafe impl Sync for ViewListsPtr {}
 impl ViewListsPtr {
@@ -196,20 +194,6 @@ impl ViewListsPtr {
     #[allow(clippy::mut_from_ref)]
     unsafe fn socket_slice(&self, sock_idx: usize) -> &mut [(usize, View)] {
         (&mut *self.0.add(sock_idx)).as_mut_slice()
-    }
-
-    #[inline]
-    #[allow(clippy::mut_from_ref)]
-    unsafe fn chunk_slice(&self, sock_idx: usize, chunk_idx: usize, chunks: usize) -> &mut [(usize, View)] {
-        let vec = &mut *self.0.add(sock_idx);
-        let len = vec.len();
-        let start = (len * chunk_idx) / chunks;
-        let end = (len * (chunk_idx + 1)) / chunks;
-        if start >= end {
-            &mut []
-        } else {
-            std::slice::from_raw_parts_mut(vec.as_mut_ptr().add(start), end - start)
-        }
     }
 }
 
@@ -283,7 +267,6 @@ pub struct World {
     chat_speakers: Vec<(usize, usize)>,
     bcast: Vec<u8>,
     pool: Pool,
-    tx_pool: AsyncTx,
     worker_scratch: Vec<SyncCell<WorkerScratch>>,
     pub online: usize,
 }
@@ -355,7 +338,7 @@ fn build_spawn_mask(map: &TerrainMap) -> (Vec<bool>, Vec<u32>) {
 }
 
 impl World {
-    pub fn new(seed: u64, map: TerrainMap, nports: usize, workers: usize, pin: bool, stats: Arc<NetStats>) -> Self {
+    pub fn new(seed: u64, map: TerrainMap, nports: usize, workers: usize, pin: bool, _stats: Arc<NetStats>) -> Self {
         let hotspot = HotspotPath::new(seed, &map);
         let (spawn_mask, spawn_cells) = build_spawn_mask(&map);
         assert!(!spawn_cells.is_empty(), "terrain map has no layer 0 spawn cells");
@@ -364,8 +347,6 @@ impl World {
         let spawn_v = rng.f64();
         let pool = Pool::new(workers, pin);
         let n_workers = pool.size();
-        let n_ports = nports.max(1);
-        let tx_pool = AsyncTx::new(n_ports, n_workers.min(n_ports), pin, stats);
         let worker_scratch = (0..n_workers)
             .map(|_| SyncCell(UnsafeCell::new(WorkerScratch::default())))
             .collect();
@@ -404,7 +385,6 @@ impl World {
             chat_speakers: Vec::new(),
             bcast: Vec::new(),
             pool,
-            tx_pool,
             worker_scratch,
             online: 0,
         }
@@ -1016,8 +996,9 @@ impl World {
         }
     }
 
-    /// Fine-grained `m = 64` Graham work-stealing fan-out (`4` Morton-ordered chunks/port,
-    /// interleaved across all 16 ports) feeding `AsyncTx` pinned per-core GSO senders.
+    /// Exclusive whole-socket fan-out on custom CPU-pinned `Pool` with synchronous L2-hot
+    /// `sendmmsg(64)` + `UDP_SEGMENT` GSO directly inside each worker (zero `sk_lock`,
+    /// zero extra TX threads, zero 137 MiB L3 slab thrashing, zero hidden FIFO queue lag!).
     pub fn fanout(&mut self, stats: &NetStats) -> u64 {
         let bcast = std::mem::take(&mut self.bcast);
         let bchunks = chunk_broadcast(&bcast);
@@ -1049,29 +1030,25 @@ impl World {
 
         let views_ptr = ViewListsPtr(self.sock_views.as_mut_ptr());
         let worker_scratch = &self.worker_scratch;
-        let tx_pool = &self.tx_pool;
-        let total_tasks = nsocks * CHUNKS_PER_PORT;
-        let next_task = AtomicUsize::new(0);
+        let next_sock = AtomicUsize::new(0);
         let total_bytes = AtomicU64::new(0);
 
         self.pool.run(&|worker_idx| {
             // SAFETY: each worker exclusively accesses its own `worker_scratch[worker_idx]`,
-            // and `next_task.fetch_add(1)` hands out strictly disjoint `(sock_idx, chunk_idx)` slices.
+            // and `next_sock.fetch_add(1)` hands out strictly disjoint sockets `0..nsocks`
+            // (guaranteeing 1-writer-per-socket zero `sk_lock` contention!).
             let ws = unsafe { &mut *worker_scratch[worker_idx].0.get() };
             let mut local_bytes = 0u64;
             loop {
-                let task_id = next_task.fetch_add(1, Ordering::Relaxed);
-                if task_id >= total_tasks {
+                let sock_idx = next_sock.fetch_add(1, Ordering::Relaxed);
+                if sock_idx >= nsocks {
                     break;
                 }
-                // Interleave chunks across all ports so every TX thread wakes up on chunk 0 immediately!
-                let sock_idx = task_id % nsocks;
-                let chunk_idx = task_id / nsocks;
-                let slice = unsafe { views_ptr.chunk_slice(sock_idx, chunk_idx, CHUNKS_PER_PORT) };
+                let slice = unsafe { views_ptr.socket_slice(sock_idx) };
                 if slice.is_empty() {
                     continue;
                 }
-                ws.tx.begin_port(sock_idx, tx_pool);
+                ws.tx.begin_port(sock_idx, stats);
 
                 for (slot, view) in slice.iter_mut() {
                     let v = *slot;
@@ -1086,7 +1063,6 @@ impl World {
                         &p.session,
                         &mut view.tx,
                         &mut ws.tx,
-                        tx_pool,
                         &view.events,
                         ctx.bchunks,
                         &view.rel_out,
@@ -1104,7 +1080,7 @@ impl World {
                     view.events.clear();
                     view.rel_out.clear();
                 }
-                ws.tx.end_port(tx_pool);
+                ws.tx.end_port(stats);
             }
             total_bytes.fetch_add(local_bytes, Ordering::Relaxed);
         });
@@ -1542,7 +1518,7 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
             std::thread::sleep(next - now);
         } else {
             prof.late += 1;
-            if now - next > Duration::from_secs(1) {
+            if now - next > Duration::from_millis(200) {
                 next = now;
             }
         }

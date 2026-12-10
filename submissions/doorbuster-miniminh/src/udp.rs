@@ -1,26 +1,24 @@
 //! High-performance lock-free RX/TX UDP transport implementing the frozen v1
 //! wire format (docs/PROTOCOL.md).
 //!
-//! - 16 IO threads (one per port) own incoming datagrams, handshakes, OOO
-//!   reliable reassembly, rate limiting, and idle timeouts.
-//! - Zero-mutex hot path: IO threads publish `peer_ack` and `recv_next` via
-//!   atomics; each player's reliable TX resend queue lives in its own `View`
-//!   (owned by the fan-out pass).
-//! - DirectPacker packs reliable chunks, raw contiguous 13-byte STATE slices,
-//!   and TICK_END straight into pooled DGRAM_MAX-byte buffers with zero double
-//!   buffering, then flushes via thread-local zero-alloc `sendmmsg` + UDP GSO
-//!   on Linux (and tight `send_to` on macOS).
+//! - 2 paced RX threads sweep 8 ports each with `recvmmsg(512)` (zero steady-state
+//!   epoll wakeups, O(1) generation-counter rate-limit resets, zero HashMap walks).
+//! - Zero-mutex hot path: RX threads publish `peer_ack` and `recv_next` via atomics;
+//!   each player's reliable TX resend queue lives exclusively in its own `View`.
+//! - Synchronous L2-hot `WorkerTx` + `DirectPacker` packs reliable chunks, raw
+//!   contiguous 13-byte `STATE` spans, and `TICK_END` straight into a single
+//!   ~537 KiB L2-resident per-worker slab and flushes every 64 clients via
+//!   `sendmmsg(64)` + static-`cmsg` `UDP_SEGMENT` GSO directly on each worker's
+//!   exclusive UDP sockets (zero `sk_lock`, zero extra TX threads, zero L3 thrash).
 
 use crate::proto::{for_each_frame, parse_client, CMsg, STATE_RECORD, S_STATE, S_TICK_END};
-use mio::net::UdpSocket as MioUdp;
-use mio::{Events, Interest, Poll, Token, Waker};
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::BuildHasher;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const K_HELLO: u8 = 1;
@@ -45,20 +43,18 @@ const RESEND_TICKS: u32 = 6;
 const REL_BUDGET: usize = 24 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 const NEVER: u32 = u32::MAX;
-const SOCK_BUF: usize = 64 << 20;
-#[cfg(target_os = "linux")]
+const SOCK_BUF: usize = 128 << 20;
+/// `sendmmsg` batch size & per-worker L2-hot flush threshold (64 clients per flush).
 const BATCH: usize = 64;
+/// Paced RX sweep interval when sockets are idle (eliminates steady-state epoll churn).
+const RX_PACE: Duration = Duration::from_millis(3);
 /// Max UDP GSO segments per `sendmmsg` entry (44 * 1400 = 61,600 B < 65,507 B IPv4 UDP max).
 #[cfg(target_os = "linux")]
 const MAX_GSO_SEGS: usize = 44;
 /// Max protocol segments per snapshot (`nseg` is u8).
 const MAX_SNAP_SEGS: usize = 255;
-/// Pre-allocated contiguous payload slab per async TX block (~1.07 MiB).
-const SLAB_BYTES: usize = 768 * DGRAM_MAX;
-/// Flush threshold per TX block (keeps microbursts smooth & pipelines TX with fanout).
-const BLOCK_CLIENTS: usize = 128;
-/// Bounded ring depth per UDP port (sized for 4 concurrent Graham chunks/port + in-flight TX).
-const RING_DEPTH: usize = 8;
+/// Single reusable L2-resident payload slab per fan-out worker (~537 KiB fits in L2 cache!).
+const SLAB_BYTES: usize = 384 * DGRAM_MAX;
 
 static NEXT_CONN: AtomicU32 = AtomicU32::new(1);
 
@@ -86,17 +82,15 @@ pub enum NetEv {
 pub struct IoHandle {
     pub inbox: Mutex<Vec<NetEv>>,
     flush: AtomicBool,
-    waker: Waker,
 }
 
 impl IoHandle {
-    fn new(waker: Waker) -> Self {
-        IoHandle { inbox: Mutex::new(Vec::with_capacity(1024)), flush: AtomicBool::new(false), waker }
+    fn new() -> Self {
+        IoHandle { inbox: Mutex::new(Vec::with_capacity(1024)), flush: AtomicBool::new(false) }
     }
 
     pub fn tick_flush(&self) {
         self.flush.store(true, Ordering::Relaxed);
-        let _ = self.waker.wake();
     }
 
     fn take_flush(&self) -> bool {
@@ -223,20 +217,16 @@ pub fn start(
 
     let mut handles = Vec::with_capacity(n_rx);
     for (g_idx, group) in groups.into_iter().enumerate() {
-        let poll = Poll::new()?;
-        let waker = Waker::new(poll.registry(), Token(usize::MAX))?;
-        let h = Arc::new(IoHandle::new(waker));
+        let h = Arc::new(IoHandle::new());
         handles.push(h.clone());
 
         let mut io_ports = Vec::with_capacity(group.len());
-        for (local_i, (sock_idx, s)) in group.into_iter().enumerate() {
-            let mut sock = MioUdp::from_std(s);
-            poll.registry().register(&mut sock, Token(local_i), Interest::READABLE)?;
-            io_ports.push(IoThread::new(sock_idx, sock, h.clone(), stats.clone(), secret.clone()));
+        for (sock_idx, s) in group.into_iter() {
+            io_ports.push(IoThread::new(sock_idx, s, stats.clone(), secret.clone()));
         }
         std::thread::Builder::new()
             .name(format!("udp-rx-{g_idx}"))
-            .spawn(move || run_rx_group(io_ports, h, poll))?;
+            .spawn(move || run_rx_group(io_ports, h))?;
     }
     Ok(handles)
 }
@@ -354,6 +344,7 @@ struct Local {
     conn: u32,
     nonce: u64,
     last_rx: Instant,
+    tick_gen: u32,
     msgs: u32,
     bytes: usize,
     recv_next: u32,
@@ -362,42 +353,33 @@ struct Local {
 
 struct IoThread {
     idx: usize,
-    sock: MioUdp,
-    h: Arc<IoHandle>,
+    sock: UdpSocket,
     stats: Arc<NetStats>,
     secret: RandomState,
     sessions: HashMap<SocketAddr, Local>,
     inbox: Vec<NetEv>,
+    cur_tick_gen: u32,
     t0: Instant,
 }
 
 impl IoThread {
-    fn new(idx: usize, sock: MioUdp, h: Arc<IoHandle>, stats: Arc<NetStats>, secret: RandomState) -> Self {
+    fn new(idx: usize, sock: UdpSocket, stats: Arc<NetStats>, secret: RandomState) -> Self {
         IoThread {
             idx,
             sock,
-            h,
             stats,
             secret,
             sessions: HashMap::with_capacity(2048),
             inbox: Vec::with_capacity(512),
+            cur_tick_gen: 1,
             t0: Instant::now(),
         }
     }
 
     #[inline]
     fn reset_rate_limits(&mut self) {
-        for l in self.sessions.values_mut() {
-            l.msgs = 0;
-            l.bytes = 0;
-        }
-    }
-
-    #[inline]
-    fn flush_inbox(&mut self) {
-        if !self.inbox.is_empty() {
-            self.h.inbox.lock().unwrap().append(&mut self.inbox);
-        }
+        // O(1) generation bump: zero 20k-session HashMap walks every tick!
+        self.cur_tick_gen = self.cur_tick_gen.wrapping_add(1);
     }
 
     #[inline]
@@ -416,43 +398,45 @@ impl IoThread {
     }
 
     #[cfg(target_os = "linux")]
-    fn drain_socket(&mut self, rx_batch: &mut LinuxRxBatch, now: Instant) {
+    fn drain_socket(&mut self, rx_batch: &mut LinuxRxBatch, now: Instant) -> usize {
         use std::os::fd::AsRawFd;
         let fd = self.sock.as_raw_fd();
+        let cap = rx_batch.msgs.len();
         let mut total_bytes = 0u64;
-        // Drain until recvmmsg(MSG_DONTWAIT) observes EAGAIN (n == 0) to
-        // satisfy mio's edge-triggered (EPOLLET) readability contract.
+        let mut total_pkts = 0usize;
         loop {
             let n = rx_batch.recv(fd);
             if n == 0 {
                 break;
             }
+            total_pkts += n;
             for i in 0..n {
                 if let Some((data, addr)) = rx_batch.get(i) {
                     total_bytes += data.len() as u64;
                     self.on_datagram(data, addr, now);
                 }
             }
-            if self.inbox.len() >= 256 {
-                self.flush_inbox();
+            // Socket drained when n < cap — avoid a wasted trailing EAGAIN syscall!
+            if n < cap {
+                break;
             }
         }
         if total_bytes > 0 {
             self.stats.bytes_in.fetch_add(total_bytes, Ordering::Relaxed);
         }
+        total_pkts
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn drain_socket(&mut self, buf: &mut [u8], now: Instant) {
+    fn drain_socket(&mut self, buf: &mut [u8], now: Instant) -> usize {
         let mut total_bytes = 0u64;
+        let mut total_pkts = 0usize;
         loop {
             match self.sock.recv_from(buf) {
                 Ok((n, addr)) => {
                     total_bytes += n as u64;
+                    total_pkts += 1;
                     self.on_datagram(&buf[..n], addr, now);
-                    if self.inbox.len() >= 256 {
-                        self.flush_inbox();
-                    }
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
@@ -462,6 +446,7 @@ impl IoThread {
         if total_bytes > 0 {
             self.stats.bytes_in.fetch_add(total_bytes, Ordering::Relaxed);
         }
+        total_pkts
     }
 
     fn sweep(&mut self, now: Instant) {
@@ -539,6 +524,7 @@ impl IoThread {
                         conn,
                         nonce,
                         last_rx: now,
+                        tick_gen: self.cur_tick_gen,
                         msgs: 0,
                         bytes: 0,
                         recv_next: 1,
@@ -560,6 +546,11 @@ impl IoThread {
                     return;
                 }
                 l.last_rx = now;
+                if l.tick_gen != self.cur_tick_gen {
+                    l.tick_gen = self.cur_tick_gen;
+                    l.msgs = 0;
+                    l.bytes = 0;
+                }
                 l.bytes += d.len();
                 l.s.peer_ack.fetch_max(pd.ack, Ordering::Release);
 
@@ -632,39 +623,51 @@ fn deliver(body: &[u8], conn: u32, inbox: &mut Vec<NetEv>, count: &mut u32) -> b
     }
 }
 
-fn run_rx_group(mut ports: Vec<IoThread>, h: Arc<IoHandle>, mut poll: Poll) {
-    let mut events = Events::with_capacity(64);
+fn run_rx_group(mut ports: Vec<IoThread>, h: Arc<IoHandle>) {
     let mut last_sweep = Instant::now();
     #[cfg(not(target_os = "linux"))]
     let mut buf = vec![0u8; 65536];
     #[cfg(target_os = "linux")]
-    let mut rx_batch = LinuxRxBatch::new(64);
+    let mut rx_batch = LinuxRxBatch::new(512);
 
     loop {
-        let _ = poll.poll(&mut events, Some(Duration::from_millis(20)));
         let now = Instant::now();
         if h.take_flush() {
             for p in &mut ports {
                 p.reset_rate_limits();
             }
         }
-        for ev in &events {
-            let idx = ev.token().0;
-            if idx < ports.len() {
-                #[cfg(target_os = "linux")]
-                ports[idx].drain_socket(&mut rx_batch, now);
-                #[cfg(not(target_os = "linux"))]
-                ports[idx].drain_socket(&mut buf, now);
+        let mut total_pkts = 0usize;
+        for p in &mut ports {
+            #[cfg(target_os = "linux")]
+            {
+                total_pkts += p.drain_socket(&mut rx_batch, now);
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                total_pkts += p.drain_socket(&mut buf, now);
             }
         }
-        if now - last_sweep >= Duration::from_millis(100) {
+        if now - last_sweep >= Duration::from_millis(500) {
             last_sweep = now;
             for p in &mut ports {
                 p.sweep(now);
             }
         }
-        for p in &mut ports {
-            p.flush_inbox();
+        // Single batched inbox lock per sweep across all 8 ports on this RX thread!
+        let has_ev = ports.iter().any(|p| !p.inbox.is_empty());
+        if has_ev {
+            let mut dst = h.inbox.lock().unwrap();
+            for p in &mut ports {
+                if !p.inbox.is_empty() {
+                    dst.append(&mut p.inbox);
+                }
+            }
+        }
+        if total_pkts < 256 {
+            std::thread::sleep(RX_PACE);
+        } else {
+            std::thread::yield_now();
         }
     }
 }
@@ -750,35 +753,13 @@ impl LinuxRxBatch {
     }
 }
 
-// ------------------------------------------------------------ send side (async paced slab GSO)
+// ------------------------------------------------------------ send side (synchronous L2-hot direct GSO)
 
 #[derive(Clone, Copy)]
 struct Delivery {
     addr: SocketAddr,
     off: usize,
     len: usize,
-}
-
-struct TxBlock {
-    port: usize,
-    payload: Vec<u8>,
-    deliveries: Vec<Delivery>,
-}
-
-impl TxBlock {
-    fn new(port: usize) -> Self {
-        TxBlock {
-            port,
-            payload: Vec::with_capacity(SLAB_BYTES),
-            deliveries: Vec::with_capacity(BLOCK_CLIENTS),
-        }
-    }
-
-    #[inline]
-    fn clear(&mut self) {
-        self.payload.clear();
-        self.deliveries.clear();
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -798,7 +779,7 @@ impl Default for LinuxTxScratch {
         const SOL_UDP: libc::c_int = 17;
         const UDP_SEGMENT: libc::c_int = 103;
         let mut cmsgs = vec![[0u64; 4]; BATCH];
-        // Pre-build static SOL_UDP / UDP_SEGMENT cmsg headers once per sender thread
+        // Pre-build static SOL_UDP / UDP_SEGMENT cmsg headers once per worker thread
         // (eliminates per-datagram zeroing & CMSG_FIRSTHDR construction on the hot path).
         for slot in &mut cmsgs {
             unsafe {
@@ -824,200 +805,82 @@ impl Default for LinuxTxScratch {
     }
 }
 
-// SAFETY: `LinuxTxScratch` is owned exclusively by one sender thread and its transient
+// SAFETY: `LinuxTxScratch` is owned exclusively by one fan-out worker and its transient
 // pointers are populated and consumed within a single `flush_batch_linux` call.
 #[cfg(target_os = "linux")]
 unsafe impl Send for LinuxTxScratch {}
 
-struct SenderState {
-    ready: VecDeque<TxBlock>,
-    free_by_port: Vec<Vec<TxBlock>>,
-    shutdown: bool,
-}
-
-struct SenderGroup {
-    st: Mutex<SenderState>,
-    cv_ready: Condvar,
-    cv_free: Condvar,
-}
-
-/// Decoupled asynchronous per-port UDP TX pool.
-/// Each port has a bounded `RING_DEPTH`-block slab ring owned strictly by one dedicated
-/// `SenderGroup` thread (zero `sk_lock` contention, strict per-port ordering, overlapped
-/// kernel `sendmmsg` + `UDP_SEGMENT` GSO transmission across the full 50 ms tick window!).
-pub struct AsyncTx {
-    n_ports: usize,
-    groups: Vec<Arc<SenderGroup>>,
-    port_group: Vec<usize>,
-    handles: Vec<std::thread::JoinHandle<()>>,
-}
-
-impl AsyncTx {
-    pub fn new(n_ports: usize, n_senders: usize, pin: bool, stats: Arc<NetStats>) -> Self {
-        let n_ports = n_ports.max(1);
-        let n_groups = n_senders.clamp(1, n_ports);
-        let mut groups = Vec::with_capacity(n_groups);
-        for _ in 0..n_groups {
-            groups.push(Arc::new(SenderGroup {
-                st: Mutex::new(SenderState {
-                    ready: VecDeque::with_capacity(n_ports * RING_DEPTH),
-                    free_by_port: (0..n_ports).map(|_| Vec::with_capacity(RING_DEPTH)).collect(),
-                    shutdown: false,
-                }),
-                cv_ready: Condvar::new(),
-                cv_free: Condvar::new(),
-            }));
-        }
-        let mut port_group = Vec::with_capacity(n_ports);
-        for port in 0..n_ports {
-            let g = port % n_groups;
-            port_group.push(g);
-            let mut st = groups[g].st.lock().unwrap();
-            for _ in 0..RING_DEPTH {
-                st.free_by_port[port].push(TxBlock::new(port));
-            }
-        }
-
-        let mut handles = Vec::with_capacity(n_groups);
-        for (gi, grp) in groups.iter().enumerate() {
-            let grp = grp.clone();
-            let stats = stats.clone();
-            let h = std::thread::Builder::new()
-                .name(format!("tx-{gi}"))
-                .spawn(move || {
-                    if pin {
-                        crate::pool::pin_to_cpu(gi);
-                    }
-                    sender_loop(grp, stats);
-                })
-                .expect("spawn tx sender");
-            handles.push(h);
-        }
-
-        AsyncTx { n_ports, groups, port_group, handles }
-    }
-
-    #[inline]
-    fn take_block(&self, port: usize) -> TxBlock {
-        let p = port.min(self.n_ports - 1);
-        let grp = &self.groups[self.port_group[p]];
-        let mut st = grp.st.lock().unwrap();
-        loop {
-            if let Some(mut b) = st.free_by_port[p].pop() {
-                b.clear();
-                return b;
-            }
-            st = grp.cv_free.wait(st).unwrap();
-        }
-    }
-
-    #[inline]
-    fn submit_block(&self, block: TxBlock) {
-        let p = block.port.min(self.n_ports - 1);
-        let grp = &self.groups[self.port_group[p]];
-        let mut st = grp.st.lock().unwrap();
-        if block.deliveries.is_empty() {
-            st.free_by_port[p].push(block);
-            grp.cv_free.notify_all();
-        } else {
-            st.ready.push_back(block);
-            grp.cv_ready.notify_one();
-        }
-    }
-}
-
-impl Drop for AsyncTx {
-    fn drop(&mut self) {
-        for grp in &self.groups {
-            let mut st = grp.st.lock().unwrap();
-            st.shutdown = true;
-            grp.cv_ready.notify_all();
-            grp.cv_free.notify_all();
-        }
-        for h in self.handles.drain(..) {
-            let _ = h.join();
-        }
-    }
-}
-
-fn sender_loop(grp: Arc<SenderGroup>, stats: Arc<NetStats>) {
+/// Per-worker synchronous L2-hot TX batcher: packs snapshots straight into a single
+/// ~537 KiB slab (fits entirely inside each core's L2 cache!) and flushes every `BATCH`
+/// (64) clients directly via `sendmmsg(64)` + `UDP_SEGMENT` GSO on the worker's exclusive
+/// UDP socket. Zero extra TX threads, zero `Mutex`/`Condvar`, zero L3 slab thrashing,
+/// zero hidden FIFO queue latency!
+pub struct WorkerTx {
+    port: usize,
+    payload: Vec<u8>,
+    deliveries: Vec<Delivery>,
     #[cfg(target_os = "linux")]
-    let mut scratch = LinuxTxScratch::default();
+    linux: LinuxTxScratch,
+}
 
-    loop {
-        let mut block = {
-            let mut st = grp.st.lock().unwrap();
-            loop {
-                if let Some(b) = st.ready.pop_front() {
-                    break b;
-                }
-                if st.shutdown {
-                    return;
-                }
-                st = grp.cv_ready.wait(st).unwrap();
-            }
-        };
+impl Default for WorkerTx {
+    fn default() -> Self {
+        WorkerTx {
+            port: 0,
+            payload: Vec::with_capacity(SLAB_BYTES),
+            deliveries: Vec::with_capacity(BATCH),
+            #[cfg(target_os = "linux")]
+            linux: LinuxTxScratch::default(),
+        }
+    }
+}
 
-        let port = block.port;
+impl WorkerTx {
+    #[inline]
+    pub fn begin_port(&mut self, port: usize, stats: &NetStats) {
+        if !self.deliveries.is_empty() {
+            self.flush(stats);
+        }
+        self.port = port;
+        self.payload.clear();
+    }
+
+    #[inline]
+    pub fn end_port(&mut self, stats: &NetStats) {
+        if !self.deliveries.is_empty() {
+            self.flush(stats);
+        }
+        self.payload.clear();
+    }
+
+    #[inline]
+    fn ensure_room(&mut self, need_bytes: usize, stats: &NetStats) {
+        if !self.deliveries.is_empty()
+            && (self.deliveries.len() >= BATCH || self.payload.len() + need_bytes > SLAB_BYTES)
+        {
+            self.flush(stats);
+        }
+    }
+
+    fn flush(&mut self, stats: &NetStats) {
+        if self.deliveries.is_empty() {
+            return;
+        }
+        let port = self.port;
         if let Some(sock) = sockets().get(port) {
             #[cfg(target_os = "linux")]
-            let (dropped, bytes) = send_block_linux(sock, port, &block, &mut scratch);
+            let (dropped, bytes) =
+                send_block_linux(sock, port, &self.payload, &self.deliveries, &mut self.linux);
             #[cfg(not(target_os = "linux"))]
-            let (dropped, bytes) = send_block_portable(sock, &block);
+            let (dropped, bytes) = send_block_portable(sock, &self.payload, &self.deliveries);
 
             stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
             if dropped > 0 {
                 stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
             }
         }
-
-        block.clear();
-        let mut st = grp.st.lock().unwrap();
-        st.free_by_port[port].push(block);
-        grp.cv_free.notify_all();
-    }
-}
-
-/// Per-worker TX handle: packs snapshots directly into the active port's contiguous
-/// `TxBlock` slab with zero intermediate copies, flushing full blocks asynchronously
-/// to the port's dedicated `SenderGroup` thread.
-#[derive(Default)]
-pub struct WorkerTx {
-    cur: Option<TxBlock>,
-}
-
-impl WorkerTx {
-    #[inline]
-    pub fn begin_port(&mut self, port: usize, pool: &AsyncTx) {
-        if let Some(b) = self.cur.take() {
-            pool.submit_block(b);
-        }
-        self.cur = Some(pool.take_block(port));
-    }
-
-    #[inline]
-    pub fn end_port(&mut self, pool: &AsyncTx) {
-        if let Some(b) = self.cur.take() {
-            pool.submit_block(b);
-        }
-    }
-
-    #[inline]
-    fn ensure_room(&mut self, need_bytes: usize, pool: &AsyncTx) -> &mut TxBlock {
-        let need_flush = match self.cur.as_ref() {
-            Some(b) => {
-                !b.deliveries.is_empty()
-                    && (b.deliveries.len() >= BLOCK_CLIENTS || b.payload.len() + need_bytes > SLAB_BYTES)
-            }
-            None => false,
-        };
-        if need_flush {
-            let old = self.cur.take().unwrap();
-            let port = old.port;
-            pool.submit_block(old);
-            self.cur = Some(pool.take_block(port));
-        }
-        self.cur.as_mut().expect("begin_port must be called before send_tick")
+        self.payload.clear();
+        self.deliveries.clear();
     }
 }
 
@@ -1034,10 +897,10 @@ fn send_slice_portable(sock: &UdpSocket, addr: SocketAddr, data: &[u8]) -> (usiz
 }
 
 #[cfg(not(target_os = "linux"))]
-fn send_block_portable(sock: &UdpSocket, block: &TxBlock) -> (usize, usize) {
+fn send_block_portable(sock: &UdpSocket, payload: &[u8], deliveries: &[Delivery]) -> (usize, usize) {
     let (mut dropped, mut bytes) = (0, 0);
-    for d in &block.deliveries {
-        let (dr, by) = send_slice_portable(sock, d.addr, &block.payload[d.off..d.off + d.len]);
+    for d in deliveries {
+        let (dr, by) = send_slice_portable(sock, d.addr, &payload[d.off..d.off + d.len]);
         dropped += dr;
         bytes += by;
     }
@@ -1126,7 +989,13 @@ fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> 
 }
 
 #[cfg(target_os = "linux")]
-fn send_block_linux(sock: &UdpSocket, port: usize, block: &TxBlock, sc: &mut LinuxTxScratch) -> (usize, usize) {
+fn send_block_linux(
+    sock: &UdpSocket,
+    port: usize,
+    payload: &[u8],
+    deliveries: &[Delivery],
+    sc: &mut LinuxTxScratch,
+) -> (usize, usize) {
     sc.addrs.clear();
     sc.iovs.clear();
     sc.segs.clear();
@@ -1134,8 +1003,8 @@ fn send_block_linux(sock: &UdpSocket, port: usize, block: &TxBlock, sc: &mut Lin
     let (mut total_dropped, mut total_bytes) = (0usize, 0usize);
     let max_chunk_bytes = MAX_GSO_SEGS * DGRAM_MAX;
 
-    for d in &block.deliveries {
-        let data = &block.payload[d.off..d.off + d.len];
+    for d in deliveries {
+        let data = &payload[d.off..d.off + d.len];
         let use_gso = sc.gso_ok[port & 63];
         let SocketAddr::V4(v4) = d.addr else {
             let (dr, by) = send_slice_portable(sock, d.addr, data);
@@ -1339,13 +1208,12 @@ impl<'a> DirectPacker<'a> {
 }
 
 /// Lock-free per-client tick send: packs reliable frames, grid `STATE` spans directly
-/// into the port's contiguous `TxBlock` slab, and flushes full blocks asynchronously.
+/// into the worker's L2-hot slab, and flushes every `BATCH` (64) clients via `sendmmsg` GSO.
 #[allow(clippy::too_many_arguments)]
 pub fn send_tick(
     s: &Session,
     tx_st: &mut UdpTxState,
     wtx: &mut WorkerTx,
-    tx_pool: &AsyncTx,
     events: &[u8],
     bcast: &[Arc<Vec<u8>>],
     rel: &[u8],
@@ -1384,13 +1252,13 @@ pub fn send_tick(
     let recv_next = s.recv_next.load(Ordering::Acquire);
     let hdr = (s.id, recv_next, tick, tx_st.next_seq);
 
-    // Estimate worst-case bytes needed in slab so the block never reallocates or overflows.
+    // Estimate worst-case bytes needed so the L2 slab flushes cleanly before growing.
     let est_state_segs = total_rows / 100 + 2;
     let est_rel_segs = (tx_st.backlog().min(REL_BUDGET) / 600) + 4;
     let est_bytes = ((est_state_segs + est_rel_segs + 2).min(MAX_SNAP_SEGS)) * DGRAM_MAX;
-    let block = wtx.ensure_room(est_bytes, tx_pool);
+    wtx.ensure_room(est_bytes, stats);
 
-    let mut pk = DirectPacker::new(&mut block.payload, hdr);
+    let mut pk = DirectPacker::new(&mut wtx.payload, hdr);
     let mut sent_rel = 0usize;
     for m in tx_st.msgs.iter_mut() {
         if m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) < RESEND_TICKS {
@@ -1410,7 +1278,7 @@ pub fn send_tick(
 
     match pk.finish() {
         Some((off, len, _segs)) => {
-            block.deliveries.push(Delivery { addr: s.addr, off, len });
+            wtx.deliveries.push(Delivery { addr: s.addr, off, len });
             len as u64
         }
         None => {
@@ -1482,11 +1350,8 @@ mod tests {
         peer.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
         let peer_addr = peer.local_addr().unwrap();
 
-        let poll = Poll::new().unwrap();
-        let waker = Waker::new(poll.registry(), Token(usize::MAX)).unwrap();
-        let h = Arc::new(IoHandle::new(waker));
         let stats = Arc::new(NetStats::default());
-        let mut io = IoThread::new(0, MioUdp::from_std(std_sock), h, stats, RandomState::new());
+        let mut io = IoThread::new(0, std_sock, stats, RandomState::new());
         let now = Instant::now();
 
         // 1. Short HELLO ignored; valid 32B HELLO gets 17B CHALLENGE

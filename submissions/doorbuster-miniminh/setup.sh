@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Optional per-entry system settings, applied on top of ops/tune-linux.sh.
-# Raise socket buffer ceilings (64 MiB), UDP memory, NAPI budget, bypass conntrack
-# on UDP game ports 7000..7015, and expand NIC rings + fq qdisc when permitted.
+# Raise socket buffer ceilings (128 MiB), backlog, UDP memory, NAPI budget,
+# bypass conntrack on UDP game ports 7000..7015, and widen NIC rings.
+# NOTE: Preserve AWS ENA's default multi-queue `mq` qdisc (never replace root with single-queue fq!).
 set -euo pipefail
 
 sysctl -w \
-  net.core.rmem_max=67108864 \
-  net.core.wmem_max=67108864 \
+  net.core.rmem_max=134217728 \
+  net.core.wmem_max=134217728 \
   net.core.rmem_default=16777216 \
   net.core.wmem_default=16777216 \
   net.core.optmem_max=262144 \
+  net.core.netdev_max_backlog=250000 \
   net.core.netdev_budget=600 \
   net.core.netdev_budget_usecs=8000 \
   net.core.dev_weight=128 \
@@ -24,11 +26,6 @@ if command -v iptables >/dev/null 2>&1; then
 fi
 
 IFACE="$(ip -o route show default 2>/dev/null | awk '{print $5; exit}' || true)"
-if [ -n "${IFACE:-}" ]; then
-  if command -v ethtool >/dev/null 2>&1; then
-    ethtool -G "$IFACE" rx 4096 tx 4096 2>/dev/null || true
-  fi
-  if command -v tc >/dev/null 2>&1; then
-    tc qdisc replace dev "$IFACE" root fq 2>/dev/null || true
-  fi
+if [ -n "${IFACE:-}" ] && command -v ethtool >/dev/null 2>&1; then
+  ethtool -G "$IFACE" rx 4096 tx 4096 2>/dev/null || true
 fi

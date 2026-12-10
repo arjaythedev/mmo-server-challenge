@@ -30,7 +30,7 @@ Every player—human or bot—runs through the exact same core code path:
 
 ## Stack & Server Optimizations
 
-Self-contained Rust (`edition = "2021"`, minimal dependencies: `libc`, `mio`, `serde`, `serde_json`), built with `-C target-cpu=native` + fat LTO:
+Self-contained Rust (`edition = "2021"`, minimal dependencies: `libc`, `serde`, `serde_json`), built with `-C target-cpu=native` + fat LTO:
 
 1. **O(N) Dirty-Cell Counting Sort + Per-Cell Occupied AABBs (`src/grid.rs`)**:
    - Clears only previously occupied cells, computes tight occupied bounding boxes `(x0..x1, y0..y1)` per 25×25 cell, links fresh spawns (`< 4` ticks) into an intrusive per-cell list, and packs contiguous 13-byte `STATE` records into `recs_bytes`.
@@ -39,13 +39,12 @@ Self-contained Rust (`edition = "2021"`, minimal dependencies: `libc`, `mio`, `s
    - Eliminates per-viewer `visible` hash sets (~64 MB L3 thrash) completely by storing a compact 5-tick global position history ring (`PositionHistory`, ~1.2 MB) and retired-session spatial index.
    - On 1 of 4 ticks (`survey`), any cell whose occupied AABB fits inside `150.0u` now and `149 - 5*age` at `survey_tick` is mathematically proven previously visible: zero hash lookups, zero per-player distance checks, single contiguous `Span` push. Exact `150.0u` exit cuts ~6.4% far bandwidth cleanly.
    - On 3 of 4 ticks (`nearby`), viewers scan only the `50u` (`5×5`) ring using occupied AABBs; only players born after `survey_tick` need `S_INFO` checks.
-3. **Graham 64-Chunk Work-Stealing + Lazy In-Place Morton 2D Z-Order + Direct-into-Slab Packing (`src/game.rs`, `src/udp.rs`)**:
-   - Sorts each socket's viewers in-place by 2D Morton Z-order every 8 ticks (eliminating 87.5% of per-tick sort overhead while keeping adjacent 2D neighborhoods contiguous in L1/L2 cache).
-   - Partitions the 16 ports into `64` spatially coherent chunks (`4` chunks/port, interleaved across ports) for dynamic work-stealing across `P` cores (cutting Graham `p99` makespan imbalance by `-25.4%`), and parallelizes `simulate()` + `PositionHistory` across `P` cores.
-   - `DirectPacker::pack_spans` copies coalesced `grid.recs_bytes` spans directly into pre-allocated 1 MiB per-port `TxBlock` slabs (one single `memcpy`, zero intermediate buffers).
-4. **Core-Pinned Async Paced `sendmmsg(64)` + Static-`cmsg` `UDP_SEGMENT` GSO Sender Pool (`src/udp.rs`, `setup.sh`)**:
-   - `min(workers, 16)` dedicated CPU-pinned `SenderGroup` threads (8 threads on 8 vCPU, 2 ports each, strictly one writer per socket = zero `sk_lock` contention and zero thread oversubscription) drain bounded 8-block rings per port.
-   - Pre-initialized static `SOL_UDP`/`UDP_SEGMENT` `cmsghdr` templates + `BATCH = 64` `sendmmsg` flushes + `setup.sh` `NOTRACK` conntrack bypass & ENA ring/fq tuning smoothly pace UDP output across the full 50 ms tick window.
-5. **Custom Spin-Then-Park Pinned `Pool`, 2 Multiplexed RX Threads & `R2-Omega` Courtyard Spawns (`src/pool.rs`, `src/game.rs`, `src/udp.rs`)**:
-   - Low-jitter spin-then-park `Pool` pinned 1-to-1 to CPUs on Linux (`sched_setaffinity`) + 2 multiplexed `mio`/`epoll` RX threads (`recvmmsg` + `MSG_TRUNC` guard) feeding atomic `peer_ack`/`recv_next` and a compacting `UdpTxState` reliable queue (`RESEND_TICKS = 6`, `REL_BUDGET = 24 KB`).
+3. **Lazy In-Place Morton 2D Z-Order + Synchronous L2-Hot Direct `sendmmsg(64)` GSO (`src/game.rs`, `src/udp.rs`)**:
+   - Sorts each socket's viewers in-place by 2D Morton Z-order every 8 ticks (eliminating 87.5% of per-tick sort overhead while keeping adjacent 2D neighborhoods contiguous in L1/L2 cache), and parallelizes `simulate()` + `PositionHistory` across all `P` cores.
+   - Each pinned fan-out worker exclusively owns whole UDP ports (`next_sock` work-stealing = zero `sk_lock` contention, zero extra TX threads fighting workers for cores) and packs coalesced `grid.recs_bytes` spans straight into a single ~537 KiB L2-resident slab, flushing every 64 clients synchronously via `sendmmsg(64)` + static-`cmsg` `UDP_SEGMENT` GSO (zero 137 MiB L3 thrash, zero hidden FIFO queue latency).
+4. **Paced `recvmmsg(512)` RX + `O(1)` Rate-Limit Gen + ENA `mq` Tuning (`src/udp.rs`, `setup.sh`)**:
+   - 2 paced RX threads sweep 8 ports each with `recvmmsg(512)` (breaking early on `< 512`, zero steady-state `epoll_wait` wakeups, `O(1)` generation-counter rate-limit resets with zero per-tick HashMap walks, single batched inbox lock per sweep).
+   - `setup.sh` preserves AWS ENA's lockless multi-queue `mq` qdisc while raising socket buffers to 128 MiB, `netdev_max_backlog = 250000`, `NOTRACK` conntrack bypass on ports `7000..7015`, and 4096-entry NIC rings.
+5. **Custom Spin-Then-Park Pinned `Pool` & `R2-Omega` Courtyard Spawns (`src/pool.rs`, `src/game.rs`)**:
+   - Low-jitter spin-then-park `Pool` pinned 1-to-1 to CPUs on Linux (`sched_setaffinity`) with a compacting zero-alloc `UdpTxState` reliable queue (`RESEND_TICKS = 6`, `REL_BUDGET = 24 KB`).
    - Kronecker $R_2$ low-discrepancy spawns distribute shoppers evenly across open Main Sales Floor courtyards (`> 375u` outside Flash Sale Atriums), cutting Poisson clustering variance ~6× with zero bot special-casing.
