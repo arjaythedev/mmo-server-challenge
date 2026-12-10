@@ -70,6 +70,7 @@ public static class GameMetrics
     private static long _nsegTruncated;
     private static long _agedSent;
     private static long _agedSkipped;
+    private static long _snapshotOmit;
     private static long _ingressDatagrams;
     private static long _ingressAllocBytes;
     private static long _moveDropped;
@@ -114,6 +115,7 @@ public static class GameMetrics
     private static long _markNsegTruncated;
     private static long _markAgedSent;
     private static long _markAgedSkipped;
+    private static long _markSnapshotOmit;
     private static long _markIngressDatagrams;
     private static long _markIngressAllocBytes;
     private static long _markMoveDropped;
@@ -150,6 +152,7 @@ public static class GameMetrics
         Counter("nseg_truncated", () => Volatile.Read(ref _nsegTruncated));
         Counter("aged_sent", () => Volatile.Read(ref _agedSent));
         Counter("aged_skipped", () => Volatile.Read(ref _agedSkipped));
+        Counter("snapshot_omit", () => Volatile.Read(ref _snapshotOmit));
         Counter("ingress_datagrams", () => Volatile.Read(ref _ingressDatagrams));
         Counter("ingress_alloc_bytes", () => Volatile.Read(ref _ingressAllocBytes), "By");
         Counter("move_dropped", () => Volatile.Read(ref _moveDropped));
@@ -215,6 +218,7 @@ public static class GameMetrics
         Set(ref _nsegTruncated, ref _markNsegTruncated);
         Set(ref _agedSent, ref _markAgedSent);
         Set(ref _agedSkipped, ref _markAgedSkipped);
+        Set(ref _snapshotOmit, ref _markSnapshotOmit);
         Set(ref _ingressDatagrams, ref _markIngressDatagrams);
         Set(ref _ingressAllocBytes, ref _markIngressAllocBytes);
         Set(ref _moveDropped, ref _markMoveDropped);
@@ -356,6 +360,7 @@ public static class GameMetrics
         Add(ref _nsegTruncated, counts.NsegTruncated);
         Add(ref _agedSent, counts.AgedSent);
         Add(ref _agedSkipped, counts.AgedSkipped);
+        Add(ref _snapshotOmit, counts.SnapshotOmit);
         Add(ref _packedReliableDatagrams, counts.ReliableDatagrams);
         Add(ref _packedStateDatagrams, counts.StateDatagrams);
         Add(ref _packedTickEndDatagrams, counts.TickEndDatagrams);
@@ -393,6 +398,7 @@ public static class GameMetrics
             NsegTruncated = Delta(ref _nsegTruncated, ref _markNsegTruncated),
             AgedSent = Delta(ref _agedSent, ref _markAgedSent),
             AgedSkipped = Delta(ref _agedSkipped, ref _markAgedSkipped),
+            SnapshotOmit = Delta(ref _snapshotOmit, ref _markSnapshotOmit),
             IngressDatagrams = Delta(ref _ingressDatagrams, ref _markIngressDatagrams),
             IngressAllocBytes = Delta(ref _ingressAllocBytes, ref _markIngressAllocBytes),
             MoveDropped = Delta(ref _moveDropped, ref _markMoveDropped),
@@ -519,6 +525,7 @@ public static class GameMetrics
         public int NsegTruncated;
         public int AgedSent;
         public int AgedSkipped;
+        public int SnapshotOmit;
         public int MaxNseg;
         public int ReliableDatagrams;
         public int StateDatagrams;
@@ -550,6 +557,7 @@ public static class GameMetrics
         public long NsegTruncated;
         public long AgedSent;
         public long AgedSkipped;
+        public long SnapshotOmit;
         public long IngressDatagrams;
         public long IngressAllocBytes;
         public long MoveDropped;

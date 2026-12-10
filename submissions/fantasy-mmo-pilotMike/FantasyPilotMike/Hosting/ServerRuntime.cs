@@ -97,6 +97,7 @@ public sealed class ServerRuntime
                 for (var d = 0; d < batch.Datagrams.Count; d++)
                     bytes += batch.Datagrams[d].Length;
                 batch.EnqueuedTimestamp = stepEnd;
+                batch.HandOff();
                 Egress[i].Tell(batch);
             }
 

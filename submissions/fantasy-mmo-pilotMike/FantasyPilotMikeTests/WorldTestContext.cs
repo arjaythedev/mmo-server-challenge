@@ -1,5 +1,6 @@
 using System.Net;
 using System.Threading.Channels;
+using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Simulation;
 using FantasyPilotMike.Terrain;
 using FantasyPilotMike.Transport;
@@ -8,11 +9,29 @@ namespace FantasyPilotMikeTests;
 
 internal sealed class WorldTestContext
 {
-    public WorldTestContext(ulong seed = 1, TerrainMap? terrain = null)
+    public WorldTestContext(ulong seed = 1, TerrainMap? terrain = null, bool unboundedReliable = false)
     {
         MoveLanes = PortChannels.CreateMoveLanes();
-        ReliableLanes = PortChannels.CreateReliableLanes();
+        ReliableLanes = unboundedReliable
+            ? CreateUnboundedReliable()
+            : PortChannels.CreateReliableLanes();
         World = new World(seed, MoveLanes, ReliableLanes, terrain);
+    }
+
+    private static Channel<ReliableInput>[] CreateUnboundedReliable()
+    {
+        var lanes = new Channel<ReliableInput>[ProtocolConstants.PortCount];
+        for (var i = 0; i < lanes.Length; i++)
+        {
+            lanes[i] = Channel.CreateUnbounded<ReliableInput>(new UnboundedChannelOptions
+            {
+                SingleReader = true,
+                SingleWriter = true,
+                AllowSynchronousContinuations = false,
+            });
+        }
+
+        return lanes;
     }
 
     public World World { get; }

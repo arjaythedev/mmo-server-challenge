@@ -312,7 +312,7 @@ _touched.Clear();
 (session.Visible, session.VisibleScratch) = (_current, session.Visible);
 ```
 
-`QueueInfo` / `QueueLeave` append to the reliable prefix. They do not write a socket. Every new reliable chunk enqueues the same way: `REJECT` / `RESULT` first in the tick, then `INFO` / `LEAVE` / a new `HOTSPOT` (Tidepool's `events` then `view.out`). In-place `HOTSPOT` coalesce does not add a chunk. An aged resend waits 5 ticks, then every unacked chunk rides the snapshot — no per-tick aged-resend budget and no REJECT priority lane. Past 512 KB unacked, the session is dropped.
+`QueueInfo` / `QueueLeave` append to the reliable prefix. They do not write a socket. Every new reliable chunk enqueues the same way: `REJECT` / `RESULT` first in the tick, then `INFO` / `LEAVE` / a new `HOTSPOT` (Tidepool's `events` then `view.out`). In-place `HOTSPOT` coalesce does not add a chunk. An aged resend waits 5 ticks. Due chunks then ride the snapshot in order, oldest first, up to 255 datagrams (`nseg` is a `u8`). The tail stays queued and is still due next tick. There is no REJECT priority lane. Past 512 KB unacked, the session is dropped.
 
 ### 7.3 Who owns what
 
@@ -324,7 +324,7 @@ _touched.Clear();
 
 That is 32 actors, the tick thread, and 16 receive threads blocked in `recvfrom`. Say this in the README when it exists, so the actor count reads as a choice.
 
-**Buffers.** A batch has one owner. The clock does not wait for egress, and the next `Step` can start before the previous `Tell` has run, so `Step` must hand off a buffer it will not write again. Keep two batch sets and flip each tick. The egress handler sends synchronously from the retained slots, so the kernel copy finishes before that handler returns. The other set is the one `Step` writes. Two owners of one array is a use-after-return.
+**Buffers.** A batch has one owner. The clock does not wait for egress, and the next `Step` can start before the previous `Tell` has run, so `Step` must hand off a buffer it will not write again. `PortBatchPool` keeps a per-port LIFO of batches (three preallocated, more if every one is still in flight). `Step` acquires a free batch and clears it on the tick thread. The clock calls `HandOff` before `Tell`. Egress `Release`s in a `finally` after `sendmmsg` / `sendto` returns, and only then may a later `Step` clear that batch. Callers that never hand off (fixtures, alloc probe) get the previous batch back on the next `Step`. Retained MTU slots stay pinned on Linux. Two owners of one array is a use-after-return.
 
 **Backlog.** If a session's unacked reliable bytes exceed 512 KB, drop the session through the same `LEAVE` path. One client does not get to stall the port.
 
@@ -411,13 +411,30 @@ Replace depth-2 A/B reuse with a model egress can finish before the tick reclaim
 
 **Gate:** No `Collection was modified` under forced slow egress / mailbox lag &gt; one tick.
 
-#### M6.3 — Must-send vs droppable lanes
-Split the tick handoff: due reliable (new + aged resends, including `REJECT`) → FIFO `ReliableBatch`; STATE (+ TICK_END rules per PROTOCOL) → `SnapshotBatch`. Egress drains all pending reliable; keeps at most one pending snapshot and discards older unsent on a newer snapshot (`egress_snapshot_dropped`). Never drop reliable to shed load. Do **not** coalesce LAYER `REJECT` in the pipe.
+**Done:** `PortBatchPool` is a per-port LIFO. Three empty batches are preallocated; a port grows only while every one of its batches is still in flight, and the extra batch stays. `Step` acquires and `Clear`s on the tick thread. The clock calls `HandOff` before `Tell`. Egress `Release`s in a `finally` after send (including the null-socket path); a second `Release` is a no-op. Fixtures that never hand off reuse the previous batch. F-BatchHold is green.
 
-**Gate:** Fixture suite still green. Under artificial mailbox backlog, `rej_hand` / `rej_ack` still advance while snapshot drops rise and STATE eventually refreshes.
+**Result (macOS Release, 2026-12-10):** same ramp as M6.1 (`PORT=7200`, seed 1, `terrain.txt`). Bot: **1000 PASS** (tick p99 11 ms), **2000 PASS** (tick p99 16 ms), **3000 PASS** (tick p99 32 ms, 0 drops, 0 missed ticks, 0 login timeouts). Score **3000** (M6.1 score was 2000; that 3000 step failed on drops and missed ticks). Settled mailbox p99 about 3 / 8 / 14 ms and send p99 about 4 / 10 / 17 ms, in line with M6.1, so the checkout did not make `sendto` cheaper. No `Collection was modified`. `udp_fail` stayed 0 (M6.1 had about 65k in the 3000 minute). In the last seconds of that minute aged resends ran away and the process aborted (`exit 134`) on `DATA datagram 1816 exceeds 1400`. Logs: `bench/m6.2-ramp.json`. Next is M6.3.
+
+#### M6.3 — Pack-time snapshot omission
+The 3000-bot abort is one `LEAVE` of 445 ids. `AppendLeave` writes a single frame (`9 + 4n` bytes). `SplitReliableChunks` splits only between frames, so `PackData` sees `21 + 6 + 1789 = 1816`. PROTOCOL requires that `LEAVE` fit in 1,400 bytes. Separately, `nseg` is a `u8`. `EmitSnapshotDatagrams` counts `nseg > 255` and still emits every due chunk stamped with `(byte)nseg`. The teardown resend storm is that path. `aged_skip` is already on the telemetry line and stays at 0.
+
+An egress drop of an unsent STATE suffix is illegal: the first datagram a client sees freezes `nseg`. Egress does not decide visibility (§7.3). The legal omission is the empty view this file already allows: no `STATE` frame, still `TICK_END`.
+
+One `PortBatch` per port per tick. One `Tell`. `PortBatchPool` and egress stay as they are. Egress sends the batch it is given and `Release`s after send.
+
+1. **LEAVE split.** Cut the id list into frames of at most 322 ids (`(1300 - 9) / 4`), so each frame is ≤ `ReliableGroupMaxBytes`. A max chunk plus the 21-byte header, the 6-byte reliable wrapper, and the 21-byte `TICK_END` is 1,348. A server frame that still exceeds 1,300 bytes fails the fixture instead of reaching `PackData`.
+2. **255 cap.** Send the oldest due chunks first. There is no REJECT priority lane. Chunks past the cap stay in `Outbound` and are still due next tick. `FirstSentTick` is written only when a datagram is actually packed, and 0 remains a legal send on tick 0. Enqueue sets `Due` and leaves `FirstSentTick` at 0. `TryCoalesceHotspot` sets `Due` without recording a send. A slot the cap skips keeps `Due` or its previous `FirstSentTick`, so it is still due next tick. Uncongested F-Resend is unchanged: the next ride is 5 ticks after the first send. Deferred chunks count in `aged_skip`. `nseg_trunc` means the tail was deferred, and the header `nseg` equals the datagrams packed for that session.
+3. **In-flight omission.** `Acquire` already runs serially before `Parallel.For`. After it drains releases, in-flight is `allocated - free - 1` (the batch just acquired). Store that per port and read it in `PackSession`. When a handed-off batch is still unreleased, or STATE would push the tick past 255, pack reliable + `TICK_END` only. Interest still runs, so visible lists, `INFO`, and `LEAVE` stay correct. `StateRecordsThisTick` stays the interest count. `StateDatagramsThisTick` is what was packed. Fixtures that never `HandOff` have nothing in flight, so they still pack `STATE`.
+4. **Counter.** `snapshot_omit`, one per port per tick when STATE is omitted. This counts the pack-time event. The earlier name `egress_snapshot_dropped` described an egress discard, which this milestone does not do.
+
+Settled 3k send p99 was about 17 ms, so omission is the backlog case (the teardown minute), not the steady ramp. M6.4 is where interest work is skipped under lag. This milestone still builds interest.
+
+**Gate:** The existing fixtures stay green, including F-FarSkip, F-Info, F-Leave, F-Resend, and F-BatchHold. F-LeaveSplit, F-NsegCap, and F-SnapshotOmit are green. A held batch's next step carries `REJECT` and `TICK_END` and no `STATE`, `snapshot_omit` increments, and the step after `Release` packs `STATE` again. `rej_hand` still moves because those `REJECT` datagrams are in the batch egress sends. No new actor test.
+
+**Result (macOS Release, 2026-12-10):** gate met. `tide-bot --mode check` on `PORT=7100`, seed 1, `terrain.txt`, 200 bots, 120 s: **CONFORMANT** (visibility 0 missed of 886,052, jitter p99 2 ms). Ramp with tick logs off, `PORT=7200`, seed 1, `terrain.txt`, `--start 1000 --step 1000 --step-secs 60 --max 10000`: **1000 PASS** (tick p99 8 ms), **2000 PASS** (tick p99 15 ms), **3000 PASS** (tick p99 18 ms, 0 drops, 0 missed ticks). Score **3000**, tie-break 25,727 bytes/player/s. **4000 FAIL** (tick p99 47 ms, input p95 125 ms, visibility 99.490%, 271 late `USE` replies). **3500 FAIL** (tick p99 27 ms, visibility 99.763%). The process stayed up; no `DATA datagram exceeds 1400`. Tick logs were off, so mailbox, send, and `snapshot_omit` were not sampled. The score not moving is the M6.4 case: interest still runs, and the next step misses visibility. Report: `results/m6.3-ramp.json`.
 
 #### M6.4 — Adaptive shed under lag
-When per-port mailbox lag exceeds ~one tick: skip packing STATE for that tick; still emit due reliable (and minimal TICK_END as PROTOCOL requires). Re-run the M6.1 ramp; cliff should move. Capture a short Timeline at the new cliff. Further STATE packing / interest thinning only after this lane split is stable.
+M6.3 still builds interest and omits only the STATE bytes while a batch is in flight or the 255 cap leaves no room. When per-port mailbox lag exceeds about one tick, skip that interest work too. Still emit due reliable and `TICK_END`. Re-run the M6.1 ramp; the cliff should move. Capture a short Timeline at the new cliff. Further STATE packing waits until this shed has been measured.
 
 **Non-goals for this track:** superseding sequenced `REJECT` / RESULT / INFO; region actors or splitting `World.Step`; treating macOS `sendto` vs Linux `sendmmsg` as the primary fix (measure both; Linux remains the scoring path).
 
@@ -467,7 +484,7 @@ submissions/fantasy-mmo-pilotMike/
 |---|---|
 | `build.sh` has 10 minutes and no preinstalled SDK | `dotnet-install.sh` channel 11.0, then a self-contained publish. Rehearse at M7, not the night before |
 | Send path allocates or stalls | Egress actor calls `sendmmsg` / `sendto` on the retained slots. `send_ms` and `alloc_B` are the readout. The actor stays |
-| Egress mailbox backs up at ~3k; A/B `PortBatch.Clear` races send | M6.1 measure `egress_mailbox_ms`; M6.2 ownership ring/hand-off; M6.3 split reliable FIFO vs latest-wins STATE (`docs/egress-timeline-findings.md`) |
+| Egress mailbox backs up at ~3k; a handed-off batch must not be cleared | M6.2 `PortBatchPool` releases only after send. M6.3 splits `LEAVE`, caps `nseg` at 255, and omits STATE while a batch is in flight. The 3000 abort did not recur; the score stays 3000 and 3500 fails on visibility (`results/m6.3-ramp.json`) |
 | GC pauses on the first ramp | Server GC is on. No allocations in `Step`. Warm up before M5. Pool the send path |
 | Snapshot cost at the hotspot | Track visible pairs. The disc in section 6 is the bench. Do not "fix" it by skipping records |
 | An actor creeps into `Step` | Review rule: `Step` calls methods and returns batches. It does not `Tell` |
@@ -500,6 +517,10 @@ Each one fails if the named rule regresses. F-Window and F-Tick are already in t
 | F-Layer17 | A layer the cell allows but the player has not unlocked is `REJECT(0x04, 17)`. A disallowed cell, or `layer >= 4`, is 16. The current layer is a no-op. Open-map F-Layer stays 16 | M6 |
 | F-SpawnCell | A welcomed player stands on a cell that allows layer 0. The open map still consumes one uniform draw | M6 |
 | F-HotspotSnap | A draw on a cell with no hotspot layer is drawn again. After 1,000 misses the hotspot snaps to the nearest hotspot cell, ties to the lower `r * 400 + c` | M6 |
+| F-BatchHold | A handed-off batch is unchanged across the next three `Step`s. After `Release`, unpublished steps reuse that batch and its MTU slot. An unpublished `Acquire` allocates 0 B. Exhausting the three preallocated batches allocates another without clearing the one still held | M6 |
+| F-LeaveSplit | A `LEAVE` of more than 322 ids is several `LEAVE` frames. Each datagram is ≤ 1,400 bytes, every id is present, and pack does not throw. A server frame that still exceeds 1,300 bytes fails this fixture | M6.3 |
+| F-NsegCap | More than 255 due reliable chunks: this snapshot sends at most 255 datagrams, the header `nseg` equals that count, and the tail stays queued with `FirstSentTick` unchanged so it is still due next tick. The oldest chunks go first | M6.3 |
+| F-SnapshotOmit | After `HandOff` and before `Release`, the next `Step` packs `REJECT` and `TICK_END` and no `STATE`, and `snapshot_omit` increments by one for that port. The step after `Release` includes `STATE`. A step that never hands off still packs `STATE` | M6.3 |
 
 ---
 

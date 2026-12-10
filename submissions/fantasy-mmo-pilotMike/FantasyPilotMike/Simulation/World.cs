@@ -39,9 +39,9 @@ public sealed class World
     private SplitMix64 _useRng;
     private readonly Dictionary<uint, int> _bySession = new();
     private readonly List<SessionRow> _sessions = new();
-    private readonly PortBatch[] _batchA;
-    private readonly PortBatch[] _batchB;
-    private bool _useA = true;
+    private readonly PortBatchPool _pool = new();
+    private readonly PortBatch[] _packed = new PortBatch[ProtocolConstants.PortCount];
+    private readonly int[] _inFlight = new int[ProtocolConstants.PortCount];
     private uint _nextPlayerId = 1;
     private GameMetrics.TickCounts _stepMetrics;
     private readonly PortScratch[] _scratch;
@@ -94,8 +94,6 @@ public sealed class World
         _hotspot = new HotspotPath(hotspotSeed, terrain);
         _spawnRng = new SplitMix64(hotspotSeed ^ SpawnSeedXor);
         _useRng = new SplitMix64(hotspotSeed ^ UseSeedXor);
-        _batchA = CreateBatches();
-        _batchB = CreateBatches();
         _scratch = new PortScratch[ProtocolConstants.PortCount];
         _portSlots = new List<int>[ProtocolConstants.PortCount];
         for (var i = 0; i < ProtocolConstants.PortCount; i++)
@@ -144,6 +142,9 @@ public sealed class World
 
     /// <summary>Largest reliable-group chunk count among welcomed sessions this tick.</summary>
     public int MaxReliableChunksThisTick { get; private set; }
+
+    /// <summary>Ports that omitted STATE this tick. One per port, not per session.</summary>
+    public int SnapshotOmitThisTick { get; private set; }
 
     public int WelcomedCount
     {
@@ -801,10 +802,11 @@ public sealed class World
 
     private PortBatch[] SnapshotAndPack(uint tick, long drainTicks, long gridTicks)
     {
-        var batches = _useA ? _batchA : _batchB;
-        _useA = !_useA;
-        foreach (var batch in batches)
-            batch.Clear();
+        for (var port = 0; port < ProtocolConstants.PortCount; port++)
+        {
+            _packed[port] = _pool.Acquire(port);
+            _inFlight[port] = _pool.InFlight(port);
+        }
 
         VisiblePairsThisTick = 0;
         StateRecordsThisTick = 0;
@@ -814,6 +816,7 @@ public sealed class World
         ReliableBytesThisTick = 0;
         StateBytesThisTick = 0;
         TickEndBytesThisTick = 0;
+        SnapshotOmitThisTick = 0;
         MaxNsegThisTick = 0;
         MaxReliableChunksThisTick = 0;
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
@@ -859,12 +862,12 @@ public sealed class World
             scratch.Counts = default;
             scratch.MaxNseg = 0;
             scratch.MaxReliable = 0;
-            var batch = batches[port];
+            var batch = _packed[port];
             var slots = _portSlots[port];
             for (var n = 0; n < slots.Count; n++)
             {
                 var i = slots[n];
-                PackSession(batch, i, _sessions[i], tick, scratch);
+                PackSession(batch, i, _sessions[i], tick, scratch, _inFlight[port]);
             }
         });
 
@@ -884,6 +887,7 @@ public sealed class World
         ReliableBytesThisTick = _stepMetrics.ReliableBytes;
         StateBytesThisTick = _stepMetrics.StateBytes;
         TickEndBytesThisTick = _stepMetrics.TickEndBytes;
+        SnapshotOmitThisTick = _stepMetrics.SnapshotOmit;
 
         // Free closed slots after the leave snapshot has been packed for observers.
         // Swap-remove keeps hot arrays dense with the cold list.
@@ -913,7 +917,7 @@ public sealed class World
         LastGridTicks = gridTicks;
         LastInterestTicks = packStart - interestStart;
         LastPackTicks = Stopwatch.GetTimestamp() - packStart;
-        return batches;
+        return _packed;
     }
 
     private void PrepareScratchStamps()
@@ -1028,7 +1032,7 @@ public sealed class World
         (session.Visible, session.VisibleScratch) = (scan, session.Visible);
     }
 
-    private void PackSession(PortBatch batch, int slot, SessionRow row, uint tick, PortScratch scratch)
+    private void PackSession(PortBatch batch, int slot, SessionRow row, uint tick, PortScratch scratch, int inFlight)
     {
         scratch.FrameScratch.Clear();
         var x = _x[slot];
@@ -1100,34 +1104,21 @@ public sealed class World
         EnqueueReliableScratch(row, tick, scratch);
         NoteStaleLayerRejects(row, tick);
 
-        // Tidepool: every new chunk and every aged (≥5 ticks) unacked chunk rides
-        // this snapshot. No per-tick aged-resend budget and no REJECT priority lane.
+        // Due chunks ride this snapshot, oldest first. A chunk is due when it has
+        // never been packed, or when the last pack was at least 5 ticks ago.
+        // FirstSentTick is written only for a datagram this snapshot packs.
         scratch.Due.Clear();
         var resendAfter = (uint)ProtocolConstants.ReliableResendTicks;
         for (var i = row.OutboundHead; i < row.Outbound.Count; i++)
         {
             var queued = row.Outbound[i];
-            var isNew = queued.FirstSentTick == tick;
-            var isAged = !isNew && tick >= queued.FirstSentTick + resendAfter;
-            if (!isNew && !isAged)
+            var aged = !queued.Due && tick >= queued.FirstSentTick + resendAfter;
+            if (!queued.Due && !aged)
                 continue;
-            if (isAged)
-            {
-                scratch.Counts.AgedSent++;
-                scratch.Counts.RejectResent += queued.LayerRejectFrames;
-                // FirstSentTick is the last send. Resend cadence depends on overwriting it.
-                // CreatedTick and InitialSendTick stay at the original apply/send tick.
-                row.Outbound[i] = queued with { FirstSentTick = tick };
-            }
-            else
-            {
-                scratch.Counts.RejectSent += queued.LayerRejectFrames;
-            }
-
             scratch.Due.Add(i);
         }
 
-        EmitSnapshotDatagrams(batch, row, tick, row.SendNext, scratch);
+        EmitSnapshotDatagrams(batch, row, tick, row.SendNext, scratch, inFlight);
     }
 
     /// <summary>Split the port frame scratch into reliable chunks and append them.</summary>
@@ -1157,12 +1148,13 @@ public sealed class World
                 row.SendNext,
                 rented,
                 chunk.Length,
-                tick,
+                FirstSentTick: 0,
                 Pooled: true,
                 CreatedTick: tick,
-                InitialSendTick: tick,
+                InitialSendTick: 0,
                 LayerRejectFrames: rejectFrames,
-                ChunksAhead: ahead));
+                ChunksAhead: ahead,
+                Due: true));
             if (isHotspotOnly)
                 row.HotspotOutboundIndex = row.Outbound.Count - 1;
             row.SendNext++;
@@ -1228,7 +1220,7 @@ public sealed class World
             return false;
 
         CollectionsMarshal.AsSpan(scratch.Hotspot).CopyTo(existing.Body);
-        row.Outbound[idx] = existing with { Length = needed, FirstSentTick = tick };
+        row.Outbound[idx] = existing with { Length = needed, Due = true };
         return true;
     }
 
@@ -1308,7 +1300,8 @@ public sealed class World
         SessionRow row,
         uint tick,
         uint relNext,
-        PortScratch scratch)
+        PortScratch scratch,
+        int inFlight)
     {
         var stateCount = row.StateCount;
 
@@ -1317,27 +1310,40 @@ public sealed class World
         Span<int> statePerSeg = stackalloc int[64];
         var stateSegs = stateCount > 0 ? PlanStateSegments(stateCount, statePerSeg) : 0;
 
-        var reliableCount = scratch.Due.Count;
-        var nseg = reliableCount + stateSegs;
+        var dueCount = scratch.Due.Count;
+        var demand = dueCount + stateSegs;
+        if (demand == 0)
+            demand = 1;
+        if (demand > scratch.MaxNseg)
+            scratch.MaxNseg = demand;
+        if (dueCount > scratch.MaxReliable)
+            scratch.MaxReliable = dueCount;
+
+        var cap = ProtocolConstants.MaxDatagramsPerTick;
+        var omitState = stateCount > 0 && (inFlight > 0 || dueCount + stateSegs > cap);
+        if (omitState)
+            scratch.Counts.SnapshotOmit = 1;
+
+        var packedStateSegs = omitState ? 0 : stateSegs;
+        var reliableToPack = omitState || dueCount > cap ? Math.Min(dueCount, cap) : dueCount;
+        if (dueCount > reliableToPack)
+        {
+            scratch.Counts.NsegTruncated++;
+            scratch.Counts.AgedSkipped += dueCount - reliableToPack;
+        }
+
+        var nseg = reliableToPack + packedStateSegs;
         if (nseg == 0)
             nseg = 1; // TICK_END only
-
-        if (nseg > 255)
-            scratch.Counts.NsegTruncated++;
-
-        if (nseg > scratch.MaxNseg)
-            scratch.MaxNseg = nseg;
-        if (reliableCount > scratch.MaxReliable)
-            scratch.MaxReliable = reliableCount;
 
         var seg = 0;
         var recordOffset = 0;
         var stateSegIndex = 0;
 
-        // 1) Every due reliable message (new + resends).
-        for (var i = 0; i < reliableCount; i++)
+        for (var i = 0; i < reliableToPack; i++)
         {
-            var queued = row.Outbound[scratch.Due[i]];
+            var index = scratch.Due[i];
+            var queued = row.Outbound[index];
             scratch.Unreliable.Clear();
             if (seg == nseg - 1)
                 AppendTickEndScratch(scratch);
@@ -1347,13 +1353,13 @@ public sealed class World
                 queued.LayerRejectFrames,
                 stateBearing: false,
                 scratch);
+            NotePacked(row, index, tick, scratch);
             seg++;
         }
 
-        // 2) STATE segments (and TICK_END-only when there was no reliable).
         while (seg < nseg)
         {
-            var take = stateSegIndex < stateSegs ? statePerSeg[stateSegIndex++] : 0;
+            var take = stateSegIndex < packedStateSegs ? statePerSeg[stateSegIndex++] : 0;
             var isLast = seg == nseg - 1;
             scratch.Unreliable.Clear();
             if (take > 0)
@@ -1380,6 +1386,29 @@ public sealed class World
                 stateBearing: take > 0,
                 scratch: scratch);
             seg++;
+        }
+    }
+
+    /// <summary>Record a send only after the datagram is in the batch. A skipped slot stays due.</summary>
+    private static void NotePacked(SessionRow row, int index, uint tick, PortScratch scratch)
+    {
+        var queued = row.Outbound[index];
+        if (queued.Due)
+        {
+            scratch.Counts.RejectSent += queued.LayerRejectFrames;
+            var initial = queued.InitialSendTick == 0 ? tick : queued.InitialSendTick;
+            row.Outbound[index] = queued with
+            {
+                Due = false,
+                FirstSentTick = tick,
+                InitialSendTick = initial,
+            };
+        }
+        else
+        {
+            scratch.Counts.AgedSent++;
+            scratch.Counts.RejectResent += queued.LayerRejectFrames;
+            row.Outbound[index] = queued with { FirstSentTick = tick };
         }
     }
 
@@ -1645,21 +1674,15 @@ public sealed class World
         }
     }
 
-    private static PortBatch[] CreateBatches()
-    {
-        var batches = new PortBatch[ProtocolConstants.PortCount];
-        for (var i = 0; i < batches.Length; i++)
-            batches[i] = new PortBatch(i);
-        return batches;
-    }
-
     private static void AddPackCounts(ref GameMetrics.TickCounts dest, in GameMetrics.TickCounts src)
     {
         dest.RejectPacked += src.RejectPacked;
         dest.RejectSent += src.RejectSent;
         dest.RejectResent += src.RejectResent;
         dest.AgedSent += src.AgedSent;
+        dest.AgedSkipped += src.AgedSkipped;
         dest.NsegTruncated += src.NsegTruncated;
+        dest.SnapshotOmit += src.SnapshotOmit;
         dest.ReliableDatagrams += src.ReliableDatagrams;
         dest.StateDatagrams += src.StateDatagrams;
         dest.TickEndDatagrams += src.TickEndDatagrams;
@@ -1756,7 +1779,8 @@ public sealed class World
         uint InitialSendTick = 0,
         int LayerRejectFrames = 0,
         int ChunksAhead = 0,
-        bool SlowNoted = false);
+        bool SlowNoted = false,
+        bool Due = false);
 }
 
 public enum SessionPhase : byte
