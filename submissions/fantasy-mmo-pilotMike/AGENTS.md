@@ -64,10 +64,10 @@ dotnet run --project tools/GenProtocolJs
 
 ## Current work
 
-This branch is the M6.3 spec. Implementation has not started. `Plan.md` §9 is the design: split `LEAVE` so every datagram is ≤ 1,400, cap a tick at 255 segments, and omit STATE while a handed-off batch is still unreleased. One batch per tick. Egress stays a sender. Do not start M7 `install.sh`, `build.sh`, or `run.sh` until the M6.3 gate is green.
+M6.3 is done. `LEAVE` is split at 322 ids, a tick is capped at 255 datagrams, and STATE is omitted while a handed-off batch is still unreleased. One batch per tick. Egress stays a sender. F-LeaveSplit, F-NsegCap, and F-SnapshotOmit are green, and `tide-bot --mode check` is CONFORMANT. The Release ramp scores 3000; 4000 and the 3500 half-step fail on visibility, and the process does not abort (`Plan.md` §9, `results/m6.3-ramp.json`). Next is M6.4. Do not start M7 `install.sh`, `build.sh`, or `run.sh` until that ramp has been measured.
 
 M6.2 is the parent. `PortBatchPool` replaces the depth-2 A/B flip. The clock `HandOff`s a batch before `Tell`; egress `Release`s it after send. F-BatchHold is green. `Parallel.For` still leaves about 5 KB/step; an unpublished `Acquire` does not.
 
 Release ramp, 2026-12-10, `PORT=7200`, seed 1, `terrain.txt`, same bot command as M6.1 (`docs/egress-timeline-findings.md`): **1000 PASS** (tick p99 11 ms), **2000 PASS** (tick p99 16 ms), **3000 PASS** (tick p99 32 ms, 0 drops, 0 missed ticks). Score 3000. Settled mailbox p99 about 3 / 8 / 14 ms and send p99 about 4 / 10 / 17 ms. No `Collection was modified`. `udp_fail` stayed 0. Send cost did not fall versus M6.1.
 
-The process aborted at the end of the 3000 step (`exit 134`). One `LEAVE` of 445 ids is a single frame, and pack threw `DATA datagram 1816 exceeds 1400`. The resend storm wrapped `nseg` on the same window. That abort is the open defect.
+M6.2 aborted at the end of its 3000 step (`exit 134`) on `DATA datagram 1816 exceeds 1400`. M6.3 closed that abort. The open limit is visibility past 3000, which is M6.4.

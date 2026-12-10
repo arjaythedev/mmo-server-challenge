@@ -431,6 +431,8 @@ Settled 3k send p99 was about 17 ms, so omission is the backlog case (the teardo
 
 **Gate:** The existing fixtures stay green, including F-FarSkip, F-Info, F-Leave, F-Resend, and F-BatchHold. F-LeaveSplit, F-NsegCap, and F-SnapshotOmit are green. A held batch's next step carries `REJECT` and `TICK_END` and no `STATE`, `snapshot_omit` increments, and the step after `Release` packs `STATE` again. `rej_hand` still moves because those `REJECT` datagrams are in the batch egress sends. No new actor test.
 
+**Result (macOS Release, 2026-12-10):** gate met. `tide-bot --mode check` on `PORT=7100`, seed 1, `terrain.txt`, 200 bots, 120 s: **CONFORMANT** (visibility 0 missed of 886,052, jitter p99 2 ms). Ramp with tick logs off, `PORT=7200`, seed 1, `terrain.txt`, `--start 1000 --step 1000 --step-secs 60 --max 10000`: **1000 PASS** (tick p99 8 ms), **2000 PASS** (tick p99 15 ms), **3000 PASS** (tick p99 18 ms, 0 drops, 0 missed ticks). Score **3000**, tie-break 25,727 bytes/player/s. **4000 FAIL** (tick p99 47 ms, input p95 125 ms, visibility 99.490%, 271 late `USE` replies). **3500 FAIL** (tick p99 27 ms, visibility 99.763%). The process stayed up; no `DATA datagram exceeds 1400`. Tick logs were off, so mailbox, send, and `snapshot_omit` were not sampled. The score not moving is the M6.4 case: interest still runs, and the next step misses visibility. Report: `results/m6.3-ramp.json`.
+
 #### M6.4 — Adaptive shed under lag
 M6.3 still builds interest and omits only the STATE bytes while a batch is in flight or the 255 cap leaves no room. When per-port mailbox lag exceeds about one tick, skip that interest work too. Still emit due reliable and `TICK_END`. Re-run the M6.1 ramp; the cliff should move. Capture a short Timeline at the new cliff. Further STATE packing waits until this shed has been measured.
 
@@ -482,7 +484,7 @@ submissions/fantasy-mmo-pilotMike/
 |---|---|
 | `build.sh` has 10 minutes and no preinstalled SDK | `dotnet-install.sh` channel 11.0, then a self-contained publish. Rehearse at M7, not the night before |
 | Send path allocates or stalls | Egress actor calls `sendmmsg` / `sendto` on the retained slots. `send_ms` and `alloc_B` are the readout. The actor stays |
-| Egress mailbox backs up at ~3k; a handed-off batch must not be cleared | M6.2 `PortBatchPool` releases only after send. The 3000 abort is an unsplittable `LEAVE` plus a wrapped `nseg`. M6.3 caps both at pack time and omits STATE while a batch is still in flight (`docs/egress-timeline-findings.md`) |
+| Egress mailbox backs up at ~3k; a handed-off batch must not be cleared | M6.2 `PortBatchPool` releases only after send. M6.3 splits `LEAVE`, caps `nseg` at 255, and omits STATE while a batch is in flight. The 3000 abort did not recur; the score stays 3000 and 3500 fails on visibility (`results/m6.3-ramp.json`) |
 | GC pauses on the first ramp | Server GC is on. No allocations in `Step`. Warm up before M5. Pool the send path |
 | Snapshot cost at the hotspot | Track visible pairs. The disc in section 6 is the bench. Do not "fix" it by skipping records |
 | An actor creeps into `Step` | Review rule: `Step` calls methods and returns batches. It does not `Tell` |
