@@ -47,9 +47,20 @@ public sealed class PortBatch
     private readonly List<byte[]> _slots = new(64);
     private readonly List<IntPtr> _pinned = new(64);
     private readonly List<GCHandle> _pins = new(64);
+    private readonly PortBatchPool? _pool;
     private int _slotCursor;
+    private int _armed;
 
-    public PortBatch(int portIndex) => PortIndex = portIndex;
+    public PortBatch(int portIndex)
+        : this(portIndex, null)
+    {
+    }
+
+    internal PortBatch(int portIndex, PortBatchPool? pool)
+    {
+        PortIndex = portIndex;
+        _pool = pool;
+    }
 
     public int PortIndex { get; }
 
@@ -103,5 +114,26 @@ public sealed class PortBatch
         _slotCursor = 0;
         LayerRejectDatagrams = 0;
         LayerRejectFrames = 0;
+    }
+
+    /// <summary>Clock thread, after the batch is packed and before <c>Tell</c>. Unpublished batches are reclaimed on the next acquire.</summary>
+    public void HandOff() => _pool?.MarkHandedOff(this);
+
+    /// <summary>Egress thread, after send returns. A second call is a no-op.</summary>
+    public void Release()
+    {
+        if (_pool is null)
+            return;
+        if (Interlocked.Exchange(ref _armed, 0) != 1)
+            return;
+        _pool.PushReleased(this);
+    }
+
+    internal void Arm() => Volatile.Write(ref _armed, 1);
+
+    internal void EnsureReusable()
+    {
+        if (Volatile.Read(ref _armed) != 0)
+            throw new InvalidOperationException($"Port {PortIndex} batch is still in flight.");
     }
 }

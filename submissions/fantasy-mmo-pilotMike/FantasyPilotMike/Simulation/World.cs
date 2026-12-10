@@ -39,9 +39,8 @@ public sealed class World
     private SplitMix64 _useRng;
     private readonly Dictionary<uint, int> _bySession = new();
     private readonly List<SessionRow> _sessions = new();
-    private readonly PortBatch[] _batchA;
-    private readonly PortBatch[] _batchB;
-    private bool _useA = true;
+    private readonly PortBatchPool _pool = new();
+    private readonly PortBatch[] _packed = new PortBatch[ProtocolConstants.PortCount];
     private uint _nextPlayerId = 1;
     private GameMetrics.TickCounts _stepMetrics;
     private readonly PortScratch[] _scratch;
@@ -94,8 +93,6 @@ public sealed class World
         _hotspot = new HotspotPath(hotspotSeed, terrain);
         _spawnRng = new SplitMix64(hotspotSeed ^ SpawnSeedXor);
         _useRng = new SplitMix64(hotspotSeed ^ UseSeedXor);
-        _batchA = CreateBatches();
-        _batchB = CreateBatches();
         _scratch = new PortScratch[ProtocolConstants.PortCount];
         _portSlots = new List<int>[ProtocolConstants.PortCount];
         for (var i = 0; i < ProtocolConstants.PortCount; i++)
@@ -801,10 +798,8 @@ public sealed class World
 
     private PortBatch[] SnapshotAndPack(uint tick, long drainTicks, long gridTicks)
     {
-        var batches = _useA ? _batchA : _batchB;
-        _useA = !_useA;
-        foreach (var batch in batches)
-            batch.Clear();
+        for (var port = 0; port < ProtocolConstants.PortCount; port++)
+            _packed[port] = _pool.Acquire(port);
 
         VisiblePairsThisTick = 0;
         StateRecordsThisTick = 0;
@@ -859,7 +854,7 @@ public sealed class World
             scratch.Counts = default;
             scratch.MaxNseg = 0;
             scratch.MaxReliable = 0;
-            var batch = batches[port];
+            var batch = _packed[port];
             var slots = _portSlots[port];
             for (var n = 0; n < slots.Count; n++)
             {
@@ -913,7 +908,7 @@ public sealed class World
         LastGridTicks = gridTicks;
         LastInterestTicks = packStart - interestStart;
         LastPackTicks = Stopwatch.GetTimestamp() - packStart;
-        return batches;
+        return _packed;
     }
 
     private void PrepareScratchStamps()
@@ -1643,14 +1638,6 @@ public sealed class World
             if (row.Phase == SessionPhase.Welcomed)
                 row.NeedsHotspot = true;
         }
-    }
-
-    private static PortBatch[] CreateBatches()
-    {
-        var batches = new PortBatch[ProtocolConstants.PortCount];
-        for (var i = 0; i < batches.Length; i++)
-            batches[i] = new PortBatch(i);
-        return batches;
     }
 
     private static void AddPackCounts(ref GameMetrics.TickCounts dest, in GameMetrics.TickCounts src)

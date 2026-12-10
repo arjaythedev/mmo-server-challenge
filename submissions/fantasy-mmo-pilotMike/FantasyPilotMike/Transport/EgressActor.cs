@@ -29,19 +29,27 @@ public sealed class EgressActor : UntypedActor
                 _socket = ready.Socket;
                 break;
             case PortBatch batch:
-                if (batch.EnqueuedTimestamp != 0)
-                    _telemetry.NoteMailbox(Stopwatch.GetTimestamp() - batch.EnqueuedTimestamp);
-                if (_socket is null)
+                try
                 {
-                    GameMetrics.NoteUdpSendFailed(batch.Datagrams.Count);
-                    return;
+                    if (batch.EnqueuedTimestamp != 0)
+                        _telemetry.NoteMailbox(Stopwatch.GetTimestamp() - batch.EnqueuedTimestamp);
+                    if (_socket is null)
+                    {
+                        GameMetrics.NoteUdpSendFailed(batch.Datagrams.Count);
+                        break;
+                    }
+
+                    var rejectFrames = batch.LayerRejectFrames;
+                    var sendStart = Stopwatch.GetTimestamp();
+                    var report = PortIo.Send(_socket, batch, _vectors);
+                    _telemetry.NoteSend(Stopwatch.GetTimestamp() - sendStart, report.Syscalls, report.Datagrams);
+                    GameMetrics.NoteRejectHandedOff(rejectFrames);
+                }
+                finally
+                {
+                    batch.Release();
                 }
 
-                var rejectFrames = batch.LayerRejectFrames;
-                var sendStart = Stopwatch.GetTimestamp();
-                var report = PortIo.Send(_socket, batch, _vectors);
-                _telemetry.NoteSend(Stopwatch.GetTimestamp() - sendStart, report.Syscalls, report.Datagrams);
-                GameMetrics.NoteRejectHandedOff(rejectFrames);
                 break;
         }
     }

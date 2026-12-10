@@ -324,7 +324,7 @@ _touched.Clear();
 
 That is 32 actors, the tick thread, and 16 receive threads blocked in `recvfrom`. Say this in the README when it exists, so the actor count reads as a choice.
 
-**Buffers.** A batch has one owner. The clock does not wait for egress, and the next `Step` can start before the previous `Tell` has run, so `Step` must hand off a buffer it will not write again. Keep two batch sets and flip each tick. The egress handler sends synchronously from the retained slots, so the kernel copy finishes before that handler returns. The other set is the one `Step` writes. Two owners of one array is a use-after-return.
+**Buffers.** A batch has one owner. The clock does not wait for egress, and the next `Step` can start before the previous `Tell` has run, so `Step` must hand off a buffer it will not write again. `PortBatchPool` keeps a per-port LIFO of batches (three preallocated, more if every one is still in flight). `Step` acquires a free batch and clears it on the tick thread. The clock calls `HandOff` before `Tell`. Egress `Release`s in a `finally` after `sendmmsg` / `sendto` returns, and only then may a later `Step` clear that batch. Callers that never hand off (fixtures, alloc probe) get the previous batch back on the next `Step`. Retained MTU slots stay pinned on Linux. Two owners of one array is a use-after-return.
 
 **Backlog.** If a session's unacked reliable bytes exceed 512 KB, drop the session through the same `LEAVE` path. One client does not get to stall the port.
 
@@ -411,6 +411,10 @@ Replace depth-2 A/B reuse with a model egress can finish before the tick reclaim
 
 **Gate:** No `Collection was modified` under forced slow egress / mailbox lag &gt; one tick.
 
+**Done:** `PortBatchPool` is a per-port LIFO. Three empty batches are preallocated; a port grows only while every one of its batches is still in flight, and the extra batch stays. `Step` acquires and `Clear`s on the tick thread. The clock calls `HandOff` before `Tell`. Egress `Release`s in a `finally` after send (including the null-socket path); a second `Release` is a no-op. Fixtures that never hand off reuse the previous batch. F-BatchHold is green.
+
+**Result (macOS Release, 2026-12-10):** same ramp as M6.1 (`PORT=7200`, seed 1, `terrain.txt`). Bot: **1000 PASS** (tick p99 11 ms), **2000 PASS** (tick p99 16 ms), **3000 PASS** (tick p99 32 ms, 0 drops, 0 missed ticks, 0 login timeouts). Score **3000** (M6.1 score was 2000; that 3000 step failed on drops and missed ticks). Settled mailbox p99 about 3 / 8 / 14 ms and send p99 about 4 / 10 / 17 ms, in line with M6.1, so the checkout did not make `sendto` cheaper. No `Collection was modified`. `udp_fail` stayed 0 (M6.1 had about 65k in the 3000 minute). In the last seconds of that minute aged resends ran away and the process aborted (`exit 134`) on `DATA datagram 1816 exceeds 1400`. Logs: `bench/m6.2-ramp.json`. Next is M6.3.
+
 #### M6.3 — Must-send vs droppable lanes
 Split the tick handoff: due reliable (new + aged resends, including `REJECT`) → FIFO `ReliableBatch`; STATE (+ TICK_END rules per PROTOCOL) → `SnapshotBatch`. Egress drains all pending reliable; keeps at most one pending snapshot and discards older unsent on a newer snapshot (`egress_snapshot_dropped`). Never drop reliable to shed load. Do **not** coalesce LAYER `REJECT` in the pipe.
 
@@ -467,7 +471,7 @@ submissions/fantasy-mmo-pilotMike/
 |---|---|
 | `build.sh` has 10 minutes and no preinstalled SDK | `dotnet-install.sh` channel 11.0, then a self-contained publish. Rehearse at M7, not the night before |
 | Send path allocates or stalls | Egress actor calls `sendmmsg` / `sendto` on the retained slots. `send_ms` and `alloc_B` are the readout. The actor stays |
-| Egress mailbox backs up at ~3k; A/B `PortBatch.Clear` races send | M6.1 measure `egress_mailbox_ms`; M6.2 ownership ring/hand-off; M6.3 split reliable FIFO vs latest-wins STATE (`docs/egress-timeline-findings.md`) |
+| Egress mailbox backs up at ~3k; a handed-off batch must not be cleared | M6.2 `PortBatchPool` releases only after send. M6.3 splits reliable FIFO vs latest-wins STATE (`docs/egress-timeline-findings.md`) |
 | GC pauses on the first ramp | Server GC is on. No allocations in `Step`. Warm up before M5. Pool the send path |
 | Snapshot cost at the hotspot | Track visible pairs. The disc in section 6 is the bench. Do not "fix" it by skipping records |
 | An actor creeps into `Step` | Review rule: `Step` calls methods and returns batches. It does not `Tell` |
@@ -500,6 +504,7 @@ Each one fails if the named rule regresses. F-Window and F-Tick are already in t
 | F-Layer17 | A layer the cell allows but the player has not unlocked is `REJECT(0x04, 17)`. A disallowed cell, or `layer >= 4`, is 16. The current layer is a no-op. Open-map F-Layer stays 16 | M6 |
 | F-SpawnCell | A welcomed player stands on a cell that allows layer 0. The open map still consumes one uniform draw | M6 |
 | F-HotspotSnap | A draw on a cell with no hotspot layer is drawn again. After 1,000 misses the hotspot snaps to the nearest hotspot cell, ties to the lower `r * 400 + c` | M6 |
+| F-BatchHold | A handed-off batch is unchanged across the next three `Step`s. After `Release`, unpublished steps reuse that batch and its MTU slot. An unpublished `Acquire` allocates 0 B. Exhausting the three preallocated batches allocates another without clearing the one still held | M6 |
 
 ---
 

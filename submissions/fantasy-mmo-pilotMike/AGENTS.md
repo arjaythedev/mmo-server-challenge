@@ -18,7 +18,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 - Nothing is sent between ticks. A resend rides a later snapshot, at least 5 ticks after it was first sent. Stamping a resend with the tick `Step` is still building makes clients drop that tick.
 - UDP `HELLO` / `CHALLENGE` / `CONNECT` is not game `HELLO` (`0x01`). The first allocates no world row. The second creates the player.
 - Visibility uses a 50-unit grid and a 9×9 window (`SpatialGrid.CellRing` is 4). Each session owns its visible-id list. A far-tier skip omits a `STATE` record and does not emit `LEAVE`.
-- Two batch buffers, flipped each tick, because the next `Step` can start before egress has copied the last one.
+- Per-port `PortBatchPool`: three preallocated batches, LIFO, grow only while every batch for that port is still in flight. The clock `HandOff`s before `Tell`; egress `Release`s after send. The next `Step` clears a batch only after that release. Fixtures that never hand off reuse the previous batch.
 - Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` (Q7).
 - Terrain is a separate 25-unit map in `terrain.txt` (M6). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 on cells `[160, 240)`, north edge `3`, everywhere else locked layer 1 (`2`). No map file means the open world.
 
@@ -34,6 +34,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 | `FantasyPilotMike/Terrain/` | 25-unit map, validator, density generator |
 | `terrain.txt` | Committed density map. Server loads it; bots get the same file via `--terrain` |
 | `FantasyPilotMike/Transport/PortChannels.cs` | Per-port move lane and reliable lane |
+| `FantasyPilotMike/Transport/PortBatchPool.cs` | Per-port batch checkout. `HandOff` before `Tell`, `Release` after send |
 | `FantasyPilotMike/Contracts/ProtocolConstants.cs` | Frozen numbers |
 | `FantasyPilotMikeTests/` | Fixtures from `Plan.md` section 12 |
 | `web/` | Browser client (bridge serves it). `protocol.js` generated |
@@ -63,6 +64,8 @@ dotnet run --project tools/GenProtocolJs
 
 ## Current work
 
-M6 landed: `PublishReadyToRun`, a throwaway 400-player disc for 100 ticks before the clock, validated `terrain.txt`, and `Parallel.For` over the 16 ports for interest and pack. Each session swaps its own two visible-id lists. A shared list handed from a small observer to a crowded one was the per-tick allocation. The 5k disc probe is about 10 ms/step after the split (it was about 42 ms on one thread). `Parallel.For` leaves about 5 KB/step. The open problem is still the bot's 2-second `LAYER` probe timeout, not the tick budget. Read `docs/layer-probe-findings.md` before changing the reliable lane.
+M6.2 is on this branch. `PortBatchPool` replaces the depth-2 A/B flip. The clock `HandOff`s a batch before `Tell`; egress `Release`s it after send. F-BatchHold is green. `Parallel.For` still leaves about 5 KB/step; an unpublished `Acquire` does not.
 
-Send path is on this branch: one `Socket` per port, `recvfrom` on an ingress thread, `sendmmsg` (Linux) or `sendto` (macOS) from the egress actor. M7 packaging (`install.sh`, `build.sh`, `run.sh`) stays next. Do not start those scripts until then.
+Release ramp, 2026-12-10, `PORT=7200`, seed 1, `terrain.txt`, same bot command as M6.1 (`docs/egress-timeline-findings.md`): **1000 PASS** (tick p99 11 ms), **2000 PASS** (tick p99 16 ms), **3000 PASS** (tick p99 32 ms, 0 drops, 0 missed ticks). Score 3000. Settled mailbox p99 about 3 / 8 / 14 ms and send p99 about 4 / 10 / 17 ms. No `Collection was modified`. `udp_fail` stayed 0. Send cost did not fall versus M6.1.
+
+The process aborted at the end of the 3000 step (`exit 134`): aged resends ran away and pack threw `DATA datagram 1816 exceeds 1400`. That abort is the open defect. M6.3 (reliable FIFO versus latest-wins STATE) is next. Do not start M7 `install.sh`, `build.sh`, or `run.sh` until then.
