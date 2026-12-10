@@ -17,6 +17,8 @@ public sealed class PortBatchPool
     private readonly List<PortBatch>[] _drain;
     private readonly PortBatch?[] _current;
     private readonly bool[] _handedOff;
+    private readonly int[] _allocated;
+    private readonly int[] _inFlight;
 
     public PortBatchPool()
     {
@@ -26,15 +28,24 @@ public sealed class PortBatchPool
         _drain = new List<PortBatch>[ports];
         _current = new PortBatch?[ports];
         _handedOff = new bool[ports];
+        _allocated = new int[ports];
+        _inFlight = new int[ports];
         for (var port = 0; port < ports; port++)
         {
             _free[port] = new Stack<PortBatch>(PreallocatedPerPort);
             _released[port] = new ConcurrentStack<PortBatch>();
             _drain[port] = new List<PortBatch>(PreallocatedPerPort);
+            _allocated[port] = PreallocatedPerPort;
             for (var i = 0; i < PreallocatedPerPort; i++)
                 _free[port].Push(new PortBatch(port, this));
         }
     }
+
+    /// <summary>
+    /// Tick thread, after <see cref="Acquire"/>. Handed-off batches not yet released.
+    /// The batch just acquired is not included.
+    /// </summary>
+    public int InFlight(int port) => _inFlight[port];
 
     /// <summary>Tick thread. Reclaims the previous batch when it was never handed off.</summary>
     public PortBatch Acquire(int port)
@@ -51,11 +62,20 @@ public sealed class PortBatchPool
             free.Push(drain[i]);
         drain.Clear();
 
-        var batch = free.Count > 0 ? free.Pop() : new PortBatch(port, this);
+        PortBatch batch;
+        if (free.Count > 0)
+            batch = free.Pop();
+        else
+        {
+            _allocated[port]++;
+            batch = new PortBatch(port, this);
+        }
+
         batch.EnsureReusable();
         _current[port] = batch;
         _handedOff[port] = false;
         batch.Clear();
+        _inFlight[port] = _allocated[port] - free.Count - 1;
         return batch;
     }
 

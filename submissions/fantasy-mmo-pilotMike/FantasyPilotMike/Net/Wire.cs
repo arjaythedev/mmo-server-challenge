@@ -122,6 +122,22 @@ public static class Wire
 
     public static void AppendLeave(List<byte> buf, uint tick, ReadOnlySpan<uint> ids)
     {
+        var max = ProtocolConstants.LeaveMaxIds;
+        if (ids.Length <= max)
+        {
+            AppendLeaveFrame(buf, tick, ids);
+            return;
+        }
+
+        for (var offset = 0; offset < ids.Length; offset += max)
+        {
+            var count = Math.Min(max, ids.Length - offset);
+            AppendLeaveFrame(buf, tick, ids.Slice(offset, count));
+        }
+    }
+
+    private static void AppendLeaveFrame(List<byte> buf, uint tick, ReadOnlySpan<uint> ids)
+    {
         var at = BeginFrame(buf, Opcodes.Leave);
         AppendU32(buf, tick);
         AppendU16(buf, (ushort)ids.Length);

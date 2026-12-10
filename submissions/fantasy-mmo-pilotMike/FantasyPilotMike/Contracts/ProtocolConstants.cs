@@ -20,6 +20,9 @@ public static class ProtocolConstants
     public const int DatagramMaxBytes = 1_400;
     public const int DataHeaderBytes = 21;
     public const int ReliableGroupMaxBytes = 1_300;
+    /// <summary>Ids in one LEAVE frame. <c>9 + 4n</c> stays within <see cref="ReliableGroupMaxBytes"/>.</summary>
+    public const int LeaveMaxIds = (ReliableGroupMaxBytes - 9) / 4;
+    public const int MaxDatagramsPerTick = 255;
 
     public const int PortCount = 16;
     public const int HotspotPeriodTicks = 1_200;

@@ -244,6 +244,7 @@ public sealed class TickTelemetry : IDisposable
             $"rej_hand={w.RejectHandedOff} rej_ack={w.RejectAcked} rej_slow={w.RejectSlow} " +
             $"rej_age_ms p99={w.RejectAgeP99Ms:F0} rej_depth p99={w.RejectDepthP99} " +
             $"nseg_max={w.NsegMax} aged_sent={w.AgedSent} aged_skip={w.AgedSkipped} nseg_trunc={w.NsegTruncated} " +
+            $"snapshot_omit={w.SnapshotOmit} " +
             $"gc_pause_ms={gcPauseMs:F2} alloc_B={alloc} ingress_alloc_B={w.IngressAllocBytes} gen2={gen2} udp_fail={w.UdpSendFailed}");
 
         foreach (var probe in GameMetrics.DrainProbeLog())
