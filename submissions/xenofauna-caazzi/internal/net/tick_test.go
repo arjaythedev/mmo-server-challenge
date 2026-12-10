@@ -12,6 +12,26 @@ func stateFrame(payload int) []byte {
 	return proto.EndFrame(dst, at)
 }
 
+// TestGatherDefersSchedulerSend checks that reliable frames queued during a
+// tick gather wait for EndTick instead of racing out as a standalone datagram.
+func TestGatherDefersSchedulerSend(t *testing.T) {
+	s := newTestServer(nil)
+	sock := &socket{out: make(chan outbound, 16)}
+	sess := newSession(1, testAddr("203.0.113.41", 43001), sock, 1, testNow)
+	s.sessions[1] = sess
+
+	s.BeginTick(5)
+	s.SendReliable(1, proto.AppendWelcome(nil, 1, 5, 0, 0, "n"))
+	s.schedule(testNow)
+	if got := len(sock.out); got != 0 {
+		t.Fatalf("scheduler sent %d datagrams during gather, want 0", got)
+	}
+	s.EndTick()
+	if got := len(sock.out); got != 1 {
+		t.Fatalf("EndTick sent %d datagrams, want 1", got)
+	}
+}
+
 // TestTickSnapshotSegmentation checks BeginTick/EndTick packing: reliable
 // frames precede unreliable frames, every segment shares one tick and nseg,
 // and seg counts from zero.

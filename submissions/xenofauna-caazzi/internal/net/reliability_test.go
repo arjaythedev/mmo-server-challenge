@@ -7,6 +7,38 @@ import (
 	"xenofauna/internal/proto"
 )
 
+func TestSchedulerDefersAckOnly(t *testing.T) {
+	sess := newSession(11, testAddr("203.0.113.24", 41004), nil, 1, testNow)
+	sess.needAck = true
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.hasDueLocked(testNow) {
+		t.Fatal("ack-only session must wait for the next tick snapshot")
+	}
+	sess.pendingRel = append(sess.pendingRel, []byte("hello"))
+	if !sess.hasDueLocked(testNow) {
+		t.Fatal("queued reliable frames must wake the scheduler")
+	}
+}
+
+func TestSchedulerWakesForResend(t *testing.T) {
+	sess := newSession(12, testAddr("203.0.113.25", 41005), nil, 1, testNow)
+	if overflow := sess.queueReliable([][]byte{[]byte("hello")}); overflow {
+		t.Fatal("queue overflowed")
+	}
+	if got := sess.flushTick(1, testNow); len(got) != 1 {
+		t.Fatalf("flushTick emitted %d datagrams, want 1", len(got))
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.hasDueLocked(testNow.Add(resendAfter - time.Millisecond)) {
+		t.Fatal("scheduler woke before the resend deadline")
+	}
+	if !sess.hasDueLocked(testNow.Add(resendAfter)) {
+		t.Fatal("scheduler did not wake at the resend deadline")
+	}
+}
+
 func TestReliableSequenceAckResendAndRelease(t *testing.T) {
 	sess := newSession(9, testAddr("203.0.113.20", 41000), nil, 1, testNow)
 	if overflow := sess.queueReliable([][]byte{[]byte("one"), []byte("two"), []byte("three")}); overflow {
@@ -17,7 +49,7 @@ func TestReliableSequenceAckResendAndRelease(t *testing.T) {
 	if len(dgrams) != 1 {
 		t.Fatalf("flushTick emitted %d datagrams, want 1", len(dgrams))
 	}
-	h, rels := relsOf(t, dgrams[0])
+	h, rels := relsOf(t, dgrams[0].data)
 	if h.Session != 9 || h.Ack != 1 || h.Tick != 10 {
 		t.Fatalf("header = session %d ack %d tick %d, want 9/1/10", h.Session, h.Ack, h.Tick)
 	}
@@ -50,7 +82,7 @@ func TestReliableSequenceAckResendAndRelease(t *testing.T) {
 	if len(early) != 1 {
 		t.Fatalf("early flush emitted %d datagrams, want one ack-only", len(early))
 	}
-	if h, rels := relsOf(t, early[0]); h.NRel != 0 || len(rels) != 0 || h.Ack != 1 {
+	if h, rels := relsOf(t, early[0].data); h.NRel != 0 || len(rels) != 0 || h.Ack != 1 {
 		t.Fatalf("early ack-only header nrel=%d rels=%d ack=%d", h.NRel, len(rels), h.Ack)
 	}
 
@@ -59,7 +91,7 @@ func TestReliableSequenceAckResendAndRelease(t *testing.T) {
 	if len(later) != 1 {
 		t.Fatalf("retransmit emitted %d datagrams, want 1", len(later))
 	}
-	h, rels = relsOf(t, later[0])
+	h, rels = relsOf(t, later[0].data)
 	if got := seqs(rels); !equalSeqs(got, []uint32{2, 3}) {
 		t.Fatalf("retransmit sequences = %v, want [2 3]", got)
 	}
@@ -141,7 +173,7 @@ func TestAckIsNextExpected(t *testing.T) {
 	if len(out) != 1 {
 		t.Fatalf("flush = %d datagrams, want 1", len(out))
 	}
-	h, _ := relsOf(t, out[0])
+	h, _ := relsOf(t, out[0].data)
 	if h.Ack != 2 {
 		t.Fatalf("ack = %d after receiving seq 1, want 2", h.Ack)
 	}
@@ -151,14 +183,14 @@ func TestRelNextTracksSentSequence(t *testing.T) {
 	sess := newSession(5, testAddr("203.0.113.23", 41003), nil, 1, testNow)
 	sess.queueReliable([][]byte{[]byte("a"), []byte("b")})
 	first := sess.flushTick(1, testNow)
-	h, _ := relsOf(t, first[0])
+	h, _ := relsOf(t, first[0].data)
 	if h.RelNext != 3 {
 		t.Fatalf("rel_next = %d, want 3", h.RelNext)
 	}
 
 	sess.queueReliable([][]byte{[]byte("c")})
 	second := sess.flushTick(2, testNow.Add(50*time.Millisecond))
-	h, rels := relsOf(t, second[0])
+	h, rels := relsOf(t, second[0].data)
 	if h.RelNext != 4 {
 		t.Fatalf("rel_next = %d, want 4", h.RelNext)
 	}

@@ -66,7 +66,7 @@ type Server struct {
 	// standalone ack/resend never interleave for the same session.
 	sendMu sync.Mutex
 
-	mu       sync.Mutex
+	mu       sync.RWMutex
 	sessions map[uint32]*session
 	byAddr   map[string]*session
 	nextID   uint32
@@ -76,9 +76,20 @@ type Server struct {
 	batchTick atomic.Uint32
 	lastTick  atomic.Uint32
 
+	// gathering is true from BeginTick until EndTick has packed. The
+	// scheduler skips send work during that window so a viewer's reliable
+	// frames stay in the tick snapshot instead of racing out as an extra
+	// standalone datagram.
+	gathering atomic.Bool
+
 	// batchSend selects sendmmsg on the writer path. XF_SEND_BATCH=0 keeps
 	// the serial WriteToUDP fallback for A/B comparison and debugging.
 	batchSend bool
+
+	// pool recycles DATA datagrams between the packer and the socket writer.
+	// Buffers are capped at DgramMax and owned by the writer until it returns
+	// them, so no pooling happens across a tick boundary.
+	pool sync.Pool
 }
 
 // socket owns one bound UDP socket, its writer queue and its reader state.
@@ -96,8 +107,9 @@ type socket struct {
 }
 
 type outbound struct {
-	addr *net.UDPAddr
-	data []byte
+	addr   *net.UDPAddr
+	data   []byte
+	pooled bool // data came from Server.pool and must be returned after send
 }
 
 // Session is an opaque handle to one connected client. Look it up once when a
@@ -129,6 +141,7 @@ func New(cfg Config) (*Server, error) {
 	if _, err := rand.Read(s.key[:]); err != nil {
 		return nil, fmt.Errorf("net: cookie key: %w", err)
 	}
+	s.pool.New = func() any { return make([]byte, 0, proto.DgramMax) }
 	for i := 0; i < cfg.Ports; i++ {
 		addr, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port)+i)))
 		if err != nil {
@@ -229,9 +242,9 @@ func (s *Server) readLoop(ctx context.Context, sock *socket) {
 		}
 		s.obs.Add(obs.CounterDatagramsIn, 1)
 		s.obs.Add(obs.CounterBytesIn, uint64(n))
-		pkt := make([]byte, n)
-		copy(pkt, buf[:n])
-		s.handleDatagram(sock, addr, pkt)
+		// Every consumer either copies what it keeps or runs synchronously,
+		// so the read buffer can be reused without a per-datagram allocation.
+		s.handleDatagram(sock, addr, buf[:n])
 	}
 }
 
@@ -243,6 +256,7 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 		case pkt := <-sock.out:
 			if sock.pc == nil {
 				s.writeSerial(sock, pkt)
+				s.release(pkt)
 				continue
 			}
 			batch := sock.batch[:0]
@@ -257,6 +271,9 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 				}
 			}
 			s.writeBatch(sock, batch)
+			for _, p := range batch {
+				s.release(p)
+			}
 			sock.batch = batch
 		}
 	}
@@ -315,6 +332,13 @@ func (s *Server) writeBatch(sock *socket, pkts []outbound) {
 	}
 }
 
+// release returns a pooled datagram buffer to the server pool.
+func (s *Server) release(p outbound) {
+	if p.pooled {
+		s.pool.Put(p.data[:0])
+	}
+}
+
 func (s *Server) scheduler(ctx context.Context) {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
@@ -343,6 +367,7 @@ func (s *Server) schedule(now time.Time) {
 
 	backlogBytes := int64(0)
 	oldestMs := int64(0)
+	gathering := s.gathering.Load()
 	for _, sess := range sessions {
 		if sess.timedOut(now) {
 			s.obs.Add(obs.CounterReliableTimeouts, 1)
@@ -360,10 +385,18 @@ func (s *Server) schedule(now time.Time) {
 				oldestMs = d.Milliseconds()
 			}
 		}
+		// Acks ride the next tick snapshot, so the scheduler only wakes a
+		// session for work that cannot wait: a due resend or reliable frames
+		// queued outside the gather window. This keeps an idle server from
+		// emitting a second datagram per player per tick.
+		if gathering || !sess.hasDueLocked(now) {
+			sess.mu.Unlock()
+			continue
+		}
 		dgrams := sess.flushStandalone(now, tick)
 		sess.mu.Unlock()
 		for _, d := range dgrams {
-			sess.sock.send(sess.addr, d)
+			sess.sock.sendOut(d)
 		}
 	}
 	s.obs.SetGauge(obs.GaugeReliableBacklogBytes, backlogBytes)
@@ -385,6 +418,7 @@ func (s *Server) closeAll() {
 // BeginTick starts the snapshot for tick T. Follow it with SendReliable and
 // SendUnreliable calls and finish with EndTick.
 func (s *Server) BeginTick(tick uint32) {
+	s.gathering.Store(true)
 	s.batchTick.Store(tick)
 	s.batching.Store(true)
 }
@@ -395,6 +429,7 @@ func (s *Server) EndTick() {
 	lockStart := time.Now()
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
+	s.gathering.Store(false)
 	s.obs.SetGauge(obs.GaugeSendLockWaitMicros, time.Since(lockStart).Microseconds())
 
 	if !s.batching.Swap(false) {
@@ -420,7 +455,7 @@ func (s *Server) EndTick() {
 		dgrams := sess.flushTick(tick, now)
 		sess.mu.Unlock()
 		for _, d := range dgrams {
-			sess.sock.send(sess.addr, d)
+			sess.sock.sendOut(d)
 		}
 	}
 	s.obs.SetGauge(obs.GaugeSendPackMicros, time.Since(packStart).Microseconds())
@@ -514,9 +549,18 @@ func (s *Server) CloseSession(session uint32, sayBye bool) {
 }
 
 func (s *Server) lookup(id uint32) *session {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.sessions[id]
+}
+
+// sameAddr compares a datagram source with the address a session was created
+// from, without allocating the string form on every datagram.
+func sameAddr(a, b *net.UDPAddr) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Port == b.Port && a.IP.Equal(b.IP)
 }
 
 // closeSession removes sess from both indexes and fires Left once.
@@ -655,7 +699,7 @@ func (s *Server) handleData(addr *net.UDPAddr, d []byte) {
 		return
 	}
 	sess := s.lookup(h.Session)
-	if sess == nil || sess.addrKey != addr.String() {
+	if sess == nil || !sameAddr(sess.addr, addr) {
 		return
 	}
 	released, ok := sess.receive(d, s.now())
@@ -676,7 +720,7 @@ func (s *Server) handleBye(addr *net.UDPAddr, d []byte) {
 	}
 	id := binary.LittleEndian.Uint32(d[1:])
 	sess := s.lookup(id)
-	if sess == nil || sess.addrKey != addr.String() {
+	if sess == nil || !sameAddr(sess.addr, addr) {
 		return
 	}
 	sess.touch(s.now())
@@ -747,14 +791,20 @@ func (s *Server) handleJoin(sess *session, name string) {
 	s.SendReliable(sess.id, proto.AppendWelcome(nil, id, tick, x, y, name))
 }
 
-// send enqueues a datagram for the socket writer. It never blocks: a full queue
-// drops the datagram, and reliable delivery recovers on the next retransmit.
+// send enqueues a plain datagram for the socket writer.
 func (s *socket) send(addr *net.UDPAddr, data []byte) {
-	if s == nil || len(data) == 0 {
+	s.sendOut(outbound{addr: addr, data: data})
+}
+
+// sendOut enqueues a datagram for the socket writer. It never blocks: a full
+// queue drops the datagram, and reliable delivery recovers on the next
+// retransmit. A dropped pooled buffer returns to the pool at once.
+func (s *socket) sendOut(d outbound) {
+	if s == nil || len(d.data) == 0 {
 		return
 	}
 	select {
-	case s.out <- outbound{addr: addr, data: data}:
+	case s.out <- d:
 		n := int64(len(s.out))
 		for {
 			hw := s.highWater.Load()
@@ -763,6 +813,11 @@ func (s *socket) send(addr *net.UDPAddr, data []byte) {
 			}
 		}
 	default:
-		s.server.obs.Add(obs.CounterSendDrops, 1)
+		if s.server != nil {
+			s.server.obs.Add(obs.CounterSendDrops, 1)
+			if d.pooled {
+				s.server.pool.Put(d.data[:0])
+			}
+		}
 	}
 }

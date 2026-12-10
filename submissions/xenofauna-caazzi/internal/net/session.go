@@ -254,7 +254,7 @@ func (s *session) applyAck(ack uint32) {
 // flushTick packs the pending reliable messages and the tick's unreliable
 // frames into DATA segments for tick. Caller holds mu. It consumes the pending
 // queues and clears needAck because the header carries the ack.
-func (s *session) flushTick(tick uint32, now time.Time) [][]byte {
+func (s *session) flushTick(tick uint32, now time.Time) []outbound {
 	if s.closed {
 		return nil
 	}
@@ -315,10 +315,24 @@ func (s *session) flushTick(tick uint32, now time.Time) [][]byte {
 	return s.pack(tick, segs)
 }
 
+// hasDueLocked reports whether flushStandalone has work that cannot wait for
+// the next tick snapshot. Caller holds mu.
+func (s *session) hasDueLocked(now time.Time) bool {
+	if len(s.pendingRel) > 0 {
+		return true
+	}
+	for _, msg := range s.inflight {
+		if now.Sub(msg.sentAt) >= resendAfter {
+			return true
+		}
+	}
+	return false
+}
+
 // flushStandalone emits retransmits, queued reliable messages and a pending
 // ack outside any tick snapshot. It never carries unreliable frames and names
 // tick, which must be the last completed tick. Caller holds mu.
-func (s *session) flushStandalone(now time.Time, tick uint32) [][]byte {
+func (s *session) flushStandalone(now time.Time, tick uint32) []outbound {
 	if s.closed {
 		return nil
 	}
@@ -383,9 +397,9 @@ func (s *session) flushStandalone(now time.Time, tick uint32) [][]byte {
 	}
 	// Each standalone datagram is outside a snapshot, so it is not a
 	// segment of a multi-part tick.
-	out := make([][]byte, 0, len(segs))
+	out := make([]outbound, 0, len(segs))
 	for _, seg := range segs {
-		out = append(out, buildData(s.id, s.inNext, tick, s.nextSeq, 0, 1, uint16(seg.nrel), seg.body))
+		out = append(out, s.wrap(tick, 0, 1, uint16(seg.nrel), seg.body))
 	}
 	s.needAck = false
 	return out
@@ -398,18 +412,37 @@ type segment struct {
 }
 
 // pack turns segment bodies into complete DATA datagrams for one tick.
-func (s *session) pack(tick uint32, segs []segment) [][]byte {
+func (s *session) pack(tick uint32, segs []segment) []outbound {
 	nseg := uint8(len(segs))
-	out := make([][]byte, 0, len(segs))
+	out := make([]outbound, 0, len(segs))
 	for i, seg := range segs {
-		out = append(out, buildData(s.id, s.inNext, tick, s.nextSeq, uint8(i), nseg, uint16(seg.nrel), seg.body))
+		out = append(out, s.wrap(tick, uint8(i), nseg, uint16(seg.nrel), seg.body))
 	}
 	return out
 }
 
-// buildData encodes one DATA datagram.
-func buildData(session, ack, tick, relNext uint32, seg, nseg uint8, nrel uint16, payload []byte) []byte {
-	dst, at := proto.AppendDataHeader(nil, session, ack, tick, relNext, seg, nseg)
+// wrap encodes one DATA segment, taking its datagram buffer from the server
+// pool when the session has a socket. Tests without a transport get a plain
+// allocation that nobody returns, which is fine.
+func (s *session) wrap(tick uint32, seg, nseg uint8, nrel uint16, payload []byte) outbound {
+	var buf []byte
+	pooled := s.sock != nil && s.sock.server != nil
+	if pooled {
+		buf = s.sock.server.pool.Get().([]byte)
+	} else {
+		buf = make([]byte, 0, proto.DgramMax)
+	}
+	return outbound{
+		addr:   s.addr,
+		data:   buildData(buf, s.id, s.inNext, tick, s.nextSeq, seg, nseg, nrel, payload),
+		pooled: pooled,
+	}
+}
+
+// buildData encodes one DATA datagram into dst.
+func buildData(dst []byte, session, ack, tick, relNext uint32, seg, nseg uint8, nrel uint16, payload []byte) []byte {
+	dst = dst[:0]
+	dst, at := proto.AppendDataHeader(dst, session, ack, tick, relNext, seg, nseg)
 	dst = append(dst, payload...)
 	proto.SetNRel(dst, at, nrel)
 	return dst
