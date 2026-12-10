@@ -77,6 +77,12 @@ public static class GameMetrics
     private static long _udpSendFailed;
     private static long _sendSyscalls;
     private static long _sendDatagrams;
+    private static long _packedReliableDatagrams;
+    private static long _packedStateDatagrams;
+    private static long _packedTickEndDatagrams;
+    private static long _packedReliableBytes;
+    private static long _packedStateBytes;
+    private static long _packedTickEndBytes;
     private static int _heldDepth;
     private static int _oooMaxWindow;
     private static int _oooMaxLifetime;
@@ -115,6 +121,12 @@ public static class GameMetrics
     private static long _markUdpSendFailed;
     private static long _markSendSyscalls;
     private static long _markSendDatagrams;
+    private static long _markPackedReliableDatagrams;
+    private static long _markPackedStateDatagrams;
+    private static long _markPackedTickEndDatagrams;
+    private static long _markPackedReliableBytes;
+    private static long _markPackedStateBytes;
+    private static long _markPackedTickEndBytes;
 
     static GameMetrics()
     {
@@ -145,6 +157,12 @@ public static class GameMetrics
         Counter("udp_send_failed", () => Volatile.Read(ref _udpSendFailed));
         Counter("egress_send_syscalls", () => Volatile.Read(ref _sendSyscalls));
         Counter("egress_send_datagrams", () => Volatile.Read(ref _sendDatagrams));
+        Counter("packed_dgrams_reliable", () => Volatile.Read(ref _packedReliableDatagrams));
+        Counter("packed_dgrams_state", () => Volatile.Read(ref _packedStateDatagrams));
+        Counter("packed_dgrams_tick_end", () => Volatile.Read(ref _packedTickEndDatagrams));
+        Counter("packed_bytes_reliable", () => Volatile.Read(ref _packedReliableBytes), "By");
+        Counter("packed_bytes_state", () => Volatile.Read(ref _packedStateBytes), "By");
+        Counter("packed_bytes_tick_end", () => Volatile.Read(ref _packedTickEndBytes), "By");
         Meter.CreateObservableGauge(
             "ingress_held_depth",
             () => Volatile.Read(ref _heldDepth),
@@ -204,6 +222,12 @@ public static class GameMetrics
         Set(ref _udpSendFailed, ref _markUdpSendFailed);
         Set(ref _sendSyscalls, ref _markSendSyscalls);
         Set(ref _sendDatagrams, ref _markSendDatagrams);
+        Set(ref _packedReliableDatagrams, ref _markPackedReliableDatagrams);
+        Set(ref _packedStateDatagrams, ref _markPackedStateDatagrams);
+        Set(ref _packedTickEndDatagrams, ref _markPackedTickEndDatagrams);
+        Set(ref _packedReliableBytes, ref _markPackedReliableBytes);
+        Set(ref _packedStateBytes, ref _markPackedStateBytes);
+        Set(ref _packedTickEndBytes, ref _markPackedTickEndBytes);
         Volatile.Write(ref _heldDepth, 0);
         Volatile.Write(ref _oooMaxWindow, 0);
         Volatile.Write(ref _oooMaxLifetime, 0);
@@ -332,6 +356,12 @@ public static class GameMetrics
         Add(ref _nsegTruncated, counts.NsegTruncated);
         Add(ref _agedSent, counts.AgedSent);
         Add(ref _agedSkipped, counts.AgedSkipped);
+        Add(ref _packedReliableDatagrams, counts.ReliableDatagrams);
+        Add(ref _packedStateDatagrams, counts.StateDatagrams);
+        Add(ref _packedTickEndDatagrams, counts.TickEndDatagrams);
+        Add(ref _packedReliableBytes, counts.ReliableBytes);
+        Add(ref _packedStateBytes, counts.StateBytes);
+        Add(ref _packedTickEndBytes, counts.TickEndBytes);
         NsegMaxHist.Record(counts.MaxNseg);
         Raise(ref _nsegMaxWindow, counts.MaxNseg);
         Raise(ref _nsegMaxLifetime, counts.MaxNseg);
@@ -370,6 +400,12 @@ public static class GameMetrics
             UdpSendFailed = Delta(ref _udpSendFailed, ref _markUdpSendFailed),
             SendSyscalls = Delta(ref _sendSyscalls, ref _markSendSyscalls),
             SendDatagrams = Delta(ref _sendDatagrams, ref _markSendDatagrams),
+            PackedReliableDatagrams = Delta(ref _packedReliableDatagrams, ref _markPackedReliableDatagrams),
+            PackedStateDatagrams = Delta(ref _packedStateDatagrams, ref _markPackedStateDatagrams),
+            PackedTickEndDatagrams = Delta(ref _packedTickEndDatagrams, ref _markPackedTickEndDatagrams),
+            PackedReliableBytes = Delta(ref _packedReliableBytes, ref _markPackedReliableBytes),
+            PackedStateBytes = Delta(ref _packedStateBytes, ref _markPackedStateBytes),
+            PackedTickEndBytes = Delta(ref _packedTickEndBytes, ref _markPackedTickEndBytes),
             OooMax = Interlocked.Exchange(ref _oooMaxWindow, 0),
             NsegMax = Interlocked.Exchange(ref _nsegMaxWindow, 0),
             RejectAgeP99Ms = Percentile(age, AgeEdges, 0.99),
@@ -484,6 +520,12 @@ public static class GameMetrics
         public int AgedSent;
         public int AgedSkipped;
         public int MaxNseg;
+        public int ReliableDatagrams;
+        public int StateDatagrams;
+        public int TickEndDatagrams;
+        public int ReliableBytes;
+        public int StateBytes;
+        public int TickEndBytes;
     }
 
     internal struct Window
@@ -515,6 +557,12 @@ public static class GameMetrics
         public long UdpSendFailed;
         public long SendSyscalls;
         public long SendDatagrams;
+        public long PackedReliableDatagrams;
+        public long PackedStateDatagrams;
+        public long PackedTickEndDatagrams;
+        public long PackedReliableBytes;
+        public long PackedStateBytes;
+        public long PackedTickEndBytes;
         public int OooMax;
         public int NsegMax;
         public double RejectAgeP99Ms;

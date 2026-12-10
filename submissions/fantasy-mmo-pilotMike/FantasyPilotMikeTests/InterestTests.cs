@@ -97,6 +97,33 @@ public sealed class InterestTests
         Assert.That(StateIds(frames), Does.Contain(targetId));
     }
 
+    [Test]
+    public void DatagramClass_SplitsReliableStateAndTickEnd()
+    {
+        var ctx = new WorldTestContext();
+        var (observer, target, tick) = WelcomePair(ctx, observerSession: 40, targetSession: 41);
+
+        Assert.That(ctx.World.TrySetPosition(observer, 100f, 100f), Is.True);
+        Assert.That(ctx.World.TrySetPosition(target, 9000f, 9000f), Is.True);
+        ctx.Step(tick++);
+        ctx.World.AckAllForBench(tick);
+
+        ctx.Step(tick++);
+        Assert.That(ctx.World.ReliableDatagramsThisTick, Is.EqualTo(0));
+        Assert.That(ctx.World.StateDatagramsThisTick, Is.EqualTo(0), "TICK_END-only is not STATE");
+        Assert.That(ctx.World.TickEndDatagramsThisTick, Is.EqualTo(2));
+        Assert.That(ctx.World.TickEndBytesThisTick, Is.GreaterThan(0));
+
+        // Within near radius, so STATE is not waiting on a stripe tick. INFO is the due reliable chunk.
+        Assert.That(ctx.World.TrySetPosition(target, 120f, 100f), Is.True);
+        ctx.Step(tick);
+        Assert.That(ctx.World.ReliableDatagramsThisTick, Is.GreaterThan(0));
+        Assert.That(ctx.World.StateDatagramsThisTick, Is.GreaterThan(0));
+        Assert.That(ctx.World.ReliableBytesThisTick, Is.GreaterThan(0));
+        Assert.That(ctx.World.StateBytesThisTick, Is.GreaterThan(0));
+        Assert.That(ctx.World.TickEndDatagramsThisTick, Is.EqualTo(0), "TICK_END rides the last STATE datagram");
+    }
+
     private static (uint Observer, uint Target, uint NextTick) WelcomePair(
         WorldTestContext ctx,
         uint observerSession,
