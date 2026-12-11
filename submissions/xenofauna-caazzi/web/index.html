@@ -96,20 +96,33 @@
   <div id="link-banner" class="link-banner" hidden>signal lost, relinking...</div>
 
   <div id="overlay" class="overlay">
-    <div class="eyebrow">first contact survey</div>
-    <h1>XENOFAUNA</h1>
-    <p class="tagline">
-      A living basin on an alien world. Scan what glows, follow the aurora,
-      and help the crew light the beacon.
-    </p>
-    <div class="status">
-      <span id="overlay-dot" class="dot warn" aria-hidden="true"></span>
-      <span id="overlay-status">linking to basin...</span>
+    <div class="overlay-frame panel">
+      <div class="overlay-head">
+        <div class="eyebrow">singing basin // survey terminal</div>
+        <span class="jp" lang="ja" aria-hidden="true">歌唱盆地</span>
+      </div>
+      <h1>XENOFAUNA</h1>
+      <p class="tagline">
+        A living basin on an alien world. Scan what glows, follow the aurora,
+        and help the crew light the beacon.
+      </p>
+      <div class="status">
+        <span id="overlay-dot" class="dot warn" aria-hidden="true"></span>
+        <span id="overlay-status">linking to basin...</span>
+      </div>
+      <p class="hint" id="overlay-hint">
+        Retrying automatically. <kbd>WASD</kbd> or arrows to move,
+        <kbd>space</kbd> to use once linked.
+      </p>
+      <div class="hazard" aria-hidden="true"></div>
+      <div class="overlay-controls">
+        <span><kbd>WASD</kbd> / <kbd>arrows</kbd> move</span>
+        <span><kbd>space</kbd> scan</span>
+        <span><kbd>C</kbd> codex</span>
+        <span><kbd>`</kbd> debug</span>
+      </div>
+      <div class="overlay-footer">XENOFAUNA // FIELD SURVEY</div>
     </div>
-    <p class="hint" id="overlay-hint">
-      Retrying automatically. <kbd>WASD</kbd> or arrows to move,
-      <kbd>space</kbd> to use once linked.
-    </p>
   </div>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>

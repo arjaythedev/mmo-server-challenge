@@ -1,22 +1,38 @@
 /* Xenofauna client skin.
- * Deep indigo field, teal / magenta / amber accents, DOM HUD over one canvas.
+ * Warm near-black chassis, amber hairlines, bone ink, DOM HUD over one canvas.
  * Everything local: system fonts only, no images, no libraries.
  */
 
 :root {
   color-scheme: dark;
-  --indigo: #050318;
-  --deep: #02010a;
-  --ink: #d8e6ff;
-  --muted: #8092bb;
-  --teal: #32f5d0;
-  --magenta: #ff4fd8;
-  --amber: #ffc857;
-  --panel-top: rgba(12, 18, 48, 0.92);
-  --panel-bottom: rgba(5, 6, 20, 0.84);
-  --line: rgba(120, 180, 255, 0.16);
-  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --void: #060405;
+  --panel: rgba(11, 7, 9, 0.94);
+  --panel-2: #140c0b;
+  --ink: #f4e8dc;
+  --muted: #b09a88;
+  --amber: #f08724;
+  --amber-dim: #a85c18;
+  --line: rgba(240, 135, 36, 0.42);
+  --line-strong: rgba(240, 135, 36, 0.72);
+  --mint: #5ee39b;
+  --red: #e31c18;
+  --red-dim: rgba(227, 28, 24, 0.6);
+  --black: #030202;
+  /* Legacy names still referenced by unreviewed components. */
+  --indigo: var(--void);
+  --deep: var(--void);
+  --teal: var(--amber);
+  --magenta: var(--red);
+  --panel-top: var(--panel);
+  --panel-bottom: var(--panel);
+  --font-ui: "Nimbus Sans Narrow", "Arial Narrow", "Ubuntu Sans",
+             "DejaVu Sans Condensed", "Liberation Sans Narrow",
+             system-ui, sans-serif;
+  --font-jp: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP",
+             "Source Han Serif", "IPAPGothic", serif;
+  --font: var(--font-ui);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas,
+          "Liberation Mono", monospace;
 }
 
 * { box-sizing: border-box; }
@@ -27,9 +43,9 @@ html, body {
 }
 
 body {
-  background: var(--deep);
+  background: var(--void);
   color: var(--ink);
-  font-family: var(--font);
+  font-family: var(--font-ui);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -48,9 +64,8 @@ body {
   inset: 0;
   pointer-events: none;
   z-index: 2;
-  background:
-    radial-gradient(ellipse at 50% 42%, rgba(50, 245, 208, 0.05), transparent 42%),
-    radial-gradient(ellipse at 50% 50%, transparent 52%, rgba(2, 1, 10, 0.62) 100%);
+  background: radial-gradient(ellipse at 50% 45%, transparent 52%,
+    rgba(6, 4, 5, 0.72) 100%);
 }
 
 /* ---------- HUD ---------- */
@@ -88,22 +103,63 @@ body {
 }
 
 .panel {
-  background: linear-gradient(160deg, var(--panel-top), var(--panel-bottom));
+  position: relative;
+  background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 0;
   padding: 0.62rem 0.82rem;
-  box-shadow:
-    inset 0 0 0 1px rgba(0, 0, 0, 0.35),
-    0 10px 34px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 0 0 1px var(--black);
   contain: layout paint;
+}
+
+/* Two amber corner ticks per panel, inside the paint containment box. */
+.panel::before,
+.panel::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+  border: 0 solid var(--amber);
+}
+
+.panel::before {
+  top: 0;
+  left: 0;
+  border-top-width: 2px;
+  border-left-width: 2px;
+}
+
+.panel::after {
+  right: 0;
+  bottom: 0;
+  border-right-width: 2px;
+  border-bottom-width: 2px;
 }
 
 .eyebrow {
   font-size: 0.58rem;
-  letter-spacing: 0.34em;
+  line-height: 1.15;
+  letter-spacing: 0.22em;
+  font-weight: 600;
   text-transform: uppercase;
-  color: var(--teal);
-  opacity: 0.85;
+  color: var(--amber);
+}
+
+.eyebrow::before {
+  content: "";
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin-right: 0.45em;
+  background: var(--amber);
+  vertical-align: 0.12em;
+}
+
+.eyebrow[data-code]::after {
+  content: " // " attr(data-code);
+  color: var(--amber-dim);
+  letter-spacing: 0.12em;
 }
 
 .identity { min-width: 11.5rem; }
@@ -147,27 +203,27 @@ body {
 }
 
 .dot {
-  width: 0.48rem;
-  height: 0.48rem;
-  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 0;
   flex: none;
 }
 
-.dot.ok {
-  background: var(--teal);
-  box-shadow: 0 0 10px var(--teal);
-}
+.dot.ok { background: var(--mint); }
 
 .dot.warn {
   background: var(--amber);
-  box-shadow: 0 0 10px var(--amber);
-  animation: pulse 1.6s ease-in-out infinite;
+  animation: dot-blink 1.6s steps(1, end) infinite;
 }
 
 .dot.bad {
-  background: var(--magenta);
-  box-shadow: 0 0 10px var(--magenta);
-  animation: pulse 0.9s ease-in-out infinite;
+  background: var(--red);
+  animation: dot-blink 0.9s steps(1, end) infinite;
+}
+
+@keyframes dot-blink {
+  0%, 55% { opacity: 1; }
+  56%, 100% { opacity: 0.35; }
 }
 
 @keyframes pulse {
@@ -257,15 +313,69 @@ body {
 
 kbd {
   display: inline-block;
-  padding: 0.05rem 0.34rem;
-  border: 1px solid rgba(120, 180, 255, 0.22);
-  border-bottom-color: rgba(120, 180, 255, 0.4);
-  border-radius: 4px;
-  background: rgba(10, 16, 40, 0.72);
-  color: #cfe0ff;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--black);
+  color: var(--ink);
   font-family: var(--mono);
-  font-size: 0.66rem;
+  font-size: 0.62rem;
+  line-height: 1.4;
   letter-spacing: 0.04em;
+}
+
+/* ---------- Shared primitives ---------- */
+
+.jp {
+  font-family: var(--font-jp);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.hazard {
+  height: 5px;
+  background: repeating-linear-gradient(-45deg,
+    var(--red) 0 6px, var(--void) 6px 12px);
+}
+
+.tag {
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1px solid currentColor;
+  border-radius: 0;
+  font-size: 0.56rem;
+  line-height: 1.2;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.tag.is-new { color: var(--amber); }
+.tag.is-studied { color: var(--mint); }
+.tag.is-aurora { color: var(--ink); }
+
+.meter {
+  position: relative;
+  height: 8px;
+  border: 1px solid var(--line);
+  background: var(--black);
+  overflow: hidden;
+}
+
+.meter::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg,
+    transparent 0 calc(100% / 12 - 1px), var(--void) calc(100% / 12 - 1px) calc(100% / 12));
+}
+
+.cut {
+  /* Chamfer prepared for the scan card and codex; zero in P1. */
+  clip-path: none;
 }
 
 .sector { color: var(--muted); }
@@ -280,10 +390,13 @@ kbd {
   display: grid;
   place-content: center;
   justify-items: center;
-  text-align: center;
+  text-align: left;
   padding: 2rem;
-  background:
-    radial-gradient(ellipse at 50% 44%, rgba(8, 12, 38, 0.3), rgba(2, 1, 10, 0.72) 70%);
+  background-color: var(--void);
+  background-image:
+    linear-gradient(to right, rgba(240, 135, 36, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(240, 135, 36, 0.035) 1px, transparent 1px);
+  background-size: 48px 48px, 48px 48px;
   transition: opacity 0.65s ease, visibility 0.65s ease;
 }
 
@@ -293,48 +406,92 @@ kbd {
   pointer-events: none;
 }
 
-.overlay .eyebrow { letter-spacing: 0.46em; }
+.overlay-frame {
+  width: min(680px, 100%);
+  padding: 1.6rem 1.7rem 1.2rem;
+  border-top: 1px solid var(--amber);
+  background: rgba(6, 4, 5, 0.82);
+  box-shadow: inset 0 0 0 1px var(--black);
+}
+
+.overlay-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--line);
+}
 
 .overlay h1 {
-  margin: 0.45rem 0 0.7rem;
-  font-size: clamp(2.8rem, 8vw, 6rem);
-  font-weight: 800;
-  letter-spacing: 0.08em;
+  margin: 0.8rem 0 0.55rem;
+  font-family: var(--font-ui);
+  font-size: clamp(2.6rem, 8.5vw, 4.6rem);
+  font-weight: 700;
+  letter-spacing: 0.04em;
   line-height: 1;
-  color: #f4f7ff;
-  text-shadow:
-    0 0 22px rgba(50, 245, 208, 0.42),
-    0 0 70px rgba(255, 79, 216, 0.24);
+  color: var(--ink);
 }
 
 .tagline {
-  margin: 0 auto;
-  max-width: 34rem;
-  line-height: 1.55;
-  color: #a9bde6;
-  font-size: 1rem;
+  margin: 0;
+  max-width: 46ch;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--muted);
 }
 
 .status {
-  margin-top: 2rem;
+  margin-top: 1.2rem;
   display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.55rem 0.95rem;
-  border: 1px solid rgba(50, 245, 208, 0.24);
-  border-radius: 999px;
-  background: rgba(5, 3, 24, 0.6);
+  gap: 0.55rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--black);
   color: var(--amber);
-  font-size: 0.82rem;
-  letter-spacing: 0.06em;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 .hint {
-  margin: 0.95rem auto 0;
-  max-width: 30rem;
-  font-size: 0.76rem;
-  line-height: 1.7;
-  color: #6f83ab;
+  margin: 0.9rem 0 0;
+  max-width: 46ch;
+  font-size: 0.74rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.overlay-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+  margin-top: 1rem;
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.overlay-controls span { white-space: nowrap; }
+
+.overlay .hazard {
+  height: 4px;
+  margin: 1rem 0 0.5rem;
+  background: repeating-linear-gradient(-45deg,
+    var(--amber-dim) 0 6px, var(--void) 6px 12px);
+}
+
+.overlay-footer {
+  margin-top: 0.55rem;
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--amber-dim);
 }
 
 /* ---------- Toasts and reconnection banner ---------- */
@@ -402,13 +559,13 @@ kbd {
   z-index: 9;
   margin: 0;
   min-width: 15rem;
-  padding: 0.7rem 0.9rem;
-  border-radius: 8px;
-  border: 1px solid rgba(120, 180, 255, 0.22);
-  background: rgba(3, 5, 18, 0.86);
-  color: #9fb6e0;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0;
+  border: 1px solid var(--line);
+  background: rgba(3, 2, 2, 0.92);
+  color: var(--mint);
   font-family: var(--mono);
-  font-size: 0.68rem;
+  font-size: 0.62rem;
   line-height: 1.5;
   white-space: pre;
   pointer-events: none;
@@ -906,4 +1063,26 @@ body.contacted .callsign { text-shadow: 0 0 18px rgba(255, 200, 87, 0.4); }
  * so lift it above the card while leaving landscape side by side. */
 @media (pointer: coarse) and (max-width: 720px) {
   .scan-ready { bottom: calc(var(--touch-clear) + 7.5rem); }
+}
+
+/* Japanese accents are decorative and disappear on small or short viewports. */
+@media (max-width: 480px), (max-height: 480px) {
+  .jp { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot,
+  .dot.warn,
+  .dot.bad,
+  .panel,
+  .eyebrow,
+  .tag,
+  .meter,
+  kbd,
+  .jp,
+  .hazard,
+  .overlay {
+    animation: none;
+    transition: none;
+  }
 }
