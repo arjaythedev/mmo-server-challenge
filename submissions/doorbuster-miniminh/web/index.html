@@ -1,0 +1,1678 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>DOORBUSTER VORTEX — Black Friday Mega-Mart MMO</title>
+<style>
+  :root {
+    --glass: rgba(15, 19, 30, 0.84);
+    --glass-hi: rgba(24, 30, 46, 0.92);
+    --border: rgba(255, 255, 255, 0.16);
+    --accent: #ff4757;
+    --orange: #ff8800;
+    --gold: #ffbe2e;
+    --mint: #20d67a;
+    --cyan: #25ccf7;
+    --purple: #a55eea;
+    --text: #f7f9fc;
+    --muted: #9aa7c2;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #e3e8f0; color: var(--text);
+    font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  }
+  canvas#game { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+
+  /* --- Top HUD --- */
+  #hud-top {
+    position: fixed; top: 14px; left: 14px; right: 14px;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 14px;
+    pointer-events: none; z-index: 6;
+  }
+  .card {
+    background: var(--glass);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 11px 14px;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    pointer-events: auto;
+    box-shadow: 0 14px 36px rgba(9, 14, 28, 0.34), inset 0 1px 0 rgba(255,255,255,0.08);
+  }
+
+  #status-card { width: 320px; position: relative; overflow: hidden; }
+  #status-card::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+    background: linear-gradient(90deg, var(--cyan), var(--mint), var(--gold), var(--accent));
+  }
+  .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .title { font-weight: 950; font-size: 14px; letter-spacing: 0.7px; color: #fff; display: flex; align-items: center; gap: 6px; }
+  .pill {
+    font-size: 10px; font-weight: 900; padding: 2px 8px; border-radius: 99px;
+    background: var(--accent); color: #fff; letter-spacing: 0.4px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  }
+
+  .tier-wrap { margin-top: 9px; display: flex; align-items: center; gap: 10px; }
+  #next-thumb {
+    width: 36px; height: 36px; border-radius: 10px; padding: 3px;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14);
+    object-fit: contain; flex-shrink: 0;
+  }
+  .tier-meta { flex: 1; min-width: 0; }
+  .tier-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 11.5px; font-weight: 900; margin-bottom: 4px; }
+  #next-hint { font-size: 10px; color: var(--muted); font-weight: 700; }
+  .tier-bar-bg { height: 8px; background: rgba(255,255,255,0.11); border-radius: 99px; overflow: hidden; }
+  .tier-bar-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #25ccf7, #20d67a, #ffbe2e, #ff4757);
+    border-radius: 99px; transition: width 0.14s ease-out;
+  }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 9px; }
+  .stat {
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 9px; padding: 5px 6px; text-align: center;
+  }
+  .stat span { color: var(--muted); font-size: 9px; font-weight: 800; display: block; text-transform: uppercase; letter-spacing: 0.4px; }
+  .stat b { font-size: 13.5px; font-weight: 900; font-variant-numeric: tabular-nums; display: block; margin-top: 1px; }
+  .stat.mass b { color: var(--cyan); }
+  .stat.cash b { color: var(--mint); }
+  .stat.kills b { color: var(--accent); }
+  .stat.combo b { color: var(--gold); }
+  .stat.combo.pop { transform: scale(1.12); border-color: rgba(255,190,46,0.7); transition: transform 0.12s; }
+
+  #badges { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
+  .btn {
+    border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.07); color: #dce4f5;
+    border-radius: 8px; padding: 4px 7px; font-size: 10.5px; font-weight: 800; cursor: pointer;
+    transition: all 0.12s;
+  }
+  .btn:hover { background: rgba(255,255,255,0.18); color: #fff; }
+  .btn:active { transform: scale(0.95); }
+  .btn.owned { border-color: rgba(32,214,122,0.55); color: var(--mint); background: rgba(32,214,122,0.12); }
+  .btn.active-layer { border-color: var(--cyan); background: rgba(37,204,247,0.26); color: #fff; box-shadow: 0 0 10px rgba(37,204,247,0.28); }
+  .btn.toggle-on { border-color: var(--gold); background: rgba(255,190,46,0.24); color: var(--gold); }
+
+  /* --- Store PA Marquee --- */
+  #pa-banner {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%) translateY(-90px);
+    display: flex; align-items: center; gap: 10px;
+    background: linear-gradient(135deg, rgba(255,58,76,0.96), rgba(255,132,0,0.96));
+    color: #fff; font-weight: 900; font-size: 13px; letter-spacing: 0.3px;
+    padding: 8px 18px 8px 12px; border-radius: 99px;
+    box-shadow: 0 14px 36px rgba(255,71,87,0.45), inset 0 1px 0 rgba(255,255,255,0.4);
+    border: 2px solid rgba(255,255,255,0.4); z-index: 14; pointer-events: none;
+    transition: transform 0.3s cubic-bezier(.22,1.25,.36,1), opacity 0.25s; opacity: 0;
+    max-width: 52vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #pa-banner.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+  #pa-icon { width: 24px; height: 24px; object-fit: contain; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.35)); }
+
+  /* --- Right Column: Leaderboard + Minimap --- */
+  #right-col { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+  #lb-card { width: 228px; padding: 10px 12px; }
+  #lb-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 950; color: var(--gold); letter-spacing: 0.6px; margin-bottom: 6px; }
+  #lb-online {
+    color: #0b2e1c; background: var(--mint); font-weight: 900; font-size: 9.5px;
+    padding: 2px 7px; border-radius: 99px; letter-spacing: 0.3px;
+  }
+  #lb-list { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+  .lb-row { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 7px; background: rgba(255,255,255,0.04); }
+  .lb-row.me { background: rgba(37,204,247,0.22); border: 1px solid rgba(37,204,247,0.55); }
+  .lb-rank { width: 18px; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 11px; color: var(--muted); }
+  .lb-rank img { width: 15px; height: 15px; object-fit: contain; }
+  .lb-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; box-shadow: 0 0 6px currentColor; }
+  .lb-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+  .lb-mass { font-variant-numeric: tabular-nums; font-weight: 900; color: var(--gold); font-size: 11px; }
+
+  #radar-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 9px; }
+  #radar {
+    width: 156px; height: 156px; border-radius: 11px;
+    border: 2px solid rgba(255,255,255,0.16); background: #0d121d;
+    box-shadow: inset 0 0 18px rgba(0,0,0,0.65);
+  }
+  #sale-info { font-size: 10.5px; color: var(--muted); font-weight: 700; display: flex; gap: 8px; }
+  #sale-info b { color: var(--gold); }
+
+  /* --- Bottom HUD: Feed + Arcade Ability Dock --- */
+  #hud-bottom {
+    position: fixed; bottom: 14px; left: 14px; right: 14px;
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 14px;
+    pointer-events: none; z-index: 6;
+  }
+  #log {
+    width: 310px; max-height: 120px; overflow: hidden; display: flex; flex-direction: column; gap: 4px;
+    font-size: 11px; line-height: 1.35; pointer-events: none;
+  }
+  .log-line {
+    background: rgba(15,19,30,0.78); backdrop-filter: blur(8px);
+    padding: 4px 9px; border-radius: 8px; border-left: 3px solid var(--muted);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.18);
+  }
+  .log-line.loot { border-color: var(--gold); }
+  .log-line.heist { border-color: var(--accent); }
+  .log-line.bust { border-color: var(--cyan); }
+  .log-line.ok { border-color: var(--mint); }
+
+  #dock {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 9px; pointer-events: auto; z-index: 7;
+    background: var(--glass); border: 1px solid var(--border);
+    padding: 7px 9px; border-radius: 18px; backdrop-filter: blur(14px);
+    box-shadow: 0 14px 36px rgba(9, 14, 28, 0.38);
+  }
+  .skill {
+    position: relative; width: 76px; height: 74px; border-radius: 13px;
+    border: 2px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06);
+    color: #fff; cursor: pointer; overflow: hidden;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    transition: transform 0.1s, border-color 0.15s, background 0.15s;
+  }
+  .skill:hover { transform: translateY(-2px); background: rgba(255,255,255,0.12); }
+  .skill:active { transform: scale(0.94); }
+  .skill img { width: 34px; height: 34px; object-fit: contain; filter: drop-shadow(0 3px 6px rgba(0,0,0,0.45)); }
+  .skill .sk-lbl { font-size: 9.5px; font-weight: 900; letter-spacing: 0.2px; text-transform: uppercase; }
+  .skill .sk-key {
+    position: absolute; top: 4px; left: 5px;
+    font-size: 9px; font-weight: 900; padding: 1px 4px; border-radius: 4px;
+    background: rgba(0,0,0,0.65); color: #fff; border: 1px solid rgba(255,255,255,0.2);
+  }
+  .skill.use { border-color: rgba(255,190,46,0.75); }
+  .skill.bomb { border-color: rgba(46,204,113,0.75); }
+  .skill.pulse { border-color: rgba(37,204,247,0.75); }
+  .skill.bot { border-color: rgba(165,94,234,0.75); }
+  .skill.bot.on { background: rgba(165,94,234,0.38); border-color: #d6a2e8; box-shadow: 0 0 16px rgba(165,94,234,0.5); }
+  .sk-cd {
+    position: absolute; inset: 0; background: rgba(8, 12, 22, 0.72);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 16px; font-weight: 950; color: #fff; opacity: 0; pointer-events: none;
+    transition: opacity 0.08s;
+  }
+  .skill.cd .sk-cd { opacity: 1; }
+  .pulse-svg { width: 32px; height: 32px; filter: drop-shadow(0 0 6px rgba(37,204,247,0.65)); }
+
+  #chat-bar { position: fixed; bottom: 102px; left: 14px; display: none; width: 310px; z-index: 12; }
+  #chat-input {
+    width: 100%; padding: 9px 12px; border-radius: 10px; border: 2px solid var(--cyan);
+    background: rgba(12,16,26,0.96); color: #fff; font-size: 13px; font-weight: 600; outline: none;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  }
+
+  /* --- Illustrated Full-Bleed Splash Screen --- */
+  #join-overlay {
+    position: fixed; inset: 0; z-index: 25;
+    display: flex; align-items: center; justify-content: center; padding: 20px;
+    background: #0b0e17; overflow: hidden;
+  }
+  #hero-bg {
+    position: absolute; inset: -3%; width: 106%; height: 106%;
+    background: url('assets/hero_banner.webp') center/cover no-repeat;
+    filter: brightness(0.76) saturate(1.12);
+    animation: heroFloat 22s ease-in-out infinite alternate;
+  }
+  @keyframes heroFloat {
+    0% { transform: scale(1.0) translate(0, 0); }
+    100% { transform: scale(1.07) translate(-1%, -1%); }
+  }
+  #hero-vignette {
+    position: absolute; inset: 0;
+    background: radial-gradient(circle at 50% 42%, rgba(10,14,24,0.22) 0%, rgba(10,14,24,0.82) 72%, rgba(8,10,18,0.95) 100%);
+  }
+  #join-box {
+    position: relative; z-index: 2; width: 490px; max-width: 94vw;
+    background: rgba(14, 18, 30, 0.84);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255,255,255,0.22);
+    border-radius: 22px; padding: 26px 26px 22px;
+    box-shadow: 0 28px 80px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,255,255,0.14);
+  }
+  .splash-tag {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: linear-gradient(90deg, #ff4757, #ff8800);
+    color: #fff; font-size: 10.5px; font-weight: 950; letter-spacing: 0.9px;
+    padding: 4px 10px; border-radius: 99px; text-transform: uppercase;
+    box-shadow: 0 4px 14px rgba(255,71,87,0.45);
+  }
+  #join-box h1 {
+    font-size: 36px; font-weight: 950; letter-spacing: 0.6px; margin-top: 10px; line-height: 1.05;
+    background: linear-gradient(90deg, #fff 0%, #ffbe2e 45%, #ff6b81 78%, #25ccf7 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  #join-box .sub { color: #b9c6e0; font-size: 13px; margin-top: 6px; line-height: 1.45; }
+
+  .evo-strip {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    margin: 16px 0 14px; padding: 10px 12px; border-radius: 14px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.11);
+  }
+  .evo-item { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .evo-item img { width: 38px; height: 38px; object-fit: contain; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.45)); }
+  .evo-item span { font-size: 9.5px; font-weight: 800; color: #cbd5e1; }
+  .evo-arrow { color: var(--gold); font-weight: 900; font-size: 13px; opacity: 0.85; }
+
+  .ctrl-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; margin-bottom: 16px;
+  }
+  .ctrl-pill {
+    display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 11px;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09);
+    font-size: 11.5px; color: #dbe4f4;
+  }
+  .ctrl-pill kbd {
+    background: rgba(255,255,255,0.14); color: var(--gold); font-weight: 900;
+    padding: 2px 6px; border-radius: 5px; font-size: 10px; white-space: nowrap;
+  }
+
+  #join-row { display: flex; gap: 8px; }
+  #name-in {
+    flex: 1; padding: 12px 14px; border-radius: 12px;
+    border: 1.5px solid rgba(255,255,255,0.2); background: rgba(8, 11, 20, 0.88);
+    color: #fff; font-size: 15px; font-weight: 800; outline: none;
+  }
+  #name-in:focus { border-color: var(--cyan); }
+  #play-btn {
+    padding: 12px 22px; border-radius: 12px; border: none;
+    background: linear-gradient(135deg, #ff4757 0%, #ff8800 100%);
+    color: #fff; font-weight: 950; font-size: 15px; letter-spacing: 0.4px; cursor: pointer;
+    box-shadow: 0 10px 28px rgba(255,71,87,0.48), inset 0 1px 0 rgba(255,255,255,0.35);
+    transition: transform 0.1s, filter 0.12s;
+  }
+  #play-btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
+  #play-btn:active { transform: scale(0.97); }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="pa-banner">
+  <img id="pa-icon" src="assets/ent_gpu.webp" alt="">
+  <span id="pa-text">ATTENTION SHOPPERS!</span>
+</div>
+
+<div id="hud-top">
+  <div class="card" id="status-card">
+    <div class="brand-row">
+      <div class="title">🌀 DOORBUSTER VORTEX</div>
+      <span class="pill" id="conn-pill">OFFLINE</span>
+    </div>
+
+    <div class="tier-wrap">
+      <img id="next-thumb" src="assets/prop_airfryer.webp" alt="Next">
+      <div class="tier-meta">
+        <div class="tier-head">
+          <span id="tier-name" style="color:#25ccf7">LV 1 · Mini Vacuum</span>
+          <span id="next-hint">Next: Air Fryer</span>
+        </div>
+        <div class="tier-bar-bg"><div class="tier-bar-fill" id="tier-bar"></div></div>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat mass"><span>Mass</span><b id="st-mass">100</b></div>
+      <div class="stat cash"><span>Cash</span><b id="st-cash">$0</b></div>
+      <div class="stat kills"><span>Devoured</span><b id="st-kills">0</b></div>
+      <div class="stat combo" id="combo-box"><span>Combo</span><b id="st-combo">x1</b></div>
+    </div>
+
+    <div id="badges">
+      <button class="btn active-layer" id="btn-l0" onclick="reqLayer(0)">[0] Floor</button>
+      <button class="btn owned" id="btn-l1" onclick="badgeOrLayer(1)">[1] Atrium</button>
+      <button class="btn" id="btn-l2" onclick="badgeOrLayer(2)">[2] Catwalk $250</button>
+      <button class="btn" id="btn-l3" onclick="badgeOrLayer(3)">[3] VIP $1k</button>
+      <button class="btn" id="btn-mouse" onclick="toggleMouseSteer()">[M] Mouse: OFF</button>
+      <button class="btn" id="btn-mute" onclick="toggleMute()">🔊</button>
+    </div>
+  </div>
+
+  <div id="right-col">
+    <div class="card" id="lb-card">
+      <div id="lb-head"><span>🏆 TOP VORTEXES</span><span id="lb-online">0 LIVE</span></div>
+      <div id="lb-list"><div class="lb-row"><span class="lb-name" style="color:var(--muted)">Swallow items to rank up...</span></div></div>
+    </div>
+    <div class="card" id="radar-wrap">
+      <canvas id="radar" width="156" height="156"></canvas>
+      <div id="sale-info"><span>Pit: <b id="sale-dist">---</b></span><span>Crowd: <b id="near-cnt">0</b></span></div>
+    </div>
+  </div>
+</div>
+
+<div id="chat-bar"><input id="chat-input" maxlength="120" placeholder="Mall shout (Enter to send, Esc to cancel)..."></div>
+
+<div id="hud-bottom">
+  <div id="log"></div>
+</div>
+
+<div id="dock">
+  <button class="skill use" id="act-use" onclick="doUse()">
+    <span class="sk-key">SPACE</span>
+    <img src="assets/ent_gpu.webp" alt="Surge">
+    <span class="sk-lbl">Surge</span>
+    <div class="sk-cd" id="cd-use"></div>
+  </button>
+  <button class="skill bomb" id="act-bomb" onclick="doBomb()">
+    <span class="sk-key">LMB / Q</span>
+    <img src="assets/ent_bomb.webp" alt="Bomb">
+    <span class="sk-lbl">99% Bomb</span>
+    <div class="sk-cd" id="cd-bomb"></div>
+  </button>
+  <button class="skill pulse" id="act-pulse" onclick="doPulse()">
+    <span class="sk-key">RMB / E</span>
+    <svg class="pulse-svg" viewBox="0 0 64 64" fill="none">
+      <circle cx="32" cy="32" r="24" stroke="#25ccf7" stroke-width="4" stroke-dasharray="10 6"/>
+      <circle cx="32" cy="32" r="14" stroke="#7bed9f" stroke-width="4"/>
+      <circle cx="32" cy="32" r="6" fill="#ffffff"/>
+    </svg>
+    <span class="sk-lbl">Pulse</span>
+    <div class="sk-cd" id="cd-pulse"></div>
+  </button>
+  <button class="skill bot" id="act-bot" onclick="toggleBotMode()">
+    <span class="sk-key">F</span>
+    <img src="assets/ent_shopper.webp" alt="Disguise">
+    <span class="sk-lbl">Bot Walk</span>
+    <div class="sk-cd"></div>
+  </button>
+</div>
+
+<div id="join-overlay">
+  <div id="hero-bg"></div>
+  <div id="hero-vignette"></div>
+  <div id="join-box">
+    <div class="splash-tag">⚡ BLACK FRIDAY · HOLE.IO × AGAR.IO × CROWD CITY</div>
+    <h1>DOORBUSTER VORTEX</h1>
+    <div class="sub">Swallow the entire Mega-Mart, sweep panicked shoppers into your tornado, shatter giant Top-1 players with 99% Sale Virus Bombs, and devour rivals whole!</div>
+
+    <div class="evo-strip">
+      <div class="evo-item"><img src="assets/prop_socks.webp" alt=""><span>Socks</span></div>
+      <span class="evo-arrow">›</span>
+      <div class="evo-item"><img src="assets/prop_airfryer.webp" alt=""><span>Air Fryer</span></div>
+      <span class="evo-arrow">›</span>
+      <div class="evo-item"><img src="assets/prop_tv.webp" alt=""><span>4K TV</span></div>
+      <span class="evo-arrow">›</span>
+      <div class="evo-item"><img src="assets/prop_cart.webp" alt=""><span>Cart</span></div>
+      <span class="evo-arrow">›</span>
+      <div class="evo-item"><img src="assets/prop_forklift.webp" alt=""><span>Forklift</span></div>
+      <span class="evo-arrow">›</span>
+      <div class="evo-item"><img src="assets/ent_gpu.webp" alt=""><span>$10k GPU</span></div>
+    </div>
+
+    <div class="ctrl-grid">
+      <div class="ctrl-pill"><kbd>WASD / M</kbd><span>Steer &amp; Swallow</span></div>
+      <div class="ctrl-pill"><kbd>SPACE</kbd><span>Vacuum Surge (RNG)</span></div>
+      <div class="ctrl-pill"><kbd>LMB / Q</kbd><span>Shatter Virus Bomb</span></div>
+      <div class="ctrl-pill"><kbd>RMB / E</kbd><span>Gravity Orb Pulse</span></div>
+    </div>
+
+    <div id="join-row">
+      <input id="name-in" maxlength="16" placeholder="Your Vortex name..." value="MegaHole">
+      <button id="play-btn" onclick="startGame()">PLAY NOW</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Core opcodes
+  const C_HELLO = 0x01, C_MOVE = 0x02, C_USE = 0x03, C_LAYER = 0x04;
+  const S_WELCOME = 0x81, S_STATE = 0x82, S_LEAVE = 0x83, S_INFO = 0x84;
+  const S_RESULT = 0x85, S_HOTSPOT = 0x86, S_TICK_END = 0x87, S_REJECT = 0x88;
+  // DOORBUSTER Vortex extensions
+  const C_BUY_BADGE = 0xA4, C_CHAT = 0xA5, C_SYNC = 0xA6;
+  const C_EAT_PROP = 0xA7, C_FIRE_BOMB = 0xA8, C_PULSE = 0xA9;
+  const S_PROFILE = 0xA1, S_EVENT = 0xA2, S_CHAT = 0xA3;
+  const S_VORTEX_STATE = 0xA4, S_PA = 0xA5, S_LEADERBOARD = 0xA6;
+
+  const FLAG_BUSTED = 1 << 4;
+  const WORLD = 10000, CELL = 25, GRID = 400;
+
+  // --- Preload Studio Illustrated WebP Sprite Atlas ---
+  const SPRITES = {};
+  let floorPattern = null;
+  const ASSET_LIST = [
+    'prop_socks', 'prop_soda', 'prop_airfryer', 'prop_keyboard',
+    'prop_tv', 'prop_chair', 'prop_cart', 'prop_fridge',
+    'prop_pallet', 'prop_sofa', 'prop_forklift', 'prop_truck',
+    'ent_bomb', 'ent_gpu', 'ent_shopper', 'ent_crown', 'floor_tile'
+  ];
+  for (const key of ASSET_LIST) {
+    const img = new Image();
+    img.src = `assets/${key}.webp`;
+    if (key === 'floor_tile') {
+      img.onload = () => {
+        try {
+          const off = document.createElement('canvas');
+          off.width = 100; off.height = 100;
+          off.getContext('2d').drawImage(img, 0, 0, 100, 100);
+          floorPattern = ctx.createPattern(off, 'repeat');
+        } catch (_) {}
+      };
+    }
+    SPRITES[key] = img;
+  }
+
+  const OUTCOMES = [
+    { name: 'Discount Socks', reward: 1, mass: 18, color: '#9aa0b4' },
+    { name: 'Air Fryer', reward: 5, mass: 42, color: '#20d67a' },
+    { name: 'Mech Keyboard', reward: 25, mass: 110, color: '#25ccf7' },
+    { name: '4K OLED TV', reward: 100, mass: 260, color: '#a55eea' },
+    { name: 'Golden Espresso', reward: 1000, mass: 750, color: '#ffbe2e' },
+    { name: 'MYTHIC GPU', reward: 10000, mass: 2500, color: '#ff4757' }
+  ];
+  const VORTEX_TIERS = [
+    { min: 0, name: 'LV 1 · Mini Vacuum', color: '#25ccf7' },
+    { min: 180, name: 'LV 2 · Aisle Sweeper', color: '#20d67a' },
+    { min: 450, name: 'LV 3 · Cart Crusher', color: '#a55eea' },
+    { min: 1100, name: 'LV 4 · Forklift Eater', color: '#ff9f43' },
+    { min: 2800, name: 'LV 5 · MALL SINGULARITY', color: '#ff4757' }
+  ];
+  const UNLOCK_MILESTONES = [
+    { minR: 18, label: 'Air Fryer', img: 'assets/prop_airfryer.webp' },
+    { minR: 25, label: '4K OLED TV', img: 'assets/prop_tv.webp' },
+    { minR: 34, label: 'Shopping Cart', img: 'assets/prop_cart.webp' },
+    { minR: 46, label: 'Mega Pallet', img: 'assets/prop_pallet.webp' },
+    { minR: 62, label: 'Forklift', img: 'assets/prop_forklift.webp' },
+    { minR: 999, label: 'MAX TIER!', img: 'assets/ent_crown.webp' }
+  ];
+  const PROP_DEFS = [
+    // tier 0: r >= 0
+    { tier: 0, minR: 0, r: 10, draw: 24, color: '#74b9ff', stroke: '#0984e3', spr: 'prop_socks', label: 'Socks', mass: 8 },
+    { tier: 0, minR: 0, r: 11, draw: 25, color: '#ff7675', stroke: '#d63031', spr: 'prop_soda', label: 'Soda', mass: 8 },
+    // tier 1: r >= 18
+    { tier: 1, minR: 18, r: 14, draw: 32, color: '#55efc4', stroke: '#00b894', spr: 'prop_airfryer', label: 'Air Fryer', mass: 18 },
+    { tier: 1, minR: 18, r: 14, draw: 34, color: '#81ecec', stroke: '#00cec9', spr: 'prop_keyboard', label: 'Keyboard', mass: 18 },
+    // tier 2: r >= 25
+    { tier: 2, minR: 25, r: 19, draw: 44, color: '#a29bfe', stroke: '#6c5ce7', spr: 'prop_tv', label: '4K TV', mass: 38 },
+    { tier: 2, minR: 25, r: 18, draw: 42, color: '#fab1a0', stroke: '#e17055', spr: 'prop_chair', label: 'Chair', mass: 38 },
+    // tier 3: r >= 34
+    { tier: 3, minR: 34, r: 24, draw: 54, color: '#ffeaa7', stroke: '#fdcb6e', spr: 'prop_cart', label: 'Cart', mass: 78 },
+    { tier: 3, minR: 34, r: 24, draw: 52, color: '#74b9ff', stroke: '#0984e3', spr: 'prop_fridge', label: 'Fridge', mass: 78 },
+    // tier 4: r >= 46
+    { tier: 4, minR: 46, r: 32, draw: 68, color: '#fdcb6e', stroke: '#e17055', spr: 'prop_pallet', label: 'Pallet', mass: 155 },
+    { tier: 4, minR: 46, r: 32, draw: 72, color: '#fd79a8', stroke: '#e84393', spr: 'prop_sofa', label: 'Sofa', mass: 155 },
+    // tier 5: r >= 62
+    { tier: 5, minR: 62, r: 44, draw: 94, color: '#ffeaa7', stroke: '#d63031', spr: 'prop_forklift', label: 'Forklift', mass: 310 },
+    { tier: 5, minR: 62, r: 46, draw: 102, color: '#ff7675', stroke: '#b71540', spr: 'prop_truck', label: 'Truck', mass: 310 }
+  ];
+  const AISLE_LABELS = [
+    'AISLE 1 · 4K OLED TVs', 'AIR FRYER PIT', 'ELECTRONICS', 'CLEARANCE 99%',
+    'DOORBUSTER ALLEY', 'GAMING GEAR', 'APPLIANCES', 'NO RUNNING (PLEASE)', 'BLACK FRIDAY HQ'
+  ];
+
+  const CHECKOUT_COORDS = [450, 3800, 5500, 9150];
+  const CHECKOUTS = [];
+  for (const cy of CHECKOUT_COORDS) for (const cx of CHECKOUT_COORDS) CHECKOUTS.push([cx, cy]);
+  const ATRIUM_CENTERS = [66, 186, 306];
+  const COURTYARD_CENTERS = [126, 246];
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const radar = document.getElementById('radar');
+  const rctx = radar.getContext('2d');
+  const logEl = document.getElementById('log');
+  const chatBar = document.getElementById('chat-bar');
+  const chatInput = document.getElementById('chat-input');
+  const paBanner = document.getElementById('pa-banner');
+  const paText = document.getElementById('pa-text');
+  const paIcon = document.getElementById('pa-icon');
+
+  // --- Procedural WebAudio Synthesizer (0 external files!) ---
+  let audioCtx = null, muted = false;
+  function initAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  }
+  function tone(freq, endFreq, dur, type = 'sine', gainVal = 0.12) {
+    if (muted || !audioCtx) return;
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    if (endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + dur);
+    g.gain.setValueAtTime(gainVal, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    osc.connect(g); g.connect(audioCtx.destination);
+    osc.start(t); osc.stop(t + dur);
+  }
+  const PENTATONIC = [261.6, 293.7, 329.6, 392.0, 440.0, 523.3, 587.3, 659.3, 784.0, 880.0];
+  const sfxBloop = (combo) => {
+    const base = PENTATONIC[Math.min(combo, PENTATONIC.length - 1)];
+    tone(base * 0.85, base * 1.45, 0.11, 'sine', 0.10);
+  };
+  const sfxBomb = () => { tone(520, 140, 0.18, 'sawtooth', 0.11); };
+  const sfxPulse = () => { tone(160, 620, 0.28, 'triangle', 0.14); tone(90, 260, 0.30, 'sine', 0.12); };
+  const sfxShatter = () => {
+    tone(220, 45, 0.35, 'sawtooth', 0.18);
+    setTimeout(() => tone(680, 980, 0.12, 'triangle', 0.11), 60);
+    setTimeout(() => tone(880, 1280, 0.14, 'triangle', 0.11), 130);
+  };
+  const sfxDevour = () => {
+    tone(140, 48, 0.38, 'sawtooth', 0.22);
+    tone(320, 640, 0.22, 'triangle', 0.15);
+  };
+  const sfxJackpot = () => {
+    [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, f * 1.04, 0.18, 'triangle', 0.14), i * 70));
+  };
+  const sfxPA = () => {
+    tone(659.25, 659.25, 0.18, 'sine', 0.10);
+    setTimeout(() => tone(523.25, 523.25, 0.28, 'sine', 0.10), 170);
+  };
+
+  // --- Exact bit-for-bit Grand Concourse terrain grid matching terrain.txt (160,000 / 160,000 cells) ---
+  const TERRAIN = (() => {
+    const g = new Uint8Array(GRID * GRID);
+    g.fill(1);
+    const PAV_HALF = 18, PAV_CHAMFER = 28, HOT_R = 2;
+    for (const pr of COURTYARD_CENTERS) {
+      for (const pc of COURTYARD_CENTERS) {
+        for (let dr = -PAV_HALF; dr <= PAV_HALF; dr++) {
+          const rr = pr + dr;
+          if (rr < 0 || rr >= GRID) continue;
+          for (let dc = -PAV_HALF; dc <= PAV_HALF; dc++) {
+            const cc = pc + dc;
+            if (cc < 0 || cc >= GRID) continue;
+            if (Math.abs(dr) + Math.abs(dc) <= PAV_CHAMFER) g[rr * GRID + cc] = 8;
+          }
+        }
+      }
+    }
+    for (const cr of ATRIUM_CENTERS) {
+      for (const cc of ATRIUM_CENTERS) {
+        for (let dr = -HOT_R; dr <= HOT_R; dr++) {
+          const rr = cr + dr;
+          if (rr < 0 || rr >= GRID) continue;
+          for (let dc = -HOT_R; dc <= HOT_R; dc++) {
+            const cc2 = cc + dc;
+            if (cc2 < 0 || cc2 >= GRID) continue;
+            g[rr * GRID + cc2] = 3;
+          }
+        }
+      }
+    }
+    const snap = g.slice();
+    for (let r = 0; r < GRID; r++) {
+      for (let c = 0; c < GRID; c++) {
+        const idx = r * GRID + c;
+        if ((snap[idx] & 1) === 0) continue;
+        const touchesRoof =
+          (r > 0 && snap[idx - GRID] === 8) ||
+          (r + 1 < GRID && snap[idx + GRID] === 8) ||
+          (c > 0 && snap[idx - 1] === 8) ||
+          (c + 1 < GRID && snap[idx + 1] === 8);
+        if (touchesRoof) g[idx] |= 0xC;
+      }
+    }
+    return g;
+  })();
+
+  function cellMask(c, r) {
+    if (c < 0 || c >= GRID || r < 0 || r >= GRID) return 0;
+    return TERRAIN[r * GRID + c];
+  }
+
+  // --- Deterministic Warehouse Props (seeded per 160u chunk) ---
+  const PROP_CHUNK = 160;
+  const eatenProps = new Map();
+  const suckingProps = [];
+  function hash32(x) {
+    x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+    x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+    return (x ^ (x >>> 16)) >>> 0;
+  }
+  function getChunkProps(cx, cy) {
+    const out = [];
+    const base = hash32((cx * 73856093) ^ (cy * 19349663) ^ 0x517cc1b7);
+    const count = 4 + (base % 3);
+    for (let i = 0; i < count; i++) {
+      const h1 = hash32(base + i * 2654435761);
+      const h2 = hash32(h1 ^ 0x9e3779b9);
+      const px = cx * PROP_CHUNK + 18 + (h1 % (PROP_CHUNK - 36));
+      const py = cy * PROP_CHUNK + 18 + (h2 % (PROP_CHUNK - 36));
+      if (px < 40 || px > WORLD - 40 || py < 40 || py > WORLD - 40) continue;
+      const roll = (h2 >>> 16) % 100;
+      let defIdx;
+      if (roll < 36) defIdx = (h1 & 1);
+      else if (roll < 62) defIdx = 2 + (h1 & 1);
+      else if (roll < 80) defIdx = 4 + (h1 & 1);
+      else if (roll < 90) defIdx = 6 + (h1 & 1);
+      else if (roll < 96) defIdx = 8 + (h1 & 1);
+      else defIdx = 10 + (h1 & 1);
+      out.push({ key: `${cx}_${cy}_${i}`, x: px, y: py, def: PROP_DEFS[defIdx], rot: (((h1 >>> 8) % 360) - 180) * 0.0022 });
+    }
+    return out;
+  }
+
+  // --- Game State ---
+  let ws = null, rxBuf = new Uint8Array(0);
+  let myId = 0, myName = '', tick = 0;
+  let userZoomScale = 1.0, curZoom = 1.85;
+  let me = { x: 5000, y: 5000, tx: 5000, ty: 5000, flags: 0, layer: 0, mass: 100, hue: 195, kills: 0, shield: false, pulsing: false, king: false, chat: '', chatUntil: 0 };
+  let prof = { cash: 0, unbanked: 0, stolen: 0, useTotal: 0, unlocked: 3 };
+  let hotspot = { x: 5000, y: 5000, r: 200 };
+  let kingInfo = { id: 0, x: 5000, y: 5000, mass: 0 };
+  let moveSeq = 0, useSeq = 0, layerSeq = 0;
+
+  const others = new Map();
+  const vortexPlayers = new Map();
+  const names = new Map();
+  let bombs = [];
+  let orbs = [];
+  const floats = [];
+  const particles = [];
+  const shockwaves = [];
+
+  const keys = new Set();
+  let lastDir = [0, 0];
+  let mouseX = innerWidth / 2, mouseY = innerHeight / 2;
+  let mouseSteer = false, botMode = false;
+  let botNextSwitch = 0, botDir = [0, 0];
+  let shakeAmt = 0;
+  let comboCount = 0, comboUntil = 0;
+  let bombCdUntil = 0, pulseCdUntil = 0, useCdUntil = 0;
+  let paTimer = null;
+
+  function vortexRadius(mass) {
+    return Math.min(120, 11 + 1.85 * Math.sqrt(Math.max(10, mass)));
+  }
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(innerWidth * dpr);
+    canvas.height = Math.floor(innerHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  function addLog(text, cls = '') {
+    const d = document.createElement('div');
+    d.className = 'log-line ' + cls;
+    d.textContent = text;
+    logEl.appendChild(d);
+    while (logEl.children.length > 5) logEl.removeChild(logEl.firstChild);
+  }
+  function addFloat(x, y, text, color, big = false) {
+    floats.push({ x, y, text, color, born: performance.now(), big });
+  }
+  function spawnBurst(x, y, color, count = 14, speed = 4.2) {
+    const now = performance.now();
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = (0.35 + Math.random() * 0.85) * speed;
+      particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r: 2.5 + Math.random() * 3.8, color, born: now, life: 420 + Math.random() * 300 });
+    }
+  }
+  function spawnShockwave(x, y, maxR, color, dur = 500) {
+    shockwaves.push({ x, y, maxR, color, born: performance.now(), dur });
+  }
+  function showPA(text, kind) {
+    sfxPA();
+    paIcon.src = kind === 1 ? 'assets/ent_bomb.webp' : kind === 3 ? 'assets/ent_crown.webp' : 'assets/ent_gpu.webp';
+    paText.textContent = text;
+    paBanner.classList.add('show');
+    if (paTimer) clearTimeout(paTimer);
+    paTimer = setTimeout(() => paBanner.classList.remove('show'), 4200);
+    addLog(text, kind === 3 ? 'heist' : kind === 2 ? 'loot' : 'bust');
+  }
+
+  function encodeFrame(op, writer) {
+    const tmp = [];
+    const dv = new DataView(new ArrayBuffer(64));
+    const api = {
+      u8: v => tmp.push(v & 255),
+      u16: v => { dv.setUint16(0, v, true); tmp.push(dv.getUint8(0), dv.getUint8(1)); },
+      u32: v => { dv.setUint32(0, v, true); for (let i = 0; i < 4; i++) tmp.push(dv.getUint8(i)); },
+      f32: v => { dv.setFloat32(0, v, true); for (let i = 0; i < 4; i++) tmp.push(dv.getUint8(i)); },
+      str: s => {
+        const b = new TextEncoder().encode(s).slice(0, 255);
+        tmp.push(b.length);
+        for (const x of b) tmp.push(x);
+      }
+    };
+    if (writer) writer(api);
+    const len = 1 + tmp.length;
+    const out = new Uint8Array(2 + len);
+    out[0] = len & 255; out[1] = (len >> 8) & 255; out[2] = op;
+    out.set(tmp, 3);
+    if (ws && ws.readyState === 1) ws.send(out);
+  }
+
+  function appendRx(chunk) {
+    const merged = new Uint8Array(rxBuf.length + chunk.length);
+    merged.set(rxBuf, 0);
+    merged.set(chunk, rxBuf.length);
+    rxBuf = merged;
+    let p = 0;
+    while (rxBuf.length - p >= 2) {
+      const len = rxBuf[p] | (rxBuf[p + 1] << 8);
+      if (len === 0 || rxBuf.length - p - 2 < len) break;
+      const op = rxBuf[p + 2];
+      const payload = rxBuf.subarray(p + 3, p + 2 + len);
+      handleFrame(op, payload);
+      p += 2 + len;
+    }
+    if (p > 0) rxBuf = rxBuf.slice(p);
+  }
+
+  function handleFrame(op, p) {
+    const dv = new DataView(p.buffer, p.byteOffset, p.byteLength);
+    let o = 0;
+    const u8 = () => p[o++];
+    const u16 = () => { const v = dv.getUint16(o, true); o += 2; return v; };
+    const u32 = () => { const v = dv.getUint32(o, true); o += 4; return v; };
+    const u64 = () => { const lo = dv.getUint32(o, true), hi = dv.getUint32(o + 4, true); o += 8; return hi * 4294967296 + lo; };
+    const f32 = () => { const v = dv.getFloat32(o, true); o += 4; return v; };
+    const str = () => { const n = u8(); const s = new TextDecoder().decode(p.subarray(o, o + n)); o += n; return s; };
+
+    switch (op) {
+      case S_WELCOME:
+        myId = u32(); tick = u32(); me.x = me.tx = f32(); me.y = me.ty = f32(); myName = str();
+        document.getElementById('conn-pill').textContent = 'LIVE #' + myId;
+        document.getElementById('conn-pill').style.background = '#20d67a';
+        addLog(`Entered Mega-Mart as ${myName}! Swallow Socks & Soda to level up!`, 'ok');
+        encodeFrame(C_SYNC);
+        break;
+      case S_HOTSPOT:
+        u32(); hotspot.x = f32(); hotspot.y = f32(); hotspot.r = f32();
+        showPA(`FLASH SALE PIT moved! Golden Mythic GPUs spawning now!`, 2);
+        break;
+      case S_INFO: {
+        const id = u32(), name = str();
+        names.set(id, name);
+        const e = others.get(id);
+        if (e) e.name = name;
+        break;
+      }
+      case S_STATE: {
+        u32();
+        const n = u16();
+        for (let i = 0; i < n; i++) {
+          const id = u32(), x = f32(), y = f32(), fl = u8();
+          let e = others.get(id);
+          if (!e) {
+            e = { id, x, y, tx: x, ty: y, ang: 0, flags: fl, name: names.get(id) || ('#' + id), chat: '', chatUntil: 0 };
+            others.set(id, e);
+          } else {
+            const dx = x - e.tx, dy = y - e.ty;
+            if (dx * dx + dy * dy > 0.25) e.ang = Math.atan2(dy, dx) + Math.PI / 2;
+            e.tx = x; e.ty = y; e.flags = fl;
+          }
+        }
+        break;
+      }
+      case S_LEAVE: {
+        u32();
+        const n = u16();
+        for (let i = 0; i < n; i++) others.delete(u32());
+        break;
+      }
+      case S_TICK_END:
+        tick = u32(); u32(); me.tx = f32(); me.ty = f32(); me.flags = u8(); me.layer = u8();
+        updateHud();
+        break;
+      case S_RESULT: {
+        u32();
+        const outIdx = u16(), bal = u64();
+        const item = OUTCOMES[outIdx] || OUTCOMES[0];
+        prof.useTotal = bal;
+        me.mass = Math.min(25000, me.mass + item.mass);
+        spawnBurst(me.x, me.y, item.color, outIdx >= 3 ? 28 : 10, outIdx >= 3 ? 6.5 : 3.5);
+        spawnShockwave(me.x, me.y, vortexRadius(me.mass) + 38, item.color, 380);
+        addFloat(me.x, me.y - vortexRadius(me.mass) - 8, `+${item.mass} MASS · ${item.name}!`, item.color, outIdx >= 3);
+        if (outIdx >= 3) { sfxJackpot(); shakeAmt = Math.max(shakeAmt, outIdx >= 4 ? 14 : 7); }
+        else sfxBloop(Math.min(9, outIdx + 2));
+        updateHud();
+        break;
+      }
+      case S_PROFILE:
+        prof.cash = u64(); prof.unbanked = u64(); prof.stolen = u64();
+        prof.unlocked = u8(); u16(); u16();
+        updateHud();
+        break;
+      case S_VORTEX_STATE: {
+        kingInfo.id = u32(); kingInfo.x = f32(); kingInfo.y = f32(); kingInfo.mass = f32();
+        const nv = u8();
+        const seenVp = new Set();
+        for (let i = 0; i < nv; i++) {
+          const id = u32(), x = f32(), y = f32(), mass = f32(), hue = u16(), kills = u16(), bits = u8();
+          seenVp.add(id);
+          if (id === myId) {
+            me.mass = mass; me.hue = hue; me.kills = kills;
+            me.shield = (bits & 1) !== 0; me.pulsing = (bits & 2) !== 0; me.king = (bits & 4) !== 0;
+          } else {
+            let vp = vortexPlayers.get(id);
+            if (!vp) { vp = { id, x, y, tx: x, ty: y, mass, hue, kills, bits }; vortexPlayers.set(id, vp); }
+            else { vp.tx = x; vp.ty = y; vp.mass = mass; vp.hue = hue; vp.kills = kills; vp.bits = bits; }
+          }
+        }
+        for (const id of vortexPlayers.keys()) if (!seenVp.has(id)) vortexPlayers.delete(id);
+
+        const nb = u8();
+        bombs = [];
+        for (let i = 0; i < nb; i++) bombs.push({ ownerId: u32(), x: f32(), y: f32(), vx: f32(), vy: f32() });
+
+        const no = u8();
+        orbs = [];
+        for (let i = 0; i < no; i++) orbs.push({ id: u32(), x: f32(), y: f32(), value: u16(), kind: u8() });
+        updateHud();
+        break;
+      }
+      case S_LEADERBOARD: {
+        const online = u32(), n = u8();
+        document.getElementById('lb-online').textContent = `${online.toLocaleString()} LIVE`;
+        const lb = document.getElementById('lb-list');
+        lb.innerHTML = '';
+        for (let i = 0; i < n; i++) {
+          const id = u32(), mass = u32(), kills = u16(), hue = u16(), name = str();
+          names.set(id, name);
+          const row = document.createElement('div');
+          row.className = 'lb-row' + (id === myId ? ' me' : '');
+          const rankHtml = i === 0 ? `<img src="assets/ent_crown.webp" alt="#1">` : `${i + 1}`;
+          row.innerHTML = `<span class="lb-rank">${rankHtml}</span>`
+            + `<span class="lb-dot" style="background:hsl(${hue},92%,58%);color:hsl(${hue},92%,58%)"></span>`
+            + `<span class="lb-name">${escapeHtml(name)}</span>`
+            + `<span class="lb-mass">${mass.toLocaleString()}</span>`;
+          lb.appendChild(row);
+        }
+        break;
+      }
+      case S_PA: {
+        const kind = u8(), text = str();
+        showPA(text, kind);
+        break;
+      }
+      case S_EVENT: {
+        const kind = u8(), actor = u32(), target = u32(), amt = u64(), extra = u8();
+        const tname = names.get(target) || ('#' + target);
+        const aname = names.get(actor) || ('#' + actor);
+        if (kind === 7) { addLog(`Unlocked Floor Layer ${extra}!`, 'ok'); sfxJackpot(); }
+        else if (kind === 8) {
+          sfxDevour(); shakeAmt = 15;
+          spawnBurst(me.x, me.y, '#ffbe2e', 34, 7.5);
+          spawnShockwave(me.x, me.y, vortexRadius(me.mass) + 95, '#ff4757', 550);
+          addFloat(me.x, me.y - 30, `SWALLOWED ${tname}! +${amt} MASS`, '#ffbe2e', true);
+        } else if (kind === 9) {
+          sfxShatter(); shakeAmt = 16;
+          spawnBurst(me.x, me.y, '#ff4757', 26, 6);
+          addFloat(me.x, me.y - 25, `SWALLOWED BY ${aname}! (3.5s Shield)`, '#ff4757', true);
+        } else if (kind === 10) {
+          sfxShatter(); shakeAmt = 9;
+          addFloat(me.x, me.y - 25, `BOOM! SHATTERED ${tname}!`, '#55efc4', true);
+        } else if (kind === 11) {
+          sfxShatter(); shakeAmt = 13;
+          spawnBurst(me.x, me.y, '#2ecc71', 28, 7);
+          addFloat(me.x, me.y - 25, `VIRUS BOMBED BY ${aname}! -${amt} MASS`, '#ff4757', true);
+        } else if (kind === 12) {
+          bumpCombo();
+          sfxBloop(comboCount);
+          const c = extra === 2 ? '#ff4757' : extra === 1 ? '#ffbe2e' : '#25ccf7';
+          spawnBurst(me.x, me.y, c, 9, 3.8);
+          addFloat(me.x, me.y - vortexRadius(me.mass), `+${amt} MASS`, c, extra >= 1);
+        } else if (kind === 13) {
+          sfxPulse();
+          spawnShockwave(me.x, me.y, vortexRadius(me.mass) + 210, '#25ccf7', 600);
+        }
+        break;
+      }
+      case S_CHAT: {
+        const from = u32(), text = str();
+        const who = from === myId ? myName : (names.get(from) || ('#' + from));
+        addLog(`${who}: ${text}`);
+        const target = from === myId ? me : others.get(from);
+        if (target) { target.chat = text; target.chatUntil = performance.now() + 4500; }
+        break;
+      }
+      case S_REJECT: {
+        const rop = u8(), reason = u8();
+        const msgs = {
+          7: 'Need more Cash (swallow items & orbs!)', 8: 'Already unlocked',
+          12: 'Cooldown active', 15: 'Surge ready every 1s',
+          16: 'Step onto a gold Elevator/Atrium tile to switch floor', 17: 'Unlock that floor badge first!'
+        };
+        if (msgs[reason]) addLog(msgs[reason]);
+        break;
+      }
+    }
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function bumpCombo() {
+    const now = performance.now();
+    comboCount = now < comboUntil ? comboCount + 1 : 1;
+    comboUntil = now + 2200;
+    const box = document.getElementById('combo-box');
+    box.classList.add('pop');
+    setTimeout(() => box.classList.remove('pop'), 110);
+  }
+
+  function updateHud() {
+    const r = vortexRadius(me.mass);
+    document.getElementById('st-mass').textContent = Math.round(me.mass).toLocaleString();
+    document.getElementById('st-cash').textContent = '$' + prof.cash.toLocaleString();
+    document.getElementById('st-kills').textContent = me.kills;
+    document.getElementById('st-combo').textContent = 'x' + (performance.now() < comboUntil ? Math.max(1, comboCount) : 1);
+    document.getElementById('near-cnt').textContent = others.size;
+    document.getElementById('sale-dist').textContent = Math.round(Math.hypot(hotspot.x - me.x, hotspot.y - me.y)) + 'u';
+
+    let ti = 0;
+    for (let i = VORTEX_TIERS.length - 1; i >= 0; i--) {
+      if (me.mass >= VORTEX_TIERS[i].min) { ti = i; break; }
+    }
+    const curT = VORTEX_TIERS[ti];
+    const nextT = VORTEX_TIERS[ti + 1];
+    const pct = nextT ? Math.min(100, ((me.mass - curT.min) / (nextT.min - curT.min)) * 100) : 100;
+    const tEl = document.getElementById('tier-name');
+    tEl.textContent = curT.name;
+    tEl.style.color = curT.color;
+    document.getElementById('tier-bar').style.width = pct.toFixed(1) + '%';
+
+    // Next unlockable prop preview thumbnail
+    let nextM = UNLOCK_MILESTONES[UNLOCK_MILESTONES.length - 1];
+    for (const m of UNLOCK_MILESTONES) {
+      if (r + 2 < m.minR) { nextM = m; break; }
+    }
+    const thumb = document.getElementById('next-thumb');
+    if (!thumb.src.endsWith(nextM.img)) thumb.src = nextM.img;
+    document.getElementById('next-hint').textContent = nextM.minR < 900 ? `Next: ${nextM.label}` : '👑 ALL UNLOCKED';
+
+    for (let l = 0; l < 4; l++) {
+      const btn = document.getElementById('btn-l' + l);
+      const owned = ((prof.unlocked >> l) & 1) === 1;
+      btn.className = 'btn' + (owned && l > 0 ? ' owned' : '') + (me.layer === l ? ' active-layer' : '');
+      if (l === 2) btn.textContent = owned ? '[2] Catwalk' : '[2] Catwalk $250';
+      if (l === 3) btn.textContent = owned ? '[3] VIP Roof' : '[3] VIP $1k';
+    }
+  }
+
+  window.startGame = () => {
+    initAudio();
+    const name = document.getElementById('name-in').value.trim() || 'MegaHole';
+    document.getElementById('join-overlay').style.display = 'none';
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => encodeFrame(C_HELLO, w => w.str(name));
+    ws.onmessage = ev => appendRx(new Uint8Array(ev.data));
+    ws.onclose = () => {
+      document.getElementById('conn-pill').textContent = 'OFFLINE';
+      document.getElementById('conn-pill').style.background = '#ff4757';
+      addLog('Disconnected from server.', 'heist');
+    };
+  };
+
+  window.doUse = () => {
+    const now = performance.now();
+    if (now < useCdUntil) return;
+    useCdUntil = now + 1020;
+    encodeFrame(C_USE, w => w.u32(++useSeq));
+  };
+  window.doBomb = () => {
+    const now = performance.now();
+    if (now < bombCdUntil) return;
+    const dx = mouseX - innerWidth / 2;
+    const dy = mouseY - innerHeight / 2;
+    const len = Math.hypot(dx, dy);
+    const ux = len > 4 ? dx / len : (lastDir[0] || 1);
+    const uy = len > 4 ? dy / len : lastDir[1];
+    bombCdUntil = now + 2250;
+    sfxBomb();
+    encodeFrame(C_FIRE_BOMB, w => { w.f32(ux); w.f32(uy); });
+  };
+  window.doPulse = () => {
+    const now = performance.now();
+    if (now < pulseCdUntil) return;
+    pulseCdUntil = now + 3000;
+    encodeFrame(C_PULSE);
+  };
+  window.reqLayer = (l) => encodeFrame(C_LAYER, w => { w.u32(++layerSeq); w.u8(l); });
+  window.badgeOrLayer = (l) => {
+    if (((prof.unlocked >> l) & 1) === 1) reqLayer(l);
+    else encodeFrame(C_BUY_BADGE, w => w.u8(l));
+  };
+  window.toggleMouseSteer = () => {
+    mouseSteer = !mouseSteer;
+    const b = document.getElementById('btn-mouse');
+    b.textContent = mouseSteer ? '[M] Mouse: ON' : '[M] Mouse: OFF';
+    b.classList.toggle('toggle-on', mouseSteer);
+    if (!mouseSteer) syncMove();
+  };
+  window.toggleMute = () => {
+    muted = !muted;
+    document.getElementById('btn-mute').textContent = muted ? '🔇' : '🔊';
+  };
+  window.toggleBotMode = () => {
+    botMode = !botMode;
+    document.getElementById('act-bot').classList.toggle('on', botMode);
+    if (botMode) addLog('BOT DISGUISE ON — blending into the crowd!', 'bust');
+    else syncMove();
+  };
+
+  function sendDir(dx, dy) {
+    if (Math.abs(dx - lastDir[0]) > 0.04 || Math.abs(dy - lastDir[1]) > 0.04 || ((dx === 0 && dy === 0) !== (lastDir[0] === 0 && lastDir[1] === 0))) {
+      lastDir = [dx, dy];
+      encodeFrame(C_MOVE, w => { w.u32(++moveSeq); w.f32(dx); w.f32(dy); });
+    }
+  }
+  function syncMove() {
+    let dx = 0, dy = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) dy -= 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) dy += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
+    if (dx !== 0 || dy !== 0) {
+      if (botMode) { botMode = false; document.getElementById('act-bot').classList.remove('on'); }
+      sendDir(dx, dy);
+    } else if (!mouseSteer && !botMode) {
+      sendDir(0, 0);
+    }
+  }
+
+  setInterval(() => {
+    if (!myId || chatBar.style.display === 'block' || keys.size > 0) return;
+    if (botMode) {
+      const now = performance.now();
+      if (now >= botNextSwitch) {
+        if (Math.random() < 0.72) {
+          const dx = hotspot.x - me.x, dy = hotspot.y - me.y, d = Math.hypot(dx, dy);
+          botDir = d > 60 ? [dx / d, dy / d] : [0, 0];
+        } else {
+          const dirs = [[1,0],[-1,0],[0,1],[0,-1],[0,0]];
+          botDir = dirs[(Math.random() * dirs.length) | 0];
+        }
+        botNextSwitch = now + 900 + Math.random() * 1400;
+      }
+      sendDir(botDir[0], botDir[1]);
+      return;
+    }
+    if (mouseSteer) {
+      const dx = mouseX - innerWidth / 2, dy = mouseY - innerHeight / 2, d = Math.hypot(dx, dy);
+      if (d > 24) sendDir(dx / d, dy / d); else sendDir(0, 0);
+    }
+  }, 66);
+
+  addEventListener('mousemove', e => { mouseX = e.clientX; mouseY = e.clientY; });
+  addEventListener('keydown', e => {
+    if (document.getElementById('join-overlay').style.display !== 'none') {
+      if (e.key === 'Enter') startGame();
+      return;
+    }
+    if (chatBar.style.display === 'block') {
+      if (e.key === 'Enter') {
+        const t = chatInput.value.trim();
+        if (t) encodeFrame(C_CHAT, w => w.str(t));
+        chatInput.value = ''; chatBar.style.display = 'none';
+      } else if (e.key === 'Escape') {
+        chatInput.value = ''; chatBar.style.display = 'none';
+      }
+      return;
+    }
+    if (e.key === 'Enter') { keys.clear(); syncMove(); chatBar.style.display = 'block'; chatInput.focus(); return; }
+    if (e.code === 'Space') { e.preventDefault(); doUse(); return; }
+    if (e.code === 'KeyQ') return doBomb();
+    if (e.code === 'KeyE') return doPulse();
+    if (e.code === 'KeyF') return toggleBotMode();
+    if (e.code === 'KeyM') return toggleMouseSteer();
+    if (e.code === 'KeyV') return toggleMute();
+    if (e.key === '0') return reqLayer(0);
+    if (e.key === '1') return badgeOrLayer(1);
+    if (e.key === '2') return badgeOrLayer(2);
+    if (e.key === '3') return badgeOrLayer(3);
+    keys.add(e.code);
+    syncMove();
+  });
+  addEventListener('keyup', e => { keys.delete(e.code); syncMove(); });
+  addEventListener('blur', () => { keys.clear(); syncMove(); });
+  canvas.addEventListener('wheel', e => {
+    userZoomScale = Math.max(0.55, Math.min(1.8, userZoomScale * (e.deltaY > 0 ? 0.92 : 1.08)));
+  }, { passive: true });
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('mousedown', e => {
+    if (!myId) return;
+    initAudio();
+    mouseX = e.clientX; mouseY = e.clientY;
+    if (e.button === 0) doBomb();
+    else if (e.button === 2) doPulse();
+  });
+
+  function updateCooldownUI(btnId, cdId, until, now) {
+    const btn = document.getElementById(btnId);
+    const lbl = document.getElementById(cdId);
+    if (now < until) {
+      btn.classList.add('cd');
+      lbl.textContent = ((until - now) / 1000).toFixed(1) + 's';
+    } else {
+      btn.classList.remove('cd');
+      lbl.textContent = '';
+    }
+  }
+
+  // --- Draw Swirling Cosmic Black Hole Vortex ---
+  function drawVortex(x, y, mass, hue, name, opts, now) {
+    const r = vortexRadius(mass);
+    const { isMe, shield, pulsing, king, busted, layer } = opts;
+
+    ctx.save();
+    // Outer gravity distortion halo
+    const auraR = r * (pulsing ? 1.72 : 1.28) + Math.sin(now * 0.008) * 2.5;
+    const grad = ctx.createRadialGradient(x, y, r * 0.65, x, y, auraR);
+    grad.addColorStop(0, `hsla(${hue}, 96%, 55%, ${pulsing ? 0.58 : 0.36})`);
+    grad.addColorStop(0.6, `hsla(${(hue + 40) % 360}, 95%, 52%, 0.14)`);
+    grad.addColorStop(1, `hsla(${hue}, 95%, 55%, 0)`);
+    ctx.beginPath(); ctx.arc(x, y, auraR, 0, Math.PI * 2); ctx.fillStyle = grad; ctx.fill();
+
+    // Pitch-black singularity pit with deep inner vignette
+    const pit = ctx.createRadialGradient(x, y, r * 0.12, x, y, r);
+    pit.addColorStop(0, '#020307');
+    pit.addColorStop(0.75, '#0b1020');
+    pit.addColorStop(1, `hsl(${hue}, 85%, 24%)`);
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = pit; ctx.fill();
+
+    // Rotating luminous dual-color plasma spiral arms
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(now * 0.0036 * (isMe ? 1 : -1));
+    for (let arm = 0; arm < 4; arm++) {
+      ctx.beginPath();
+      const baseA = arm * (Math.PI / 2);
+      for (let t = 0.22; t <= 0.94; t += 0.12) {
+        const a = baseA + t * 2.6;
+        const px = Math.cos(a) * r * t;
+        const py = Math.sin(a) * r * t;
+        if (t === 0.22) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = arm % 2 === 0
+        ? `hsla(${hue}, 98%, 65%, 0.78)`
+        : `hsla(${(hue + 48) % 360}, 98%, 68%, 0.52)`;
+      ctx.lineWidth = Math.max(2, r * 0.095);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Rim bezel
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.lineWidth = Math.max(3, r * 0.105);
+    ctx.strokeStyle = `hsl(${hue}, 95%, 58%)`;
+    ctx.stroke();
+
+    // Shield or Virus Shatter ring
+    if (shield) {
+      ctx.beginPath(); ctx.arc(x, y, r + 6, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(37, 204, 247, 0.92)'; ctx.lineWidth = 2.6;
+      ctx.setLineDash([7, 4]); ctx.stroke(); ctx.setLineDash([]);
+    }
+    if (busted) {
+      ctx.beginPath(); ctx.arc(x, y, r + 9, 0, Math.PI * 2);
+      ctx.strokeStyle = ((now / 100) | 0) % 2 ? '#ff4757' : '#2ecc71';
+      ctx.lineWidth = 3.2; ctx.stroke();
+    }
+
+    // Illustrated Golden Crown sprite on #1 Vortex King!
+    const crownImg = SPRITES.ent_crown;
+    if (king && crownImg && crownImg.complete && crownImg.naturalWidth > 0) {
+      const csz = Math.max(20, r * 0.65);
+      const bob = Math.sin(now * 0.007) * 2.5;
+      ctx.drawImage(crownImg, x - csz / 2, y - r - csz - 12 + bob, csz, csz);
+    }
+
+    // Center mass & overhead name plate
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 ${Math.max(9, Math.min(18, r * 0.40))}px system-ui`;
+    ctx.fillText(Math.round(mass).toLocaleString(), x, y + 4);
+
+    const tagY = y - r - 8;
+    ctx.font = `900 ${Math.max(10, Math.min(14, r * 0.34))}px system-ui`;
+    ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(12,16,26,0.9)';
+    const label = name + (layer > 0 ? ` [L${layer}]` : '');
+    ctx.strokeText(label, x, tagY);
+    ctx.fillStyle = king ? '#ffbe2e' : (isMe ? '#ffffff' : `hsl(${hue}, 90%, 76%)`);
+    ctx.fillText(label, x, tagY);
+    ctx.restore();
+  }
+
+  function drawEdgeArrow(targetX, targetY, label, color) {
+    const dx = targetX - me.x, dy = targetY - me.y;
+    const dist = Math.hypot(dx, dy);
+    const sx = innerWidth / 2 + dx * curZoom;
+    const sy = innerHeight / 2 + dy * curZoom;
+    if (sx > 48 && sx < innerWidth - 48 && sy > 48 && sy < innerHeight - 48) return;
+    const ang = Math.atan2(dy, dx);
+    const pad = 62;
+    const rx = (innerWidth / 2) - pad, ry = (innerHeight / 2) - pad;
+    const cos = Math.cos(ang), sin = Math.sin(ang);
+    const t = Math.min(Math.abs(cos) > 1e-4 ? rx / Math.abs(cos) : 1e9, Math.abs(sin) > 1e-4 ? ry / Math.abs(sin) : 1e9);
+    const ax = innerWidth / 2 + cos * t;
+    const ay = innerHeight / 2 + sin * t;
+
+    ctx.save();
+    ctx.translate(ax, ay); ctx.rotate(ang);
+    ctx.beginPath();
+    ctx.moveTo(15, 0); ctx.lineTo(-10, -9); ctx.lineTo(-6, 0); ctx.lineTo(-10, 9); ctx.closePath();
+    ctx.fillStyle = color; ctx.fill();
+    ctx.strokeStyle = '#0e1320'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.font = '900 10.5px system-ui'; ctx.textAlign = 'center';
+    const txt = `${label} ${Math.round(dist)}u`;
+    const w = ctx.measureText(txt).width + 14;
+    ctx.fillStyle = 'rgba(14,18,30,0.88)';
+    ctx.beginPath(); ctx.roundRect(ax - w / 2, ay + 12, w, 19, 9); ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.fillStyle = color; ctx.fillText(txt, ax, ay + 25);
+    ctx.restore();
+  }
+
+  // --- Main 60fps Render Loop ---
+  function render(now) {
+    requestAnimationFrame(render);
+
+    me.x += (me.tx - me.x) * 0.42;
+    me.y += (me.ty - me.y) * 0.42;
+    for (const p of others.values()) {
+      p.x += (p.tx - p.x) * 0.35;
+      p.y += (p.ty - p.y) * 0.35;
+    }
+    for (const vp of vortexPlayers.values()) {
+      vp.x += (vp.tx - vp.x) * 0.38;
+      vp.y += (vp.ty - vp.y) * 0.38;
+    }
+
+    const myR = vortexRadius(me.mass);
+    const targetZoom = Math.max(0.62, Math.min(2.05, (60 / (myR + 18)) * 1.16)) * userZoomScale;
+    curZoom += (targetZoom - curZoom) * 0.08;
+
+    updateCooldownUI('act-use', 'cd-use', useCdUntil, now);
+    updateCooldownUI('act-bomb', 'cd-bomb', bombCdUntil, now);
+    updateCooldownUI('act-pulse', 'cd-pulse', pulseCdUntil, now);
+
+    ctx.fillStyle = '#dde4ee';
+    ctx.fillRect(0, 0, innerWidth, innerHeight);
+
+    ctx.save();
+    let sx = 0, sy = 0;
+    if (shakeAmt > 0.2) {
+      sx = (Math.random() - 0.5) * shakeAmt;
+      sy = (Math.random() - 0.5) * shakeAmt;
+      shakeAmt *= 0.86;
+    }
+    ctx.translate(innerWidth / 2 + sx, innerHeight / 2 + sy);
+    ctx.scale(curZoom, curZoom);
+    ctx.translate(-me.x, -me.y);
+
+    const hw = innerWidth / (2 * curZoom) + CELL * 2;
+    const hh = innerHeight / (2 * curZoom) + CELL * 2;
+    const xMin = Math.max(0, me.x - hw), yMin = Math.max(0, me.y - hh);
+    const xMax = Math.min(WORLD, me.x + hw), yMax = Math.min(WORLD, me.y + hh);
+
+    // 1. Seamless Terrazzo Superstore Floor Pattern across entire visible L0 floor!
+    if (floorPattern) {
+      ctx.fillStyle = floorPattern;
+      ctx.fillRect(xMin, yMin, xMax - xMin, yMax - yMin);
+    } else {
+      ctx.fillStyle = '#edf1f7';
+      ctx.fillRect(xMin, yMin, xMax - xMin, yMax - yMin);
+    }
+
+    // World outer walls
+    ctx.strokeStyle = '#ff4757'; ctx.lineWidth = 8;
+    ctx.strokeRect(0, 0, WORLD, WORLD);
+
+    // 2. Special terrain cells (Atriums, VIP Roofs, Gold Elevator Rings) with 100% terrain.txt parity!
+    const c0 = Math.max(0, Math.floor(xMin / CELL));
+    const c1 = Math.min(GRID - 1, Math.ceil(xMax / CELL));
+    const r0 = Math.max(0, Math.floor(yMin / CELL));
+    const r1 = Math.min(GRID - 1, Math.ceil(yMax / CELL));
+
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const m = cellMask(c, r);
+        if (m === 1) continue; // already painted with terrazzo floorPattern!
+        const x = c * CELL, y = r * CELL;
+        if (m === 8) {
+          ctx.fillStyle = ((c + r) & 1) ? '#f7ecd3' : '#eedeb9';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.fillStyle = 'rgba(155, 89, 182, 0.14)';
+          ctx.fillRect(x + 2, y + 2, CELL - 4, CELL - 4);
+        } else if (m === 0xD || m === 0xF) {
+          ctx.fillStyle = '#ffbe2e';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.fillStyle = '#232938';
+          ctx.fillRect(x + 3.5, y + 3.5, CELL - 7, CELL - 7);
+        } else if (m === 3) {
+          ctx.fillStyle = ((c + r) & 1) ? 'rgba(255,71,87,0.16)' : 'rgba(255,71,87,0.23)';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.strokeStyle = 'rgba(255,71,87,0.32)'; ctx.lineWidth = 1;
+          ctx.strokeRect(x + 0.5, y + 0.5, CELL - 1, CELL - 1);
+        }
+      }
+    }
+
+    // Painted Mega-Mart Aisle Signage & VIP Roof Labels
+    ctx.save();
+    ctx.font = '900 18px system-ui'; ctx.textAlign = 'center';
+    for (let ai = 0; ai < ATRIUM_CENTERS.length; ai++) {
+      for (let aj = 0; aj < ATRIUM_CENTERS.length; aj++) {
+        const ax = (ATRIUM_CENTERS[aj] + 0.5) * CELL;
+        const ay = (ATRIUM_CENTERS[ai] + 0.5) * CELL;
+        if (Math.abs(ax - me.x) > hw + 160 || Math.abs(ay - me.y) > hh + 160) continue;
+        // Hazard border around 5x5 Atrium
+        ctx.strokeStyle = 'rgba(255, 190, 46, 0.72)'; ctx.lineWidth = 4;
+        ctx.setLineDash([12, 8]);
+        ctx.strokeRect(ax - 64, ay - 64, 128, 128);
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(214, 48, 49, 0.34)';
+        ctx.fillText(AISLE_LABELS[ai * 3 + aj], ax, ay - 76);
+      }
+    }
+    for (const pr of COURTYARD_CENTERS) {
+      for (const pc of COURTYARD_CENTERS) {
+        const px = (pc + 0.5) * CELL, py = (pr + 0.5) * CELL;
+        if (Math.abs(px - me.x) > hw + 300 || Math.abs(py - me.y) > hh + 300) continue;
+        ctx.fillStyle = 'rgba(130, 80, 180, 0.28)';
+        ctx.font = '900 26px system-ui';
+        ctx.fillText('VIP ROOF LOUNGE · L3', px, py + 8);
+      }
+    }
+    ctx.restore();
+
+    // 16 Green Checkout Plazas
+    for (const [cx, cy] of CHECKOUTS) {
+      if (Math.abs(cx - me.x) > hw + 100 || Math.abs(cy - me.y) > hh + 100) continue;
+      ctx.beginPath(); ctx.arc(cx, cy, 85, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(32, 214, 122, 0.13)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(16, 172, 132, 0.65)'; ctx.lineWidth = 2.5;
+      ctx.setLineDash([8, 5]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = '#0d8a55'; ctx.font = '900 12px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText('CHECKOUT EXPRESS', cx, cy + 4);
+    }
+
+    // Active 60s Flash Sale Pit Beacon
+    const hotPulse = 0.13 + 0.08 * Math.sin(now * 0.007);
+    ctx.beginPath(); ctx.arc(hotspot.x, hotspot.y, hotspot.r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255, 71, 87, ${hotPulse})`; ctx.fill();
+    ctx.strokeStyle = '#ff4757'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.beginPath(); ctx.arc(hotspot.x, hotspot.y, hotspot.r - 10, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 190, 46, 0.75)'; ctx.lineWidth = 2;
+    ctx.setLineDash([12, 8]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#d63031'; ctx.font = '900 15px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('★ FLASH SALE PIT · 5× MYTHIC GPU + GOLDEN ORBS ★', hotspot.x, hotspot.y - hotspot.r + 24);
+
+    // 3. Illustrated Deterministic Warehouse Props + Spiral Vacuum Suction!
+    const pc0 = Math.max(0, Math.floor((me.x - hw) / PROP_CHUNK));
+    const pc1 = Math.min(Math.floor(WORLD / PROP_CHUNK), Math.ceil((me.x + hw) / PROP_CHUNK));
+    const pr0 = Math.max(0, Math.floor((me.y - hh) / PROP_CHUNK));
+    const pr1 = Math.min(Math.floor(WORLD / PROP_CHUNK), Math.ceil((me.y + hh) / PROP_CHUNK));
+    for (let py = pr0; py <= pr1; py++) {
+      for (let px = pc0; px <= pc1; px++) {
+        const list = getChunkProps(px, py);
+        for (const prop of list) {
+          const respawnAt = eatenProps.get(prop.key);
+          if (respawnAt && now < respawnAt) continue;
+          const edible = myR + 2 >= prop.def.minR;
+          const dx = prop.x - me.x, dy = prop.y - me.y;
+          const d = Math.hypot(dx, dy);
+
+          if (myId && edible && d <= myR + prop.def.r * 0.48) {
+            eatenProps.set(prop.key, now + 22000);
+            suckingProps.push({ x: prop.x, y: prop.y, def: prop.def, born: now });
+            me.mass = Math.min(25000, me.mass + prop.def.mass);
+            bumpCombo();
+            sfxBloop(comboCount);
+            spawnBurst(prop.x, prop.y, prop.def.color, 8, 3.4);
+            addFloat(prop.x, prop.y - 12, `+${prop.def.mass}`, prop.def.stroke, prop.def.tier >= 3);
+            encodeFrame(C_EAT_PROP, w => w.u8(prop.def.tier));
+            continue;
+          }
+
+          const spr = SPRITES[prop.def.spr];
+          const sz = prop.def.draw;
+          ctx.save();
+          ctx.translate(prop.x, prop.y);
+          // Soft elliptical floor shadow
+          ctx.fillStyle = edible ? 'rgba(18, 28, 48, 0.22)' : 'rgba(18, 28, 48, 0.12)';
+          ctx.beginPath(); ctx.ellipse(2, sz * 0.18, sz * 0.44, sz * 0.36, 0, 0, Math.PI * 2); ctx.fill();
+
+          // Subtle edible emerald aura when close
+          if (edible && d < myR + 95) {
+            ctx.beginPath(); ctx.arc(0, 0, sz * 0.52, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(32, 214, 122, 0.55)'; ctx.lineWidth = 2; ctx.stroke();
+          }
+
+          ctx.rotate(prop.rot);
+          ctx.globalAlpha = edible ? 1.0 : 0.62;
+          if (spr && spr.complete && spr.naturalWidth > 0) {
+            ctx.drawImage(spr, -sz / 2, -sz / 2, sz, sz);
+          } else {
+            ctx.fillStyle = prop.def.color;
+            ctx.beginPath(); ctx.arc(0, 0, prop.def.r, 0, Math.PI * 2); ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
+    }
+
+    // Animate swallowed illustrated sprites spiraling into the abyss!
+    for (let i = suckingProps.length - 1; i >= 0; i--) {
+      const sp = suckingProps[i];
+      const t = (now - sp.born) / 280;
+      if (t >= 1) { suckingProps.splice(i, 1); continue; }
+      const ang = Math.atan2(sp.y - me.y, sp.x - me.x) + t * 4.2;
+      const dist = Math.hypot(sp.x - me.x, sp.y - me.y) * (1 - t);
+      const sx2 = me.x + Math.cos(ang) * dist;
+      const sy2 = me.y + Math.sin(ang) * dist;
+      const spr = SPRITES[sp.def.spr];
+      const sz = sp.def.draw * (1 - t * 0.85);
+      ctx.save();
+      ctx.translate(sx2, sy2);
+      ctx.rotate(t * 5.0);
+      if (spr && spr.complete && spr.naturalWidth > 0) {
+        ctx.drawImage(spr, -sz / 2, -sz / 2, sz, sz);
+      }
+      ctx.restore();
+    }
+
+    // 4. Server-simulated Golden Loot Orbs & Mythic GPU Cores!
+    const gpuSpr = SPRITES.ent_gpu;
+    for (const o of orbs) {
+      const bob = Math.sin(now * 0.008 + o.id) * 2.5;
+      const r = o.kind === 2 ? 15 : o.kind === 1 ? 10.5 : 8;
+      ctx.save();
+      ctx.beginPath(); ctx.arc(o.x, o.y + bob, r + 7, 0, Math.PI * 2);
+      ctx.fillStyle = o.kind === 2 ? 'rgba(255,71,87,0.32)' : 'rgba(255,190,46,0.28)'; ctx.fill();
+      if (o.kind >= 1 && gpuSpr && gpuSpr.complete && gpuSpr.naturalWidth > 0) {
+        const gsz = o.kind === 2 ? 34 : 24;
+        ctx.drawImage(gpuSpr, o.x - gsz / 2, o.y + bob - gsz / 2, gsz, gsz);
+      } else {
+        ctx.beginPath(); ctx.arc(o.x, o.y + bob, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#25ccf7'; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 5. Server-simulated Illustrated Spiky 99% Sale Virus Bombs!
+    const bombSpr = SPRITES.ent_bomb;
+    for (const b of bombs) {
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(46, 204, 113, 0.25)'; ctx.fill();
+      ctx.rotate(now * 0.014);
+      if (bombSpr && bombSpr.complete && bombSpr.naturalWidth > 0) {
+        ctx.drawImage(bombSpr, -19, -19, 38, 38);
+      } else {
+        ctx.fillStyle = '#2ecc71'; ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Shockwaves
+    for (let i = shockwaves.length - 1; i >= 0; i--) {
+      const sw = shockwaves[i];
+      const t = (now - sw.born) / sw.dur;
+      if (t >= 1) { shockwaves.splice(i, 1); continue; }
+      ctx.save();
+      ctx.beginPath(); ctx.arc(sw.x, sw.y, sw.maxR * t, 0, Math.PI * 2);
+      ctx.strokeStyle = sw.color; ctx.globalAlpha = 1 - t; ctx.lineWidth = 5 * (1 - t); ctx.stroke();
+      ctx.restore();
+    }
+
+    // 6. Illustrated Panicked Crowd Shoppers (300-1,000 tide-bot NPCs!)
+    const shopSpr = SPRITES.ent_shopper;
+    const hasShopSpr = shopSpr && shopSpr.complete && shopSpr.naturalWidth > 0;
+    let swirlingBots = 0;
+    for (const p of others.values()) {
+      if (vortexPlayers.has(p.id)) continue;
+      const dist = Math.hypot(p.x - me.x, p.y - me.y);
+      if (dist < myR + 48) swirlingBots++;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.fillStyle = 'rgba(15,20,35,0.22)';
+      ctx.beginPath(); ctx.ellipse(1, 3, 7, 5, 0, 0, Math.PI * 2); ctx.fill();
+      if (hasShopSpr) {
+        ctx.rotate(p.ang || 0);
+        ctx.drawImage(shopSpr, -11, -11, 22, 22);
+      } else {
+        ctx.beginPath(); ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#576574'; ctx.fill();
+      }
+      ctx.restore();
+      if (p.chat && now < p.chatUntil) {
+        ctx.fillStyle = 'rgba(15,17,24,0.88)';
+        ctx.fillRect(p.x - 52, p.y - 28, 104, 15);
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 9px system-ui'; ctx.textAlign = 'center';
+        ctx.fillText(p.chat.slice(0, 26), p.x, p.y - 17);
+      }
+    }
+
+    // 7. Rival Human Vortexes (sorted smallest -> largest)
+    const vpList = Array.from(vortexPlayers.values()).sort((a, b) => a.mass - b.mass);
+    for (const vp of vpList) {
+      const coreOther = others.get(vp.id);
+      const px = coreOther ? coreOther.x : vp.x;
+      const py = coreOther ? coreOther.y : vp.y;
+      const pname = names.get(vp.id) || (coreOther ? coreOther.name : ('#' + vp.id));
+      drawVortex(px, py, vp.mass, vp.hue, pname, {
+        isMe: false,
+        shield: (vp.bits & 1) !== 0,
+        pulsing: (vp.bits & 2) !== 0,
+        king: (vp.bits & 4) !== 0,
+        busted: coreOther ? (coreOther.flags & FLAG_BUSTED) !== 0 : false,
+        layer: (vp.bits >> 6) & 3
+      }, now);
+    }
+
+    // Crowd City orbiting panicked shoppers around our Vortex rim!
+    const orbiters = Math.min(10, swirlingBots + Math.floor(myR / 24));
+    for (let i = 0; i < orbiters; i++) {
+      const a = now * 0.0046 + i * (Math.PI * 2 / Math.max(1, orbiters));
+      const or = myR + 10 + (i % 3) * 5;
+      const ox = me.x + Math.cos(a) * or;
+      const oy = me.y + Math.sin(a) * or;
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.rotate(a + Math.PI);
+      if (hasShopSpr) {
+        ctx.drawImage(shopSpr, -8, -8, 16, 16);
+      } else {
+        ctx.beginPath(); ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = `hsl(${(me.hue + i * 28) % 360}, 90%, 62%)`; ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 8. SELF Vortex!
+    drawVortex(me.x, me.y, me.mass, me.hue, myName || 'YOU', {
+      isMe: true,
+      shield: me.shield,
+      pulsing: me.pulsing,
+      king: me.king,
+      busted: (me.flags & FLAG_BUSTED) !== 0,
+      layer: me.layer
+    }, now);
+
+    if (me.chat && now < me.chatUntil) {
+      ctx.fillStyle = 'rgba(15,17,24,0.92)';
+      ctx.beginPath(); ctx.roundRect(me.x - 64, me.y - myR - 44, 128, 19, 8); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText(me.chat.slice(0, 28), me.x, me.y - myR - 31);
+    }
+
+    // Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const pt = particles[i];
+      const t = (now - pt.born) / pt.life;
+      if (t >= 1) { particles.splice(i, 1); continue; }
+      pt.x += pt.vx; pt.y += pt.vy; pt.vx *= 0.93; pt.vy *= 0.93;
+      ctx.globalAlpha = 1 - t;
+      ctx.fillStyle = pt.color;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r * (1 - t * 0.5), 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // Floating pop text
+    for (let i = floats.length - 1; i >= 0; i--) {
+      const f = floats[i];
+      const age = (now - f.born) / (f.big ? 1700 : 1050);
+      if (age >= 1) { floats.splice(i, 1); continue; }
+      ctx.save();
+      ctx.globalAlpha = 1 - age;
+      ctx.font = f.big ? '900 14px system-ui' : '800 11px system-ui';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(12,16,26,0.88)';
+      ctx.strokeText(f.text, f.x, f.y - age * 36);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y - age * 36);
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Off-screen Compass Arrows
+    drawEdgeArrow(hotspot.x, hotspot.y, '★ FLASH PIT', '#ff4757');
+    if (kingInfo.id && kingInfo.id !== myId && kingInfo.mass >= 200) {
+      drawEdgeArrow(kingInfo.x, kingInfo.y, '👑 KING', '#ffbe2e');
+    }
+
+    // Radar Minimap
+    rctx.fillStyle = '#0d121d';
+    rctx.fillRect(0, 0, 156, 156);
+    const s = 156 / WORLD;
+    rctx.fillStyle = 'rgba(255,190,46,0.22)';
+    for (let r = 0; r < GRID; r += 4) {
+      for (let c = 0; c < GRID; c += 4) {
+        if (TERRAIN[r * GRID + c] === 8) rctx.fillRect(c * CELL * s, r * CELL * s, 1.8, 1.8);
+      }
+    }
+    rctx.fillStyle = 'rgba(32,214,122,0.58)';
+    for (const [cx, cy] of CHECKOUTS) rctx.fillRect(cx * s - 1.2, cy * s - 1.2, 2.4, 2.4);
+    rctx.beginPath(); rctx.arc(hotspot.x * s, hotspot.y * s, 5.2, 0, Math.PI * 2);
+    rctx.fillStyle = '#ff4757'; rctx.fill();
+    rctx.fillStyle = '#ffbe2e';
+    for (const o of orbs) rctx.fillRect(o.x * s - 1, o.y * s - 1, 2, 2);
+    for (const vp of vortexPlayers.values()) {
+      rctx.fillStyle = `hsl(${vp.hue}, 92%, 60%)`;
+      rctx.beginPath(); rctx.arc(vp.x * s, vp.y * s, 2.8, 0, Math.PI * 2); rctx.fill();
+    }
+    if (kingInfo.id && kingInfo.id !== myId) {
+      rctx.strokeStyle = '#ffbe2e'; rctx.lineWidth = 1.6;
+      rctx.beginPath(); rctx.arc(kingInfo.x * s, kingInfo.y * s, 4.8, 0, Math.PI * 2); rctx.stroke();
+    }
+    rctx.beginPath(); rctx.arc(me.x * s, me.y * s, 3.4, 0, Math.PI * 2);
+    rctx.fillStyle = '#ffffff'; rctx.fill();
+  }
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
