@@ -150,6 +150,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)] // the guard is a debug_assert, so release builds have nothing to trip
     #[should_panic(expected = "REL_MAX")]
     fn oversize_frame_panics_in_debug() {
         RelOut::new().push(&frame(REL_MAX));
