@@ -1,0 +1,60 @@
+{
+  "map": "MAP01",
+  "url": "Official challenge bridge in local rehearsal",
+  "clients": [
+    {
+      "room": "448",
+      "bank": "100",
+      "mode": "Challenge world",
+      "render": "doom-software",
+      "peers": 1,
+      "pixels": 8212,
+      "frames": 155,
+      "here": {
+        "x": 8991.810546875,
+        "y": 7048.39208984375
+      },
+      "other": {
+        "x": 8991.357421875,
+        "y": 6992.447265625
+      },
+      "yaw": 0,
+      "headingToPeer": -0.02079798458879231
+    },
+    {
+      "room": "448",
+      "bank": "100",
+      "mode": "Challenge world",
+      "render": "webgpu-doom-pathtracer",
+      "peers": 1,
+      "pixels": 8016,
+      "frames": 70,
+      "here": {
+        "x": 8991.357421875,
+        "y": 6992.447265625
+      },
+      "other": {
+        "x": 8991.810546875,
+        "y": 7048.39208984375
+      },
+      "yaw": 3.12,
+      "headingToPeer": 3.120794669001001
+    }
+  ],
+  "movementObserved": 40,
+  "twoWayTips": true,
+  "coinFlights": [
+    {
+      "seen": 2,
+      "thrown": 1
+    },
+    {
+      "seen": 2,
+      "thrown": 1
+    }
+  ],
+  "finalRacks": [
+    "100",
+    "100"
+  ]
+}

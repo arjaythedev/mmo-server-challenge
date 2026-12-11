@@ -1,0 +1,20 @@
+## cinclude '"aoi.h"'
+local visibility = @record{}
+
+local function circle_mask(xs: *float32, ys: *float32, count: cint, x: float32, y: float32, radius: float32): uint32 <cimport, nodecl> end
+
+function visibility.mask(xs: *float32, ys: *float32, count: cint, x: float32, y: float32, radius: float32): uint32
+  return circle_mask(xs, ys, count, x, y, radius)
+end
+
+-- 3 = near, 2 = inside entry radius, 1 = hysteresis band, 0 = outside.
+function visibility.band(dx: float32, dy: float32): uint8
+  local r2 = dx * dx + dy * dy
+  local band: uint8 = 0
+  if r2 <= 2500.0 then band = band + 1 end
+  if r2 <= 22500.0 then band = band + 1 end
+  if r2 <= 24025.0 then band = band + 1 end
+  return band
+end
+
+return visibility

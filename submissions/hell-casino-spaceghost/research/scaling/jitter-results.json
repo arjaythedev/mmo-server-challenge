@@ -1,0 +1,751 @@
+{
+  "server": "13822c0cee5edd46abb11368df0fb1aff84880f6",
+  "hotspot_seed": 594494449,
+  "floor": [
+    {
+      "chase_percent": 40,
+      "players": 22500,
+      "warm_ticks": 2400,
+      "captured_ticks": 608,
+      "counted_ticks": 600,
+      "position_trace_sha256": "8d5b2070e07b84b09542b66a5fae0917937382fefede53eadcec4483822ce847",
+      "near_records": 1272745162,
+      "far_records": 2087912662,
+      "total_records": 3360657824,
+      "minimum_record_bytes": 43688551712,
+      "minimum_udp_payload_bytes": 44932241912,
+      "minimum_ipv4_bytes": 45828419432
+    },
+    {
+      "chase_percent": 75,
+      "players": 22500,
+      "warm_ticks": 2400,
+      "captured_ticks": 608,
+      "counted_ticks": 600,
+      "position_trace_sha256": "c40db5ff6076ec4afab99cad4bcfab38014bb491409223ab13f0356f3ab94cf5",
+      "near_records": 4358847950,
+      "far_records": 7207018846,
+      "total_records": 11565866796,
+      "minimum_record_bytes": 150356268348,
+      "minimum_udp_payload_bytes": 153944304138,
+      "minimum_ipv4_bytes": 157028537542
+    }
+  ],
+  "timing": {
+    "edge-full": {
+      "mode": "full",
+      "players": 9000,
+      "ticks": 240,
+      "sampled_clients": 48,
+      "logical_datagrams": 3709872,
+      "received_datagrams": 3709872,
+      "received_udp_bytes": 3026337061,
+      "state_records": 219224444,
+      "tick_ends": 2160000,
+      "use_results": 18352,
+      "referee_style_at": "receiver userspace",
+      "referee_ms_p95_p99": [
+        1440,
+        1475
+      ],
+      "jitter_ms_uncapped": {
+        "p50": 980.71,
+        "p95": 1439.124,
+        "p99": 1474.635,
+        "max": 1491.243
+      },
+      "over50ms_work_ticks": 240,
+      "tick_work_ms": {
+        "p50": 53.529,
+        "p95": 61.195,
+        "p99": 127.411,
+        "max": 164.911
+      },
+      "submit_to_kernel_complete_ms": {
+        "p50": 0.153,
+        "p95": 0.301,
+        "p99": 0.326,
+        "max": 5.964
+      },
+      "kernel_to_userspace_ms": {
+        "p50": 0.01,
+        "p95": 0.688,
+        "p99": 2.002,
+        "max": 7.477
+      },
+      "worst_percent_mean_ms": {
+        "total": 1483.643,
+        "server_tick_start": 1483.058,
+        "within_tick_to_submit": 0.352,
+        "submit_to_kernel": 0.026,
+        "kernel_to_userspace": 0.207
+      }
+    },
+    "edge-short": {
+      "mode": "short",
+      "players": 9000,
+      "ticks": 240,
+      "sampled_clients": 48,
+      "logical_datagrams": 3709872,
+      "received_datagrams": 3709872,
+      "received_udp_bytes": 237431808,
+      "state_records": 219224444,
+      "tick_ends": 2160000,
+      "use_results": 18352,
+      "referee_style_at": "receiver userspace",
+      "referee_ms_p95_p99": [
+        1147,
+        1234
+      ],
+      "jitter_ms_uncapped": {
+        "p50": 399.713,
+        "p95": 1146.812,
+        "p99": 1233.118,
+        "max": 1284.15
+      },
+      "over50ms_work_ticks": 240,
+      "tick_work_ms": {
+        "p50": 52.368,
+        "p95": 65.413,
+        "p99": 109.809,
+        "max": 148.574
+      },
+      "submit_to_kernel_complete_ms": {
+        "p50": 0.149,
+        "p95": 0.296,
+        "p99": 0.324,
+        "max": 3.467
+      },
+      "kernel_to_userspace_ms": {
+        "p50": 0.01,
+        "p95": 0.616,
+        "p99": 1.684,
+        "max": 6.96
+      },
+      "worst_percent_mean_ms": {
+        "total": 1251.359,
+        "server_tick_start": 1267.657,
+        "within_tick_to_submit": -16.37,
+        "submit_to_kernel": -0.127,
+        "kernel_to_userspace": 0.199
+      }
+    },
+    "edge-memory": {
+      "mode": "memory",
+      "players": 9000,
+      "ticks": 240,
+      "sampled_clients": 48,
+      "logical_datagrams": 3709872,
+      "received_datagrams": 0,
+      "received_udp_bytes": 0,
+      "state_records": 219224444,
+      "tick_ends": 2160000,
+      "use_results": 18352,
+      "referee_style_at": "socket submit",
+      "referee_ms_p95_p99": [
+        2,
+        4
+      ],
+      "jitter_ms_uncapped": {
+        "p50": 0.301,
+        "p95": 1.28,
+        "p99": 3.904,
+        "max": 7.655
+      },
+      "over50ms_work_ticks": 0,
+      "tick_work_ms": {
+        "p50": 7.882,
+        "p95": 9.685,
+        "p99": 13.567,
+        "max": 13.981
+      },
+      "submit_to_kernel_complete_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "kernel_to_userspace_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "worst_percent_mean_ms": {
+        "total": 5.099,
+        "server_tick_start": 0.043,
+        "within_tick_to_submit": 5.055,
+        "submit_to_kernel": 0.0,
+        "kernel_to_userspace": 0.0
+      }
+    },
+    "memory-a": {
+      "mode": "memory",
+      "players": 21500,
+      "ticks": 240,
+      "sampled_clients": 112,
+      "logical_datagrams": 15991020,
+      "received_datagrams": 0,
+      "received_udp_bytes": 0,
+      "state_records": 1228072275,
+      "tick_ends": 5160000,
+      "use_results": 43214,
+      "referee_style_at": "socket submit",
+      "referee_ms_p95_p99": [
+        6,
+        16
+      ],
+      "jitter_ms_uncapped": {
+        "p50": 0.853,
+        "p95": 5.107,
+        "p99": 15.561,
+        "max": 25.991
+      },
+      "over50ms_work_ticks": 0,
+      "tick_work_ms": {
+        "p50": 26.969,
+        "p95": 33.766,
+        "p99": 48.921,
+        "max": 49.896
+      },
+      "submit_to_kernel_complete_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "kernel_to_userspace_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "worst_percent_mean_ms": {
+        "total": 19.295,
+        "server_tick_start": -0.026,
+        "within_tick_to_submit": 19.321,
+        "submit_to_kernel": 0.0,
+        "kernel_to_userspace": 0.0
+      }
+    },
+    "full-a": {
+      "mode": "full",
+      "players": 21500,
+      "ticks": 240,
+      "sampled_clients": 112,
+      "logical_datagrams": 15991020,
+      "received_datagrams": 15991020,
+      "received_udp_bytes": 16683536922,
+      "state_records": 1228072275,
+      "tick_ends": 5160000,
+      "use_results": 43214,
+      "referee_style_at": "receiver userspace",
+      "referee_ms_p95_p99": [
+        2001,
+        2001
+      ],
+      "jitter_ms_uncapped": {
+        "p50": 11609.011,
+        "p95": 21765.985,
+        "p99": 22672.464,
+        "max": 22912.826
+      },
+      "over50ms_work_ticks": 240,
+      "tick_work_ms": {
+        "p50": 142.068,
+        "p95": 158.852,
+        "p99": 210.337,
+        "max": 265.82
+      },
+      "submit_to_kernel_complete_ms": {
+        "p50": 0.157,
+        "p95": 0.314,
+        "p99": 0.351,
+        "max": 3.895
+      },
+      "kernel_to_userspace_ms": {
+        "p50": 0.011,
+        "p95": 0.705,
+        "p99": 1.909,
+        "max": 8.579
+      },
+      "worst_percent_mean_ms": {
+        "total": 22787.584,
+        "server_tick_start": 22842.011,
+        "within_tick_to_submit": -54.324,
+        "submit_to_kernel": -0.167,
+        "kernel_to_userspace": 0.063
+      }
+    },
+    "short-a": {
+      "mode": "short",
+      "players": 21500,
+      "ticks": 240,
+      "sampled_clients": 112,
+      "logical_datagrams": 15991020,
+      "received_datagrams": 15991020,
+      "received_udp_bytes": 1023425280,
+      "state_records": 1228072275,
+      "tick_ends": 5160000,
+      "use_results": 43214,
+      "referee_style_at": "receiver userspace",
+      "referee_ms_p95_p99": [
+        2001,
+        2001
+      ],
+      "jitter_ms_uncapped": {
+        "p50": 10810.321,
+        "p95": 20923.179,
+        "p99": 21748.697,
+        "max": 21967.783
+      },
+      "over50ms_work_ticks": 240,
+      "tick_work_ms": {
+        "p50": 137.237,
+        "p95": 155.826,
+        "p99": 252.709,
+        "max": 324.248
+      },
+      "submit_to_kernel_complete_ms": {
+        "p50": 0.15,
+        "p95": 0.301,
+        "p99": 0.325,
+        "max": 5.387
+      },
+      "kernel_to_userspace_ms": {
+        "p50": 0.011,
+        "p95": 0.785,
+        "p99": 2.255,
+        "max": 15.539
+      },
+      "worst_percent_mean_ms": {
+        "total": 21848.707,
+        "server_tick_start": 21907.759,
+        "within_tick_to_submit": -58.84,
+        "submit_to_kernel": -0.168,
+        "kernel_to_userspace": -0.044
+      }
+    },
+    "short-b": {
+      "mode": "short",
+      "players": 21500,
+      "ticks": 240,
+      "sampled_clients": 112,
+      "logical_datagrams": 15991020,
+      "received_datagrams": 15991020,
+      "received_udp_bytes": 1023425280,
+      "state_records": 1228072275,
+      "tick_ends": 5160000,
+      "use_results": 43214,
+      "referee_style_at": "receiver userspace",
+      "referee_ms_p95_p99": [
+        2001,
+        2001
+      ],
+      "jitter_ms_uncapped": {
+        "p50": 10644.493,
+        "p95": 20052.235,
+        "p99": 20894.6,
+        "max": 21115.786
+      },
+      "over50ms_work_ticks": 240,
+      "tick_work_ms": {
+        "p50": 135.834,
+        "p95": 150.324,
+        "p99": 156.539,
+        "max": 250.87
+      },
+      "submit_to_kernel_complete_ms": {
+        "p50": 0.149,
+        "p95": 0.299,
+        "p99": 0.321,
+        "max": 2.613
+      },
+      "kernel_to_userspace_ms": {
+        "p50": 0.01,
+        "p95": 0.552,
+        "p99": 1.725,
+        "max": 6.348
+      },
+      "worst_percent_mean_ms": {
+        "total": 20999.302,
+        "server_tick_start": 21052.736,
+        "within_tick_to_submit": -53.297,
+        "submit_to_kernel": -0.163,
+        "kernel_to_userspace": 0.025
+      }
+    },
+    "full-b": {
+      "mode": "full",
+      "players": 21500,
+      "ticks": 240,
+      "sampled_clients": 112,
+      "logical_datagrams": 15991020,
+      "received_datagrams": 15991020,
+      "received_udp_bytes": 16683536922,
+      "state_records": 1228072275,
+      "tick_ends": 5160000,
+      "use_results": 43214,
+      "referee_style_at": "receiver userspace",
+      "referee_ms_p95_p99": [
+        2001,
+        2001
+      ],
+      "jitter_ms_uncapped": {
+        "p50": 11699.189,
+        "p95": 22409.209,
+        "p99": 23303.801,
+        "max": 23555.509
+      },
+      "over50ms_work_ticks": 240,
+      "tick_work_ms": {
+        "p50": 143.399,
+        "p95": 167.168,
+        "p99": 258.129,
+        "max": 291.7
+      },
+      "submit_to_kernel_complete_ms": {
+        "p50": 0.157,
+        "p95": 0.315,
+        "p99": 0.352,
+        "max": 3.951
+      },
+      "kernel_to_userspace_ms": {
+        "p50": 0.011,
+        "p95": 0.956,
+        "p99": 2.612,
+        "max": 34.086
+      },
+      "worst_percent_mean_ms": {
+        "total": 23423.986,
+        "server_tick_start": 23486.047,
+        "within_tick_to_submit": -61.856,
+        "submit_to_kernel": -0.179,
+        "kernel_to_userspace": -0.025
+      }
+    },
+    "memory-b": {
+      "mode": "memory",
+      "players": 21500,
+      "ticks": 240,
+      "sampled_clients": 112,
+      "logical_datagrams": 15991020,
+      "received_datagrams": 0,
+      "received_udp_bytes": 0,
+      "state_records": 1228072275,
+      "tick_ends": 5160000,
+      "use_results": 43214,
+      "referee_style_at": "socket submit",
+      "referee_ms_p95_p99": [
+        4,
+        8
+      ],
+      "jitter_ms_uncapped": {
+        "p50": 0.729,
+        "p95": 3.313,
+        "p99": 7.614,
+        "max": 23.823
+      },
+      "over50ms_work_ticks": 0,
+      "tick_work_ms": {
+        "p50": 26.906,
+        "p95": 31.31,
+        "p99": 35.209,
+        "max": 48.018
+      },
+      "submit_to_kernel_complete_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "kernel_to_userspace_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "worst_percent_mean_ms": {
+        "total": 10.879,
+        "server_tick_start": 0.017,
+        "within_tick_to_submit": 10.862,
+        "submit_to_kernel": 0.0,
+        "kernel_to_userspace": 0.0
+      }
+    }
+  },
+  "optimization": {
+    "control": "b04d0e4 with time-aligned diagnostics",
+    "sample_order": [
+      "base-a",
+      "test-a",
+      "test-b",
+      "base-b"
+    ],
+    "runs": {
+      "base-a": {
+        "players": 22500,
+        "sample_ticks": 600,
+        "state_records": 3379718006,
+        "tick_ends": 13500000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "process_cpu_ms_per_tick": 36.717,
+        "work_p99_ms": 20.548,
+        "peak_rss_kib": 92672
+      },
+      "test-a": {
+        "players": 22500,
+        "sample_ticks": 600,
+        "state_records": 3379718006,
+        "tick_ends": 13500000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "process_cpu_ms_per_tick": 36.193,
+        "work_p99_ms": 25.478,
+        "peak_rss_kib": 91344
+      },
+      "test-b": {
+        "players": 22500,
+        "sample_ticks": 600,
+        "state_records": 3379718006,
+        "tick_ends": 13500000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "process_cpu_ms_per_tick": 36.586,
+        "work_p99_ms": 30.186,
+        "peak_rss_kib": 89728
+      },
+      "base-b": {
+        "players": 22500,
+        "sample_ticks": 600,
+        "state_records": 3379718006,
+        "tick_ends": 13500000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "process_cpu_ms_per_tick": 36.663,
+        "work_p99_ms": 29.941,
+        "peak_rss_kib": 92944
+      }
+    },
+    "static_bss_bytes": {
+      "control": 123552784,
+      "release": 110084848
+    },
+    "wire_sha256_by_port": {
+      "0": "0768ca21b9f09ed94b5dfbb2362e80434a731d2889696a1ac22eb4a7fcb5fab3",
+      "1": "002c24cd9f7bae253134adbf88679f473d0230fd02eae71801e6981f0c636c3c",
+      "2": "74cbc57fb5fa38137644401082ab6b08a1db8e5f86198a05c68f2aaa6e8a0886",
+      "3": "f8380867235efc017d6dcc4988348f09259346584a4a3a218a397ee249e4fd20",
+      "4": "79bda0f02001ad6eb3bd1b5eb2c7b7032100490a281402aeb3966cd3d41751a4",
+      "5": "46d508831ee44ef4098d98da7460cf8e19ebac988cee521f732c55898c9ce84e",
+      "6": "19be2bb546498437d8e5d8f6363007c56080e6090cf2ed3e745cc75884ab7026",
+      "7": "1dd6f1e60d6fff902a755a446dd532f4b4b51f273cd3147f26e2a2c07549018e",
+      "8": "60e82929f96742a808d590b2949a84497a2b234ee06add6cec0f750da12ebd0a",
+      "9": "9f1399148357e57b8da15a371e780866afe0cfe9d11cb6909b9979eb8e5df936",
+      "10": "dd433807a961e6e8d3d9b8b981cc5d6a578bcef0e1b1b56faab97baa00828467",
+      "11": "5d3249040ae8f0b5796a0cd2a64fd9c0e53858f0df6b5dbdd1cf4cfc5035e0a5",
+      "12": "8317b21c15391ffa017e26b6acc9da7e9c240b232e02cd39d1b55579f84d228b",
+      "13": "d20f20d90efff7c196fbadf04387d515fc68ddb1b5ed672b998b9f6f06c46f67",
+      "14": "be18e4194da72a674ea34c233b15bf79fa91e89c2ea952c6f40e194e7295e731",
+      "15": "3dc0c470fc4185330d077fa2d7b0466936256726757e90e9c06417a902d8a725"
+    },
+    "wire_hash_fixture": {
+      "players": 21500,
+      "seed": 594494449,
+      "warm_ticks": 2400,
+      "sample_ticks": 160,
+      "state_records": 818031055
+    },
+    "stock_check": {
+      "count": 600,
+      "seconds": 120,
+      "senders": 2,
+      "jitter_ms_p95_p99": [
+        3,
+        4
+      ],
+      "conformant": true
+    },
+    "real_udp_fixed_load": {
+      "base-a": {
+        "players": 21500,
+        "sample_ticks": 160,
+        "warm_ticks": 2400,
+        "state_records": 818031055,
+        "tick_ends": 3440000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "wall_seconds": 22.087,
+        "process_cpu_ms_per_tick": 139.057,
+        "received_datagrams": 10655428,
+        "received_udp_bytes": 11086888288
+      },
+      "trial-a": {
+        "players": 21500,
+        "sample_ticks": 160,
+        "warm_ticks": 2400,
+        "state_records": 818031055,
+        "tick_ends": 3440000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "wall_seconds": 21.942,
+        "process_cpu_ms_per_tick": 138.703,
+        "received_datagrams": 10655428,
+        "received_udp_bytes": 11086888288
+      },
+      "trial-b": {
+        "players": 21500,
+        "sample_ticks": 160,
+        "warm_ticks": 2400,
+        "state_records": 818031055,
+        "tick_ends": 3440000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "wall_seconds": 22.024,
+        "process_cpu_ms_per_tick": 138.757,
+        "received_datagrams": 10655428,
+        "received_udp_bytes": 11086888288
+      },
+      "base-b": {
+        "players": 21500,
+        "sample_ticks": 160,
+        "warm_ticks": 2400,
+        "state_records": 818031055,
+        "tick_ends": 3440000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "wall_seconds": 21.749,
+        "process_cpu_ms_per_tick": 138.749,
+        "received_datagrams": 10655428,
+        "received_udp_bytes": 11086888288
+      }
+    },
+    "real_udp_method": "21,500 clients, 40% chasing, 2 synchronous server CPUs and 2 receiver CPUs. Base uses the previous wire writer with the same instrumentation; trial uses the new row spans and announcement bitmap. All bytes also validated locally."
+  },
+  "comparison_9000": {
+    "base-a": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.435,
+      "process_cpu_ms_per_tick": 50.03,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        389,
+        430
+      ],
+      "tick_work_p99_ms": 60.371
+    },
+    "phase-a": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.503,
+      "process_cpu_ms_per_tick": 50.235,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        519,
+        535
+      ],
+      "tick_work_p99_ms": 65.273
+    },
+    "batch16-a": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.502,
+      "process_cpu_ms_per_tick": 50.28,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        492,
+        497
+      ],
+      "tick_work_p99_ms": 60.303
+    },
+    "batch16-b": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.402,
+      "process_cpu_ms_per_tick": 50.241,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        368,
+        388
+      ],
+      "tick_work_p99_ms": 62.045
+    },
+    "phase-b": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.431,
+      "process_cpu_ms_per_tick": 50.147,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        433,
+        451
+      ],
+      "tick_work_p99_ms": 63.75
+    },
+    "base-b": {
+      "players": 9000,
+      "sample_ticks": 200,
+      "warm_ticks": 2400,
+      "state_records": 182712712,
+      "tick_ends": 1800000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "wall_seconds": 10.464,
+      "process_cpu_ms_per_tick": 50.181,
+      "received_datagrams": 3092044,
+      "received_udp_bytes": 2516479289,
+      "referee_style_receiver_p95_p99_ms": [
+        437,
+        452
+      ],
+      "tick_work_p99_ms": 61.513
+    }
+  },
+  "comparison_9000_method": "d6aeb20 layout with 2 synchronous server CPUs and 2 receiver CPUs. Base is existing port order and sendmmsg(32); phase is heaviest port first by emitted bytes four ticks earlier; batch16 changes only the send batch to 16. Each 200-tick timed sample follows 2,400 warmup ticks."
+}

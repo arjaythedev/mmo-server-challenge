@@ -1,0 +1,61 @@
+-- The main thread handles boarding and game actions. Replication consumes
+-- the resulting state without calling game code for each viewer.
+local game = @record{}
+
+-- Boarding parties visit each available reception desk once per round.
+local DESK_SPACING: cint <comptime> = 400
+local DESKS_ACROSS: cint <comptime> = 10000 // DESK_SPACING
+local BOARDING_RADIUS: cint <comptime> = 3500
+-- An inclusive diameter spans at most this many desk coordinates on each axis.
+local DESK_WINDOW: cint <comptime> = 2 * BOARDING_RADIUS // DESK_SPACING + 1
+local boarding_desks: [DESK_WINDOW * DESK_WINDOW]uint16
+local desk_count, remaining: cint
+function game.open_desks(x: float64, y: float64)
+  desk_count = 0
+  for row: cint = 0, DESKS_ACROSS - 1 do
+    local dy = DESK_SPACING // 2 + DESK_SPACING * row - y
+    if dy * dy <= BOARDING_RADIUS * BOARDING_RADIUS then
+      for col: cint = 0, DESKS_ACROSS - 1 do
+        local dx = DESK_SPACING // 2 + DESK_SPACING * col - x
+        if dx * dx + dy * dy <= BOARDING_RADIUS * BOARDING_RADIUS then
+          boarding_desks[desk_count] = uint16(row * DESKS_ACROSS + col)
+          desk_count = desk_count + 1
+        end
+      end
+    end
+  end
+  remaining = desk_count
+end
+
+function game.boarding_desk(draw: float64): (float32, float32)
+  if remaining == 0 then remaining = desk_count end
+  -- Swap the chosen desk out of the available prefix until the next round.
+  local index = cint(draw * remaining)
+  remaining = remaining - 1
+  local desk = cint(boarding_desks[index])
+  boarding_desks[index], boarding_desks[remaining] = boarding_desks[remaining], uint16(desk)
+  return float32(DESK_SPACING // 2 + DESK_SPACING * (desk % DESKS_ACROSS)),
+         float32(DESK_SPACING // 2 + DESK_SPACING * (desk // DESKS_ACROSS))
+end
+
+function game.spawn_axis(salon: float32, draw: float64): float32
+  return salon + float32(24.0 * draw - 12.0)
+end
+
+function game.free_pull(roll: cint): (uint16, uint64)
+  -- The v1 RESULT ledger uses the published weights and rewards.
+  if roll >= 999 then return 5, 10000 end
+  if roll >= 990 then return 4, 1000 end
+  if roll >= 950 then return 3, 100 end
+  if roll >= 850 then return 2, 25 end
+  if roll >= 600 then return 1, 5 end
+  return 0, 1
+end
+
+global game.Wallet = @record{chips: uint32}
+function game.credit(w: *game.Wallet, value: uint32)
+  local room = 1000000_u32 - w.chips
+  if value > room then value=room end
+  w.chips=w.chips+value
+end
+return game

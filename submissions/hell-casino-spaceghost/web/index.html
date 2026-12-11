@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#172724" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="saloon.css" />
+    <link rel="stylesheet" href="revue.css" />
+    <script type="module" src="menu.js"></script>
+    <title>Hell Casino</title>
+  </head>
+  <body>
+    <section
+      id="titleScreen"
+      aria-label="Hell Casino main menu"
+      data-page="main"
+    >
+      <video
+        id="attractReel"
+        muted
+        loop
+        playsinline
+        preload="none"
+        disablepictureinpicture
+        poster="art/menu/attract-poster.webp"
+        aria-hidden="true"
+      >
+        <source data-src="art/menu/riverboat-demo.webm" type="video/webm" />
+        <source data-src="art/menu/riverboat-demo.mp4" type="video/mp4" />
+      </video>
+      <div id="menuFrame">
+        <h1 id="packetTitle">
+          <img
+            src="art/menu/hell-casino.png"
+            width="202"
+            height="53"
+            alt="Hell Casino"
+          />
+        </h1>
+        <nav id="mainList" aria-label="Main menu" class="menuList">
+          <button
+            type="button"
+            id="boardPacket"
+            class="menuItem selected"
+            data-key="n"
+          >
+            <span class="menuPatch newGame" aria-hidden="true"></span
+            ><span class="sr">New Game</span>
+          </button>
+          <button type="button" id="menuOptions" class="menuItem" data-key="o">
+            <span class="menuPatch options" aria-hidden="true"></span
+            ><span class="sr">Options</span>
+          </button>
+          <button type="button" id="menuGuide" class="menuItem" data-key="r">
+            <span class="menuPatch readThis" aria-hidden="true"></span
+            ><span class="sr">Read This!</span>
+          </button>
+          <button type="button" id="watchDemo" class="menuItem" data-key="w">
+            <span class="menuPatch watch" aria-hidden="true"></span
+            ><span class="sr">Watch Demo</span>
+          </button>
+        </nav>
+        <section
+          id="optionsMenu"
+          class="menuPanel"
+          aria-labelledby="optionsTitle"
+          hidden
+        >
+          <h2 id="optionsTitle">Options</h2>
+          <label class="menuItem setting"
+            ><input type="checkbox" class="soundSetting" checked /><span
+              >Sound effects</span
+            ><b class="switchValue" aria-hidden="true"></b
+          ></label>
+          <label class="menuItem setting"
+            ><input type="checkbox" id="demoSetting" checked /><span
+              >Menu demo</span
+            ><b class="switchValue" aria-hidden="true"></b
+          ></label>
+          <button type="button" class="menuItem menuBack">Back</button>
+        </section>
+        <section
+          id="titleGuide"
+          class="menuPanel"
+          aria-labelledby="guideTitle"
+          hidden
+        >
+          <h2 id="guideTitle">Read This!</h2>
+          <p>
+            Walk with <kbd>WASD</kbd> or the arrows. Drag to look, or turn with
+            <kbd>Q</kbd> and <kbd>X</kbd>.
+          </p>
+          <p>
+            Click or press <kbd>Space</kbd> to tip a passenger. Press
+            <kbd>E</kbd> at a table to sit down.
+          </p>
+          <p>
+            <kbd>R</kbd> opens the passage register. <kbd>V</kbd> unfolds the
+            automap.
+          </p>
+          <button type="button" class="menuItem menuBack">Back</button>
+        </section>
+      </div>
+      <button
+        type="button"
+        id="demoReturn"
+        hidden
+        aria-label="Return to main menu"
+      >
+        <span>◆ Demo</span><b>Menu <kbd>Esc</kbd></b>
+      </button>
+      <p id="boardingNote" role="status"></p>
+      <p id="menuKeys" aria-hidden="true">
+        <kbd>↑ ↓</kbd> Select <i>·</i> <kbd>Enter</kbd> Choose <i>·</i>
+        <kbd>Esc</kbd> <span>Demo</span>
+      </p>
+    </section>
+    <main id="voyage" hidden>
+      <canvas id="traced" aria-hidden="true" hidden></canvas>
+      <canvas
+        id="scene"
+        tabindex="0"
+        aria-label="The Doom riverboat. Walk with WASD, select a table, or open the room directory."
+      ></canvas>
+      <div class="edge" aria-hidden="true"></div>
+      <header class="hud">
+        <div class="wordmark">
+          <span class="crest" aria-hidden="true">♠</span>
+          <div>
+            <h1>Hell Casino</h1>
+            <span id="locationName">Grand Saloon</span>
+          </div>
+        </div>
+        <div class="rack">
+          <span class="coin" aria-hidden="true"></span>
+          <div><strong id="bank">—</strong><small>play chips</small></div>
+        </div>
+      </header>
+      <div class="world-labels" aria-label="Destinations on deck">
+        <button class="pin table-pin" id="holdTab">
+          <span>♜</span> Hold’em Keep
+        </button>
+        <button class="pin table-pin" id="studTab">
+          <span>♠</span> Five-Card Front
+        </button>
+        <button class="pin table-pin" id="widowTab">
+          <span>♥</span> Widow’s 21
+        </button>
+        <button class="pin door-pin" id="nextDoor">Next salon</button
+        ><button class="pin door-pin" id="mirrorDoor">Mirror passage</button>
+        <button id="bell" class="pin bell-pin" aria-label="Ring the comp bell">
+          ♢
+        </button>
+      </div>
+      <div class="top-tools">
+        <button id="directory" aria-haspopup="dialog">
+          <span aria-hidden="true">♧</span> Passage register
+          <b id="roomNo" class="sr">1</b></button>
+        <button id="revueCard" aria-label="Open the Midnight Revue playbill">Revue <b id="revueCount">0/4</b></button>
+        <span id="guests">0 guests</span>
+      </div>
+      <div class="notices" aria-live="polite">
+        <p id="feedback"></p>
+        <p id="popStatus"></p>
+        <p id="compResult"></p>
+        <p id="passage"></p>
+        <p id="passageState"></p>
+      </div>
+      <button id="inspect" hidden>Speak to the purser</button>
+      <button id="revuePlay" hidden></button>
+      <p id="revueToast" role="status" hidden></p>
+      <section id="revueStage" hidden aria-labelledby="revueName">
+        <header><h2 id="revueName"></h2><button id="revuePartner" title="Trade a real house coin with another passenger at this act">Tip a partner</button><button id="revueLeave" aria-label="Step away from the revue">×</button></header>
+        <canvas id="revueScene" width="320" height="108" aria-label="The revue instrument"></canvas>
+        <p id="revueLine" role="status"></p>
+        <div id="revueKeys"></div>
+      </section>
+      <div id="pokerFelt" hidden aria-hidden="true">
+        <div class="pokerHands">
+          <div>
+            <small>Rival</small>
+            <div id="pokerEnemy"></div>
+          </div>
+          <div class="community">
+            <small>Community</small>
+            <div id="pokerBoard"></div>
+          </div>
+          <div>
+            <small>You</small>
+            <div id="pokerMine"></div>
+          </div>
+        </div>
+        <div id="miniatures"></div>
+      </div>
+      <section id="seat" class="seat" hidden aria-label="Table rail">
+        <div class="railtitle">
+          <div>
+            <span id="subtitle"></span>
+            <h2 id="tableName">Hold’em Keep</h2>
+          </div>
+          <button id="leave" hidden>Leave table</button>
+        </div>
+        <p id="result" role="status"></p>
+        <button id="sit" class="take-seat">Sit down <kbd>E</kbd></button>
+        <div id="entrance" class="commands">
+          <button id="solo">Play the house</button
+          ><button id="duel">Find a rival</button
+          ><button id="tournament">Enter tournament</button>
+        </div>
+        <div id="round" hidden>
+          <p id="matchInfo"></p>
+          <div id="lanes" class="lanes"></div>
+          <div id="actions" class="commands"></div>
+          <p id="tip"></p>
+          <p id="spokenCards" class="sr"></p>
+        </div>
+        <button id="stand" hidden>Back to the promenade</button>
+      </section>
+      <aside id="passengerChat" aria-label="Passenger chat">
+        <p id="chatPeek" hidden></p>
+        <section id="chatPanel" hidden aria-labelledby="chatLabel">
+          <header><strong id="chatLabel">Promenade talk</strong>
+            <button id="chatClose" aria-label="Close passenger chat">×</button></header>
+          <div id="chatLog" role="log" aria-live="polite" aria-label="Conversation"></div>
+          <div class="chat-compose"><input id="chatInput" aria-label="Message" maxlength="120"
+            autocomplete="off" enterkeyhint="send" placeholder="Say something…" />
+            <button id="chatSend">Send</button></div>
+          <small id="chatStatus" role="status"></small>
+        </section>
+        <button id="chatToggle" aria-controls="chatPanel" aria-expanded="false" disabled><kbd>T</kbd> Chat</button>
+      </aside>
+      <div class="foot-hud">
+        <div class="place">
+          <span class="live-dot"></span
+          ><span id="floorStatus">Opening the gangway</span
+          ><span id="status" class="sr">Boarding</span>
+        </div>
+        <nav aria-label="Deck controls">
+          <span class="movement"><kbd>WASD</kbd> Walk</span
+          ><button id="pop" disabled><kbd>Space</kbd> Tip a coin</button
+          ><button
+            id="deckWidow"
+            title="Take the widow’s invitation. 5 play chips."
+          >
+            ♥ Widow’s 21</button
+          ><button id="openMenu" aria-label="Open the main menu">Menu</button
+          ><button id="view" aria-label="Toggle Doom automap">Automap</button
+          ><button id="guide" aria-haspopup="dialog"><kbd>?</kbd> Guide</button>
+        </nav>
+      </div>
+      <div id="pad" aria-label="Walk">
+        <button data-key="w" aria-label="Walk up">↑</button
+        ><button data-key="a" aria-label="Walk left">←</button
+        ><button data-key="s" aria-label="Walk down">↓</button
+        ><button data-key="d" aria-label="Walk right">→</button>
+      </div>
+      <dialog id="register">
+        <div class="dialoghead">
+          <h2>The passage register</h2>
+          <button class="close" aria-label="Close directory">×</button>
+        </div>
+        <div
+          id="tableRoutes"
+          class="destinations"
+          aria-label="Walk to a table"
+        ></div>
+        <h3 id="revueHeading">The Midnight Revue</h3>
+        <p id="revueInvitation">Four acts call a packet boat that sank before you were born. Visit in any order. Trade tips with a partner at a stop to play a duet.</p>
+        <div id="revueRoutes" class="destinations"></div>
+        <h3>On this deck</h3>
+        <div id="deckRoutes" class="destinations"></div>
+        <div class="destinations">
+          <button type="button" id="cartRoute" hidden>Walk to the chip cart</button>
+          <button type="button" id="cashierPlatform" hidden>Step onto the cashier platform</button>
+        </div>
+        <p>Dial a room to meet a friend.</p>
+        <div id="landmarks" class="destinations"></div>
+        <div class="dial">
+          <output id="dialed">1</output
+          ><button id="erase" aria-label="Erase a digit">⌫</button>
+        </div>
+        <div id="digits"></div>
+        <div class="registerActions">
+          <button id="goRoom">Take passage</button
+          ><button id="shareRoom">Copy this room’s link</button>
+        </div>
+        <p id="registryStatus" role="status"></p>
+      </dialog>
+      <dialog id="widowTable" aria-labelledby="widowTitle">
+        <div class="widowRoom" aria-hidden="true"></div>
+        <div class="lampGlow" aria-hidden="true"></div>
+        <header class="widowHead">
+          <div>
+            <span id="widowRound">The private salon</span>
+            <h2 id="widowTitle">The Widow’s <i>Twenty-One</i></h2>
+          </div>
+          <button id="widowLeave" aria-label="Leave the widow’s table">
+            Leave table ↗
+          </button>
+        </header>
+        <div id="stakePile" aria-hidden="true"></div>
+        <div class="widowBody">
+          <section class="blackjackFelt" aria-label="Blackjack table">
+            <div class="handLabel">
+              <span>Madame Celeste</span><b id="widowHouseValue"></b>
+            </div>
+            <div class="cardFan" id="widowHouse"></div>
+            <div class="handLabel">
+              <span>Your hand</span><b id="widowValue"></b>
+            </div>
+            <div class="cardFan" id="widowHand"></div>
+          </section>
+          <section class="widowRail">
+            <div class="widowLedger">
+              <span id="widowPurse"></span><span id="widowRack"></span>
+            </div>
+            <h3 id="widowCall" role="status">Madame is shuffling.</h3>
+            <p id="widowTell"></p>
+            <div id="widowActions"></div>
+            <p id="widowKeepsakes"></p>
+            <p id="widowGuests"></p>
+          </section>
+        </div>
+      </dialog>
+      <dialog id="encounter">
+        <div class="dialoghead">
+          <h2 id="encounterName"></h2>
+          <button class="close" aria-label="Step away">×</button>
+        </div>
+        <p id="encounterText"></p>
+        <p id="terms"></p>
+        <div id="encounterActions" class="destinations"></div>
+      </dialog>
+      <dialog id="guidebook">
+        <div class="dialoghead">
+          <h2>Passenger guide</h2>
+          <button class="close" aria-label="Close guide">×</button>
+        </div>
+        <p>
+          Walk the promenade with WASD, the arrow keys, or the on-screen arrows.
+          Turn with Q and X or drag. Welcome aboard, darlin’. The steward keeps
+          your room after sunrise. Tap a table sign to approach. Press E to sit
+          and choose your opponent. A seat costs 25 play chips.
+        </p>
+        <h3>The Widow’s Twenty-One</h3>
+        <p>
+          Buy in for five chips. Choose a keepsake before your first draw. H
+          hits and S stands. Win three bells to collect forty, or bank after a
+          win.
+        </p>
+        <h3>The midnight passage</h3>
+        <p>
+          Find the purser’s bell beyond the tables. Press E at its brass seal to
+          draw four invitations. Sign three guest books before the lamp burns
+          out. Every host offers a different bargain. The room register can
+          guide you along the actual corridors. V unfolds the Doom automap.
+        </p>
+        <h3>The Midnight Revue</h3>
+        <p>Follow the little brass marquees or choose an act on your playbill. G takes up the instrument. Tap it or use 1, 2 and 3. Four stamps summon the Belle of Yesterday on the moonlight promenade. To earn a duet, face another passenger at the same act, tip them and have them tip you back within eight seconds.</p>
+        <h3>Hold’em Keep</h3>
+        <p>
+          Your stack is a fortress. Guard one of three gates, build a sentry or
+          raise. Win the pot with the best five-card hand.
+        </p>
+        <h3>Five-Card Front</h3>
+        <p>
+          One card down, four up. Guard a tower or push a lane. An open lane
+          costs your rival chips. Tap the felt to choose a lane.
+        </p>
+        <p>
+          Beat the house, duel another passenger, or enter a four-seat bracket
+          for a 100-chip purse. Between hands, take chips, improve your
+          defenses, or swear one oath for the run. At one chip or after five
+          hands the run settles.
+        </p>
+        <p>
+          The brass bell grants a comp. Aim at a nearby attendant or passenger
+          and click or press F to toss a house coin. At a table, guests are
+          protected. R opens the room directory.
+        </p>
+        <p>
+          <label
+            ><input type="checkbox" class="soundSetting" checked /> Sound
+            effects</label
+          >
+        </p>
+      </dialog>
+      <noscript>Enable JavaScript to board Hell Casino.</noscript>
+    </main>
+  </body>
+</html>

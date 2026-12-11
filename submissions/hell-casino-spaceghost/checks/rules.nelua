@@ -1,0 +1,190 @@
+local poker=require 'poker'
+local tables=require 'tables'
+local board:poker.Five
+local five:poker.Five
+local freq:[9]uint32
+for a:uint8=0,47 do for b:uint8=a+1,48 do for c:uint8=b+1,49 do
+  for d:uint8=c+1,50 do for e:uint8=d+1,51 do
+    five=(@poker.Five){a,b,c,d,e}
+    local cat=poker.rank(&five,&board,true)//759375
+    freq[cat]=freq[cat]+1
+  end end
+end end end
+local expected:[9]uint32={1302540,1098240,123552,54912,10200,5108,3744,624,40}
+for i:cint=0,8 do assert(freq[i]==expected[i]) end
+-- The five board cards form a royal flush. Both Hold’em players must play the board.
+local a:poker.Five={13,14,0,0,0};local b:poker.Five={26,27,0,0,0}
+board=(@poker.Five){8,9,10,11,12}
+assert(poker.rank(&a,&board,false)==poker.rank(&b,&board,false))
+for kind:uint8=0,1 do
+  for seed:uint64=1,64 do
+    local m:tables.Match
+    tables.start(&m,kind,10,20,seed)
+    local seen:[52]boolean
+    for i:cint=0,4 do
+      for who:cint=0,1 do
+        local card=m.sides[who].cards[i];assert(not seen[card]);seen[card]=true
+      end
+      assert(not seen[m.board[i]]);seen[m.board[i]]=true
+    end
+    assert(not tables.act(&m,1-m.turn,0,0))
+    local n:cint=0
+    while m.phase~=3 do
+      if m.phase==1 then assert(tables.automate(&m,m.turn)) else
+        local hand=m.hand
+        for who:uint8=0,1 do if m.phase==2 and m.hand==hand then assert(tables.upgrade(&m,who,0,0)) end end
+      end
+      n=n+1;assert(n<160)
+    end
+    assert(m.hand>=1 and m.hand<=5)
+  end
+end
+print('All 2598960 stud hands, a shared-board tie and 128 roguelite runs passed.')
+
+local voyage=require 'voyage'
+for seed:uint32=1,64 do
+  local v:voyage.Passage
+  assert(voyage.choose(&v,0,0,0,seed))
+  local offers:cint=0
+  for i:uint8=1,6 do if (v.open & (1_u8<<(i-1)))~=0 then offers=offers+1 end end
+  assert(offers==4 and v.oil==4)
+  assert(not voyage.choose(&v,0,1,0,0))
+  assert(not voyage.choose(&v,v.rev,7,0,0))
+  for i:uint8=1,6 do
+    if v.phase==1 and (v.open & (1_u8<<(i-1)))~=0 then
+      local rev=v.rev
+      assert(voyage.choose(&v,rev,i,0,0))
+      assert(not voyage.choose(&v,rev,i,0,0))
+      assert(not voyage.choose(&v,v.rev,i,0,0))
+    end
+  end
+  assert(v.phase==2 and v.seals==3 and v.oil==1)
+  local choice=uint8(seed%2)
+  assert(voyage.choose(&v,v.rev,7,choice,0))
+  assert(voyage.redeem(&v)==choice+1 and voyage.redeem(&v)==0)
+end
+local spent:voyage.Passage={phase=1,open=1,oil=1}
+assert(voyage.choose(&spent,0,1,0,0) and spent.phase==4)
+assert(voyage.choose(&spent,spent.rev,0,0,813) and spent.phase==1)
+print('64 midnight passages, late and duplicate decisions, exhaustion and single-use favors passed.')
+
+local widow=require 'widow'
+local function decide(r:*widow.Run, action:uint8, pick:uint8)
+  local rev=r.rev
+  assert(widow.play(r,rev,action,pick))
+  assert(not widow.play(r,rev,action,pick) and r.rev==rev+1)
+end
+local payouts:[5]uint32
+local offered:uint8=0
+for seed:uint32=0,2047 do
+  local r:widow.Run
+  widow.start(&r,seed)
+  while widow.seated(&r) do
+    if r.offers~=0 then
+      local choices:uint8=0
+      for i:uint8=0,3 do if (r.offers & (1<<i))~=0 then choices=choices+1 end end
+      assert(choices==2 and (r.offers & r.relics)==0)
+      offered=offered|r.offers
+      if r.phase==2 and ((seed%4)==0 or ((seed%4)==1 and r.round==2)) then decide(&r,3,0);break end
+      for i:uint8=0,3 do
+        if (r.offers & (1<<i))~=0 then decide(&r,4,i);break end
+      end
+      local seen:[52]boolean
+      for i:cint=0,51 do local c=r.shoe[i];assert(c<52 and not seen[c]);seen[c]=true end
+    elseif r.fork then decide(&r,6,0)
+    elseif widow.value(&r.guest)<16 then decide(&r,1,0)
+    else decide(&r,2,0) end
+  end
+  assert(r.phase==3 or r.phase==4)
+  assert(not widow.play(&r,r.rev,3,0))
+  if r.purse==40 then payouts[4]=payouts[4]+1
+  elseif r.purse==20 then payouts[3]=payouts[3]+1
+  elseif r.purse==10 then payouts[2]=payouts[2]+1
+  elseif r.purse==5 then payouts[1]=payouts[1]+1 else assert(r.purse==0);payouts[0]=payouts[0]+1 end
+end
+for i:cint=0,4 do assert(payouts[i]>0) end
+assert(offered==15)
+local sample:widow.Run
+widow.start(&sample,11)
+sample.offers=0;sample.relics=15
+sample.guest=(@widow.Hand){cards={12,25},n=2}
+assert(widow.value(&sample.guest)==12)
+sample.shoe[sample.cursor]=3;sample.shoe[sample.cursor+1]=7
+local top=sample.cursor
+decide(&sample,1,0)
+assert(sample.fork and sample.cursor==top and not widow.play(&sample,sample.rev,2,0))
+decide(&sample,6,0)
+assert(sample.guest.cards[2]==3 and sample.cursor==top+2 and widow.value(&sample.guest)==17)
+decide(&sample,5,0)
+assert(sample.guest.n==2 and not widow.play(&sample,sample.rev,5,0))
+sample.guest=(@widow.Hand){cards={8,7},n=2}
+sample.house=(@widow.Hand){cards={8,6},n=2};sample.shoe[sample.cursor]=4
+decide(&sample,1,0)
+assert(sample.result==1 and (sample.used & 8)~=0 and sample.guest.n==2)
+widow.start(&sample,77); sample.offers=0;sample.round=2
+sample.house=(@widow.Hand){cards={8,5},n=2};sample.guest=(@widow.Hand){cards={8,7},n=2}
+sample.shoe[sample.cursor]=1
+decide(&sample,2,0);assert(sample.house.n==3 and sample.result==4)
+for bell:uint8=1,3 do
+  widow.start(&sample,77); sample.offers=0; sample.round=bell
+  sample.house=(@widow.Hand){cards={8,7},n=2};sample.guest=(@widow.Hand){cards={21,20},n=2}
+  decide(&sample,2,0)
+  if bell==3 then assert(sample.phase==3 and sample.purse==0)
+  else assert(sample.phase==4 and sample.result==2 and sample.purse==5) end
+end
+print('2048 blackjack runs, all payouts, shoe integrity, relics, changing house laws and replay guards passed.')
+
+-- Resolve two otherwise identical streets to isolate the effect of each oath.
+for kind:uint8=0,1 do
+  for oath:uint8=1,2 do
+    local ordinary:tables.Match
+    tables.start(&ordinary,kind,42,43,90)
+    ordinary.phase=2
+    local sworn=ordinary
+    assert(tables.upgrade(&sworn,0,oath+2,0))
+    assert(not tables.upgrade(&sworn,0,4,0))
+    assert(tables.upgrade(&ordinary,0,1,1))
+    assert(tables.upgrade(&sworn,1,0,0) and tables.upgrade(&ordinary,1,0,0))
+    ordinary.sides[0].structures=sworn.sides[0].structures
+    ordinary.raid_lane=0;sworn.raid_lane=0;ordinary.raid=2;sworn.raid=2
+    local a:uint8=0;local lane:uint8=1
+    if oath==2 then a=1;lane=0 end
+    assert(tables.act(&ordinary,0,a,lane) and tables.act(&sworn,0,a,lane))
+    assert(tables.act(&ordinary,1,1,0) and tables.act(&sworn,1,1,0))
+    if kind==0 and oath==1 then assert(sworn.sides[0].chips==ordinary.sides[0].chips+2)
+    elseif kind==0 then assert(sworn.sides[1].chips+2==ordinary.sides[1].chips)
+    elseif oath==1 then assert(sworn.sides[0].structures[0]>ordinary.sides[0].structures[0])
+    else assert(sworn.sides[1].structures[1]+1==ordinary.sides[1].structures[1]) end
+  end
+end
+print('Both oaths change the resolved street in both varieties of poker.')
+
+local game = require 'game'
+-- Each complete round visits every in-range desk, even with repeated draws.
+local function check_rounds(x: float64, y: float64)
+  local count: cint
+  for row: cint = 0, 24 do
+    for col: cint = 0, 24 do
+      local dx, dy = 200 + 400 * col - x, 200 + 400 * row - y
+      if dx*dx + dy*dy <= 3500*3500 then count = count + 1 end
+    end
+  end
+  assert(count > 0)
+  game.open_desks(x, y)
+  for round: cint = 1, 2 do
+    local visited: [625]boolean
+    for i: cint = 0, count-1 do
+      local draw = 0.9999999999999999
+      if round == 1 then draw = float64((i*1297) % 997) / 997.0 end
+      local px, py = game.boarding_desk(draw)
+      assert(cint(px) % 400 == 200 and cint(py) % 400 == 200)
+      local index = (cint(py) // 400) * 25 + cint(px) // 400
+      assert(not visited[index]); visited[index] = true
+      local dx, dy = px-x, py-y
+      assert(dx*dx + dy*dy <= 3500*3500)
+    end
+  end
+end
+check_rounds(500, 500); check_rounds(9500, 9500)
+check_rounds(5000, 5000); check_rounds(4811.75, 1712.5)
+print('All reception desks visited once per round at the center and edges of the map.')

@@ -1,0 +1,60 @@
+-- Card IDs 0..51, rank 2..ace in each of clubs, diamonds, hearts, spades.
+local poker = @record{}
+global poker.Five = @[5]uint8
+
+local function score5(cards: *poker.Five): uint32
+  local counts: [15]uint8
+  local suit = cards[0] // 13
+  local flush = true
+  for i: cint = 0, 4 do
+    local rank = cards[i] % 13 + 2
+    counts[rank] = counts[rank] + 1
+    if cards[i] // 13 ~= suit then flush = false end
+  end
+  local run, straight: cint = 0, 0
+  for rank: cint = 2, 14 do
+    if counts[rank] > 0 then run = run + 1 else run = 0 end
+    if run >= 5 then straight = rank end
+  end
+  if straight == 0 and counts[14]>0 and counts[2]>0 and counts[3]>0 and counts[4]>0 and counts[5]>0 then straight=5 end
+  local keys: [5]uint8
+  local n, pairs: cint = 0, 0
+  local quad, triple = false, false
+  for mult: cint = 4, 1, -1 do
+    for rank: cint = 14, 2, -1 do
+      if counts[rank] == mult then
+        if mult==4 then quad=true elseif mult==3 then triple=true elseif mult==2 then pairs=pairs+1 end
+        for i: cint = 1, mult do keys[n]=uint8(rank); n=n+1 end
+      end
+    end
+  end
+  local cat: uint32 = 0
+  if flush and straight>0 then cat=8
+  elseif quad then cat=7 elseif triple and pairs==1 then cat=6
+  elseif flush then cat=5 elseif straight>0 then cat=4
+  elseif triple then cat=3 elseif pairs==2 then cat=2 elseif pairs==1 then cat=1 end
+  if straight>0 then keys=(@[5]uint8){}; keys[0]=uint8(straight) end
+  local score = cat
+  for i: cint=0,4 do score=score*15+keys[i] end
+  return score
+end
+
+function poker.rank(hole: *poker.Five, board: *poker.Five, stud: boolean): uint32
+  if stud then return score5(hole) end
+  local seven: [7]uint8
+  seven[0], seven[1] = hole[0], hole[1]
+  for i: cint=0,4 do seven[2+i]=board[i] end
+  local best: uint32 = 0
+  for a: cint=0,5 do
+    for b: cint=a+1,6 do
+      local five: poker.Five
+      local n: cint=0
+      for i: cint=0,6 do if i~=a and i~=b then five[n]=seven[i]; n=n+1 end end
+      local score=score5(&five)
+      if score>best then best=score end
+    end
+  end
+  return best
+end
+
+return poker

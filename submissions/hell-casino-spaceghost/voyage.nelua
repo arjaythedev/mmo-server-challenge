@@ -1,0 +1,55 @@
+-- The passenger's Midnight Passage. Only deliberate choices touch this state.
+local voyage=@record{}
+global voyage.Passage=@record{
+  rev:uint32, rng:uint32, phase:uint8, open:uint8, seen:uint8, seals:uint8, oil:uint8, favor:uint8
+}
+local function roll(p:*voyage.Passage):uint32
+  local x=p.rng
+  x=x ~ (x<<13); x=x ~ (x>>17); x=x ~ (x<<5)
+  p.rng=x; return x
+end
+function voyage.choose(p:*voyage.Passage, rev:uint32, stop:uint8, choice:uint8, seed:uint32):boolean
+  if rev~=p.rev or stop>7 or choice>1 then return false end
+  if stop==0 then
+    if (p.phase~=0 and p.phase~=4) or choice~=0 then return false end
+    p.phase,p.seen,p.seals,p.oil,p.favor=1,0,0,4,0
+    p.rng=seed; if p.rng==0 then p.rng=1 end
+    local closed=uint8(roll(p)%6)
+    local second=(closed+1+uint8(roll(p)%5))%6
+    p.open=63_u8 ~ (1_u8<<closed) ~ (1_u8<<second)
+  elseif stop==7 then
+    if p.phase~=2 then return false end
+    p.phase,p.favor=3,choice+1
+  else
+    local bit=1_u8<<(stop-1)
+    if p.phase~=1 or (p.open & bit)==0 or (p.seen & bit)~=0 then return false end
+    local cost:uint8=0
+    if choice==0 then cost=1; p.seals=p.seals+1
+    elseif stop==1 then
+      if roll(p)%2==0 then p.seals=p.seals+2 else cost=2 end
+    elseif stop==2 then
+      if p.oil<2 then return false end
+      cost=2; p.seals=p.seals+2
+    elseif stop==3 then p.oil=p.oil+2
+    elseif stop==4 then
+      if roll(p)%3~=0 then p.seals=p.seals+2 else cost=3 end
+    elseif stop==5 then
+      if p.seals==0 then return false end
+      p.seals=p.seals-1; p.oil=p.oil+3
+    else p.seals=p.seals+1; p.oil=p.oil+1 end
+    if cost>=p.oil then p.oil=0 else p.oil=p.oil-cost end
+    if p.oil>6 then p.oil=6 end
+    p.seen=p.seen|bit
+    if p.seals>=3 then p.phase=2
+    elseif p.oil==0 or p.open==p.seen then p.phase=4 end
+  end
+  p.rev=p.rev+1;return true
+end
+function voyage.redeem(p:*voyage.Passage):uint8
+  if p.phase~=3 then return 0 end
+  local favor=p.favor
+  p.phase,p.favor=0,0
+  p.rev=p.rev+1
+  return favor
+end
+return voyage

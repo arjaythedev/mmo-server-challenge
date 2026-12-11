@@ -1,0 +1,907 @@
+dialog:not(#widowTable) {
+  border-radius: 3px 9px 9px 3px;
+  border: 1px solid #a6824f;
+  border-left: 6px solid #56362d;
+  background: linear-gradient(
+    90deg,
+    #bfa77b 0,
+    #ead8ae 3%,
+    #f1dfb7 28%,
+    #e9d5aa 88%,
+    #d0b991
+  );
+  color: #382b23;
+  box-shadow:
+    inset 0 0 0 4px #cbb380,
+    inset 0 0 0 5px #987a4f,
+    0 18px 60px #080f0ab3;
+}
+dialog:not(#widowTable)[open] {
+  transform-origin: 30% 80%;
+  animation: openBook 0.25s ease-out;
+}
+dialog:not(#widowTable)::backdrop {
+  background: #101711a8;
+}
+dialog:not(#widowTable) .dialoghead {
+  padding-bottom: 11px;
+  border-bottom: 3px double #a78b65;
+}
+dialog:not(#widowTable) .dialoghead h2 {
+  font-style: italic;
+}
+dialog:not(#widowTable) button {
+  color: #f4e6c4;
+  background: #263b30;
+}
+#encounter #encounterText {
+  color: #452923;
+}
+dialog input {
+  accent-color: #772c35;
+}
+.dialoghead::before {
+  content: "⚜";
+  color: #8c5f39;
+  font: 24px/1 Georgia;
+}
+.dialoghead h2 {
+  flex: 1;
+}
+@keyframes openBook {
+  from {
+    opacity: 0;
+    transform: perspective(650px) rotateY(-12deg) translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(650px) rotateY(0) translateY(0);
+  }
+}
+#inspect {
+  animation: beckon 3s ease-in-out infinite;
+}
+@keyframes beckon {
+  0%,
+  100% {
+    border-color: #ad8e54;
+  }
+  50% {
+    border-color: #f9db98;
+  }
+}
+/* Cards retain their nodes between decisions so only the new deal moves. */
+.playingCard {
+  --h: clamp(55px, 10.2vh, 104px);
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: calc(var(--h) * 0.7);
+  height: var(--h);
+  border-radius: 5px;
+  border: 1px solid #d0ad7f;
+  box-shadow:
+    0 3px 7px #160e0dd9,
+    inset 0 0 0 2px #fff1d0;
+  background: linear-gradient(135deg, #fff3d7, #eee0bd 75%, #dac7a4);
+  color: #252826;
+  font:
+    500 calc(var(--h) * 0.43) / 1 Georgia,
+    serif;
+  animation: dealCard 0.22s cubic-bezier(0.18, 0.8, 0.35, 1) both;
+  animation-delay: var(--deal, 0ms);
+}
+.playingCard + .playingCard {
+  margin-left: clamp(-14px, -1vh, -5px);
+}
+.playingCard.red {
+  color: #9b2235;
+}
+.playingCard b,
+.playingCard small {
+  position: absolute;
+  font:
+    700 calc(var(--h) * 0.21) / 1 Georgia,
+    serif;
+}
+.playingCard b {
+  top: 5%;
+  left: 9%;
+}
+.playingCard small {
+  bottom: 6%;
+  right: 9%;
+  transform: rotate(180deg);
+  font-size: calc(var(--h) * 0.17);
+}
+.playingCard i {
+  font-style: normal;
+  transform: translateY(3%);
+}
+.playingCard.back {
+  color: #debc78;
+  font-size: calc(var(--h) * 0.36);
+  border: 2px solid #efdbac;
+  background:
+    repeating-linear-gradient(
+      45deg,
+      transparent 0 3px,
+      #c1885c66 3px 4px,
+      transparent 4px 7px
+    ),
+    repeating-linear-gradient(
+      135deg,
+      #51252b 0 3px,
+      #986342 3px 4px,
+      #682b31 4px 7px
+    );
+  box-shadow:
+    inset 0 0 0 2px #63383a,
+    inset 0 0 0 3px #cbac71,
+    0 3px 7px #150f0c;
+}
+@keyframes dealCard {
+  from {
+    opacity: 0.1;
+    transform: translate(23px, -14px) rotate(9deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0);
+  }
+}
+#widowTable {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: auto;
+  isolation: isolate;
+  background: #101e18;
+  color: #fff1d6;
+}
+#widowTable[open] {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.widowRoom,
+.lampGlow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -2;
+}
+.widowRoom {
+  background-image:
+    linear-gradient(
+      0deg,
+      #0a1814 0%,
+      #0c1c17d9 12%,
+      #11241c52 33%,
+      transparent 56%
+    ),
+    linear-gradient(90deg, #120e11b8, transparent 58%),
+    url("art/widows-table.webp");
+  background-position:
+    center,
+    center,
+    center 38%;
+  background-size: cover;
+}
+.lampGlow {
+  z-index: -1;
+  left: 80%;
+  top: 56%;
+  height: 38%;
+  background: radial-gradient(ellipse at 70% 50%, #ffc36a50, transparent 63%);
+  animation: lamp 4.7s ease-in-out infinite alternate;
+}
+@keyframes lamp {
+  from {
+    opacity: 0.27;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 0.9;
+    transform: scale(1.04);
+  }
+}
+.widowHead {
+  width: 100%;
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: clamp(18px, 5vh, 65px) clamp(18px, 5.8vw, 100px);
+}
+.widowHead h2 {
+  max-width: 11ch;
+  font:
+    normal clamp(46px, min(6.3vw, 9.7vh), 100px) / 0.86 Georgia,
+    serif;
+  letter-spacing: -0.068em;
+  text-shadow: 0 3px 18px #1a0e0df0;
+  color: #ffebc9;
+  margin-top: 0.12em;
+}
+.widowHead h2 i {
+  display: block;
+  font-weight: normal;
+}
+#widowRound,
+.handLabel,
+.widowLedger,
+#widowKeepsakes,
+#widowGuests {
+  font: 650 clamp(10px, 0.82vw, 13px) / 1.35 system-ui;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+#widowRound,
+.handLabel,
+.widowLedger {
+  color: #f4cf8b;
+}
+#widowLeave {
+  font:
+    600 13px Georgia,
+    serif;
+  padding: 9px 14px;
+  border-radius: 2px;
+  border: 1px solid #d2ac76;
+  color: #fff1d6;
+  background: #17251fe8;
+}
+.widowBody {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: clamp(16px, 4vw, 75px);
+  align-items: end;
+  padding: 0 clamp(18px, 5.8vw, 100px) clamp(20px, 5.1vh, 76px);
+}
+.blackjackFelt {
+  padding: 0 0 4px;
+  max-width: 100%;
+  filter: drop-shadow(0 1px 2px #0d1815);
+}
+.cardFan {
+  display: flex;
+  align-items: center;
+  min-height: clamp(55px, 10.2vh, 104px);
+  margin: 4px 0 9px;
+  max-width: 100%;
+}
+.handLabel {
+  display: flex;
+  width: min(100%, 270px);
+  align-items: center;
+  gap: 8px;
+  color: #ffedc6;
+  text-shadow: 0 1px 6px #03130d;
+}
+.handLabel b {
+  font: italic 600 15px Georgia;
+  color: #ffe0a4;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.handLabel span:after {
+  content: "";
+  border-bottom: 1px solid #decc9a72;
+  display: inline-block;
+  width: 22px;
+  vertical-align: middle;
+  margin-left: 8px;
+}
+.widowRail {
+  align-self: end;
+  background: linear-gradient(115deg, #10291fef, #13221eee);
+  border: 1px solid #caa16b;
+  border-top: 3px double #dfba7b;
+  box-shadow:
+    0 6px 32px #0b110db3,
+    inset 0 0 0 4px #142820,
+    inset 0 0 0 5px #d4a26639;
+  padding: clamp(14px, 2.2vw, 32px);
+  max-width: 680px;
+  min-width: 0;
+}
+.widowLedger {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  letter-spacing: 0.12em;
+}
+.widowRail h3 {
+  margin: 12px 0 6px;
+  font: italic 500 clamp(21px, 2.3vw, 38px) / 1.08 Georgia;
+  color: #fff0d5;
+}
+.widowRail p {
+  margin: 0;
+  font: 400 clamp(13px, 1.08vw, 17px) / 1.36 system-ui;
+  color: #eadbc0;
+}
+#widowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 13px;
+}
+#widowActions button {
+  flex: 1 1 100px;
+  border: 1px solid #bd985c;
+  background: linear-gradient(145deg, #f5dca4, #d7bb83);
+  color: #35261b;
+  padding: 9px 10px;
+  text-align: left;
+  border-radius: 2px;
+  transition: transform 0.13s;
+}
+#widowActions button:hover:enabled {
+  transform: translateY(-2px);
+}
+#widowActions strong,
+#widowActions small {
+  display: block;
+}
+#widowActions strong {
+  font:
+    600 clamp(15px, 1.3vw, 21px) / 1.05 Georgia,
+    serif;
+}
+#widowActions small {
+  font: 500 clamp(11px, 0.85vw, 13px) / 1.28 system-ui;
+  margin-top: 4px;
+}
+#widowKeepsakes,
+#widowGuests {
+  color: #deceb0;
+  margin: 8px 0 0;
+  font-size: 10px;
+  text-transform: none;
+  letter-spacing: 0.04em;
+}
+#widowKeepsakes:empty,
+#widowGuests:empty {
+  display: none;
+}
+#widowTable[data-phase="2"] #widowPurse,
+#widowTable[data-phase="4"] #widowPurse {
+  color: #ffdf85;
+  animation: cashBell 0.6s ease-out;
+}
+#widowTable[data-phase="3"] .widowRail {
+  border-color: #aa7470;
+}
+@keyframes cashBell {
+  0% {
+    transform: scale(1.2);
+    color: white;
+  }
+  70% {
+    transform: scale(0.98);
+  }
+}
+#pokerFelt {
+  position: absolute;
+  isolation: isolate;
+  left: 50%;
+  bottom: clamp(164px, 22vh, 240px);
+  transform: translateX(-50%);
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 5px;
+  width: min(510px, 74vw);
+  min-height: 20vh;
+  padding: 14px 24px;
+  border: 4px double #b6915f;
+  border-radius: 40% 40% 20% 20% / 16% 16% 23% 23%;
+  box-shadow:
+    0 6px 0 #533622,
+    0 10px 22px #110f0ac9;
+  background: radial-gradient(
+    ellipse at 50% 65%,
+    #375448,
+    #10352b 77%,
+    #152d25 95%
+  );
+  pointer-events: none;
+}
+#pokerFelt[data-kind="1"] {
+  background: radial-gradient(
+    ellipse at 50% 65%,
+    #623944,
+    #3d202f 78%,
+    #292127 95%
+  );
+}
+#pokerFelt > div {
+  display: flex;
+  justify-content: center;
+  min-height: 0;
+}
+#pokerFelt .playingCard {
+  --h: clamp(34px, 6.6vh, 66px);
+}
+#pokerFelt .playingCard + .playingCard {
+  margin-left: -3px;
+}
+#pokerFelt[data-beat="win"] {
+  border-color: #f4ca83;
+}
+body.at-table .seat {
+  background: linear-gradient(120deg, #1b3029f7, #16251ff7);
+  border-top: 3px double #c1a169;
+}
+body.at-table #tip:not(:empty) {
+  display: block;
+  max-width: 80ch;
+  margin: 6px auto 2px;
+  color: #edce98;
+  font-size: 0.72rem;
+}
+.lanes button {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.lanes button::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 57% 0 0;
+  transform: scaleX(var(--strength, 0));
+  transform-origin: left;
+  background: #8baf7773;
+}
+.lanes button.raid::after {
+  content: "♦";
+  display: inline-block;
+  margin-left: 4px;
+  color: #ffb780;
+  animation: foe 1.9s ease-in-out infinite;
+}
+@keyframes foe {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-2px);
+    color: #ffdf9b;
+  }
+}
+@media (max-width: 690px) {
+  .widowHead {
+    padding: 19px 20px;
+  }
+  .widowHead h2 {
+    font-size: clamp(36px, 9vw, 58px);
+  }
+  #widowLeave {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+  .widowHead #widowRound {
+    font-size: 9px;
+  }
+  .widowBody {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 0 16px max(16px, env(safe-area-inset-bottom));
+  }
+  .widowRoom {
+    background-repeat: no-repeat;
+    background-color: #11271e;
+    background-image:
+      linear-gradient(0deg, #11271e 44%, #11271ed1 51%, transparent 71%),
+      linear-gradient(90deg, #180e1166, transparent 57%),
+      url("art/widows-table.webp");
+    background-size:
+      100% 100%,
+      100% 60%,
+      auto 56%;
+    background-position:
+      center,
+      center top,
+      72% top;
+  }
+  .blackjackFelt {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-content: end;
+    gap: 3px 10px;
+  }
+  .blackjackFelt .handLabel:nth-of-type(3) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .blackjackFelt .cardFan {
+    grid-row: 2;
+    overflow: visible;
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  .handLabel {
+    font-size: 9px;
+    letter-spacing: 0.045em;
+  }
+  .handLabel b {
+    font-size: 13px;
+  }
+  .handLabel span:after {
+    display: none;
+  }
+  .playingCard {
+    --h: clamp(47px, 7.8vh, 75px);
+  }
+  .playingCard + .playingCard {
+    margin-left: -10px;
+  }
+  .cardFan {
+    margin: 1px 0;
+    min-height: 48px;
+  }
+  .widowRail {
+    padding: 14px 15px;
+  }
+  .widowRail h3 {
+    margin: 8px 0 5px;
+  }
+  #widowActions {
+    margin-top: 9px;
+  }
+  #widowActions strong {
+    font-size: 15px;
+  }
+  #widowActions small {
+    font-size: 11px;
+  }
+  #widowActions button {
+    padding: 8px;
+  }
+  .foot-hud nav {
+    gap: 3px;
+  }
+  .foot-hud .place {
+    max-width: 26%;
+  }
+  body.at-table #tip:not(:empty) {
+    font-size: 0.64rem;
+    line-height: 1.15;
+    max-width: 65ch;
+  }
+  #pokerFelt {
+    bottom: max(175px, 26vh);
+    width: 74vw;
+  }
+}
+@media (max-height: 490px) and (min-width: 691px) {
+  .widowHead {
+    padding: 13px 24px;
+  }
+  .widowHead h2 {
+    font-size: 34px;
+  }
+  .widowBody {
+    padding: 0 24px 12px;
+  }
+  .widowRail {
+    padding: 12px 15px;
+  }
+  .widowRail h3 {
+    margin: 6px 0;
+  }
+  .cardFan {
+    min-height: 36px;
+    margin: 1px 0 3px;
+  }
+  .playingCard {
+    --h: 41px;
+  }
+  #pokerFelt {
+    bottom: 108px;
+    padding: 5px;
+    gap: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .lampGlow {
+    display: none;
+  }
+}
+#stakePile {
+  position: absolute;
+  pointer-events: none;
+  left: 37%;
+  bottom: 29%;
+  width: 60px;
+  height: 35px;
+}
+#stakePile i {
+  --i: 0;
+  position: absolute;
+  bottom: calc(var(--i) * 3px);
+  left: calc(var(--i) * 1px);
+  width: 43px;
+  height: 23px;
+  border: 3px double #f0da8c;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff1b7;
+  font: 700 16px/1 Georgia;
+  background: repeating-conic-gradient(#a67b3b 0 12deg, #e5be69 12deg 24deg);
+  box-shadow:
+    inset 0 0 0 2px #916732,
+    0 3px #936137,
+    0 5px 5px #0f1812;
+  animation: dropChip 0.4s ease-out;
+}
+@keyframes dropChip {
+  from {
+    opacity: 0;
+    transform: translate(15px, -34px) rotate(30deg);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(2px);
+  }
+}
+#pokerFelt {
+  width: min(670px, 76vw);
+  gap: 12px;
+  padding: 12px 22px;
+  border-radius: 50% 50% 16% 16% / 19% 19% 18% 18%;
+}
+#pokerFelt .pokerHands {
+  display: flex;
+  align-items: start;
+  justify-content: space-evenly;
+  gap: 12px;
+  width: 100%;
+}
+.pokerHands > div {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+}
+.pokerHands small,
+#miniatures span {
+  font: 650 9px/1 system-ui;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: #e9c98b;
+}
+.pokerHands > div > div {
+  display: flex;
+}
+.pokerHands .community:has(#pokerBoard:empty) {
+  display: none;
+}
+#pokerFelt #miniatures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+  border-top: 1px solid #e3bc7657;
+  margin-top: 3px;
+  gap: 5px;
+}
+#miniatures > div {
+  position: relative;
+  min-height: 49px;
+  text-align: center;
+  border-radius: 3px;
+  background: linear-gradient(
+    0deg,
+    transparent 29%,
+    #efd39643 30%,
+    transparent 32%
+  );
+}
+#miniatures span {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  font-size: 8px;
+  letter-spacing: 0.11em;
+}
+.fort {
+  position: absolute;
+  left: 12%;
+  bottom: 32%;
+  width: 25px;
+  height: calc(7px + 2px * var(--levels));
+  border: 1px solid #cbaa67;
+  border-radius: 3px;
+  background: repeating-linear-gradient(
+    0deg,
+    #9b6d3c 0 2px,
+    #f3d999 2px 4px,
+    #c8995c 4px 6px
+  );
+  box-shadow: 2px 2px #402b24;
+}
+.fort::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  height: 5px;
+  width: 100%;
+  background: repeating-linear-gradient(
+    90deg,
+    #e8c27d 0 5px,
+    transparent 5px 9px
+  );
+}
+.fort::after {
+  content: "";
+  position: absolute;
+  bottom: calc(100% + 1px);
+  left: 47%;
+  height: 12px;
+  width: 7px;
+  border-left: 1px solid #dbc081;
+  background: linear-gradient(146deg, #d05c58 0 42%, transparent 45%);
+}
+.broken .fort {
+  transform: rotate(-12deg);
+  opacity: 0.6;
+}
+.packet {
+  position: absolute;
+  right: 12%;
+  bottom: 31%;
+  width: 25px;
+  height: 4px;
+  background: #deac79;
+  transform-origin: 40% 70%;
+  border-radius: 1px 2px 7px 6px;
+  box-shadow: 0 2px #3e2c23;
+  animation: floatBoat 3.4s ease-in-out infinite alternate;
+}
+.packet::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  bottom: 100%;
+  width: 18px;
+  height: 7px;
+  border-top: 2px solid #dfc799;
+  background: repeating-linear-gradient(90deg, #d9bd93 0 3px, #382b24 3px 5px);
+}
+.packet::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  bottom: calc(100% + 7px);
+  height: calc(4px + var(--rival) * 1px);
+  width: 2px;
+  background: #e6ca98;
+  box-shadow: 5px 0 #e6ca98;
+}
+.target .packet {
+  animation-duration: 1.3s;
+}
+.target .fort::after {
+  background: linear-gradient(146deg, #ffab72 0 42%, transparent 45%);
+}
+#miniatures > div:nth-child(2) .packet {
+  animation-delay: -0.6s;
+}
+#miniatures > div:nth-child(3) .packet {
+  animation-delay: -1.4s;
+}
+@keyframes floatBoat {
+  from {
+    transform: translate(0, 1px) rotate(1deg);
+  }
+  to {
+    transform: translate(-6px, -1px) rotate(-2deg);
+  }
+}
+dialog:not(#widowTable)[open] .dialoghead::before {
+  animation: sealLight 4.5s ease-in-out infinite;
+}
+@keyframes sealLight {
+  0%,
+  100% {
+    color: #805532;
+    transform: rotate(-4deg);
+  }
+  50% {
+    color: #ab7731;
+    transform: rotate(4deg);
+  }
+}
+@media (max-width: 690px) {
+  #stakePile {
+    left: 55%;
+    bottom: 39%;
+  }
+  #stakePile i {
+    width: 34px;
+    height: 19px;
+    font-size: 13px;
+  }
+  #pokerFelt {
+    width: 86vw;
+    padding: 8px 12px;
+    gap: 5px;
+  }
+  #miniatures > div {
+    min-height: 39px;
+  }
+  .fort {
+    left: 6%;
+  }
+  .packet {
+    right: 6%;
+  }
+}
+@media (max-height: 490px) and (min-width: 691px) {
+  #miniatures > div {
+    min-height: 31px;
+  }
+  #pokerFelt {
+    gap: 3px;
+    padding: 4px 14px;
+  }
+  #pokerFelt .playingCard {
+    --h: 30px;
+  }
+}
+
+#passengerChat {
+  position: absolute;
+  z-index: 5;
+  left: max(14px, 3vw);
+  bottom: max(3.5rem, calc(env(safe-area-inset-bottom) + 3rem));
+  pointer-events: none;
+  color: #f3e3c7;
+  font: .83rem/1.4 system-ui, sans-serif;
+}
+#passengerChat button, #chatPanel { pointer-events: auto; }
+#chatToggle, #chatPanel, #chatPeek { background: #241b19ed; border: 1px solid #ac8155; }
+#chatToggle { color: #f4deb6; padding: .28rem .6rem; }
+#chatPanel, #chatPeek {
+  width: min(21rem, 84vw);
+  margin: 0 0 .35rem;
+  padding: .55rem .7rem;
+  border-radius: 3px;
+  overflow-wrap: anywhere;
+}
+#chatPanel header, .chat-compose { display: flex; align-items: center; gap: .4rem; }
+#chatPanel header { justify-content: space-between; color: #edca90; }
+#chatLog { overflow-y: auto; max-height: min(8rem, 21dvh); margin: .2rem 0; }
+#chatLog p { margin: .18rem 0; white-space: pre-wrap; }
+#chatLog strong { color: #efcd99; }
+#chatInput { min-width: 0; flex: 1; font: inherit; color: #fff2dc; background: #181210; border: 1px solid #967554; padding: .3rem; }
+#chatStatus { display: block; color: #f0b997; }
+body.at-table #passengerChat { bottom: auto; top: 4rem; }
+@media (pointer: coarse) {
+  body:not(.at-table) #passengerChat { bottom: max(7.8rem, calc(env(safe-area-inset-bottom) + 7.8rem)); }
+}
