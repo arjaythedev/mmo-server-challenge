@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Xenofauna: Singing Basin</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="world" aria-label="Xenofauna play field"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <header class="hud hud-top">
+    <section class="panel identity" aria-live="polite">
+      <div class="eyebrow">surveyor</div>
+      <div id="callsign" class="callsign">linking</div>
+      <div class="conn">
+        <span id="conn-dot" class="dot warn" aria-hidden="true"></span>
+        <span id="conn-text">linking to basin...</span>
+      </div>
+      <div class="balance">
+        <span class="label">research</span>
+        <strong id="balance">0</strong>
+      </div>
+    </section>
+
+    <div class="top-right">
+      <section class="panel beacon" id="beacon-panel">
+        <div class="eyebrow">beacon</div>
+        <div class="beacon-row">
+          <span id="beacon-pct" class="beacon-pct">0%</span>
+          <span id="beacon-stage" class="beacon-stage">charging</span>
+        </div>
+        <div class="beacon-bar" aria-hidden="true">
+          <div id="beacon-fill" class="beacon-fill"></div>
+        </div>
+      </section>
+
+      <section class="panel hotspot">
+        <div class="eyebrow">aurora hotspot</div>
+        <div class="hotspot-row">
+          <span id="hotspot-dist" class="hotspot-dist">--</span>
+          <span id="hotspot-arrow" class="hotspot-arrow" aria-hidden="true">&#9650;</span>
+        </div>
+      </section>
+
+      <section class="panel stats">
+        <div class="stat"><span class="label">players</span><strong id="players-seen">0</strong></div>
+        <div class="stat"><span class="label">codex</span><strong id="codex-count">0/9</strong></div>
+        <div class="stat"><span class="label">ping</span><strong id="ping">--</strong></div>
+      </section>
+    </div>
+  </header>
+
+  <div id="contact-flash" class="contact-flash" aria-hidden="true"></div>
+
+  <div id="contact-banner" class="contact-banner" hidden aria-live="polite">
+    <div class="contact-sub">aurora surge detected</div>
+    <div class="contact-title">FIRST CONTACT</div>
+  </div>
+
+  <aside id="scan-card" class="scan-card" hidden aria-live="polite">
+    <div class="scan-card-head">
+      <span class="eyebrow">scan logged</span>
+      <span id="scan-variant" class="scan-variant">variant I</span>
+    </div>
+    <div id="scan-species" class="scan-species">Grazer</div>
+    <div id="scan-badges" class="scan-badges"></div>
+    <div class="scan-card-foot">
+      <span class="label">beacon charge</span>
+      <strong id="scan-beacon">0%</strong>
+    </div>
+  </aside>
+
+  <div id="scan-ready" class="scan-ready" hidden>
+    <kbd>space</kbd> <span id="scan-ready-label">scan ready</span>
+  </div>
+
+  <div id="codex" class="codex" hidden role="dialog" aria-modal="true" aria-label="Xenofauna codex">
+    <div class="codex-shell panel">
+      <header class="codex-head">
+        <div class="eyebrow">xenofauna codex</div>
+        <h2>Field catalogue</h2>
+        <p class="codex-sub">Grazer / Strider / Singer, three variants each. Scan to fill the grid.</p>
+      </header>
+      <div id="codex-grid" class="codex-grid"></div>
+      <p class="codex-hint"><kbd>C</kbd> or <kbd>Esc</kbd> to close</p>
+    </div>
+  </div>
+
+  <div id="link-banner" class="link-banner" hidden>signal lost, relinking...</div>
+
+  <div id="overlay" class="overlay">
+    <div class="eyebrow">first contact survey</div>
+    <h1>XENOFAUNA</h1>
+    <p class="tagline">
+      A living basin on an alien world. Scan what glows, follow the aurora,
+      and help the crew light the beacon.
+    </p>
+    <div class="status">
+      <span id="overlay-dot" class="dot warn" aria-hidden="true"></span>
+      <span id="overlay-status">linking to basin...</span>
+    </div>
+    <p class="hint" id="overlay-hint">
+      Retrying automatically. <kbd>WASD</kbd> or arrows to move,
+      <kbd>space</kbd> to use once linked.
+    </p>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <footer class="hud hud-bottom">
+    <div class="panel controls">
+      <span><kbd>WASD</kbd> / <kbd>arrows</kbd> move</span>
+      <span><kbd>space</kbd> use / scan</span>
+      <span><kbd>C</kbd> codex</span>
+      <span><kbd>`</kbd> debug</span>
+    </div>
+    <div class="panel sector">singing basin <span class="sep">/</span> 10,000 x 10,000 units</div>
+  </footer>
+
+  <pre id="debug" class="debug" hidden></pre>
+
+  <script src="proto.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

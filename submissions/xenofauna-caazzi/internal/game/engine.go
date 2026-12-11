@@ -1,0 +1,703 @@
+// Package game is the Xenofauna engine: it owns the simulation world, drains
+// transport events between ticks, builds per-viewer snapshots with the core
+// AOI rules, and drives the 20 Hz tick.
+package game
+
+import (
+	"context"
+	"encoding/binary"
+	"math"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"xenofauna/internal/net"
+	"xenofauna/internal/obs"
+	"xenofauna/internal/proto"
+	"xenofauna/internal/sim"
+)
+
+const (
+	tickEvery = 50 * time.Millisecond
+	tickHz    = 20
+
+	aoi         = float32(150)
+	aoiKeep     = float32(155)
+	near        = float32(50)
+	farEvery    = uint32(4)
+	cellSize    = float32(25)
+	gridSide    = int(sim.WorldSize / cellSize) // 400
+	gridCells   = gridSide * gridSide
+	statePerMsg = 95 // 95 * 13 bytes leaves room for TICK_END in the same datagram
+	leavePerMsg = 256
+)
+
+// Config is the engine configuration.
+type Config struct {
+	Host  string        // bind address, normally "0.0.0.0"
+	Port  uint16        // first UDP port
+	Ports int           // sockets to bind, 16 in production
+	Seed  uint64        // hotspot and USE seed
+	Obs   *obs.Recorder // optional telemetry recorder
+}
+
+// Engine implements net.Handler. World and viewer state are owned by the tick
+// goroutine; the send phase hands disjoint viewer shards to short-lived workers
+// that only read the snapshot. Join runs on a socket reader and only appends to
+// a small queue.
+type Engine struct {
+	cfg   Config
+	world *sim.World
+	srv   *net.Server
+	obs   *obs.Recorder
+
+	nextID  atomic.Uint32
+	tickNow atomic.Uint32
+
+	joinMu sync.Mutex
+	joins  []joinReq
+
+	inputs chan inputReq
+	lefts  chan uint32
+
+	viewers  map[uint32]*viewer
+	byPlayer map[uint32]*viewer
+
+	// Extension state from EXTENSIONS.md: creatures, global codex bits and the
+	// shared beacon. Owned by the tick goroutine.
+	creatures       []creature
+	globalScanned   [speciesKinds][speciesVariants]bool
+	beacon          uint16
+	stage           uint8
+	beaconDirty     bool
+	beaconLastAt    uint32
+	beaconSentStage uint8
+	contact         bool
+
+	// Snapshot scratch, reused every tick.
+	ids    []uint32
+	xs     []float32
+	ys     []float32
+	names  []string
+	moving []bool
+
+	cellStart  []int32
+	cellCursor []int32
+	items      []int32
+
+	// Snapshot send workers. Viewers are sharded across them every tick and
+	// each worker owns one scratch, so the send phase scales with cores.
+	workers int
+	shards  [][]*viewer
+	scratch []*viewScratch
+
+	// Single-threaded scratch for paths outside the send phase.
+	relBuf []byte
+	extBuf []byte
+}
+
+// viewScratch holds the frame buffers owned by one send worker. A worker
+// reuses them across ticks; nothing outlives the transport queues, which copy
+// the bytes they keep.
+type viewScratch struct {
+	relBuf     []byte
+	unrelBuf   []byte
+	chunk      []byte
+	speciesBuf []byte
+	extBuf     []byte
+	leaveIDs   []uint32
+}
+
+type joinReq struct {
+	session uint32
+	name    string
+	id      uint32
+	x, y    float32
+}
+
+type inputReq struct {
+	session uint32
+	msg     proto.Client
+}
+
+// viewer is one joined session's engine state.
+type viewer struct {
+	session  uint32
+	sess     *net.Session
+	playerID uint32
+	name     string
+	// seen maps player id -> tick it was last within aoiKeep. The value is
+	// compared with tick-1 to detect a new entry and with tick at cleanup to
+	// detect a departure.
+	seen        map[uint32]uint32
+	needHotspot bool
+	fresh       bool
+
+	// Extension state for this viewer.
+	scan       [speciesKinds][speciesVariants]uint16
+	codexDirty bool
+	needBeacon bool
+}
+
+// New creates the transport and engine. Sockets are bound here; call Run to
+// serve.
+func New(cfg Config) (*Engine, error) {
+	if cfg.Ports == 0 {
+		cfg.Ports = 16
+	}
+	if cfg.Obs == nil {
+		cfg.Obs = obs.New(false)
+	}
+	srv, err := net.New(net.Config{Host: cfg.Host, Port: cfg.Port, Ports: cfg.Ports, Seed: cfg.Seed, Obs: cfg.Obs})
+	if err != nil {
+		return nil, err
+	}
+	e := &Engine{
+		cfg:        cfg,
+		world:      sim.NewWorld(sim.Config{Seed: cfg.Seed}),
+		srv:        srv,
+		obs:        cfg.Obs,
+		inputs:     make(chan inputReq, 1<<16),
+		lefts:      make(chan uint32, 1<<12),
+		viewers:    make(map[uint32]*viewer),
+		byPlayer:   make(map[uint32]*viewer),
+		cellStart:  make([]int32, gridCells+1),
+		cellCursor: make([]int32, gridCells),
+	}
+	e.nextID.Store(1)
+	e.initSpecies()
+	e.initSendWorkers()
+	srv.SetHandler(e)
+	return e, nil
+}
+
+// initSendWorkers sizes the parallel send pool. Eight workers saturate the
+// official 8-vCPU box; more would only add scheduling overhead.
+func (e *Engine) initSendWorkers() {
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 8 {
+		workers = 8
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	e.workers = workers
+	e.shards = make([][]*viewer, workers)
+	e.scratch = make([]*viewScratch, workers)
+	for i := range e.scratch {
+		e.scratch[i] = &viewScratch{}
+	}
+}
+
+// Run serves until ctx is cancelled.
+func (e *Engine) Run(ctx context.Context) error {
+	errCh := make(chan error, 1)
+	go func() { errCh <- e.srv.Run(ctx) }()
+
+	next := time.Now()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		if ctx.Err() != nil {
+			break
+		}
+		e.tick()
+
+		next = next.Add(tickEvery)
+		now := time.Now()
+		if next.After(now) {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(next.Sub(now))
+			select {
+			case <-ctx.Done():
+			case <-timer.C:
+			}
+		} else if now.Sub(next) > time.Second {
+			next = now
+		}
+	}
+	<-errCh
+	return nil
+}
+
+// ---------------------------------------------------------------- net.Handler
+
+// Join assigns an odd player id and a deterministic spawn. It never touches
+// the world: the add command is applied by the tick goroutine before that
+// tick's movement, so the world stays single-threaded.
+func (e *Engine) Join(session uint32, name string) (id uint32, tick uint32, x, y float32) {
+	id = e.nextID.Add(2) - 2
+	x, y = e.world.SpawnFor(id)
+	name = cleanName(name, id)
+
+	e.joinMu.Lock()
+	e.joins = append(e.joins, joinReq{session: session, name: name, id: id, x: x, y: y})
+	e.joinMu.Unlock()
+	return id, e.tickNow.Load(), x, y
+}
+
+// Input queues a client frame for the next tick. A full queue drops the frame
+// rather than blocking a socket reader.
+func (e *Engine) Input(session uint32, msg proto.Client) {
+	select {
+	case e.inputs <- inputReq{session: session, msg: msg}:
+	default:
+	}
+}
+
+// Left queues a player removal for the next tick.
+func (e *Engine) Left(id uint32) {
+	select {
+	case e.lefts <- id:
+	default:
+	}
+}
+
+// ---------------------------------------------------------------------- tick
+
+func (e *Engine) tick() {
+	e.obs.BeginTick(time.Now())
+	e.drainJoins()
+	e.drainInputs()
+	e.drainLefts()
+
+	e.obs.Mark(obs.PhaseMovement)
+	tick := e.world.Step()
+	e.tickNow.Store(e.world.Tick())
+
+	e.obs.Mark(obs.PhaseSnapshot)
+	e.buildSnapshot()
+
+	e.obs.Mark(obs.PhaseHotspot)
+	hx, hy, _ := e.world.Hotspot()
+
+	e.obs.Mark(obs.PhaseSpecies)
+	e.stepSpecies(tick, hx, hy)
+
+	moved := e.world.HotspotMoved()
+	sendBeacon, beaconFlags := e.beaconUpdate(tick)
+
+	e.obs.Mark(obs.PhaseSend)
+	e.srv.BeginTick(tick)
+	e.sendAll(tick, moved, hx, hy, sendBeacon, beaconFlags)
+	e.obs.Mark(obs.PhaseSendPack)
+	e.srv.EndTick()
+	e.obs.SetGauge(obs.GaugePlayers, int64(len(e.viewers)))
+	e.obs.EndTick()
+	if beaconFlags&1 != 0 {
+		e.contact = false
+	}
+}
+
+func (e *Engine) drainJoins() {
+	e.joinMu.Lock()
+	joins := e.joins
+	e.joins = nil
+	e.joinMu.Unlock()
+
+	for _, j := range joins {
+		if _, exists := e.viewers[j.session]; exists {
+			continue
+		}
+		if !e.world.Add(j.id, j.name, j.x, j.y) {
+			continue
+		}
+		v := &viewer{
+			session:     j.session,
+			sess:        e.srv.Session(j.session),
+			playerID:    j.id,
+			name:        j.name,
+			seen:        make(map[uint32]uint32),
+			needHotspot: true,
+			fresh:       true,
+			codexDirty:  true,
+			needBeacon:  true,
+		}
+		e.viewers[j.session] = v
+		e.byPlayer[j.id] = v
+	}
+}
+
+func (e *Engine) drainInputs() {
+	for {
+		select {
+		case in := <-e.inputs:
+			e.applyInput(in)
+		default:
+			return
+		}
+	}
+}
+
+func (e *Engine) applyInput(in inputReq) {
+	v := e.viewers[in.session]
+	if v == nil {
+		return
+	}
+	switch in.msg.Kind {
+	case proto.KindMove:
+		e.world.Move(v.playerID, in.msg.Seq, in.msg.DX, in.msg.DY)
+		e.obs.Add(obs.CounterMoves, 1)
+	case proto.KindUse:
+		outcome, balance, ok := e.world.Use(v.playerID, in.msg.Seq)
+		if !ok {
+			e.obs.Add(obs.CounterUsesRejected, 1)
+			e.sendReliable(v.sess, proto.AppendReject(nil, proto.CUse, sim.ReasonUseCooldown))
+			return
+		}
+		e.obs.Add(obs.CounterUses, 1)
+		e.sendReliable(v.sess, proto.AppendResult(nil, in.msg.Seq, uint16(outcome), balance))
+		e.scanSpecies(v, in.msg.Seq)
+	case proto.KindLayer:
+		reason, ok := e.world.SetLayer(v.playerID, in.msg.Seq, in.msg.Layer)
+		if !ok {
+			e.sendReliable(v.sess, proto.AppendReject(nil, proto.CLayer, reason))
+		}
+	case proto.KindExt:
+		// Extensions are ignored by the core engine.
+	}
+}
+
+func (e *Engine) drainLefts() {
+	for {
+		select {
+		case id := <-e.lefts:
+			v := e.byPlayer[id]
+			if v == nil {
+				continue
+			}
+			delete(e.byPlayer, id)
+			delete(e.viewers, v.session)
+			e.world.Leave(id)
+
+			e.relBuf = e.relBuf[:0]
+			e.relBuf = proto.AppendLeave(e.relBuf, e.world.Tick(), []uint32{id})
+			e.obs.Add(obs.CounterLeaveFrames, 1)
+			for _, other := range e.viewers {
+				delete(other.seen, id)
+				e.sendReliable(other.sess, e.relBuf)
+			}
+		default:
+			return
+		}
+	}
+}
+
+// --------------------------------------------------------------- snapshots
+
+// buildSnapshot copies live players into flat arrays and counting-sorts them
+// into 25-unit cells for the AOI scan.
+func (e *Engine) buildSnapshot() {
+	n := e.world.Len()
+	e.ids = e.ids[:0]
+	e.xs = e.xs[:0]
+	e.ys = e.ys[:0]
+	e.names = e.names[:0]
+	e.moving = e.moving[:0]
+	if cap(e.ids) < n {
+		e.ids = make([]uint32, 0, n)
+		e.xs = make([]float32, 0, n)
+		e.ys = make([]float32, 0, n)
+		e.names = make([]string, 0, n)
+		e.moving = make([]bool, 0, n)
+	}
+	e.world.ForEach(func(p sim.Player) {
+		e.ids = append(e.ids, p.ID)
+		e.xs = append(e.xs, p.X)
+		e.ys = append(e.ys, p.Y)
+		e.names = append(e.names, p.Name)
+		e.moving = append(e.moving, p.DirX != 0 || p.DirY != 0)
+	})
+
+	clear(e.cellStart)
+	for i := range e.ids {
+		c := cellIndex(e.xs[i], e.ys[i])
+		e.cellStart[c+1]++
+	}
+	for c := 0; c < gridCells; c++ {
+		e.cellStart[c+1] += e.cellStart[c]
+	}
+	copy(e.cellCursor, e.cellStart[:gridCells])
+	if cap(e.items) < n {
+		e.items = make([]int32, n)
+	}
+	e.items = e.items[:n]
+	for i := range e.ids {
+		c := cellIndex(e.xs[i], e.ys[i])
+		e.items[e.cellCursor[c]] = int32(i)
+		e.cellCursor[c]++
+	}
+}
+
+// sendAll shards the viewers across the send workers and builds every
+// snapshot in parallel. Workers touch disjoint viewers and per-session
+// transport queues, so there is no shared mutable state besides atomics.
+func (e *Engine) sendAll(tick uint32, hotspotMoved bool, hx, hy float32, sendBeacon bool, beaconFlags uint8) {
+	if e.workers == 0 {
+		e.initSendWorkers()
+	}
+	if e.workers <= 1 || len(e.viewers) < 2 {
+		sc := e.scratch[0]
+		for _, v := range e.viewers {
+			e.sendView(v, sc, tick, hotspotMoved, hx, hy, sendBeacon, beaconFlags)
+		}
+		return
+	}
+	for i := range e.shards {
+		e.shards[i] = e.shards[i][:0]
+	}
+	n := 0
+	for _, v := range e.viewers {
+		w := n % e.workers
+		e.shards[w] = append(e.shards[w], v)
+		n++
+	}
+	var wg sync.WaitGroup
+	for w, vs := range e.shards {
+		if len(vs) == 0 {
+			continue
+		}
+		wg.Add(1)
+		go func(sc *viewScratch, vs []*viewer) {
+			defer wg.Done()
+			for _, v := range vs {
+				e.sendView(v, sc, tick, hotspotMoved, hx, hy, sendBeacon, beaconFlags)
+			}
+		}(e.scratch[w], vs)
+	}
+	wg.Wait()
+}
+
+// sendView builds one viewer's frames for tick. Reliable frames (INFO, LEAVE,
+// HOTSPOT) are queued first, then unreliable STATE chunks and TICK_END; the
+// transport packs reliable frames before unreliable ones in each snapshot.
+// sc is owned by the calling worker for the whole send phase.
+func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved bool, hx, hy float32, sendBeacon bool, beaconFlags uint8) {
+	p, ok := e.world.Player(v.playerID)
+	if !ok {
+		return
+	}
+
+	sc.relBuf = sc.relBuf[:0]
+	sc.unrelBuf = sc.unrelBuf[:0]
+	sc.chunk = sc.chunk[:0]
+	sc.leaveIDs = sc.leaveIDs[:0]
+
+	if v.needHotspot || hotspotMoved {
+		sc.relBuf = proto.AppendHotspot(sc.relBuf, tick, hx, hy, sim.HotspotRadius)
+		v.needHotspot = false
+	}
+
+	// Extension state travels on the reliable lane, before any INFO/LEAVE for
+	// this tick. The first view always carries the beacon and codex.
+	if sendBeacon || v.needBeacon {
+		sc.extBuf = appendBeacon(sc.extBuf[:0], e.beacon, e.stage, beaconFlags)
+		sc.relBuf = append(sc.relBuf, sc.extBuf...)
+		v.needBeacon = false
+	}
+	if v.codexDirty {
+		sc.extBuf = appendCodex(sc.extBuf[:0], &v.scan)
+		sc.relBuf = append(sc.relBuf, sc.extBuf...)
+		v.codexDirty = false
+	}
+
+	vx, vy := p.X, p.Y
+	y0 := cellCoord(vy - aoiKeep)
+	y1 := cellCoord(vy + aoiKeep)
+	for gy := y0; gy <= y1; gy++ {
+		top := float32(gy) * cellSize
+		bot := top + cellSize
+		var dy float32
+		if vy < top {
+			dy = top - vy
+		} else if vy > bot {
+			dy = vy - bot
+		}
+		if dy > aoiKeep {
+			continue
+		}
+		w := float32(math.Sqrt(float64(aoiKeep*aoiKeep-dy*dy))) + 0.01
+		x0 := cellCoord(maxf(0, vx-w))
+		x1 := cellCoord(maxf(0, vx+w))
+		row := gy * gridSide
+		a := e.cellStart[row+x0]
+		b := e.cellStart[row+x1+1]
+		for k := a; k < b; k++ {
+			q := e.items[k]
+			id := e.ids[q]
+			if id == v.playerID {
+				continue
+			}
+			dx := e.xs[q] - vx
+			dy2 := e.ys[q] - vy
+			d2 := dx*dx + dy2*dy2
+			if d2 > aoiKeep*aoiKeep {
+				continue
+			}
+			was := v.seen[id] == tick-1
+			if !was && d2 > aoi*aoi {
+				continue
+			}
+			v.seen[id] = tick
+			if !was {
+				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
+				e.obs.Add(obs.CounterInfoFrames, 1)
+				e.appendRecord(sc, tick, id, e.xs[q], e.ys[q])
+				continue
+			}
+			if d2 <= near*near || (tick+id)%farEvery == 0 {
+				e.appendRecord(sc, tick, id, e.xs[q], e.ys[q])
+			}
+		}
+	}
+	e.flushChunk(sc, tick)
+
+	for id, seenTick := range v.seen {
+		if seenTick != tick {
+			sc.leaveIDs = append(sc.leaveIDs, id)
+			delete(v.seen, id)
+		}
+	}
+	for len(sc.leaveIDs) > 0 {
+		n := min(len(sc.leaveIDs), leavePerMsg)
+		sc.relBuf = proto.AppendLeave(sc.relBuf, tick, sc.leaveIDs[:n])
+		e.obs.Add(obs.CounterLeaveFrames, 1)
+		sc.leaveIDs = sc.leaveIDs[n:]
+	}
+
+	if v.fresh || (tick+v.playerID)%speciesSnapEvery == 0 {
+		e.appendSpecies(v, sc, tick)
+		v.fresh = false
+	}
+
+	sc.unrelBuf = proto.AppendTickEnd(sc.unrelBuf, tick, p.MoveSeq, p.X, p.Y, p.Flags, p.Layer)
+
+	e.sendReliable(v.sess, sc.relBuf)
+	e.srv.SendUnreliableTo(v.sess, sc.unrelBuf)
+}
+
+// sendReliable forwards one reliable run to the transport handle.
+func (e *Engine) sendReliable(sess *net.Session, frames []byte) {
+	e.srv.SendReliableTo(sess, frames)
+}
+
+func (e *Engine) appendRecord(sc *viewScratch, tick uint32, id uint32, x, y float32) {
+	sc.chunk = binary.LittleEndian.AppendUint32(sc.chunk, id)
+	sc.chunk = proto.AppendF32(sc.chunk, x)
+	sc.chunk = proto.AppendF32(sc.chunk, y)
+	sc.chunk = append(sc.chunk, 0)
+	e.obs.Add(obs.CounterStateRecords, 1)
+	if len(sc.chunk)/proto.StateRecord >= statePerMsg {
+		e.flushChunk(sc, tick)
+	}
+}
+
+func (e *Engine) flushChunk(sc *viewScratch, tick uint32) {
+	if len(sc.chunk) == 0 {
+		return
+	}
+	sc.unrelBuf = proto.AppendState(sc.unrelBuf, tick, sc.chunk)
+	sc.chunk = sc.chunk[:0]
+	e.obs.Add(obs.CounterStateFrames, 1)
+}
+
+// appendSpecies adds the creatures within 200 units of v to the unreliable
+// run, up to 64 records per 0xA1 frame. It runs at 5 Hz per viewer.
+func (e *Engine) appendSpecies(v *viewer, sc *viewScratch, tick uint32) {
+	p, ok := e.world.Player(v.playerID)
+	if !ok {
+		return
+	}
+	sc.speciesBuf = sc.speciesBuf[:0]
+	n := 0
+	for i := range e.creatures {
+		c := &e.creatures[i]
+		dx := c.x - p.X
+		dy := c.y - p.Y
+		if dx*dx+dy*dy > speciesViewRange*speciesViewRange {
+			continue
+		}
+		sc.speciesBuf = binary.LittleEndian.AppendUint16(sc.speciesBuf, c.id)
+		sc.speciesBuf = append(sc.speciesBuf, c.kind, c.variant)
+		sc.speciesBuf = proto.AppendF32(sc.speciesBuf, c.x)
+		sc.speciesBuf = proto.AppendF32(sc.speciesBuf, c.y)
+		sc.speciesBuf = append(sc.speciesBuf, c.state, c.face)
+		e.obs.Add(obs.CounterSpeciesRecords, 1)
+		n++
+		if n == speciesPerFrame {
+			sc.unrelBuf = appendSpeciesFrame(sc.unrelBuf, tick, sc.speciesBuf)
+			e.obs.Add(obs.CounterSpeciesFrames, 1)
+			sc.speciesBuf = sc.speciesBuf[:0]
+			n = 0
+		}
+	}
+	if n > 0 {
+		sc.unrelBuf = appendSpeciesFrame(sc.unrelBuf, tick, sc.speciesBuf)
+		e.obs.Add(obs.CounterSpeciesFrames, 1)
+	}
+}
+
+// ------------------------------------------------------------------- helpers
+
+func cellCoord(v float32) int {
+	c := int(v / cellSize)
+	if c < 0 {
+		return 0
+	}
+	if c >= gridSide {
+		return gridSide - 1
+	}
+	return c
+}
+
+func cellIndex(x, y float32) int {
+	return cellCoord(y)*gridSide + cellCoord(x)
+}
+
+func maxf(a, b float32) float32 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// cleanName mirrors the reference: keep ASCII letters, digits, space, '_', '-'
+// and '.', trim, and fall back to angler<id> when empty or longer than 16
+// bytes.
+func cleanName(name string, id uint32) string {
+	var b strings.Builder
+	b.Grow(len(name))
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+			c == ' ' || c == '_' || c == '-' || c == '.' {
+			b.WriteByte(c)
+		}
+	}
+	n := strings.TrimSpace(b.String())
+	if n == "" || len(n) > 16 {
+		return "angler" + u32str(id)
+	}
+	return n
+}
+
+func u32str(v uint32) string {
+	var buf [10]byte
+	i := len(buf)
+	for {
+		i--
+		buf[i] = byte('0' + v%10)
+		v /= 10
+		if v == 0 {
+			break
+		}
+	}
+	return string(buf[i:])
+}

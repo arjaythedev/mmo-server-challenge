@@ -1,0 +1,152 @@
+# Xenofauna
+
+A cooperative alien-exploration MMO for the
+[MMO Server Challenge](https://github.com/arjaythedev/mmo-server-challenge).
+
+Astronauts land in a bioluminescent impact basin, scan three reactive species,
+fill a shared codex, follow a migrating aurora, and cooperate to charge a beacon
+for first contact.
+
+## Status
+
+Feature complete for v1 and conformant. The Go server passes the official
+200-bot check locally: every row PASS (`CONFORMANT`), with 100% tick slots,
+jitter p95 6 ms / p99 11 ms, 0 of 481,178 movement errors, 0 USE errors of
+3,784 checks, 0 protocol violations and 100% visibility across 532,830 checks. A
+second independent run is the freeze gate; both are on a 2-core laptop, so the
+official benchmark box has not been measured.
+
+The browser client is playable through the official Rust bridge: predicted
+movement, scanning, a 3 x 3 codex and the shared beacon. Species, scan cards,
+codex and beacon use server-only extension opcodes (`0xA0` to `0xFF`), so bots
+that ignore unknown opcodes are unaffected; the exact layouts are in
+`EXTENSIONS.md`.
+
+## Stack
+
+- **Server:** Go 1.26.6, no framework, 16 UDP sockets, one 20 Hz simulation
+  goroutine, custom reliable lane.
+- **Client:** vanilla HTML, CSS and JavaScript, Canvas 2D.
+- **Transport:** UDP on `PORT` through `PORT+15`, fixed core protocol plus
+  game extensions in `0xA0` through `0xFF`.
+
+## Server optimizations
+
+- One goroutine owns the world and the tick; each of the sixteen UDP sockets
+  has one reader and one writer, so nothing is shared across sockets.
+- Each socket has 4 MiB send and receive buffers, `IP_MTU_DISCOVER=IP_PMTUDISC_DO`
+  (every datagram stays under 1,400 bytes) and a 4,096-datagram writer queue.
+- The writer drains its queue with `sendmmsg` in batches of 64;
+  `XF_SEND_BATCH=0` falls back to one `sendto` per datagram. The reader drains
+  up to 64 datagrams per `recvmmsg` call with the same fallback.
+- `EndTick` packs sessions in parallel across `min(GOMAXPROCS, 8)` workers when
+  there are enough sessions to amortise the fan-out. The packer reuses each
+  session's segment, chunk and datagram scratch, so a steady-state tick does
+  not allocate per player.
+- Snapshot frames are built in parallel: viewers are sharded across
+  `min(GOMAXPROCS, 8)` workers with one scratch buffer per worker.
+- A 25-unit spatial grid partitions visibility; each viewer considers only its
+  neighbourhood and the near/far radius rules.
+- `STATE` is assembled per viewer straight from the grid and chunked at 95
+  records, so the last chunk still fits `TICK_END` in the same datagram.
+  Datagram buffers are pooled and recycled by the writer.
+- Acks ride the next tick snapshot; the reliable scheduler only wakes a session
+  for a due resend or a newly queued reliable frame, and never during a gather.
+- Reliable messages use a small ordered lane with acks, resend and a 512 KB
+  backlog cap; the rest stays fire-and-forget.
+- Extension frames are encoded once and coalesced: species at 5 Hz, beacon
+  charge at most every 0.5 s except stage changes.
+- Movement, hotspot and USE math are ported exactly from the frozen core, with
+  golden vectors in Go and JavaScript.
+
+## Build and run
+
+```bash
+./install.sh              # root, clean Ubuntu 24.04, installs Go 1.26.6
+./build.sh                # normal user, builds bin/xenofauna
+HOTSPOT_SEED=42 PORT=7000 ./run.sh
+```
+
+The server must bind UDP ports 7000 through 7015 within 30 seconds.
+
+## Test
+
+```bash
+make check
+```
+
+## Measurement
+
+The server and client both expose local telemetry; neither changes the wire
+protocol or the disabled path.
+
+- `XF_METRICS=127.0.0.1:6060` serves Prometheus text at `/metrics` and Go
+  profiles at `/debug/pprof/`.
+- `XF_HEARTBEAT=10s` is the default one-line JSON heartbeat; set `off` to
+  disable it. `SIGUSR1` writes one JSON snapshot with phase percentiles and
+  counters.
+- `make bench` runs the official bot and archives
+  `bench-results/<UTC>_<sha>/` with a manifest, bot output, metrics and logs.
+  `scripts/bench-diff.sh` compares two runs. The browser exposes
+  `window.__xfPerf` and a frame-time line in the debug overlay.
+
+Baseline on the 2-core development host, 200 bots for 120 s, telemetry on and
+conformant: server tick p50 2 ms, p95 5 ms, p99 10 ms; snapshot p50 1 ms; send
+p50 2 ms; 15% of one core; 2.7 KB/s and 24 datagrams/s per player; 0 reliable
+resends and 0 backlog.
+
+Scale probes on the same host, all with 100% visibility, 0 protocol violations
+and 0 send drops:
+
+| Bots | Server CPU | Datagrams per player per tick | Tick p95 | Missed ticks |
+|---|---|---|---|---|
+| 1,000 | 0.46 core | 1.0 | 20 ms | 0 |
+| 2,000 | 0.90 core | 1.03 | 50 to 100 ms | host-bound |
+
+At 2,000 bots the 2-core host is saturated by the server plus the bot, so wall
+jitter measures the host, not the server: three runs of the same tree produced
+5, 11 and 37 missed ticks. A 30-minute 1,000-bot soak held 20.00 Hz with 0
+missed ticks, a flat 29 MB heap, 41 goroutines, 161 GC cycles, 0 send drops and
+0 write errors. The server spent 0.455 of a core at 1,000 bots, down from 0.54
+before the post-freeze package. The meaningful figure is per-core cost, about
+0.45 of an Ivy Bridge core per 1,000 players, with traffic at the
+one-datagram-per-player-per-tick floor (206 bytes per datagram, 4.2 KB/s per
+player at that density). Ten thousand players extrapolate to roughly 4 to 5
+Ivy Bridge cores, well inside the official 8-vCPU box, and about 42 MB/s of
+egress against a 12.5 Gbps link. The official benchmark box is still
+unmeasured.
+
+The exact CI path was rehearsed in a clean `ubuntu:24.04` container:
+`install.sh` as root, `build.sh` as a normal user, `run.sh` with host
+networking, then the official 200-bot check. PASS, jitter p95 5 / p99 8 ms,
+0 of 481,052 movement errors, 100% visibility of 639,720 checks.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `cmd/xenofauna/` | process entry point |
+| `internal/proto/` | frame codec, opcodes, datagram layout |
+| `internal/net/` | sockets, handshake, sessions, reliability |
+| `internal/sim/` | world state, movement, hotspot, USE odds |
+| `internal/game/` | tick loop, AOI grid, species, scan, codex, beacon |
+| `web/` | browser client |
+| `data/core.json` | copied core numbers and USE odds |
+| `CONTRACT.md` | frozen wire contract |
+| `OWNERS.md` | file ownership for parallel work |
+| `PROGRESS.md` | daily evidence log |
+
+## Controls
+
+- `WASD` or arrows: move
+- `Space`: use / scan the nearest creature
+- `C`: codex, `Escape` closes it
+- `` ` ``: debug panel
+
+## Design documents
+
+- `CONTRACT.md`: exact wire format and bot rules.
+- `EXTENSIONS.md`: the four extension frames and species/beacon behavior.
+- `../../PLAN-v2.md`: the compressed project plan.
+- `../../research/`: research archive for the server, client, fun loop and
+  multi-agent process.
