@@ -437,3 +437,95 @@ queue high-water 198 -> 176, missed ticks 159 -> 0. The host was quieter this
 time, so the wall result is not a code claim. Heap is higher by design: with
 95% fewer collections it grows toward the 2x live-set target and stays flat
 after the ramp, which is the intended trade for a lower pause rate.
+
+## 2026-12-11
+
+### Client performance and opening pass
+
+Post-freeze work on branch `xenofauna-next`, based on `2e93969`. The official
+benchmark for `2e93969` has not produced a score yet (the first run stopped in
+infrastructure, and a maintainer re-run is pending), so the PR head stays at
+`2e93969` and these changes are not on the PR. Frozen paths have no diff from
+`2e93969`.
+
+Browser measurements use headless Chrome, software raster, 1280x800, and ran
+one at a time on the shared 2-core i7-3517U. All "after" numbers are fixed
+render scale 1.0 unless the row says adaptive. Command:
+`node /tmp/opencode/xf-web/probe-fixed.js`.
+
+| Case | Before | After | Notes |
+| --- | --- | --- | --- |
+| Full scene, dpr 1 | 23.7 fps | 30.8 fps | 1280x800 buffer |
+| Full scene, dpr 2 | 5.1 fps | 21.6 fps | DPR capped at 1.5, 1920x1200 buffer |
+| Adaptive, dpr 1, settled | n/a | 30 to 34 fps | holds renderScale 1.0 for 26 s |
+| Adaptive, dpr 2, settled | n/a | 30 to 34 fps | renderScale 0.6, 1152x720 buffer |
+| 0 avatars, no backdrop | ~34.5 fps | 34.4 fps | no regression |
+| 50 avatars | no measurable cost | 35.2 fps | |
+| 100 avatars | 19.5 fps | 36.5 fps | +87% |
+| 200 avatars | 13.1 fps | 32.6 fps | 2.5x |
+| 400 avatars | 5.5 fps | 30.6 fps | 5.6x |
+
+Renderer changes: `MAX_DPR` 1.5; refresh-aware adaptive render scale (5 s
+warm-up, downscale only when p95 exceeds `max(22 ms, p50 * 1.55)`, upscale
+when below `max(17.5 ms, p50 * 1.12)`, floor 0.75 at dpr 1 and 0.6 at retina);
+the backdrop is cached for 100 ms with a 150 ms maximum age, measured at about
+6.7 rebuilds per second; remote avatar bodies are baked per palette, zoom
+bucket and effective dpr, with 60 detailed bodies and 36 labels. The landing
+overlay draws one static frame until `WELCOME`.
+
+Functional checks with `node /tmp/opencode/xf-web/verify-interaction.js`,
+`verify-grazer.js` and `final-shots.js`:
+
+- Offline landing: `drawnFrames` stays at 1 for 2 s; the relink copy appears.
+- No console errors on desktop, portrait and landscape.
+- A no-lifeform scan shows `environmental scan: <outcome>`, then after 900 ms
+  `no lifeform in range, move closer`. The pending sequence is not dropped, so
+  a late reliable card is still accepted.
+- A successful scan of the starter grazer shows the species card (`Grazer
+  variant III` in the probe), codex 1/9, hides the objective, and does not show
+  the no-lifeform hint.
+- Touch hold on the right D-pad moved 94.9 units in 0.9 s (100 units/s).
+  The scan button sends `USE` and has a 1 s touch cooldown.
+- The starter grazer is anchored 55 units from `SpawnFor(1)` and ignores
+  hotspot drift. Desktop scan-ready was true after 4 s (nearest 44.7 units).
+  Later joiners use the core spawn spiral, so the opening scan may require a
+  short walk; the overlay hint says to move within 80 units.
+- Portrait 390x844: no page scroll, objective 100x25 fully visible before the
+  first scan, HUD 371x131, toasts start below the HUD, scan button 83x83, all
+  touch targets at least 48 px.
+- Landscape 844x390: card 134 to 216, HUD ends at 122, touch pad starts at 219;
+  no overlap. The compact card drops its redundant beacon foot on short
+  coarse-pointer screens.
+
+### Final-tree gates
+
+Command: `make check` in `submissions/xenofauna-caazzi/`.
+
+Result: fmt, build, vet, unit tests, race tests and JS tests PASS.
+
+Command: `BOT=<challenge>/target/release/tide-bot ./scripts/conformance.sh`
+(200 bots, 120 s, seed 42, UDP).
+
+Result: `CONFORMANT`, all 25 rows PASS. 200 of 200 players, jitter p95 9 ms /
+p99 12 ms (limits 50 / 100), input p95 51 ms / p99 54 ms, visibility 100%
+of 670,118 checks, 0 of 481,177 movement, ack, layer and terrain errors, 0 of
+3,437 USE errors, 0 protocol violations, USE odds within 5 sigma.
+
+Command: `PORT=7700 THREADS=2 /tmp/opencode/xf-scale/soak.sh 1800` (1,000
+bots, hold mode, 30 minutes, 60 s heartbeat).
+
+Result: PASS at 1,000 players for 30 minutes. Jitter p50 6 / p95 15 /
+p99 24 ms, input p95 58 ms, visibility 100% of 38,394,165 checks, 36,021,435
+moves and 267,611 USE, 46% of chasers at the hotspot, odds PASS. 4 missed
+ticks over about 40,040 slots (0.01%) and 18,578 late ticks, within the bot's
+tolerance. Server CPU 811 s over 2,002 s (0.41 core); heap sampled at 21 to
+38 MB during the run, 39 to 41 goroutines, backlog below 27 KB and oldest
+inflight at 97 ms. RSS was 60 to 63 MB during the run and peaked at 127 MB in
+the final sample after the bot disconnected; heap was 95 MB in that idle
+sample.
+
+The client and species changes are local commits on `xenofauna-next` only.
+Pushing them and updating PR #12 waits for the official `2e93969` score. The
+species changes (`starter` grazer anchor and strider flee speed) remain behind
+the decision gate from the plan: if the first official score is below 10,000,
+hold them and ship the client-only fixes.
