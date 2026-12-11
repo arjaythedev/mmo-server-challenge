@@ -34,7 +34,17 @@
   const STEP = 5;              // 100 units/s / 20 ticks
   const INTERP_MS = 100;       // two snapshots of view delay
   const SNAP_DISTANCE = 80;    // corrections beyond this snap instead of decay
-  const MAX_DPR = 2;
+  const MAX_DPR = 1.5;
+  const MIN_RENDER_SCALE = 0.6;      // retina floor: 0.9 effective dpr
+  const MIN_RENDER_SCALE_1X = 0.75;  // dpr 1 floor keeps text and sprites crisp
+  const MAX_RENDER_SCALE = 1.0;
+  const SCALE_DOWN_STEP = 0.1;
+  const SCALE_UP_STEP = 0.05;
+  const SCALE_DOWN_P95 = 22;   // ms, reduce after two samples
+  const SCALE_UP_P95 = 17.5;   // ms, raise after four samples
+  const SCALE_DOWN_SAMPLES = 2;
+  const SCALE_UP_SAMPLES = 4;
+  const SCALE_WARMUP_MS = 5000; // ignore the first seconds after welcome
   const MOVE_EVERY_MS = 50;    // 20 Hz MOVE cadence
   const MAX_PENDING = 240;
   const CALLSIGN_KEY = 'xenofauna.callsign';
@@ -73,6 +83,10 @@
   let rttP50 = 0;
   let rttP95 = 0;
   let perfAcc = 0;
+  let drawnFrames = 0;
+  let staticOverlayDrawn = false;
+  let scaleDownStreak = 0;
+  let scaleUpStreak = 0;
 
   function percentile(sorted, n, q) {
     if (!n) return 0;
@@ -117,10 +131,15 @@
   const canvas = byId('world');
   const ctx = canvas.getContext('2d', { alpha: false });
 
-  const view = { w: 1, h: 1, dpr: 1, zoom: 1 };
+  const view = { w: 1, h: 1, dpr: 1, baseDpr: 1, zoom: 1 };
   const cam = { x: WORLD / 2, y: WORLD / 2 };
   let bgGrad = null;
   let stars = [];
+
+  let renderScale = MAX_RENDER_SCALE;
+  let scalePending = false;
+  let bufferW = 0;
+  let bufferH = 0;
 
   const zoomNow = () => view.zoom;
   const w2sx = (wx) => (wx - cam.x) * view.zoom + view.w / 2;
@@ -156,19 +175,50 @@
       bgGrad.addColorStop(0.78, '#050716');
       bgGrad.addColorStop(1, '#02010a');
     }
+    invalidateBackdrop();
   }
 
   function resize() {
     view.w = Math.max(1, window.innerWidth);
     view.h = Math.max(1, window.innerHeight);
-    view.dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
-    canvas.width = Math.max(1, Math.floor(view.w * view.dpr));
-    canvas.height = Math.max(1, Math.floor(view.h * view.dpr));
-    canvas.style.width = view.w + 'px';
-    canvas.style.height = view.h + 'px';
+    view.baseDpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
     view.zoom = clamp(Math.min(view.w, view.h) / 900, 0.55, 1.5);
     buildStars();
     buildBgGrad();
+    applyRenderScale();
+  }
+
+  // The CSS size and view.w/view.h stay fixed here; only the backing buffer
+  // and the device transform change. Stars and zoom are untouched.
+  function applyRenderScale() {
+    scalePending = false;
+    staticOverlayDrawn = false;
+    view.dpr = view.baseDpr * renderScale;
+    bufferW = Math.max(1, Math.floor(view.w * view.dpr));
+    bufferH = Math.max(1, Math.floor(view.h * view.dpr));
+    canvas.width = bufferW;
+    canvas.height = bufferH;
+    canvas.style.width = view.w + 'px';
+    canvas.style.height = view.h + 'px';
+    invalidateBackdrop(true);
+    invalidateAvatars();
+  }
+
+  // ---- backdrop cache -----------------------------------------------------
+  // One opaque offscreen composite (gradient, aurora, contacted palette,
+  // stars) rebuilt at most every 150 ms for the slow aurora drift.
+
+  const BG_MAX_AGE_MS = 150;
+  let bgCanvas = null;
+  let bgCtx = null;
+  let bgDirty = true;
+  let bgForce = false;
+  let bgBuiltAt = -Infinity;
+  let backdropBuilds = 0;
+
+  function invalidateBackdrop(force) {
+    bgDirty = true;
+    if (force) bgForce = true;
   }
 
   // ---- baked glow sprites -------------------------------------------------
@@ -307,6 +357,7 @@
   let pingEwma = null;
   let welcomed = false;
   let everWelcomed = false;
+  let firstWelcomeAt = -1;
   let connState = 'linking';
   let reconnectAttempts = 0;
   let reconnectAt = 0;
@@ -320,6 +371,8 @@
 
   const creatures = new Map(); // id -> { id, kind, variant, state, face, samples: [{tick,x,y}], seen }
   const sentUses = new Map();  // USE seq -> send time, gates 0xA2 cards
+  const SCAN_HINT_MS = 900;
+  const useHints = new Map();  // USE seq -> hint timeout id, cancelled by a card
   const codex = [];
   for (let k = 0; k < 3; k++) {
     for (let v = 0; v < 3; v++) {
@@ -328,6 +381,7 @@
   }
   let codexOpen = false;
   let codexCount = 0;
+  let objectiveShown = false;
   let codexDirty = true;
   let cells = []; // DOM codex cells, built once
 
@@ -383,6 +437,7 @@
     beaconStage: byId('beacon-stage'),
     beaconFill: byId('beacon-fill'),
     codexCount: byId('codex-count'),
+    objective: byId('objective'),
     scanCard: byId('scan-card'),
     scanSpecies: byId('scan-species'),
     scanVariant: byId('scan-variant'),
@@ -445,9 +500,16 @@
     setDot(ui.overlayDot, kind);
     if (ui.linkBanner) ui.linkBanner.hidden = !(everWelcomed && !welcomed && connState === 'offline');
     if (ui.overlayHint) {
-      ui.overlayHint.innerHTML = connState === 'offline'
-        ? 'Bridge not answering yet. Retrying with capped backoff.'
-        : 'Retrying automatically. <kbd>WASD</kbd> or arrows to move, <kbd>space</kbd> to use once linked.';
+      const touch = (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) ||
+        (typeof window !== 'undefined' && window.matchMedia &&
+          window.matchMedia('(pointer: coarse)').matches);
+      if (connState === 'offline') {
+        ui.overlayHint.innerHTML = 'Bridge not answering yet. Retrying with capped backoff.';
+      } else if (!welcomed) {
+        ui.overlayHint.innerHTML = touch
+          ? 'Linking. Use the pad to move within 80 units, then tap scan.'
+          : 'Linking. <kbd>WASD</kbd> or arrows to move; walk within 80 units, then <kbd>space</kbd> to scan a lifeform.';
+      }
     }
   }
 
@@ -535,6 +597,8 @@
       remote.clear();
       creatures.clear();
       sentUses.clear();
+      clearUseHints();
+      releaseAll();
       updateConnUI();
       scheduleReconnect();
     };
@@ -721,12 +785,28 @@
     beacon.charge = clamp(msg.beacon | 0, 0, 1000);
   }
 
+  function clearUseHint(seq) {
+    const id = useHints.get(seq);
+    if (id !== undefined) {
+      window.clearTimeout(id);
+      useHints.delete(seq);
+    }
+  }
+
+  function clearUseHints() {
+    useHints.forEach(function (id) {
+      window.clearTimeout(id);
+    });
+    useHints.clear();
+  }
+
   function onScanCard(payload, now) {
     if (!payload || payload.length < 11) return;
     const dv = payloadView(payload);
     const seq = dv.getUint32(0, true);
     // Ignore cards for USE sequences this client never sent (or already saw).
     if (!sentUses.has(seq)) return;
+    clearUseHint(seq);
     sentUses.delete(seq);
 
     const msg = {
@@ -853,6 +933,7 @@
     names.clear();
     creatures.clear();
     sentUses.clear();
+    clearUseHints();
     scanCard.until = 0;
     if (ui.scanCard) ui.scanCard.hidden = true;
     nearestCreature = null;
@@ -867,7 +948,9 @@
     recomputeCodexCount();
     codexDirty = true;
 
+    if (!everWelcomed) firstWelcomeAt = now;
     welcomed = true;
+    staticOverlayDrawn = false;
     connState = 'online';
     reconnectAttempts = 0;
     everWelcomed = true;
@@ -926,7 +1009,18 @@
       const high = m.outcome >= 2;
       burst(me.predX + me.offsetX, me.predY + me.offsetY, high ? 2 : 0);
     }
-    toast('scan: ' + outcome, m.outcome >= 2 ? 'warn' : 'good');
+    toast('environmental scan: ' + outcome, m.outcome >= 2 ? 'warn' : 'good');
+    if (sentUses.has(m.seq)) {
+      clearUseHint(m.seq);
+      const seq = m.seq;
+      useHints.set(seq, window.setTimeout(function () {
+        useHints.delete(seq);
+        if (!sentUses.has(seq)) return;
+        // Keep the sequence pending: a reliable scan card that arrives after
+        // this hint must still be accepted instead of being dropped.
+        toast('no lifeform in range, move closer', 'warn');
+      }, SCAN_HINT_MS));
+    }
   }
 
   function onHotspot(m) {
@@ -1014,14 +1108,17 @@
     ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1,
   };
   const pressed = new Set();
+  const touchDirs = new Set();   // direction names held by touch pointers
+  const touchPointers = new Map(); // pointerId -> direction name
+  let useReadyAt = 0;            // touch scan cooldown deadline (ms)
 
   function readDir() {
     let dx = 0;
     let dy = 0;
-    if (pressed.has('KeyD') || pressed.has('ArrowRight')) dx += 1;
-    if (pressed.has('KeyA') || pressed.has('ArrowLeft')) dx -= 1;
-    if (pressed.has('KeyS') || pressed.has('ArrowDown')) dy += 1;
-    if (pressed.has('KeyW') || pressed.has('ArrowUp')) dy -= 1;
+    if (pressed.has('KeyD') || pressed.has('ArrowRight') || touchDirs.has('right')) dx += 1;
+    if (pressed.has('KeyA') || pressed.has('ArrowLeft') || touchDirs.has('left')) dx -= 1;
+    if (pressed.has('KeyS') || pressed.has('ArrowDown') || touchDirs.has('down')) dy += 1;
+    if (pressed.has('KeyW') || pressed.has('ArrowUp') || touchDirs.has('up')) dy -= 1;
     if (dx !== 0 && dy !== 0) {
       dx *= Math.SQRT1_2;
       dy *= Math.SQRT1_2;
@@ -1079,14 +1176,14 @@
   }
 
   function sendUse() {
-    if (!canSend() || codexOpen) return;
-    if (ws.bufferedAmount > 65536) return;
+    if (!canSend() || codexOpen) return false;
+    if (ws.bufferedAmount > 65536) return false;
     useSeq = (useSeq + 1) >>> 0;
     if (useSeq === 0) useSeq = 1;
     try {
       ws.send(proto.encodeUse(useSeq));
     } catch (err) {
-      return;
+      return false;
     }
     sentUses.set(useSeq, nowMs());
     if (sentUses.size > 32) {
@@ -1094,6 +1191,7 @@
       if (!first.done) sentUses.delete(first.value);
     }
     spawnScanPulse();
+    return true;
   }
 
   function spawnScanPulse() {
@@ -1130,8 +1228,67 @@
     }
   }
 
+  function releaseTouchPointer(pointerId) {
+    const dir = touchPointers.get(pointerId);
+    if (dir === undefined) return;
+    touchPointers.delete(pointerId);
+    let stillHeld = false;
+    touchPointers.forEach(function (d) {
+      if (d === dir) stillHeld = true;
+    });
+    if (!stillHeld) touchDirs.delete(dir);
+    const cur = readDir();
+    if (cur[0] === 0 && cur[1] === 0) sendZero();
+    else inputTick();
+  }
+
+  function bindTouchControls() {
+    const controls = byId('touch-controls');
+    if (!controls) return;
+
+    controls.addEventListener('contextmenu', function (e) {
+      e.preventDefault();
+    });
+
+    const moveButtons = controls.querySelectorAll('[data-move]');
+    for (let i = 0; i < moveButtons.length; i++) {
+      const btn = moveButtons[i];
+      const dir = btn.getAttribute('data-move');
+      if (!dir) continue;
+
+      btn.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        if (btn.setPointerCapture) {
+          try { btn.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ }
+        }
+        touchPointers.set(e.pointerId, dir);
+        touchDirs.add(dir);
+        inputTick();
+      });
+
+      const release = function (e) {
+        releaseTouchPointer(e.pointerId);
+      };
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointercancel', release);
+      btn.addEventListener('lostpointercapture', release);
+    }
+
+    const useButtons = controls.querySelectorAll('[data-use]');
+    for (let i = 0; i < useButtons.length; i++) {
+      const btn = useButtons[i];
+      btn.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        if (nowMs() < useReadyAt) return;
+        if (sendUse()) useReadyAt = nowMs() + 1000;
+      });
+    }
+  }
+
   function releaseAll() {
     pressed.clear();
+    touchDirs.clear();
+    touchPointers.clear();
     sendZero();
   }
 
@@ -1191,6 +1348,8 @@
     }
     if (open) {
       pressed.clear();
+      touchDirs.clear();
+      touchPointers.clear();
       sendZero();
       if (codexDirty) renderCodex();
     }
@@ -1864,41 +2023,52 @@
 
   // ---- rendering ----------------------------------------------------------
 
-  function drawBackdrop(now) {
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = bgGrad || '#050318';
-    ctx.fillRect(0, 0, view.w, view.h);
+  function buildBackdrop(now) {
+    if (!bgCanvas) {
+      bgCanvas = document.createElement('canvas');
+      bgCtx = bgCanvas.getContext('2d', { alpha: false });
+    }
+    if (bgCanvas.width !== bufferW || bgCanvas.height !== bufferH) {
+      bgCanvas.width = bufferW;
+      bgCanvas.height = bufferH;
+    }
+    const g = bgCtx;
+    const dpr = view.dpr;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.fillStyle = bgGrad || '#050318';
+    g.fillRect(0, 0, view.w, view.h);
 
     // Soft aurora bands, baked radial sprites stretched wide.
     const teal = getGlow(PALETTE[0].rgb);
     const magenta = getGlow(PALETTE[1].rgb);
     const t = now * 0.00006;
-    ctx.globalCompositeOperation = 'lighter';
+    g.globalCompositeOperation = 'lighter';
     for (let b = 0; b < 3; b++) {
       const ax = view.w * (0.22 + b * 0.3) + Math.sin(t + b * 1.7) * view.w * 0.1;
       const ay = view.h * (0.1 + b * 0.045) + Math.sin(t * 1.3 + b) * 22;
       const dw = view.w * (0.82 - b * 0.13);
       const dh = view.h * 0.34;
-      ctx.globalAlpha = 0.05 + 0.014 * b;
-      ctx.drawImage(teal, ax - dw / 2, ay - dh / 2, dw, dh);
-      ctx.globalAlpha = 0.03 + 0.012 * b;
-      ctx.drawImage(magenta, ax - dw * 0.4, ay + dh * 0.08, dw * 0.68, dh * 0.8);
+      g.globalAlpha = 0.05 + 0.014 * b;
+      g.drawImage(teal, ax - dw / 2, ay - dh / 2, dw, dh);
+      g.globalAlpha = 0.03 + 0.012 * b;
+      g.drawImage(magenta, ax - dw * 0.4, ay + dh * 0.08, dw * 0.68, dh * 0.8);
     }
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
 
     if (contacted) {
       // Contacted palette: warmer aurora surge settled into the sky.
       const amber = getGlow(PALETTE[2].rgb);
       const violet = getGlow(SPECIES[1].colors[1].rgb);
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = 0.055;
-      ctx.drawImage(amber, view.w * 0.12, view.h * 0.02, view.w * 0.8, view.h * 0.34);
-      ctx.globalAlpha = 0.05;
-      ctx.drawImage(violet, view.w * 0.3, view.h * 0.1, view.w * 0.7, view.h * 0.3);
-      ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = 'source-over';
+      g.globalCompositeOperation = 'lighter';
+      g.globalAlpha = 0.055;
+      g.drawImage(amber, view.w * 0.12, view.h * 0.02, view.w * 0.8, view.h * 0.34);
+      g.globalAlpha = 0.05;
+      g.drawImage(violet, view.w * 0.3, view.h * 0.1, view.w * 0.7, view.h * 0.3);
+      g.globalAlpha = 1;
+      g.globalCompositeOperation = 'source-over';
     }
 
     // Parallax starfield.
@@ -1912,11 +2082,35 @@
       if (x < 0) x += w;
       y %= h;
       if (y < 0) y += h;
-      ctx.globalAlpha = s.a * (0.62 + 0.38 * Math.sin(now * 0.0011 + s.phase));
-      ctx.fillStyle = s.hue;
-      ctx.fillRect(x, y, s.r, s.r);
+      g.globalAlpha = s.a * (0.62 + 0.38 * Math.sin(now * 0.0011 + s.phase));
+      g.fillStyle = s.hue;
+      g.fillRect(x, y, s.r, s.r);
     }
+    g.globalAlpha = 1;
+
+    bgDirty = false;
+    bgForce = false;
+    bgBuiltAt = now;
+    backdropBuilds++;
+  }
+
+  function ensureBackdrop(now) {
+    if (!bgCanvas || bgCanvas.width !== bufferW || bgCanvas.height !== bufferH) {
+      invalidateBackdrop(true);
+    }
+    // Explicit invalidation (resize, scale, palette) bypasses the budget.
+    // Camera motion and the aurora are sampled by the 10 Hz tick, so a moving
+    // player or a still one both rebuild at most every BG_MAX_AGE_MS.
+    if (bgForce || bgDirty || now - bgBuiltAt >= BG_MAX_AGE_MS) {
+      buildBackdrop(now);
+    }
+  }
+
+  function drawBackdrop(now) {
+    ensureBackdrop(now);
+    ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
+    ctx.drawImage(bgCanvas, 0, 0, view.w, view.h);
   }
 
   function drawWorld(now) {
@@ -2004,68 +2198,125 @@
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  function drawAvatar(sx, sy, pal, isSelf, now) {
-    const z = zoomNow();
-    const r = (isSelf ? 10 : 8.5) * clamp(z, 0.62, 1.3);
+  function drawAvatarBody(g, sx, sy, r, pal) {
+    // Ground shadow.
+    g.fillStyle = 'rgba(0,0,0,0.38)';
+    g.beginPath();
+    g.ellipse(sx, sy + r * 0.72, r * 0.72, r * 0.28, 0, 0, Math.PI * 2);
+    g.fill();
+
+    // Backpack and life-support tank silhouette.
+    g.fillStyle = '#0a132a';
+    g.strokeStyle = pal.css;
+    g.lineWidth = 1.2;
+    g.beginPath();
+    g.ellipse(sx, sy + r * 0.34, r * 0.46, r * 0.36, 0, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+
+    // Body.
+    g.fillStyle = '#0b142c';
+    g.strokeStyle = pal.css;
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.ellipse(sx, sy + r * 0.08, r * 0.52, r * 0.6, 0, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+
+    // Arms.
+    g.fillStyle = pal.css;
+    g.globalAlpha = 0.8;
+    g.beginPath();
+    g.arc(sx - r * 0.6, sy + r * 0.08, r * 0.15, 0, Math.PI * 2);
+    g.arc(sx + r * 0.6, sy + r * 0.08, r * 0.15, 0, Math.PI * 2);
+    g.fill();
+    g.globalAlpha = 1;
+
+    // Helmet and visor.
+    g.fillStyle = '#0d1a33';
+    g.strokeStyle = pal.css;
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.arc(sx, sy - r * 0.44, r * 0.5, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+
+    g.fillStyle = pal.css;
+    g.beginPath();
+    g.arc(sx, sy - r * 0.46, r * 0.2, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.9)';
+    g.beginPath();
+    g.arc(sx - r * 0.05, sy - r * 0.51, r * 0.07, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // ---- baked avatar bodies ------------------------------------------------
+  // Remote bodies are static per palette, zoom bucket, and effective dpr. The
+  // glow stays a separate drawImage and the self ring stays live.
+
+  let avatarCache = new Map();
+  let avatarEpoch = -1;
+  let avatarBucket = -1;
+
+  function zoomBucket(z) {
+    return Math.round(clamp(z, 0.62, 1.3) * 20);
+  }
+
+  function invalidateAvatars() {
+    avatarCache = new Map();
+    avatarEpoch = -1;
+    avatarBucket = -1;
+  }
+
+  function avatarDprEpoch() {
+    return Math.round(view.dpr * 1000);
+  }
+
+  function bakeAvatar(pal, z) {
+    const r = 8.5 * clamp(z, 0.62, 1.3);
+    const half = r * 1.2 + 3;             // CSS units around the centre
+    const dpr = view.dpr;
+    const size = Math.max(8, Math.ceil(half * 2 * dpr));
+    const cv = document.createElement('canvas');
+    cv.width = size;
+    cv.height = size;
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawAvatarBody(g, size / dpr / 2, size / dpr / 2, r, pal);
+    return { cv: cv, half: half };
+  }
+
+  function getBakedAvatar(pal, z) {
+    const epoch = avatarDprEpoch();
+    const bucket = zoomBucket(z);
+    if (epoch !== avatarEpoch || bucket !== avatarBucket) {
+      avatarCache = new Map();
+      avatarEpoch = epoch;
+      avatarBucket = bucket;
+    }
+    let sprite = avatarCache.get(pal.rgb);
+    if (sprite) return sprite;
+    sprite = bakeAvatar(pal, z);
+    avatarCache.set(pal.rgb, sprite);
+    return sprite;
+  }
+
+  function drawAvatarGlow(sx, sy, pal, r, isSelf) {
     const glow = getGlow(pal.rgb);
     const gs = r * 6;
-
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = isSelf ? 0.55 : 0.38;
     ctx.drawImage(glow, sx - gs / 2, sy - gs / 2, gs, gs);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
+  }
 
-    // Ground shadow.
-    ctx.fillStyle = 'rgba(0,0,0,0.38)';
-    ctx.beginPath();
-    ctx.ellipse(sx, sy + r * 0.72, r * 0.72, r * 0.28, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Backpack and life-support tank silhouette.
-    ctx.fillStyle = '#0a132a';
-    ctx.strokeStyle = pal.css;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.ellipse(sx, sy + r * 0.34, r * 0.46, r * 0.36, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Body.
-    ctx.fillStyle = '#0b142c';
-    ctx.strokeStyle = pal.css;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.ellipse(sx, sy + r * 0.08, r * 0.52, r * 0.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Arms.
-    ctx.fillStyle = pal.css;
-    ctx.globalAlpha = 0.8;
-    ctx.beginPath();
-    ctx.arc(sx - r * 0.6, sy + r * 0.08, r * 0.15, 0, Math.PI * 2);
-    ctx.arc(sx + r * 0.6, sy + r * 0.08, r * 0.15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-
-    // Helmet and visor.
-    ctx.fillStyle = '#0d1a33';
-    ctx.strokeStyle = pal.css;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.arc(sx, sy - r * 0.44, r * 0.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = pal.css;
-    ctx.beginPath();
-    ctx.arc(sx, sy - r * 0.46, r * 0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.beginPath();
-    ctx.arc(sx - r * 0.05, sy - r * 0.51, r * 0.07, 0, Math.PI * 2);
-    ctx.fill();
+  function drawAvatar(sx, sy, pal, isSelf, now) {
+    const z = zoomNow();
+    const r = (isSelf ? 10 : 8.5) * clamp(z, 0.62, 1.3);
+    drawAvatarGlow(sx, sy, pal, r, isSelf);
+    drawAvatarBody(ctx, sx, sy, r, pal);
 
     if (isSelf) {
       ctx.save();
@@ -2080,10 +2331,69 @@
     }
   }
 
+  function drawAvatarBaked(sx, sy, pal) {
+    const z = zoomNow();
+    const r = 8.5 * clamp(z, 0.62, 1.3);
+    drawAvatarGlow(sx, sy, pal, r, false);
+    const sprite = getBakedAvatar(pal, z);
+    const half = sprite.half;
+    ctx.drawImage(sprite.cv, sx - half, sy - half, half * 2, half * 2);
+  }
+
+  // Cheap far-avatar stand-in: cached glow plus a filled dot.
+  function drawAvatarSimple(sx, sy, pal) {
+    const z = zoomNow();
+    const r = 8.5 * clamp(z, 0.62, 1.3);
+    drawAvatarGlow(sx, sy, pal, r, false);
+    ctx.fillStyle = pal.css;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   let labelCount = 0;
+  let avatarsDetailed = 0;
+  let avatarsSimple = 0;
+
+  // Reused on-screen remote scratch arrays. Grown only when the peak changes,
+  // so the hot path allocates no per-remote records.
+  const DETAIL_LIMIT = 60;
+  let rvP = new Array(0);
+  let rvX = new Float64Array(0);
+  let rvY = new Float64Array(0);
+  let rvD = new Float64Array(0);
+  let rvIdx = new Int32Array(0);
+  let rvCap = 0;
+
+  function growRemoteDraw(need) {
+    if (need <= rvCap) return;
+    let cap = rvCap || 64;
+    while (cap < need) cap *= 2;
+    rvCap = cap;
+    rvP = new Array(cap);
+    rvX = new Float64Array(cap);
+    rvY = new Float64Array(cap);
+    rvD = new Float64Array(cap);
+    rvIdx = new Array(cap);
+    for (let i = 0; i < cap; i++) rvIdx[i] = i;
+  }
+
+  function remoteDistCompare(a, b) {
+    return rvD[a] - rvD[b];
+  }
+
+  function drawRemoteLabel(label, sx, sy, z) {
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(2,4,12,0.8)';
+    ctx.strokeText(label, sx, sy - 13 * clamp(z, 0.62, 1.3));
+    ctx.fillStyle = '#cfe0ff';
+    ctx.fillText(label, sx, sy - 13 * clamp(z, 0.62, 1.3));
+  }
 
   function drawPlayers(now) {
     playersDrawn = 0;
+    avatarsDetailed = 0;
+    avatarsSimple = 0;
     const rx = me.hasPos ? me.predX + me.offsetX : WORLD / 2;
     const ry = me.hasPos ? me.predY + me.offsetY : WORLD / 2;
     const z = zoomNow();
@@ -2102,6 +2412,7 @@
       if (sx > -margin && sx < view.w + margin && sy > -margin && sy < view.h + margin) {
         drawAvatar(sx, sy, PALETTE[0], true, now);
         playersDrawn++;
+        avatarsDetailed++;
         const label = me.name;
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(2,4,12,0.8)';
@@ -2112,6 +2423,9 @@
       }
     }
 
+    // Gather visible remotes once. sampleOut is shared, so copy now.
+    if (rvCap < remote.size) growRemoteDraw(remote.size);
+    let n = 0;
     for (const p of remote.values()) {
       if (!p.samples.length) continue;
       if (!sampleRemote(p, now, sampleOut)) continue;
@@ -2120,18 +2434,51 @@
       const sy = w2sy(sampleOut.y);
       if (sx < -margin || sx > view.w + margin || sy < -margin || sy > view.h + margin) continue;
 
-      const pal = PALETTE[p.color % PALETTE.length];
-      drawAvatar(sx, sy, pal, false, now);
-      playersDrawn++;
+      rvP[n] = p;
+      rvX[n] = sx;
+      rvY[n] = sy;
+      rvD[n] = Math.hypot(sampleOut.x - rx, sampleOut.y - ry);
+      n++;
+    }
 
-      const dist = Math.hypot(sampleOut.x - rx, sampleOut.y - ry);
-      if (labels < MAX_LABELS && dist < 950) {
-        const label = names.get(p.id) || ('SIG-' + p.id);
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(2,4,12,0.8)';
-        ctx.strokeText(label, sx, sy - 13 * clamp(z, 0.62, 1.3));
-        ctx.fillStyle = '#cfe0ff';
-        ctx.fillText(label, sx, sy - 13 * clamp(z, 0.62, 1.3));
+    const lodSort = n > DETAIL_LIMIT;
+    const labelSort = n > MAX_LABELS;
+    if (lodSort || labelSort) {
+      // Sort only the first n indices; refilling is O(n) and allocation free.
+      rvIdx.length = n;
+      for (let i = 0; i < n; i++) rvIdx[i] = i;
+      rvIdx.sort(remoteDistCompare);
+    }
+
+    // Far stand-ins first, then the nearest full bodies on top.
+    if (lodSort) {
+      for (let i = n - 1; i >= DETAIL_LIMIT; i--) {
+        const k = rvIdx[i];
+        drawAvatarSimple(rvX[k], rvY[k], PALETTE[rvP[k].color % PALETTE.length]);
+        avatarsSimple++;
+        playersDrawn++;
+      }
+    }
+    const detailedEnd = lodSort ? DETAIL_LIMIT : n;
+    for (let i = 0; i < detailedEnd; i++) {
+      const k = lodSort ? rvIdx[i] : i;
+      drawAvatarBaked(rvX[k], rvY[k], PALETTE[rvP[k].color % PALETTE.length]);
+      avatarsDetailed++;
+      playersDrawn++;
+    }
+
+    // Labels prefer the nearest avatars and keep the MAX_LABELS cap.
+    if (labelSort) {
+      for (let i = 0; i < n && labels < MAX_LABELS; i++) {
+        const k = rvIdx[i];
+        if (rvD[k] >= 950) break;
+        drawRemoteLabel(names.get(rvP[k].id) || ('SIG-' + rvP[k].id), rvX[k], rvY[k], z);
+        labels++;
+      }
+    } else {
+      for (let k = 0; k < n && labels < MAX_LABELS; k++) {
+        if (rvD[k] >= 950) continue;
+        drawRemoteLabel(names.get(rvP[k].id) || ('SIG-' + rvP[k].id), rvX[k], rvY[k], z);
         labels++;
       }
     }
@@ -2140,6 +2487,8 @@
   }
 
   function draw(now) {
+    if (!welcomed && staticOverlayDrawn) return;
+    drawnFrames++;
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -2148,6 +2497,7 @@
     drawCreatures(now);
     drawParticles();
     drawPlayers(now);
+    if (!welcomed) staticOverlayDrawn = true;
   }
 
   // ---- HUD ----------------------------------------------------------------
@@ -2157,6 +2507,56 @@
   let fps = 60;
   let fpsAcc = 0;
   let fpsFrames = 0;
+
+  function landingOverlayVisible() {
+    return !!ui.overlay && !ui.overlay.classList.contains('is-hidden');
+  }
+
+  function minRenderScale() {
+    return view.baseDpr > 1.25 ? MIN_RENDER_SCALE : MIN_RENDER_SCALE_1X;
+  }
+
+  function setRenderScale(next) {
+    const clamped = Math.round(clamp(next, minRenderScale(), MAX_RENDER_SCALE) * 100) / 100;
+    if (clamped === renderScale) return;
+    renderScale = clamped;
+    // Applied at the top of the next frame so the buffer swap never blanks a
+    // frame that was already drawn.
+    scalePending = true;
+  }
+
+  function adaptRenderScale() {
+    if (!everWelcomed || document.hidden || landingOverlayVisible() ||
+        firstWelcomeAt < 0 || nowMs() - firstWelcomeAt < SCALE_WARMUP_MS) {
+      scaleDownStreak = 0;
+      scaleUpStreak = 0;
+      return;
+    }
+    // Compare the tail against the observed median as well as the absolute
+    // floors. A refresh-capped page (30 Hz low-power mode, software raster)
+    // has p50 = p95 = 33.3 ms; it is already presenting every frame it can,
+    // so lowering the render scale would only blur the scene.
+    const downLimit = Math.max(SCALE_DOWN_P95, frameP50 * 1.55);
+    const upLimit = Math.max(SCALE_UP_P95, frameP50 * 1.12);
+    if (frameP95 > downLimit && renderScale > minRenderScale()) {
+      scaleDownStreak++;
+      scaleUpStreak = 0;
+      if (scaleDownStreak >= SCALE_DOWN_SAMPLES) {
+        scaleDownStreak = 0;
+        setRenderScale(renderScale - SCALE_DOWN_STEP);
+      }
+    } else if (frameP95 < upLimit && renderScale < MAX_RENDER_SCALE) {
+      scaleUpStreak++;
+      scaleDownStreak = 0;
+      if (scaleUpStreak >= SCALE_UP_SAMPLES) {
+        scaleUpStreak = 0;
+        setRenderScale(renderScale + SCALE_UP_STEP);
+      }
+    } else {
+      scaleDownStreak = 0;
+      scaleUpStreak = 0;
+    }
+  }
 
   function updatePerf() {
     const n = frameFilled;
@@ -2185,6 +2585,8 @@
       rttP95 = 0;
     }
 
+    adaptRenderScale();
+
     window.__xfPerf = {
       ts: Date.now(),
       fps: Math.round(fps),
@@ -2197,6 +2599,13 @@
       creaturesDrawn: creatureDrawn,
       labels: labelCount,
       creatures: creatures.size,
+      renderScale: renderScale,
+      bufferW: bufferW,
+      bufferH: bufferH,
+      drawnFrames: drawnFrames,
+      backdropBuilds: backdropBuilds,
+      avatarsDetailed: avatarsDetailed,
+      avatarsSimple: avatarsSimple,
       pendingMoves: pending.length,
       rttP50: Math.round(rttP50 * 10) / 10,
       rttP95: Math.round(rttP95 * 10) / 10,
@@ -2255,6 +2664,12 @@
         (beacon.stage === 2 ? ' is-contact' : beacon.stage === 1 ? ' is-resonant' : '');
     }
     if (ui.codexCount) ui.codexCount.textContent = codexCount + '/9';
+
+    const showObjective = welcomed && codexCount === 0;
+    if (showObjective !== objectiveShown) {
+      objectiveShown = showObjective;
+      if (ui.objective) ui.objective.hidden = !showObjective;
+    }
 
     if (ui.scanReady) {
       const show = !!nearestScannable && !codexOpen;
@@ -2346,6 +2761,7 @@
     spawnTrail(dt);
     updateParticles(dt);
     pruneRemotes(dt, now);
+    if (scalePending) applyRenderScale();
     draw(now);
     updateHud(now, dt);
 
@@ -2368,6 +2784,7 @@
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  bindTouchControls();
   window.addEventListener('blur', releaseAll);
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) releaseAll();
