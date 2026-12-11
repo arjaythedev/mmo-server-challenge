@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ABYSS — night ocean MMO</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="overlay"></canvas>
+<div id="hud">
+  <div id="status">connecting…</div>
+  <div id="stats"><span id="ore">◈ 0</span><span id="crew"></span><span id="hp"></span></div>
+  <div id="tick"></div>
+</div>
+<canvas id="minimap" width="150" height="150"></canvas>
+<div id="atlas" class="hidden"><h3>ATLAS — richest divers</h3><ol id="atlas_list"></ol></div>
+<div id="feed"></div>
+<div id="chat"><div id="chat_log"></div><input id="chat_in" maxlength="120" placeholder="Enter to sonar…" autocomplete="off"></div>
+<div id="help">WASD move · T harvest · E siphon · Q stake · Tab atlas · Enter sonar · wheel zoom · M mute</div>
+<script src="hash.js"></script>
+<script src="audio.js"></script>
+<script src="net.js"></script>
+<script src="render.js"></script>
+</body>
+</html>
