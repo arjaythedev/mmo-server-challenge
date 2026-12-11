@@ -25,6 +25,10 @@ const (
 	speciesScanRange = float32(80)
 	speciesSnapEvery = 4
 
+	// striderFleeSpeed is below player speed so a chasing player can close the
+	// last few units instead of the strider matching them exactly.
+	striderFleeSpeed = float32(3.5)
+
 	beaconMax  = uint16(1000)
 	beaconHalf = uint16(500)
 )
@@ -41,6 +45,7 @@ type creature struct {
 	until   uint32
 	anchorX float32
 	anchorY float32
+	starter bool // first grazer: stay near the lander for the opening scan
 }
 
 // initSpecies places all creatures for a fresh run: three grazer herds around
@@ -58,7 +63,8 @@ func (e *Engine) initSpecies() {
 		if i == 0 {
 			// One grazer grazes beside the lander, so a new player always has
 			// something to scan without walking first.
-			e.addCreature(kindGrazer, 0, sx+70, sy)
+			e.addCreature(kindGrazer, 0, sx+55, sy)
+			e.creatures[len(e.creatures)-1].starter = true
 			continue
 		}
 		h := (i - 1) % len(herds)
@@ -131,10 +137,14 @@ func (e *Engine) stepGrazer(c *creature, tick uint32, hx, hy float32) {
 		moveAway(c, px, py, 3)
 		return
 	}
-	dx, dy := hx-c.x, hy-c.y
-	if dx*dx+dy*dy > 300*300 {
-		moveToward(c, hx, hy, 0.8)
-		return
+	// The starter grazer ignores hotspot drift so it stays in scan range of a
+	// new player; it still scatters above when a moving player gets close.
+	if !c.starter {
+		dx, dy := hx-c.x, hy-c.y
+		if dx*dx+dy*dy > 300*300 {
+			moveToward(c, hx, hy, 0.8)
+			return
+		}
 	}
 	wx := c.anchorX + float32(14*math.Sin(float64(tick)*0.013+float64(c.id)*2.4))
 	wy := c.anchorY + float32(14*math.Cos(float64(tick)*0.011+float64(c.id)*1.7))
@@ -147,9 +157,9 @@ func (e *Engine) stepStrider(c *creature, tick uint32) {
 			c.state = 0
 		} else {
 			if px, py, ok := e.nearestPlayer(c.x, c.y, 200, false); ok {
-				moveAway(c, px, py, 5)
+				moveAway(c, px, py, striderFleeSpeed)
 			} else {
-				moveForward(c, 5)
+				moveForward(c, striderFleeSpeed)
 			}
 			return
 		}
@@ -157,7 +167,7 @@ func (e *Engine) stepStrider(c *creature, tick uint32) {
 	if px, py, ok := e.nearestPlayer(c.x, c.y, 60, false); ok {
 		c.state = 1
 		c.until = tick + 90
-		moveAway(c, px, py, 5)
+		moveAway(c, px, py, striderFleeSpeed)
 		return
 	}
 	moveToward(c, c.anchorX, c.anchorY, 0.15)

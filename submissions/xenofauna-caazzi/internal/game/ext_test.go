@@ -3,6 +3,7 @@ package game
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"testing"
 
 	"xenofauna/internal/proto"
@@ -209,5 +210,70 @@ func TestSpeciesSnapshotRange(t *testing.T) {
 	e.appendSpecies(v, sc, 5)
 	if len(sc.unrelBuf) != 2+1+4+1+2*speciesRecord {
 		t.Fatalf("species run %d bytes, want two records", len(sc.unrelBuf))
+	}
+}
+
+// TestStarterGrazerStaysNearSpawn drives the starter grazer directly for
+// 1,200 ticks with the hotspot far outside the 300-unit drift radius. The
+// starter must follow its anchor wander instead of drifting to the hotspot.
+func TestStarterGrazerStaysNearSpawn(t *testing.T) {
+	e := &Engine{world: sim.NewWorld(sim.Config{Seed: 42})}
+	e.initSpecies()
+	e.cellStart = make([]int32, gridCells+1)
+	e.cellCursor = make([]int32, gridCells)
+	e.buildSnapshot()
+
+	var starter *creature
+	for i := range e.creatures {
+		if e.creatures[i].starter {
+			starter = &e.creatures[i]
+			break
+		}
+	}
+	if starter == nil {
+		t.Fatal("no starter grazer")
+	}
+	if starter.kind != kindGrazer {
+		t.Fatalf("starter kind = %d, want grazer", starter.kind)
+	}
+	sx, sy := e.world.SpawnFor(1)
+	farX, farY := sx+1000, sy+1000
+	for tick := uint32(0); tick < 1200; tick++ {
+		e.stepGrazer(starter, tick, farX, farY)
+	}
+	if d := math.Hypot(float64(starter.x-sx), float64(starter.y-sy)); d > float64(speciesScanRange) {
+		t.Fatalf("starter drifted %.1f units from spawn, want <= %.0f", d, speciesScanRange)
+	}
+}
+
+// TestGrazerDriftsTowardFarHotspot keeps the non-starter path: outside the
+// 300-unit hotspot radius a grazer walks toward the hotspot at 0.8 u/tick.
+func TestGrazerDriftsTowardFarHotspot(t *testing.T) {
+	e := &Engine{
+		cellStart:  make([]int32, gridCells+1),
+		cellCursor: make([]int32, gridCells),
+	}
+	c := &creature{id: 1, kind: kindGrazer, x: 1000, y: 1000, anchorX: 1000, anchorY: 1000}
+	e.stepGrazer(c, 0, 1400, 1000)
+	if c.x < 1000.7 || c.x > 1000.9 || c.y != 1000 {
+		t.Fatalf("grazer moved to %v,%v, want about 1000.8,1000", c.x, c.y)
+	}
+}
+
+// TestStriderFleeSpeed checks the no-player flee branch directly: the strider
+// advances by the flee speed, which is below player speed.
+func TestStriderFleeSpeed(t *testing.T) {
+	e := &Engine{
+		cellStart:  make([]int32, gridCells+1),
+		cellCursor: make([]int32, gridCells),
+	}
+	c := &creature{
+		id: 1, kind: kindStrider, x: 1000, y: 1000, face: 0,
+		state: 1, until: 90, anchorX: 1000, anchorY: 1000,
+	}
+	e.stepStrider(c, 0)
+	moved := c.x - 1000
+	if math.Abs(float64(moved)-3.5) > 0.01 {
+		t.Fatalf("strider moved %.2f units, want 3.5", moved)
 	}
 }
