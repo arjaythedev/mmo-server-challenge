@@ -4,7 +4,7 @@
 
 A snowy paint war for the MMO Server Challenge. Four teams fight over one big snowfield. Your footsteps and your snowballs paint it your team's colour. On top of the paint sits Chiller Queen, a rock-paper-scissors game of Queens, Elves and Yetis with four ways to win a round. The server is Rust over UDP, and the client is a hand-written browser game with no build step.
 
-Status: this is the Phase 1 engine, a working and conformant skeleton. The server runs the Chiller Queen rules below. Paced sending and load tuning are still to come (see "Honest state" below).
+Status: the server runs the full Chiller Queen rules below and passes the conformance check. The Phase 1 engine scored 14,000 players in the official benchmark (Dec 8); send-path tuning is in progress (see "Honest state" below).
 
 ## How to play
 
@@ -123,7 +123,8 @@ The server logs two kinds of line to stderr. Every 5 s, a stats line: players, t
 - Batched receive and send: `recvmmsg`, then `sendmmsg` with GSO segments grouped per client.
 - A spatial grid plus phased visibility: near players every tick, far players on a phase by id, with the standard 50 / 150 / 155 view rules.
 - Each tick has three phases with barriers: ingest (all workers), apply (worker 0 alone: joins, movement, paint, throws and hits, the Chiller Queen rules, scores, rounds, the grid), then send (all workers). All player-state writes are single-threaded in the apply phase.
-- Phase 1 sends each client as soon as its packet is built. **There are no paced send slots yet.** Pacing, continuous ingest and load tuning are planned for later and are not in this version. No cloud load results exist yet; the only numbers so far are local: the CI-replica runs at 200 bots, plus game and timing runs at 1,000 and 5,000 bots on Docker Desktop.
+- Each client is sent as soon as its packet is built. There are no paced send slots.
+- **Measured:** the official benchmark on the Phase 1 engine (commit 1eda0f6, Dec 8) scored **14,000** players: hold 14,000 passed with tick jitter p99 19 ms and 50,992 bytes per player per second, and hold 15,000 failed. The limit was CPU time in the send phase while the crowd crosses the map after each Supply Drop jump (about 41-47 ms of the 50 ms tick at 14-15k), not the network. Game logic costs about 1 ms per tick, and the Chiller Queen layer measured no extra server cost at 5,000 bots locally.
 
 ## Disclosures
 
