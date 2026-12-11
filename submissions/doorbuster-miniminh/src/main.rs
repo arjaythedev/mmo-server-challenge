@@ -44,7 +44,7 @@ fn main() {
     let nports: u16 = arg("--ports").and_then(|s| s.parse().ok()).unwrap_or(16);
     let workers: usize = arg("--workers").and_then(|s| s.parse().ok()).unwrap_or(cores);
     let rx_threads: usize = arg("--rx").and_then(|s| s.parse().ok()).unwrap_or(2);
-    let pin: bool = arg("--pin").map(|v| v != "0").unwrap_or(cfg!(target_os = "linux"));
+    let pin: bool = arg("--pin").map(|v| v != "0").unwrap_or(false);
     let terrain = arg("--terrain").unwrap_or_else(|| "terrain.txt".into());
 
     raise_fd_limit();

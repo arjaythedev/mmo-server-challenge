@@ -27,12 +27,18 @@ pub const C_WHISTLE: u8 = 0xA2;   // u32 target_id
 pub const C_CHECKOUT: u8 = 0xA3;  // (empty)
 pub const C_BUY_BADGE: u8 = 0xA4; // u8 tier (1..=3)
 pub const C_CHAT: u8 = 0xA5;      // str text
-pub const C_SYNC: u8 = 0xA6;      // (empty) request S_PROFILE
+pub const C_SYNC: u8 = 0xA6;      // (empty) join Vortex Arena + request S_PROFILE
+pub const C_EAT_PROP: u8 = 0xA7;  // u8 tier (0..=5) deterministic floor prop vacuumed
+pub const C_FIRE_BOMB: u8 = 0xA8; // f32 dx, f32 dy — Clearance Virus Bomb (shatters giants!)
+pub const C_PULSE: u8 = 0xA9;     // (empty) Gravity Vacuum Pulse (yanks nearby loot orbs!)
 
 // DOORBUSTER extension server -> client (0xA0..=0xFF)
-pub const S_PROFILE: u8 = 0xA1; // u64 cash, u64 unbanked, u64 stolen, u8 unlocked_mask, u16 snatches, u16 busts
-pub const S_EVENT: u8 = 0xA2;   // u8 kind, u32 actor_id, u32 target_id, u64 amount, u8 extra
-pub const S_CHAT: u8 = 0xA3;    // u32 from_id, str text
+pub const S_PROFILE: u8 = 0xA1;      // u64 cash, u64 unbanked, u64 stolen, u8 unlocked_mask, u16 snatches, u16 busts
+pub const S_EVENT: u8 = 0xA2;        // u8 kind, u32 actor_id, u32 target_id, u64 amount, u8 extra
+pub const S_CHAT: u8 = 0xA3;         // u32 from_id, str text
+pub const S_VORTEX_STATE: u8 = 0xA4; // Vortex arena snapshot (vortex players, virus bombs, loot orbs, king)
+pub const S_PA: u8 = 0xA5;           // u8 kind, str text — Store PA Intercom announcement
+pub const S_LEADERBOARD: u8 = 0xA6;  // u32 online, u8 n, n * (u32 id, u32 mass, u16 kills, u16 hue, str name)
 
 // S_EVENT kinds
 pub const EV_SNATCH_OK: u8 = 1;
@@ -42,6 +48,12 @@ pub const EV_BUSTED: u8 = 4;
 pub const EV_FALSE_ALARM: u8 = 5;
 pub const EV_CHECKOUT: u8 = 6;
 pub const EV_BADGE: u8 = 7;
+pub const EV_DEVOUR_WIN: u8 = 8;
+pub const EV_DEVOURED: u8 = 9;
+pub const EV_SHATTER_HIT: u8 = 10;
+pub const EV_SHATTERED: u8 = 11;
+pub const EV_ORB_PICKUP: u8 = 12;
+pub const EV_PULSE: u8 = 13;
 
 // REJECT reasons (core: 15, 16, 17; game: 1..=14)
 pub const R_BAD_STATE: u8 = 1;
@@ -208,6 +220,9 @@ pub enum CMsg {
     BuyBadge { tier: u8 },
     Chat { text: String },
     Sync,
+    EatProp { tier: u8 },
+    FireBomb { dx: f32, dy: f32 },
+    Pulse,
     UnknownExt,
 }
 
@@ -234,6 +249,16 @@ pub fn parse_client(op: u8, p: &[u8]) -> Option<CMsg> {
         C_BUY_BADGE => CMsg::BuyBadge { tier: r.u8()? },
         C_CHAT => CMsg::Chat { text: r.str()?.to_string() },
         C_SYNC => CMsg::Sync,
+        C_EAT_PROP => CMsg::EatProp { tier: r.u8()? },
+        C_FIRE_BOMB => {
+            let dx = r.f32()?;
+            let dy = r.f32()?;
+            if !dx.is_finite() || !dy.is_finite() {
+                return None;
+            }
+            CMsg::FireBomb { dx, dy }
+        }
+        C_PULSE => CMsg::Pulse,
         op if op >= EXT_FIRST => return Some(CMsg::UnknownExt),
         _ => return None,
     };
