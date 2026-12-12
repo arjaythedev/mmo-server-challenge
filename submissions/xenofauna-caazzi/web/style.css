@@ -18,19 +18,11 @@
   --red: #e31c18;
   --red-dim: rgba(227, 28, 24, 0.6);
   --black: #030202;
-  /* Legacy names still referenced by unreviewed components. */
-  --indigo: var(--void);
-  --deep: var(--void);
-  --teal: var(--amber);
-  --magenta: var(--red);
-  --panel-top: var(--panel);
-  --panel-bottom: var(--panel);
   --font-ui: "Nimbus Sans Narrow", "Arial Narrow", "Ubuntu Sans",
              "DejaVu Sans Condensed", "Liberation Sans Narrow",
              system-ui, sans-serif;
   --font-jp: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP",
              "Source Han Serif", "IPAPGothic", serif;
-  --font: var(--font-ui);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas,
           "Liberation Mono", monospace;
 }
@@ -438,11 +430,6 @@ kbd {
   pointer-events: none;
   background: repeating-linear-gradient(90deg,
     transparent 0 calc(100% / 12 - 1px), var(--void) calc(100% / 12 - 1px) calc(100% / 12));
-}
-
-.cut {
-  /* Chamfer prepared for the scan card and codex; zero in P1. */
-  clip-path: none;
 }
 
 .sector {
@@ -964,7 +951,7 @@ kbd {
   padding: 0.85rem 0.55rem 0.5rem;
   background: var(--void);
   text-align: left;
-  transition: border-color 0.16s ease, opacity 0.16s ease;
+  transition: opacity 0.16s ease;
 }
 
 .codex-cell.is-unknown .codex-frame,
