@@ -39,7 +39,7 @@ impl Hasher for U32Hasher {
 
 type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<U32Hasher>>;
 
-pub const TICK: Duration = Duration::from_millis(50);
+pub const TICK_MS: u64 = 50;
 const AOI: f32 = 150.0;
 const AOI2: f32 = AOI * AOI;
 const NEAR: f32 = 50.0;
@@ -259,6 +259,12 @@ pub struct View {
     fresh_seen: Vec<(u32, u32)>,
     /// Tick of the last full 150u survey (`NONE` before first survey on join tick).
     survey_tick: u32,
+    /// Per-socket balanced 4-tick survey phase (`0..4`) so every UDP port surveys exactly 25% of
+    /// its players on every tick (zero port/slot modulo aliasing!).
+    survey_phase: u8,
+    /// Per-socket balanced 100-tick unreliable leaderboard/beacon phase (`0..100`) so periodic
+    /// snapshots smooth evenly at 1% per tick instead of a synchronized 100-tick p99 spike!
+    bcast_phase: u8,
     rel_out: Vec<u8>,
     events: Vec<u8>,
     tx: UdpTxState,
@@ -269,6 +275,8 @@ impl Default for View {
         View {
             fresh_seen: Vec::new(),
             survey_tick: NONE,
+            survey_phase: 0,
+            bcast_phase: 0,
             rel_out: Vec::with_capacity(256),
             events: Vec::with_capacity(256),
             tx: UdpTxState::default(),
@@ -417,6 +425,7 @@ struct FanCtx<'a> {
     players: &'a [Option<Player>],
     bchunks: &'a [Arc<Vec<u8>>],
     boss_frame: &'a [u8],
+    lb_frame: &'a [u8],
     boss_x: f32,
     boss_y: f32,
 }
@@ -440,6 +449,8 @@ pub struct World {
     players: Vec<Option<Player>>,
     /// Per-UDP-socket contiguous list of `(slot, View)` for whole-socket exclusive fan-out.
     sock_views: Vec<Vec<(usize, View)>>,
+    /// Monotonic per-socket join counter used to assign balanced `survey_phase` & `bcast_phase`.
+    sock_join_seq: Vec<u32>,
     /// Per-phase (`tick & 3`) TX bytes per socket (exact 4-tick survey cohort Graham LPT scheduling).
     sock_phase_bytes: Vec<[u64; 4]>,
     /// Socket dispatch order sorted descending by same-phase `sock_phase_bytes`.
@@ -476,6 +487,7 @@ pub struct World {
     boss_shots: Vec<BossShot>,
     boss_zones: Vec<HazardZone>,
     boss_frame: Vec<u8>,
+    lb_frame: Vec<u8>,
     next_orb_id: u32,
     vortex_king_id: u32,
     pub online: usize,
@@ -579,6 +591,7 @@ impl World {
             chat_idx: Vec::with_capacity(4096),
             players: Vec::with_capacity(4096),
             sock_views: (0..nports.max(1)).map(|_| Vec::with_capacity(512)).collect(),
+            sock_join_seq: vec![0; nports.max(1)],
             sock_phase_bytes: vec![[0; 4]; nports.max(1)],
             sock_order: (0..nports.max(1)).collect(),
             view_loc: Vec::with_capacity(4096),
@@ -610,6 +623,7 @@ impl World {
             boss_shots: Vec::with_capacity(64),
             boss_zones: Vec::with_capacity(8),
             boss_frame: Vec::with_capacity(384),
+            lb_frame: Vec::with_capacity(256),
             next_orb_id: 1,
             vortex_king_id: 0,
             online: 0,
@@ -618,6 +632,7 @@ impl World {
             world.spawn_hotspot_orb();
         }
         world.encode_boss_frame();
+        world.encode_leaderboard_frame();
         world
     }
 
@@ -697,8 +712,15 @@ impl World {
         self.names[slot] = name;
         self.chat_idx[slot] = NONE;
 
+        let seq = self.sock_join_seq[sock];
+        self.sock_join_seq[sock] = seq.wrapping_add(1);
+        let view = View {
+            survey_phase: (seq & 3) as u8,
+            bcast_phase: (seq % 100) as u8,
+            ..View::default()
+        };
         let idx = self.sock_views[sock].len();
-        self.sock_views[sock].push((slot, View::default()));
+        self.sock_views[sock].push((slot, view));
         self.view_loc[slot] = (sock, idx);
 
         self.players[slot] = Some(Player {
@@ -741,7 +763,6 @@ impl World {
         let hrad = core().hotspot.radius as f32;
         let name_clone = self.names[slot].clone();
         let hotspot_in_bcast = self.hotspot_bcast_tick == self.tick;
-        let boss_snap = self.boss_frame.clone();
 
         let ev = self.events_mut(slot);
         let a = begin(ev, S_WELCOME);
@@ -751,9 +772,6 @@ impl World {
             let a = begin(ev, S_HOTSPOT);
             ev.u32(tick).f32(hx).f32(hy).f32(hrad);
             end(ev, a);
-        }
-        if !boss_snap.is_empty() {
-            ev.extend_from_slice(&boss_snap);
         }
     }
 
@@ -1970,12 +1988,10 @@ impl World {
             self.encode_boss_frame();
         }
 
-        // 6. Broadcast Top-6 Leaderboard + Boss beacon every 100 ticks (5s) identically to ALL players!
-        if tick > 0 && tick.is_multiple_of(100) {
-            self.encode_leaderboard_bcast();
-            if !self.boss_frame.is_empty() {
-                self.bcast.extend_from_slice(&self.boss_frame);
-            }
+        // 6. Pre-encode ONE shared Top-6 Leaderboard every 100 ticks (5s); delivered identically
+        //    to ALL players on the unreliable lane staggered 1/100th per tick (zero p99 burst!).
+        if tick == 0 || tick.is_multiple_of(100) {
+            self.encode_leaderboard_frame();
         }
     }
 
@@ -2062,7 +2078,8 @@ impl World {
         end(&mut self.boss_frame, a);
     }
 
-    fn encode_leaderboard_bcast(&mut self) {
+    fn encode_leaderboard_frame(&mut self) {
+        self.lb_frame.clear();
         let mut board: Vec<(u32, u32, u16, u16, String)> = Vec::with_capacity(self.top_slots.len());
         for &slot in &self.top_slots {
             if !self.alive.get(slot).copied().unwrap_or(false) {
@@ -2083,12 +2100,12 @@ impl World {
         board.sort_unstable_by_key(|b| std::cmp::Reverse(b.1));
         board.truncate(6);
         let online = self.online as u32;
-        let a = begin(&mut self.bcast, S_LEADERBOARD);
-        self.bcast.u32(online).u8(board.len() as u8);
+        let a = begin(&mut self.lb_frame, S_LEADERBOARD);
+        self.lb_frame.u32(online).u8(board.len() as u8);
         for (id, len, kills, skin, name) in board {
-            self.bcast.u32(id).u32(len).u16(kills).u16(skin).str(&name);
+            self.lb_frame.u32(id).u32(len).u16(kills).u16(skin).str(&name);
         }
-        end(&mut self.bcast, a);
+        end(&mut self.lb_frame, a);
     }
 
     // ------------------------------------------------------------ simulation
@@ -2310,6 +2327,7 @@ impl World {
             players: &self.players,
             bchunks: &bchunks,
             boss_frame: &self.boss_frame,
+            lb_frame: &self.lb_frame,
             boss_x,
             boss_y,
         };
@@ -2348,20 +2366,26 @@ impl World {
                         view.rel_out.clear();
                         continue;
                     }
+                    let is_first = view.survey_tick == NONE;
                     build_view(v, view, &ctx, ws);
-                    // Deliver shared `boss_frame` on the unreliable snapshot lane at 5 Hz (every survey tick)
-                    // to EVERY player within 650u of the Raid Boss (100% identical path for all players).
-                    let extra_unrel = if !ctx.boss_frame.is_empty() && view.survey_tick == ctx.tick {
-                        let dx = ctx.xs[v] - ctx.boss_x;
-                        let dy = ctx.ys[v] - ctx.boss_y;
-                        if dx * dx + dy * dy <= BOSS_VIEW_RANGE2 {
-                            ctx.boss_frame
-                        } else {
-                            &[]
-                        }
-                    } else {
-                        &[]
-                    };
+                    // Deliver shared `boss_frame` + `lb_frame` on the UNRELIABLE snapshot lane
+                    // identically to ALL players (bots & humans):
+                    // - initial join tick (`is_first`): immediate boss + leaderboard snapshot
+                    // - near Boss (<= 650u) on survey tick: 5 Hz real-time boss arena updates
+                    // - staggered 1/100th per tick (`bcast_phase`): 0.2 Hz global leaderboard + boss beacon
+                    //   (zero synchronized 100-tick p99 spike, zero reliable queue churn!).
+                    let need_lb = is_first
+                        || (ctx.tick.wrapping_add(view.bcast_phase as u32)).is_multiple_of(100);
+                    let need_boss = !ctx.boss_frame.is_empty()
+                        && (is_first
+                            || need_lb
+                            || (view.survey_tick == ctx.tick && {
+                                let dx = ctx.xs[v] - ctx.boss_x;
+                                let dy = ctx.ys[v] - ctx.boss_y;
+                                dx * dx + dy * dy <= BOSS_VIEW_RANGE2
+                            }));
+                    let extra_boss = if need_boss { ctx.boss_frame } else { &[] };
+                    let extra_lb = if need_lb { ctx.lb_frame } else { &[] };
                     port_bytes += udp::send_tick(
                         &p.session,
                         &mut view.tx,
@@ -2370,7 +2394,8 @@ impl World {
                         &view.events,
                         ctx.bchunks,
                         &view.rel_out,
-                        extra_unrel,
+                        extra_boss,
+                        extra_lb,
                         &ws.spans,
                         ws.row_count,
                         &ctx.grid.recs_bytes,
@@ -2689,7 +2714,7 @@ fn build_view(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch) {
     let tick = c.tick;
     let is_survey = view.survey_tick == NONE
         || tick.wrapping_sub(view.survey_tick) >= 4
-        || (tick.wrapping_add(v as u32) & 3) == 0;
+        || (tick.wrapping_add(view.survey_phase as u32) & 3) == 0;
 
     if is_survey {
         survey(v, view, c, ws, has_fresh);
@@ -3120,7 +3145,8 @@ struct Prof {
 
 pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
     let mut scratch = Vec::with_capacity(2048);
-    let mut next = Instant::now();
+    let mut origin = Instant::now();
+    let mut origin_tick = w.tick as u64;
     let mut prof = Prof::default();
     let mut last_report = Instant::now();
     loop {
@@ -3169,14 +3195,18 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
             last_report = Instant::now();
         }
 
-        next += TICK;
+        // Absolute monotonic 20 Hz deadline: never permanently shift `origin` forward on a
+        // transient 50-500ms blip (prevents clock-slip poisoning of tide-bot's 60s `est` window!).
+        let elapsed_ticks = (w.tick as u64).saturating_sub(origin_tick);
+        let target = origin + Duration::from_millis(elapsed_ticks * TICK_MS);
         let now = Instant::now();
-        if next > now {
-            std::thread::sleep(next - now);
+        if target > now {
+            std::thread::sleep(target - now);
         } else {
             prof.late += 1;
-            if now - next > Duration::from_millis(200) {
-                next = now;
+            if now - target > Duration::from_millis(2000) {
+                origin = now;
+                origin_tick = w.tick as u64;
             }
         }
     }
@@ -3254,6 +3284,7 @@ mod tests {
                 players: &w.players,
                 bchunks: &bchunks,
                 boss_frame: &[],
+                lb_frame: &[],
                 boss_x: 0.0,
                 boss_y: 0.0,
             };
@@ -3393,6 +3424,28 @@ mod tests {
     }
 
     #[test]
+    fn per_socket_survey_phase_balances_all_ports_evenly() {
+        let map = generate_warehouse_map();
+        let mut w = World::new(42, map, 16, 1, false, dummy_stats());
+        // Simulate tide-bot connecting 640 players round-robin across 16 ports (sock = i % 16)
+        for i in 0..640u32 {
+            let sock = (i as usize) % 16;
+            w.add_player(i + 1, dummy_session(i + 1, sock), &format!("b{i}"));
+        }
+        for (sock, list) in w.sock_views.iter().enumerate() {
+            assert_eq!(list.len(), 40);
+            let mut phase_counts = [0usize; 4];
+            for (_, view) in list {
+                phase_counts[view.survey_phase as usize] += 1;
+            }
+            assert_eq!(
+                phase_counts, [10, 10, 10, 10],
+                "port {sock} must have exact 25% survey split across 4 ticks (zero mod-16 aliasing)"
+            );
+        }
+    }
+
+    #[test]
     fn cart_tier_monotonic_and_thief_contraband_distinct() {
         let map = generate_warehouse_map();
         let mut w = World::new(42, map, 2, 1, false, dummy_stats());
@@ -3501,6 +3554,7 @@ mod tests {
                 players: &w.players,
                 bchunks: &bchunks,
                 boss_frame: &[],
+                lb_frame: &[],
                 boss_x: 0.0,
                 boss_y: 0.0,
             };
@@ -3732,6 +3786,7 @@ mod tests {
                 players: &w.players,
                 bchunks: &bchunks,
                 boss_frame: &[],
+                lb_frame: &[],
                 boss_x: 0.0,
                 boss_y: 0.0,
             };
@@ -3849,6 +3904,7 @@ mod tests {
                 players: &w.players,
                 bchunks: &bchunks,
                 boss_frame: &[],
+                lb_frame: &[],
                 boss_x: 0.0,
                 boss_y: 0.0,
             };

@@ -18,7 +18,9 @@ sysctl -w \
   net.ipv4.udp_mem="524288 1048576 2097152" \
   >/dev/null 2>&1 || true
 
-if command -v iptables >/dev/null 2>&1; then
+# Only bypass conntrack if netfilter/conntrack is ALREADY loaded in the kernel!
+# Never run iptables on a clean kernel (it would modprobe ip_tables/nf_conntrack on every packet).
+if [ -d /proc/sys/net/netfilter ] && command -v iptables >/dev/null 2>&1; then
   iptables -t raw -C PREROUTING -p udp --dport 7000:7015 -j NOTRACK 2>/dev/null \
     || iptables -t raw -A PREROUTING -p udp --dport 7000:7015 -j NOTRACK 2>/dev/null || true
   iptables -t raw -C OUTPUT -p udp --sport 7000:7015 -j NOTRACK 2>/dev/null \

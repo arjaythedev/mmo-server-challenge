@@ -90,8 +90,10 @@ const REL_BUDGET: usize = 24 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 const NEVER: u32 = u32::MAX;
 const SOCK_BUF: usize = 128 << 20;
-/// `sendmmsg` batch size & per-worker L2-hot flush threshold (64 clients per flush).
+/// `sendmmsg` batch size (64 datagrams/GSO super-packets per syscall).
 const BATCH: usize = 64;
+/// Max clients packed per 392 KiB `TxBlock` before handing off to `TxPipeline` (halves lock traffic).
+const BLOCK_CLIENTS: usize = 128;
 /// Paced RX sweep interval after all sockets in the group are drained empty.
 /// Prevents RX threads from busy-spinning cores away from the 8 pinned fan-out workers
 /// while keeping worst-case RX wake delay <= 2 ms (~1 ms avg) for tight input latency!
@@ -889,7 +891,7 @@ impl TxBlock {
         TxBlock {
             port,
             payload: Vec::with_capacity(BLOCK_BYTES),
-            deliveries: Vec::with_capacity(BATCH),
+            deliveries: Vec::with_capacity(BLOCK_CLIENTS),
         }
     }
 }
@@ -1113,9 +1115,10 @@ impl WorkerTx {
 
     #[inline]
     fn ensure_room(&mut self, need_bytes: usize, pipe: &TxPipeline, stats: &NetStats) {
+        let max_clients = if self.use_async { BLOCK_CLIENTS } else { BATCH };
         let should_flush = {
             let b = self.active_mut();
-            !b.deliveries.is_empty() && (b.deliveries.len() >= BATCH || b.payload.len() + need_bytes > BLOCK_BYTES)
+            !b.deliveries.is_empty() && (b.deliveries.len() >= max_clients || b.payload.len() + need_bytes > BLOCK_BYTES)
         };
         if !should_flush {
             return;
@@ -1508,7 +1511,8 @@ pub fn send_tick(
     events: &[u8],
     bcast: &[Arc<Vec<u8>>],
     rel: &[u8],
-    extra_unrel: &[u8],
+    extra_unrel_a: &[u8],
+    extra_unrel_b: &[u8],
     spans: &[(u32, u32)],
     total_rows: usize,
     grid_recs: &[u8],
@@ -1562,7 +1566,7 @@ pub fn send_tick(
     } else {
         due_rel_msgs.min(due_rel_bytes.div_ceil(680) + 1)
     };
-    let est_extra = if extra_unrel.is_empty() { 0 } else { 1 };
+    let est_extra = usize::from(!extra_unrel_a.is_empty()) + usize::from(!extra_unrel_b.is_empty());
     let est_bytes = ((est_state_segs + est_rel_segs + est_extra + 1).min(MAX_SNAP_SEGS)) * DGRAM_MAX;
     wtx.ensure_room(est_bytes, pipe, stats);
 
@@ -1585,7 +1589,8 @@ pub fn send_tick(
         }
     }
     pk.pack_spans(tick, spans, total_rows, grid_recs);
-    pk.unrel_frame(extra_unrel);
+    pk.unrel_frame(extra_unrel_a);
+    pk.unrel_frame(extra_unrel_b);
     pk.tick_end(tick, move_seq, x, y, flags, layer);
 
     match pk.finish() {
@@ -1759,7 +1764,7 @@ mod tests {
             crate::proto::end(&mut rel, a);
         }
         let b0 = send_tick(
-            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &rel, &[], &[], 0, &[], 10, 0, 0.0, 0.0, 0, 0, &stats,
+            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &rel, &[], &[], &[], 0, &[], 10, 0, 0.0, 0.0, 0, 0, &stats,
         );
         assert!(b0 > 400);
         // Simulate filling the block nearly full (leave only 2 * DGRAM_MAX room)
@@ -1768,7 +1773,7 @@ mod tests {
         // On tick 11 (< RESEND_TICKS), unacked messages are NOT due, so est_rel_segs == 0
         // and send_tick must pack into the existing block WITHOUT prematurely flushing!
         let b1 = send_tick(
-            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &[], &[], &[], 0, &[], 11, 0, 0.0, 0.0, 0, 0, &stats,
+            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &[], &[], &[], &[], 0, &[], 11, 0, 0.0, 0.0, 0, 0, &stats,
         );
         assert_eq!(b1, (DATA_HDR + 21) as u64, "tick 11 must send only header + TICK_END");
         assert_eq!(
