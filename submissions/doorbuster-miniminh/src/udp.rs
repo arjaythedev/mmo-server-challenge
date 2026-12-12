@@ -121,8 +121,8 @@ const REL_BUDGET: usize = 24 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 const NEVER: u32 = u32::MAX;
 const SOCK_BUF: usize = 128 << 20;
-/// `sendmmsg` batch size (64 datagrams/GSO super-packets per syscall).
-const BATCH: usize = 64;
+/// `sendmmsg` batch size (128 datagrams/GSO super-packets per syscall — halves syscalls on wanderer blocks).
+const BATCH: usize = 128;
 /// Max clients packed per `TxBlock` before handing off to `TxPipeline` (coalesces wanderers).
 const BLOCK_CLIENTS: usize = 256;
 /// Paced RX sweep interval after all sockets in the group are drained empty.
@@ -273,6 +273,11 @@ impl UdpTxState {
     #[inline]
     fn backlog(&self) -> usize {
         self.buf.len() - self.head
+    }
+
+    #[cfg(test)]
+    pub fn queued_rel_bytes(&self) -> &[u8] {
+        &self.buf[self.head..]
     }
 }
 
@@ -1031,6 +1036,11 @@ impl TxPipeline {
         }
     }
 
+    #[inline]
+    pub fn is_started(&self) -> bool {
+        self.started.load(Ordering::Acquire)
+    }
+
     pub fn ensure_started(&self) {
         if self.started.load(Ordering::Acquire) {
             return;
@@ -1769,7 +1779,11 @@ pub fn send_tick(
         } else {
             due_rel_msgs.min(due_rel_bytes.div_ceil(680) + 1)
         };
-        let est_extra = usize::from(extra_bytes > 0);
+        let est_extra = if extra_bytes == 0 {
+            0
+        } else {
+            extra_bytes.div_ceil(DGRAM_MAX - DATA_HDR)
+        };
         ((est_state_segs + est_rel_segs + est_extra + 2).min(MAX_SNAP_SEGS)) * DGRAM_MAX
     };
     wtx.ensure_room(est_bytes, pipe, stats);
@@ -2054,5 +2068,80 @@ mod tests {
         assert_eq!(ops.first().copied(), Some(0xB6), "extension frame must lead unreliable stream");
         assert_eq!(ops.last().copied(), Some(S_TICK_END), "S_TICK_END must be strictly last frame");
         assert!(ops.contains(&S_STATE), "S_STATE frames must be present");
+    }
+
+    #[test]
+    fn send_tick_multiple_large_extra_unrel_frames_pack_cleanly_without_corrupting_order() {
+        let stats = Arc::new(NetStats::default());
+        let pipe = TxPipeline::new(1, stats.clone());
+        let sess = Session {
+            id: 77,
+            addr: "127.0.0.1:40002".parse().unwrap(),
+            sock: 0,
+            kill: AtomicBool::new(false),
+            peer_ack: AtomicU32::new(1),
+            recv_next: AtomicU32::new(1),
+        };
+        let mut tx_st = UdpTxState::default();
+        let mut wtx = WorkerTx::default();
+        wtx.begin_port(0, false, &pipe, &stats);
+
+        let mk_ext = |op: u8, size: usize| {
+            let mut v = Vec::new();
+            let a = crate::proto::begin(&mut v, op);
+            v.resize(size, op);
+            crate::proto::end(&mut v, a);
+            v
+        };
+        let ext_a = mk_ext(0xA4, 900);
+        let ext_b = mk_ext(0xA6, 900);
+        let ext_c = mk_ext(0xA5, 900);
+        let grid_recs = vec![0x22u8; 150 * STATE_RECORD];
+        let spans = [(0u32, 150u32)];
+        let bytes = send_tick(
+            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &[], &ext_a, &ext_b, &ext_c, &spans, 150, &grid_recs,
+            99, 12, 3.0, 4.0, 0, 0, &stats,
+        );
+        assert!(bytes > 3 * DGRAM_MAX as u64, "3x900B + 150 STATE rows must span >= 4 segments");
+        let snap = &wtx.sync_blk.payload;
+        let nseg = snap[NSEG_AT] as usize;
+        assert_eq!(snap.len().div_ceil(DGRAM_MAX), nseg);
+        let mut ops = Vec::new();
+        for seg in snap.chunks(DGRAM_MAX) {
+            let mut p = DATA_HDR;
+            while p + 2 <= seg.len() {
+                let len = u16::from_le_bytes([seg[p], seg[p + 1]]) as usize;
+                if len == 0 {
+                    break;
+                }
+                ops.push(seg[p + 2]);
+                p += 2 + len;
+            }
+        }
+        assert_eq!(&ops[..3], &[0xA4, 0xA6, 0xA5], "all 3 extension frames must survive intact in order");
+        assert_eq!(ops.last().copied(), Some(S_TICK_END), "S_TICK_END must remain strictly last");
+    }
+
+    #[test]
+    fn tx_pipeline_swap_block_backpressure_and_clean_shutdown() {
+        let stats = Arc::new(NetStats::default());
+        let pipe = TxPipeline::new(1, stats.clone());
+        pipe.ensure_started();
+        assert!(pipe.is_started());
+        // Submit 3x PIPE_DEPTH blocks via swap_block on port 0 to exercise full backpressure
+        // (`st.free[0]` exhaustion, `st.waiters += 1`, `returned.notify_all()`, consumer `prev` fusion).
+        let mut cur = pipe.take_free(0);
+        for i in 0..(PIPE_DEPTH * 3) {
+            cur.payload.extend_from_slice(&(i as u32).to_le_bytes());
+            cur.deliveries.push(Delivery {
+                addr: "127.0.0.1:40099".parse().unwrap(),
+                off: 0,
+                len: 4,
+            });
+            cur = pipe.swap_block(cur);
+            assert!(cur.payload.is_empty() && cur.deliveries.is_empty());
+        }
+        pipe.recycle_empty(cur);
+        drop(pipe); // must drain & join sender thread cleanly with zero deadlock
     }
 }

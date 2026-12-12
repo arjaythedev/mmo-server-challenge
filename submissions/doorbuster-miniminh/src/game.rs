@@ -2267,11 +2267,12 @@ impl World {
         self.grid.prepare_rebuild(
             tick,
             &self.alive,
+            &self.ids,
             &self.xs,
             &self.ys,
             &self.join_tick,
             &self.last_moved_tick,
-            !prev4.is_empty(),
+            prev4,
         );
         let scatter = self.grid.scatter_ptrs();
         let workers = self.pool.size();
@@ -2416,7 +2417,9 @@ impl World {
         let sock_order = &self.sock_order;
         let sock_bytes_ptr = MutPtr(self.sock_phase_bytes.as_mut_ptr());
 
-        let use_async = self.online >= 512;
+        // Sticky async once `TxPipeline` starts (prevents concurrent sync+async sends on the
+        // same UDP socket if `online` dips across the 512 <-> 511 boundary during churn!).
+        let use_async = self.online >= 512 || self.tx_pipe.is_started();
         if use_async {
             self.tx_pipe.ensure_started();
         }
@@ -2481,6 +2484,11 @@ impl World {
                 ws.tx.begin_port(sock_idx, use_async, tx_pipe, stats);
                 let mut port_bytes = 0u64;
 
+                let tick_mod200 = (ctx.tick % 200) as u8;
+                let want_bcast200 = if tick_mod200 == 0 { 0 } else { 200 - tick_mod200 };
+                let want_bcast100 = want_bcast200 % 100;
+                let tick_le = ctx.tick.to_le_bytes();
+
                 for (slot, view) in slice.iter_mut() {
                     let v = *slot;
                     if view.session.as_ref().unwrap().kill.load(Ordering::Relaxed) {
@@ -2493,10 +2501,15 @@ impl World {
 
                     // 4-tick staggered reliable S_HOTSPOT delivery on light `nearby()` ticks
                     // (0..150 ms after jump, 13x faster than the 2s rule; kills the 60s burst!).
+                    // Stamp `ctx.tick` into bytes `[3..7]` to satisfy docs/PROTOCOL.md strictly.
                     if view.last_hotspot_k < ctx.hotspot_k
                         && (is_first || ((ctx.tick.wrapping_add(view.survey_phase as u32)) & 3) == 1)
                     {
-                        view.rel_out.extend_from_slice(ctx.hotspot_frame);
+                        debug_assert_eq!(ctx.hotspot_frame.len(), 19);
+                        let mut hf = [0u8; 19];
+                        hf.copy_from_slice(ctx.hotspot_frame);
+                        hf[3..7].copy_from_slice(&tick_le);
+                        view.rel_out.extend_from_slice(&hf);
                         view.last_hotspot_k = ctx.hotspot_k;
                     }
 
@@ -2506,8 +2519,7 @@ impl World {
                     // - near Boss (<= 360u) on every 2nd survey (2.5 Hz): live boss arena updates
                     // - staggered 1/200th per tick (`bcast_phase`): 0.1 Hz global leaderboard + boss beacon
                     // - staggered 1/100th per tick when a new PA announcement arrives!
-                    let need_lb = is_first
-                        || (ctx.tick.wrapping_add(view.bcast_phase as u32)).is_multiple_of(200);
+                    let need_lb = is_first || view.bcast_phase == want_bcast200;
                     let need_boss = !ctx.boss_frame.is_empty()
                         && (is_first
                             || need_lb
@@ -2520,7 +2532,7 @@ impl World {
                                 }));
                     let need_pa = view.pa_seq_seen != ctx.pa_seq
                         && !ctx.pa_frame.is_empty()
-                        && (ctx.tick.wrapping_add(view.bcast_phase as u32)).is_multiple_of(100);
+                        && (view.bcast_phase == want_bcast100 || view.bcast_phase == want_bcast100 + 100);
                     if need_pa {
                         view.pa_seq_seen = ctx.pa_seq;
                     }
@@ -3350,21 +3362,39 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
                 return;
             }
 
-            let (safe2, possible2) = if m.any_moved {
-                (mov_safe2, mov_possible2)
-            } else {
+            let (safe2, possible2, prev_min2, prev_max2) = if first_view {
+                (mov_safe2, mov_possible2, f32::INFINITY, f32::INFINITY)
+            } else if !m.any_moved {
                 // Stationary cell (`!m.any_moved` also implies `m.fresh_head == NONE_IDX`):
                 // every target stood at its EXACT current `(x, y)` at `survey_tick` -> zero ambiguous band!
-                (AOI2, AOI2)
-            };
-            let (prev_min2, prev_max2) = if first_view {
-                (f32::INFINITY, f32::INFINITY)
+                if viewer_still {
+                    (AOI2, AOI2, cur_min2, cur_max2)
+                } else {
+                    let (pxlo, pxhi) = axis_bounds(center.x, m.x0, m.x1);
+                    let (pylo, pyhi) = axis_bounds(center.y, m.y0, m.y1);
+                    (AOI2, AOI2, pxlo + pylo, pxhi + pyhi)
+                }
+            } else if use_prev4 && m.fresh_head == NONE_IDX {
+                // Exact `tick - 4` AABB when every player in cell `m` existed at `tick - 4`:
+                // replaces loose `(mov_safe=129, mov_possible=171)` with exact `(AOI=150, AOI=150)`!
+                let p4 = g.prev4_aabb[row_off + gx];
+                if p4[0] <= p4[1] {
+                    let (pxlo, pxhi) = axis_bounds(center.x, p4[0], p4[1]);
+                    let (pylo, pyhi) = axis_bounds(center.y, p4[2], p4[3]);
+                    (AOI2, AOI2, pxlo + pylo, pxhi + pyhi)
+                } else if viewer_still {
+                    (mov_safe2, mov_possible2, cur_min2, cur_max2)
+                } else {
+                    let (pxlo, pxhi) = axis_bounds(center.x, m.x0, m.x1);
+                    let (pylo, pyhi) = axis_bounds(center.y, m.y0, m.y1);
+                    (mov_safe2, mov_possible2, pxlo + pylo, pxhi + pyhi)
+                }
             } else if viewer_still {
-                (cur_min2, cur_max2)
+                (mov_safe2, mov_possible2, cur_min2, cur_max2)
             } else {
                 let (pxlo, pxhi) = axis_bounds(center.x, m.x0, m.x1);
                 let (pylo, pyhi) = axis_bounds(center.y, m.y0, m.y1);
-                (pxlo + pylo, pxhi + pyhi)
+                (mov_safe2, mov_possible2, pxlo + pylo, pxhi + pyhi)
             };
             if cur_all_out && (first_view || prev_min2 > possible2) {
                 return;
@@ -4133,15 +4163,41 @@ mod tests {
         w.tick = 1200;
         w.advance_hotspot();
         assert_eq!(w.hotspot_k, 1);
+        let mut delivered_ticks = std::collections::HashMap::<usize, u32>::new();
         for _ in 0..4 {
+            let cur_tick = w.tick;
             w.rebuild_grid();
             let _ = w.fanout(&stats);
+            for list in &w.sock_views {
+                for (slot, view) in list {
+                    if view.last_hotspot_k == 1 && !delivered_ticks.contains_key(slot) {
+                        // Verify S_HOTSPOT frame queued on `cur_tick` carries exact `cur_tick` (docs/PROTOCOL.md)!
+                        let mut last_hs_tick = None;
+                        let _ = for_each_frame(view.tx.queued_rel_bytes(), |op, p| {
+                            if op == S_HOTSPOT {
+                                let mut r = Rd::new(p);
+                                last_hs_tick = r.u32();
+                            }
+                            true
+                        });
+                        assert_eq!(
+                            last_hs_tick,
+                            Some(cur_tick),
+                            "staggered S_HOTSPOT on tick {cur_tick} must carry exact tick {cur_tick}"
+                        );
+                        delivered_ticks.insert(*slot, cur_tick);
+                    }
+                }
+            }
             w.end_tick();
         }
-        for list in &w.sock_views {
-            for (_, view) in list {
-                assert_eq!(view.last_hotspot_k, 1, "every player must receive S_HOTSPOT within 4 ticks (200ms)");
-            }
+        assert_eq!(delivered_ticks.len(), 32, "every player must receive S_HOTSPOT within 4 ticks (200ms)");
+        // Verify all 4 staggered ticks 1200..=1203 were exercised!
+        for t in 1200..=1203u32 {
+            assert!(
+                delivered_ticks.values().any(|&dt| dt == t),
+                "expected at least one player to receive staggered S_HOTSPOT on tick {t}"
+            );
         }
     }
 
@@ -5405,5 +5461,201 @@ mod tests {
             view.rel_out.clear();
             w.end_tick();
         }
+    }
+
+    #[test]
+    fn prev4_aabb_exact_on_transit_and_boundary_churn() {
+        let map = TerrainMap::open();
+        let mut w = World::new(123, map, 4, 2, false, dummy_stats());
+        let mut rng = SplitMix64(0x9876_5432);
+        let mut next_conn = 1u32;
+        let mut spawn = |w: &mut World, x: f32, y: f32, dx: f32, dy: f32| -> usize {
+            let c = next_conn;
+            next_conn += 1;
+            w.add_player(c, dummy_session(c, (c as usize) % 4), &format!("m{c}"));
+            let s = *w.conn_slot.get(&c).unwrap();
+            w.xs[s] = x;
+            w.ys[s] = y;
+            w.dirs[s] = unit_dir(dx, dy);
+            s
+        };
+        // Moving viewer sprinting EAST alongside a dense moving crowd + cross-traffic + stationary targets
+        let v_slot = spawn(&mut w, 5000.0, 5000.0, 1.0, 0.0);
+        for k in 0..220 {
+            let ox = 4780.0 + (rng.f64() as f32) * 440.0;
+            let oy = 4780.0 + (rng.f64() as f32) * 440.0;
+            let (dx, dy) = match k % 5 {
+                0 | 1 => (1.0, 0.0),  // co-moving crowd (exercises prev4_aabb interior & outer cull!)
+                2 => (-1.0, 0.0),     // opposite-direction crossing
+                3 => (0.0, 1.0),      // perpendicular
+                _ => (0.0, 0.0),      // stationary
+            };
+            let _ = spawn(&mut w, ox, oy, dx, dy);
+        }
+
+        let mut known = std::collections::HashSet::<u32>::new();
+        let mut ws = WorkerScratch::default();
+        for t in 0..20u32 {
+            // Inject churn + slot reuse mid-transit to exercise `prev4_aabb` invalidation sentinel!
+            if t == 6 || t == 11 {
+                let victims: Vec<usize> = (0..w.alive.len())
+                    .filter(|&s| s != v_slot && w.alive[s])
+                    .take(24)
+                    .collect();
+                for s in victims {
+                    w.remove_player(s);
+                }
+                for _ in 0..24 {
+                    let ox = w.xs[v_slot] - 180.0 + (rng.f64() as f32) * 360.0;
+                    let oy = w.ys[v_slot] - 180.0 + (rng.f64() as f32) * 360.0;
+                    let _ = spawn(&mut w, ox, oy, 1.0, 0.0);
+                }
+            }
+            w.simulate();
+            w.rebuild_grid();
+            let bchunks = Vec::new();
+            let ctx = FanCtx {
+                tick: w.tick,
+                alive: &w.alive,
+                ids: &w.ids,
+                xs: &w.xs,
+                ys: &w.ys,
+                flags: &w.flags,
+                layers: &w.layers,
+                move_seq: &w.move_seq,
+                join_tick: &w.join_tick,
+                info_frames: &w.info_frames,
+                info_lens: &w.info_lens,
+                chats: &w.chats,
+                chat_speakers: &w.chat_speakers,
+                grid: &w.grid,
+                history: &w.history,
+                bchunks: &bchunks,
+                hotspot_k: w.hotspot_k,
+                hotspot_frame: &w.hotspot_frame,
+                boss_frame: &[],
+                lb_frame: &[],
+                pa_frame: &[],
+                pa_seq: 0,
+                boss_x: 0.0,
+                boss_y: 0.0,
+            };
+            let (sock, idx) = w.view_loc[v_slot];
+            let view = &mut w.sock_views[sock][idx].1;
+            build_view(v_slot, view, &ctx, &mut ws);
+            for_each_frame(&view.rel_out, |op, p| {
+                let mut r = Rd::new(p);
+                if op == S_INFO {
+                    let id = r.u32().unwrap();
+                    let _ = r.str().unwrap();
+                    assert!(known.insert(id), "duplicate S_INFO for {id} on tick {t}");
+                } else if op == S_LEAVE {
+                    let _ = r.u32().unwrap();
+                    let n = u16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]);
+                    for _ in 0..n {
+                        let id = r.u32().unwrap();
+                        assert!(known.remove(&id), "bogus S_LEAVE for unknown {id} on tick {t}");
+                    }
+                }
+                true
+            })
+            .unwrap();
+            let (vx, vy) = (ctx.xs[v_slot], ctx.ys[v_slot]);
+            if view.survey_tick == t {
+                let mut exact = std::collections::HashSet::new();
+                for s in 0..w.alive.len() {
+                    if s == v_slot || !w.alive[s] {
+                        continue;
+                    }
+                    let dx = w.xs[s] - vx;
+                    let dy = w.ys[s] - vy;
+                    if dx * dx + dy * dy <= AOI2 {
+                        exact.insert(w.ids[s]);
+                    }
+                }
+                assert_eq!(known, exact, "prev4_aabb survey diverged from exact AOI on tick {t}");
+            }
+            view.rel_out.clear();
+            w.end_tick();
+        }
+    }
+
+    #[test]
+    fn parallel_grid_scatter_empty_dead_and_tick4_transition() {
+        let map = TerrainMap::open();
+        let mut w = World::new(11, map, 4, 4, false, dummy_stats());
+        // 1. n_slots == 0
+        w.rebuild_grid();
+        assert_eq!(w.grid.items.len(), 0);
+        assert_eq!(w.grid.moved_mask32(0), 0);
+        w.end_tick();
+
+        // 2. Populate 600 >= 512 players on tick 1 to trigger parallel scatter across tick 1..7:
+        //    tick 1..3: has_prev4 == false; tick 4: frames[0] was empty (0 players on tick 0) -> false;
+        //    tick 5..6: frames[1..2] have 600 players -> has_prev4 == true!
+        for c in 1..=600u32 {
+            w.add_player(c, dummy_session(c, (c as usize) % 4), &format!("q{c}"));
+            let s = *w.conn_slot.get(&c).unwrap();
+            w.xs[s] = 4900.0 + (c % 20) as f32 * 10.0;
+            w.ys[s] = 4900.0 + (c / 20) as f32 * 5.0;
+            w.dirs[s] = unit_dir(1.0, 0.0);
+        }
+        for _ in 0..6 {
+            w.simulate();
+            w.rebuild_grid();
+            assert_eq!(w.grid.items.len(), 600);
+            assert_eq!(w.grid.has_prev4, w.tick >= 5);
+            if w.tick >= 5 {
+                // Every player moved +5u/tick EAST for 4 ticks -> prev4_x == px - 20.0 exactly!
+                for k in 0..w.grid.items.len() {
+                    assert!(
+                        (w.grid.px[k] - w.grid.prev4_x[k] - 20.0).abs() < 1e-4,
+                        "parallel scatter prev4_x mismatch at k={k} tick={}",
+                        w.tick
+                    );
+                }
+            }
+            w.end_tick();
+        }
+
+        // 3. Mass disconnect all 600 players -> n_slots == 600, online == 0 (all alive == false!)
+        let all: Vec<usize> = w.conn_slot.values().copied().collect();
+        for s in all {
+            w.remove_player(s);
+        }
+        assert_eq!(w.online, 0);
+        assert_eq!(w.alive.len(), 600);
+        w.rebuild_grid();
+        assert_eq!(w.grid.items.len(), 0);
+        assert_eq!(w.grid.moved_mask32(0), 0);
+        let hist0 = w.history.frame_age(0);
+        for hp in &hist0[..600] {
+            assert_eq!(hp.id, 0, "dead slot must clear history id to 0");
+        }
+    }
+
+    #[test]
+    fn sticky_async_pipeline_prevents_512_to_511_flip_flop() {
+        let stats = dummy_stats();
+        let mut w = World::new(13, TerrainMap::open(), 4, 2, false, stats.clone());
+        for c in 1..=512u32 {
+            w.add_player(c, dummy_session(c, (c as usize) % 4), &format!("a{c}"));
+        }
+        assert!(!w.tx_pipe.is_started());
+        w.rebuild_grid();
+        let _ = w.fanout(&stats);
+        assert!(w.tx_pipe.is_started(), "online == 512 must start async TxPipeline");
+        w.end_tick();
+
+        // Drop below 512 -> TxPipeline must stay started (sticky async prevents concurrent sync+async sends!)
+        let victims: Vec<usize> = w.conn_slot.values().copied().take(2).collect();
+        for s in victims {
+            w.remove_player(s);
+        }
+        assert_eq!(w.online, 510);
+        w.rebuild_grid();
+        let _ = w.fanout(&stats);
+        assert!(w.tx_pipe.is_started(), "async pipeline must remain active after dipping below 512");
+        assert_eq!(stats.slow_kicks.load(Ordering::Relaxed), 0);
     }
 }

@@ -163,6 +163,12 @@ impl PositionHistory {
 
 pub struct SpatialGrid {
     pub meta: Vec<CellMeta>,
+    /// Exact tight bounding box `[x0, x1, y0, y1]` of `tick - 4` positions for every player
+    /// currently in cell `c` (when every player in `c` existed at `tick - 4`; sentinel `x0 > x1`
+    /// otherwise). Kept separate from `CellMeta` so `nearby()` and stationary `survey()` never
+    /// touch it, while `100%-transit` `survey()` upgrades `(mov_safe=129, mov_possible=171)` to
+    /// exact `(AOI=150, AOI=150)`!
+    pub prev4_aabb: Vec<[f32; 4]>,
     pub row_mask: Vec<[u64; ROW_WORDS]>,
     active_cells: Vec<u32>,
     counts: Vec<u32>,
@@ -285,6 +291,7 @@ impl SpatialGrid {
     pub fn new() -> Self {
         SpatialGrid {
             meta: vec![CellMeta::default(); GRID_CELLS],
+            prev4_aabb: vec![[1.0, -1.0, 0.0, 0.0]; GRID_CELLS],
             row_mask: vec![[0u64; ROW_WORDS]; GRID_DIM],
             active_cells: Vec::with_capacity(8192),
             counts: vec![0; GRID_CELLS],
@@ -321,18 +328,19 @@ impl SpatialGrid {
     }
 
     /// Phases 1–4 of grid rebuild: clear dirty cells, count per cell + occupied AABB +
-    /// intra-cell rank + intrusive fresh list, compute row-major prefix sums, and size buffers
-    /// for lock-free parallel scatter via `scatter_ptrs()`.
+    /// exact `tick - 4` occupied AABB + intra-cell rank + intrusive fresh list, compute
+    /// row-major prefix sums, and size buffers for lock-free parallel scatter via `scatter_ptrs()`.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_rebuild(
         &mut self,
         tick: u32,
         alive: &[bool],
+        ids: &[u32],
         xs: &[f32],
         ys: &[f32],
         join_tick: &[u32],
         last_moved_tick: &[u32],
-        has_prev4: bool,
+        prev4: &[HistPoint],
     ) -> usize {
         // 1. Clear ONLY previously occupied cells (O(active_cells), NOT O(160_000)!)
         for &c in &self.active_cells {
@@ -353,8 +361,10 @@ impl SpatialGrid {
             self.fresh_next.resize(n_slots, NONE_IDX);
         }
 
-        // 2. Count players per cell, record per-slot `local_rank`, compute tight occupied AABB,
-        //    track motion, and link fresh players
+        // 2. Count players per cell, record per-slot `local_rank`, compute tight occupied AABB
+        //    + exact `tick - 4` AABB, track motion, and link fresh players
+        let has_prev4 = !prev4.is_empty();
+        let prev4_len = prev4.len();
         let mut total_alive = 0usize;
         for i in 0..n_slots {
             if !alive[i] {
@@ -377,6 +387,18 @@ impl SpatialGrid {
                 m.x1 = x;
                 m.y0 = y;
                 m.y1 = y;
+                if has_prev4 {
+                    if i < prev4_len {
+                        let old = unsafe { *prev4.get_unchecked(i) };
+                        if old.id == ids[i] {
+                            self.prev4_aabb[cell] = [old.x, old.x, old.y, old.y];
+                        } else {
+                            self.prev4_aabb[cell] = [1.0, -1.0, 0.0, 0.0];
+                        }
+                    } else {
+                        self.prev4_aabb[cell] = [1.0, -1.0, 0.0, 0.0];
+                    }
+                }
             } else {
                 if x < m.x0 {
                     m.x0 = x;
@@ -389,6 +411,34 @@ impl SpatialGrid {
                 }
                 if y > m.y1 {
                     m.y1 = y;
+                }
+                if has_prev4 {
+                    let p4 = &mut self.prev4_aabb[cell];
+                    if p4[0] <= p4[1] {
+                        if i < prev4_len {
+                            let old = unsafe { *prev4.get_unchecked(i) };
+                            if old.id == ids[i] {
+                                if old.x < p4[0] {
+                                    p4[0] = old.x;
+                                }
+                                if old.x > p4[1] {
+                                    p4[1] = old.x;
+                                }
+                                if old.y < p4[2] {
+                                    p4[2] = old.y;
+                                }
+                                if old.y > p4[3] {
+                                    p4[3] = old.y;
+                                }
+                            } else {
+                                p4[0] = 1.0;
+                                p4[1] = -1.0;
+                            }
+                        } else {
+                            p4[0] = 1.0;
+                            p4[1] = -1.0;
+                        }
+                    }
                 }
             }
             self.counts[cell] = cnt + 1;
