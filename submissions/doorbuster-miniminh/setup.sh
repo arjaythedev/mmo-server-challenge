@@ -11,9 +11,10 @@ sysctl -e -w \
   net.core.wmem_default=16777216 \
   net.core.optmem_max=262144 \
   net.core.netdev_max_backlog=250000 \
-  net.core.netdev_budget=600 \
+  net.core.netdev_budget=1200 \
   net.core.netdev_budget_usecs=8000 \
   net.core.dev_weight=128 \
+  net.core.dev_weight_tx_bias=2 \
   net.core.netdev_tstamp_prequeue=0 \
   net.ipv4.udp_mem="524288 1048576 2097152" \
   >/dev/null 2>&1 || true

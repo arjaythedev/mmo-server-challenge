@@ -140,8 +140,8 @@ const MAX_SNAP_SEGS: usize = 255;
 /// starts `tx-*` overlap 2x earlier per tick, and keeps 2 hot blocks x 16 ports (~11.4 MiB) L3-resident!
 const BLOCK_BYTES: usize = 256 * DGRAM_MAX;
 /// Max in-flight blocks per UDP port (LIFO recycle keeps 2 blocks L3-hot in steady state
-/// while absorbing up to ~2.87 MiB/port of transient ENA/softIRQ bursts without stalling workers!).
-const PIPE_DEPTH: usize = 8;
+/// while absorbing up to ~4.30 MiB/port of transient ENA/softIRQ bursts without stalling workers!).
+const PIPE_DEPTH: usize = 12;
 /// Unpinned async UDP sender threads (1 thread per 2 exclusive UDP ports -> zero `sk_lock`).
 pub const PIPE_SENDERS: usize = 8;
 
@@ -1047,9 +1047,19 @@ impl TxPipeline {
                 .spawn(move || {
                     #[cfg(target_os = "linux")]
                     let mut linux = LinuxTxScratch::default();
+                    let mut prev: Option<TxBlock> = None;
                     loop {
-                        let mut blk = {
+                        let blk = {
                             let mut st = grp.st.lock().unwrap();
+                            if let Some(mut done_blk) = prev.take() {
+                                let p = done_blk.port;
+                                done_blk.payload.clear();
+                                done_blk.deliveries.clear();
+                                st.free[p].push(done_blk);
+                                if st.waiters > 0 {
+                                    grp.returned.notify_all();
+                                }
+                            }
                             while st.pending.is_empty() && !st.shutdown {
                                 st = grp.ready.wait(st).unwrap();
                             }
@@ -1070,13 +1080,7 @@ impl TxPipeline {
                                 stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
                             }
                         }
-                        blk.payload.clear();
-                        blk.deliveries.clear();
-                        let mut st = grp.st.lock().unwrap();
-                        st.free[port].push(blk);
-                        if st.waiters > 0 {
-                            grp.returned.notify_all();
-                        }
+                        prev = Some(blk);
                     }
                 })
                 .expect("spawn tx sender");
@@ -1104,6 +1108,36 @@ impl TxPipeline {
                 b.payload.clear();
                 b.deliveries.clear();
                 return b;
+            }
+        }
+    }
+
+    /// Atomically submit a full block and pop the next LIFO free block for the same port
+    /// in a SINGLE mutex hold (halves producer lock ops and eliminates immediate lock ping-pong!).
+    fn swap_block(&self, blk: TxBlock) -> TxBlock {
+        let p = blk.port.min(self.nports - 1);
+        let grp = &self.groups[p % self.groups.len()];
+        let mut st = grp.st.lock().unwrap();
+        let was_empty = st.pending.is_empty();
+        st.pending.push_back(blk);
+        if was_empty {
+            grp.ready.notify_one();
+        }
+        if let Some(mut next) = st.free[p].pop() {
+            next.port = p;
+            next.payload.clear();
+            next.deliveries.clear();
+            return next;
+        }
+        st.waiters += 1;
+        loop {
+            st = grp.returned.wait(st).unwrap();
+            if let Some(mut next) = st.free[p].pop() {
+                st.waiters -= 1;
+                next.port = p;
+                next.payload.clear();
+                next.deliveries.clear();
+                return next;
             }
         }
     }
@@ -1221,10 +1255,10 @@ impl WorkerTx {
             return;
         }
         if self.use_async {
-            if let Some(blk) = self.cur.take() {
-                pipe.submit(blk);
-            }
-            self.cur = Some(pipe.take_free(self.port));
+            self.cur = Some(match self.cur.take() {
+                Some(blk) => pipe.swap_block(blk),
+                None => pipe.take_free(self.port),
+            });
         } else {
             self.flush_sync(stats);
         }
@@ -1723,16 +1757,21 @@ pub fn send_tick(
 
     let recv_next = s.recv_next.load(Ordering::Acquire);
     let hdr = (s.id, recv_next, tick, tx_st.next_seq);
-    let est_state_segs = if total_rows == 0 { 0 } else { total_rows.div_ceil(105) + 1 };
-    let est_rel_segs = if due_rel_msgs == 0 {
-        0
+    let extra_bytes = extra_unrel_a.len() + extra_unrel_b.len() + extra_unrel_c.len();
+    let raw_unrel = total_rows * STATE_RECORD + extra_bytes + 30;
+    let est_bytes = if due_rel_msgs == 0 && raw_unrel <= DGRAM_MAX - DATA_HDR {
+        // Exact 1-segment bound (`DGRAM_MAX` guarantees zero `TxBlock.payload` reallocation in `open()`).
+        DGRAM_MAX
     } else {
-        due_rel_msgs.min(due_rel_bytes.div_ceil(680) + 1)
+        let est_state_segs = if total_rows == 0 { 0 } else { total_rows.div_ceil(105) };
+        let est_rel_segs = if due_rel_msgs == 0 {
+            0
+        } else {
+            due_rel_msgs.min(due_rel_bytes.div_ceil(680) + 1)
+        };
+        let est_extra = usize::from(extra_bytes > 0);
+        ((est_state_segs + est_rel_segs + est_extra + 2).min(MAX_SNAP_SEGS)) * DGRAM_MAX
     };
-    let est_extra = usize::from(!extra_unrel_a.is_empty())
-        + usize::from(!extra_unrel_b.is_empty())
-        + usize::from(!extra_unrel_c.is_empty());
-    let est_bytes = ((est_state_segs + est_rel_segs + est_extra + 1).min(MAX_SNAP_SEGS)) * DGRAM_MAX;
     wtx.ensure_room(est_bytes, pipe, stats);
 
     let blk = wtx.active_mut();
@@ -1754,10 +1793,12 @@ pub fn send_tick(
             sent_rel += len;
         }
     }
-    pk.pack_spans(tick, spans, total_rows, grid_recs);
+    // Pack indivisible extension frames BEFORE finely-divisible 13-byte STATE spans
+    // to eliminate trailing-segment spillover while keeping core S_TICK_END strictly last!
     pk.unrel_frame(extra_unrel_a);
     pk.unrel_frame(extra_unrel_b);
     pk.unrel_frame(extra_unrel_c);
+    pk.pack_spans(tick, spans, total_rows, grid_recs);
     pk.tick_end(tick, move_seq, x, y, flags, layer);
 
     match pk.finish() {
@@ -1963,5 +2004,55 @@ mod tests {
         pk.tick_end(5, 0, 1.0, 2.0, 0, 0);
         assert!(pk.finish().is_none(), "oversized reliable chunk must abort cleanly via overflow");
         assert_eq!(slab.len(), 16, "aborted snapshot must truncate slab cleanly back to snap_start");
+    }
+
+    #[test]
+    fn unrel_extension_before_spans_avoids_tail_segment_and_keeps_tick_end_last() {
+        let stats = Arc::new(NetStats::default());
+        let pipe = TxPipeline::new(1, stats.clone());
+        let sess = Session {
+            id: 55,
+            addr: "127.0.0.1:40001".parse().unwrap(),
+            sock: 0,
+            kill: AtomicBool::new(false),
+            peer_ack: AtomicU32::new(1),
+            recv_next: AtomicU32::new(1),
+        };
+        let mut tx_st = UdpTxState::default();
+        let mut wtx = WorkerTx::default();
+        wtx.begin_port(0, false, &pipe, &stats);
+
+        // 191 STATE rows + 200-byte extension frame + 21-byte TICK_END:
+        // Packing extension BEFORE spans fits cleanly in 2 segments (89 + 102 = 191 rows),
+        // whereas packing spans first would spill extension onto a 3rd segment!
+        let mut ext = Vec::new();
+        let a = crate::proto::begin(&mut ext, 0xB6);
+        ext.resize(200, 0x42);
+        crate::proto::end(&mut ext, a);
+        let grid_recs = vec![0x11u8; 191 * STATE_RECORD];
+        let spans = [(0u32, 191u32)];
+        let bytes = send_tick(
+            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &[], &ext, &[], &[], &spans, 191, &grid_recs, 42, 7, 1.0,
+            2.0, 0, 0, &stats,
+        );
+        assert!(bytes <= 2 * DGRAM_MAX as u64, "must fit in 2 segments, got {bytes} bytes");
+        let snap = &wtx.sync_blk.payload;
+        assert_eq!(snap[NSEG_AT], 2, "must pack into exactly 2 segments");
+        // Reassemble unreliable frames across both segments and verify S_TICK_END is strictly LAST!
+        let mut ops = Vec::new();
+        for seg in snap.chunks(DGRAM_MAX) {
+            let mut p = DATA_HDR;
+            while p + 2 <= seg.len() {
+                let len = u16::from_le_bytes([seg[p], seg[p + 1]]) as usize;
+                if len == 0 {
+                    break;
+                }
+                ops.push(seg[p + 2]);
+                p += 2 + len;
+            }
+        }
+        assert_eq!(ops.first().copied(), Some(0xB6), "extension frame must lead unreliable stream");
+        assert_eq!(ops.last().copied(), Some(S_TICK_END), "S_TICK_END must be strictly last frame");
+        assert!(ops.contains(&S_STATE), "S_STATE frames must be present");
     }
 }

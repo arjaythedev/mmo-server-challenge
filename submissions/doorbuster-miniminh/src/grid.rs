@@ -129,22 +129,24 @@ impl PositionHistory {
         self.retired[self.idx].push(slot as u32, id, x, y);
     }
 
-    pub fn prepare_frame(&mut self, n: usize) -> &mut [HistPoint] {
-        let f = &mut self.frames[self.idx];
-        if f.len() < n {
-            f.resize(n, HistPoint::default());
+    /// Resize current tick's history frame to `n` and return disjoint `(cur_frame_mut, prev4_slice)`.
+    /// `(idx + 1) % 5 != idx` guarantees zero aliasing between current frame and `tick - 4` frame!
+    pub fn prepare_cur_and_prev4(&mut self, n: usize, has_prev4: bool) -> (&mut [HistPoint], &[HistPoint]) {
+        let cur_idx = self.idx;
+        let p4_idx = (cur_idx + 1) % 5; // (cur_idx + 5 - 4) % 5
+        if self.frames[cur_idx].len() < n {
+            self.frames[cur_idx].resize(n, HistPoint::default());
         }
-        &mut f[..n]
-    }
-
-    pub fn record_frame(&mut self, alive: &[bool], ids: &[u32], xs: &[f32], ys: &[f32]) {
-        let f = self.prepare_frame(alive.len());
-        for i in 0..alive.len() {
-            if alive[i] {
-                f[i] = HistPoint { id: ids[i], x: xs[i], y: ys[i] };
-            } else {
-                f[i].id = 0;
-            }
+        if !has_prev4 {
+            return (&mut self.frames[cur_idx][..n], &[]);
+        }
+        // Split `[Vec<HistPoint>; 5]` safely at the higher of `(cur_idx, p4_idx)`.
+        if cur_idx < p4_idx {
+            let (lo, hi) = self.frames.split_at_mut(p4_idx);
+            (&mut lo[cur_idx][..n], hi[0].as_slice())
+        } else {
+            let (lo, hi) = self.frames.split_at_mut(cur_idx);
+            (&mut hi[0][..n], lo[p4_idx].as_slice())
         }
     }
 
@@ -164,7 +166,8 @@ pub struct SpatialGrid {
     pub row_mask: Vec<[u64; ROW_WORDS]>,
     active_cells: Vec<u32>,
     counts: Vec<u32>,
-    write_pos: Vec<u32>,
+    /// Per-slot intra-cell rank (`0..counts[cell]`), enabling lock-free parallel scatter.
+    local_rank: Vec<u32>,
     pub fresh_next: Vec<u32>,
     // Packed contiguously in cell order (one slice per cell!):
     pub items: Vec<u32>,
@@ -175,6 +178,8 @@ pub struct SpatialGrid {
     pub prev4_x: Vec<f32>,
     pub prev4_y: Vec<f32>,
     pub has_prev4: bool,
+    /// Per-grid-item motion/fresh flag written lock-free in parallel scatter, then bit-packed into `moved_bits`.
+    moved_flag: Vec<u8>,
     /// L1-resident 1-bit-per-player motion/fresh mask in grid order (`3.75 KB` at 30k players!).
     /// Lets `survey()` skip `prev4` SIMD completely for stationary chunks when `viewer_still`.
     pub moved_bits: Vec<u64>,
@@ -186,6 +191,96 @@ pub struct SpatialGrid {
     pub slot_order: Vec<u32>,
 }
 
+/// Raw-pointer view for lock-free disjoint parallel scatter of `SpatialGrid` + `PositionHistory`.
+pub struct GridScatterPtrs {
+    meta: *const CellMeta,
+    slot_cell: *const u32,
+    local_rank: *const u32,
+    slot_order: *mut u32,
+    items: *mut u32,
+    px: *mut f32,
+    py: *mut f32,
+    prev4_x: *mut f32,
+    prev4_y: *mut f32,
+    gid: *mut u32,
+    moved_flag: *mut u8,
+    recs_bytes: *mut u8,
+    has_prev4: bool,
+}
+
+// SAFETY: Every alive slot `i` has a mathematically unique destination index
+// `dst = meta[slot_cell[i]].start + local_rank[i]` across all slots `0..n_slots`.
+// Workers operating on disjoint `[start..end)` slot slices therefore write strictly
+// disjoint elements in all destination arrays with zero aliasing.
+unsafe impl Sync for GridScatterPtrs {}
+
+impl GridScatterPtrs {
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub unsafe fn scatter_range(
+        &self,
+        start: usize,
+        end: usize,
+        tick: u32,
+        alive: &[bool],
+        ids: &[u32],
+        xs: &[f32],
+        ys: &[f32],
+        flags: &[u8],
+        join_tick: &[u32],
+        last_moved_tick: &[u32],
+        prev4: &[HistPoint],
+        hist_out: *mut HistPoint,
+    ) {
+        let prev4_len = prev4.len();
+        let has_prev4 = self.has_prev4;
+        for i in start..end {
+            if !*alive.get_unchecked(i) {
+                (*hist_out.add(i)).id = 0;
+                continue;
+            }
+            let id = *ids.get_unchecked(i);
+            let x = *xs.get_unchecked(i);
+            let y = *ys.get_unchecked(i);
+            let st = *flags.get_unchecked(i);
+            *hist_out.add(i) = HistPoint { id, x, y };
+
+            let cell = *self.slot_cell.add(i) as usize;
+            let dst = ((*self.meta.add(cell)).start + *self.local_rank.add(i)) as usize;
+            *self.slot_order.add(i) = dst as u32;
+
+            let (p4x, p4y) = if has_prev4 && i < prev4_len {
+                let old = *prev4.get_unchecked(i);
+                if old.id == id {
+                    (old.x, old.y)
+                } else {
+                    (-1.0e5_f32, -1.0e5_f32)
+                }
+            } else {
+                (-1.0e5_f32, -1.0e5_f32)
+            };
+            let mt = *last_moved_tick.get_unchecked(i);
+            let moved = (mt != NONE_IDX && tick.wrapping_sub(mt) < 4)
+                || tick.wrapping_sub(*join_tick.get_unchecked(i)) < 4;
+
+            let mut rec = [0u8; STATE_RECORD];
+            rec[0..4].copy_from_slice(&id.to_le_bytes());
+            rec[4..8].copy_from_slice(&x.to_le_bytes());
+            rec[8..12].copy_from_slice(&y.to_le_bytes());
+            rec[12] = st;
+
+            *self.items.add(dst) = i as u32;
+            *self.px.add(dst) = x;
+            *self.py.add(dst) = y;
+            *self.prev4_x.add(dst) = p4x;
+            *self.prev4_y.add(dst) = p4y;
+            *self.gid.add(dst) = id;
+            *self.moved_flag.add(dst) = u8::from(moved);
+            std::ptr::copy_nonoverlapping(rec.as_ptr(), self.recs_bytes.add(dst * STATE_RECORD), STATE_RECORD);
+        }
+    }
+}
+
 impl SpatialGrid {
     pub fn new() -> Self {
         SpatialGrid {
@@ -193,7 +288,7 @@ impl SpatialGrid {
             row_mask: vec![[0u64; ROW_WORDS]; GRID_DIM],
             active_cells: Vec::with_capacity(8192),
             counts: vec![0; GRID_CELLS],
-            write_pos: vec![0; GRID_CELLS],
+            local_rank: Vec::with_capacity(4096),
             fresh_next: Vec::with_capacity(4096),
             items: Vec::with_capacity(4096),
             px: Vec::with_capacity(4096),
@@ -201,6 +296,7 @@ impl SpatialGrid {
             prev4_x: Vec::with_capacity(4096),
             prev4_y: Vec::with_capacity(4096),
             has_prev4: false,
+            moved_flag: Vec::with_capacity(4096),
             moved_bits: vec![0u64; 66],
             gid: Vec::with_capacity(4096),
             recs_bytes: Vec::with_capacity(4096 * STATE_RECORD),
@@ -224,21 +320,20 @@ impl SpatialGrid {
         bits as u32
     }
 
-    /// O(N) dirty-cell row-major counting sort + per-cell occupied AABB + stationary tracking
-    /// + contiguous `tick - 4` position scatter + intrusive fresh list + in-place 13-byte STATE encoding.
+    /// Phases 1–4 of grid rebuild: clear dirty cells, count per cell + occupied AABB +
+    /// intra-cell rank + intrusive fresh list, compute row-major prefix sums, and size buffers
+    /// for lock-free parallel scatter via `scatter_ptrs()`.
     #[allow(clippy::too_many_arguments)]
-    pub fn rebuild(
+    pub fn prepare_rebuild(
         &mut self,
         tick: u32,
         alive: &[bool],
-        ids: &[u32],
         xs: &[f32],
         ys: &[f32],
-        flags: &[u8],
         join_tick: &[u32],
         last_moved_tick: &[u32],
-        prev4: &[HistPoint],
-    ) {
+        has_prev4: bool,
+    ) -> usize {
         // 1. Clear ONLY previously occupied cells (O(active_cells), NOT O(160_000)!)
         for &c in &self.active_cells {
             let cu = c as usize;
@@ -254,10 +349,12 @@ impl SpatialGrid {
         if self.slot_cell.len() < n_slots {
             self.slot_cell.resize(n_slots, 0);
             self.slot_order.resize(n_slots, 0);
+            self.local_rank.resize(n_slots, 0);
             self.fresh_next.resize(n_slots, NONE_IDX);
         }
 
-        // 2. Count players per cell, compute tight occupied AABB, track motion, and link fresh players
+        // 2. Count players per cell, record per-slot `local_rank`, compute tight occupied AABB,
+        //    track motion, and link fresh players
         let mut total_alive = 0usize;
         for i in 0..n_slots {
             if !alive[i] {
@@ -270,8 +367,10 @@ impl SpatialGrid {
             let cell = cy * GRID_DIM + cx;
             self.slot_cell[i] = cell as u32;
 
+            let cnt = self.counts[cell];
+            self.local_rank[i] = cnt;
             let m = &mut self.meta[cell];
-            if self.counts[cell] == 0 {
+            if cnt == 0 {
                 self.active_cells.push(cell as u32);
                 self.row_mask[cy][cx >> 6] |= 1u64 << (cx & 63);
                 m.x0 = x;
@@ -292,7 +391,7 @@ impl SpatialGrid {
                     m.y1 = y;
                 }
             }
-            self.counts[cell] += 1;
+            self.counts[cell] = cnt + 1;
 
             let moved_tick = last_moved_tick[i];
             if moved_tick != NONE_IDX && tick.wrapping_sub(moved_tick) < 4 {
@@ -307,8 +406,6 @@ impl SpatialGrid {
         }
 
         // 3. Exact ROW-MAJOR prefix sum via the 22.4 KB L1-resident `row_mask`!
-        //    Adjacent cells on every row become 100% contiguous in `px`/`py`/`recs_bytes`,
-        //    enabling automatic whole-row span coalescing (1 memcpy/row instead of 12!) and L1/L2 prefetch.
         let mut cursor = 0u32;
         for (r, words) in self.row_mask.iter().enumerate() {
             let row_off = r * GRID_DIM;
@@ -324,15 +421,14 @@ impl SpatialGrid {
                     let cu = row_off + col_base + tz;
                     let cnt = self.counts[cu];
                     self.meta[cu].start = cursor;
-                    self.write_pos[cu] = cursor;
                     cursor += cnt;
                     self.meta[cu].end = cursor;
                 }
             }
         }
 
-        // 4. Reserve & set length without zero-filling ~1 MiB/tick; step 5 initializes every
-        //    index `0..total_alive` exactly once (proven by `cursor == total_alive`).
+        // 4. Reserve & set length without zero-filling ~1 MiB/tick; parallel scatter writes
+        //    every index `0..total_alive` exactly once (proven by `cursor == total_alive`).
         debug_assert_eq!(cursor as usize, total_alive);
         let rec_bytes_len = total_alive * STATE_RECORD;
         #[inline(always)]
@@ -347,14 +443,14 @@ impl SpatialGrid {
         ensure_cap(&mut self.prev4_x, total_alive);
         ensure_cap(&mut self.prev4_y, total_alive);
         ensure_cap(&mut self.gid, total_alive);
+        ensure_cap(&mut self.moved_flag, total_alive);
         ensure_cap(&mut self.recs_bytes, rec_bytes_len);
         let mb_words = (total_alive >> 6) + 2;
         if self.moved_bits.len() < mb_words {
             self.moved_bits.resize(mb_words, 0);
         }
-        self.moved_bits[..mb_words].fill(0);
-        self.has_prev4 = !prev4.is_empty();
-        // SAFETY: `total_alive` equals the exact sum of counts across active cells, so step 5
+        self.has_prev4 = has_prev4;
+        // SAFETY: `total_alive` equals the exact sum of counts across active cells, so scatter
         // writes every element `0..total_alive` (and every byte `0..rec_bytes_len`) before read.
         unsafe {
             self.items.set_len(total_alive);
@@ -363,69 +459,51 @@ impl SpatialGrid {
             self.prev4_x.set_len(total_alive);
             self.prev4_y.set_len(total_alive);
             self.gid.set_len(total_alive);
+            self.moved_flag.set_len(total_alive);
             self.recs_bytes.set_len(rec_bytes_len);
         }
+        total_alive
+    }
 
-        // 5. Scatter & encode contiguous 13-byte STATE records + `tick - 4` coords in one pass!
-        let items_p = self.items.as_mut_ptr();
-        let px_p = self.px.as_mut_ptr();
-        let py_p = self.py.as_mut_ptr();
-        let p4x_p = self.prev4_x.as_mut_ptr();
-        let p4y_p = self.prev4_y.as_mut_ptr();
-        let gid_p = self.gid.as_mut_ptr();
-        let recs_p = self.recs_bytes.as_mut_ptr();
-        let mb_p = self.moved_bits.as_mut_ptr();
-        let slot_cell = &self.slot_cell;
-        let write_pos = &mut self.write_pos;
-        let slot_order = &mut self.slot_order;
-        let prev4_len = prev4.len();
-        let has_prev4 = self.has_prev4;
-        for i in 0..n_slots {
-            if !alive[i] {
-                continue;
-            }
-            let cell = slot_cell[i] as usize;
-            let dst = write_pos[cell] as usize;
-            write_pos[cell] = (dst + 1) as u32;
-            slot_order[i] = dst as u32;
-
-            let id = ids[i];
-            let x = xs[i];
-            let y = ys[i];
-            let st = flags[i];
-
-            let (p4x, p4y) = if has_prev4 && i < prev4_len {
-                let old = unsafe { *prev4.get_unchecked(i) };
-                if old.id == id {
-                    (old.x, old.y)
-                } else {
-                    (-1.0e5_f32, -1.0e5_f32)
-                }
-            } else {
-                (-1.0e5_f32, -1.0e5_f32)
-            };
-            let mt = last_moved_tick[i];
-            if (mt != NONE_IDX && tick.wrapping_sub(mt) < 4) || tick.wrapping_sub(join_tick[i]) < 4 {
-                unsafe { *mb_p.add(dst >> 6) |= 1u64 << (dst & 63) };
-            }
-
-            let mut rec = [0u8; STATE_RECORD];
-            rec[0..4].copy_from_slice(&id.to_le_bytes());
-            rec[4..8].copy_from_slice(&x.to_le_bytes());
-            rec[8..12].copy_from_slice(&y.to_le_bytes());
-            rec[12] = st;
-
-            // SAFETY: `dst < total_alive` and each `dst` is uniquely assigned via `write_pos`.
-            unsafe {
-                *items_p.add(dst) = i as u32;
-                *px_p.add(dst) = x;
-                *py_p.add(dst) = y;
-                *p4x_p.add(dst) = p4x;
-                *p4y_p.add(dst) = p4y;
-                *gid_p.add(dst) = id;
-                std::ptr::copy_nonoverlapping(rec.as_ptr(), recs_p.add(dst * STATE_RECORD), STATE_RECORD);
-            }
+    #[inline]
+    pub fn scatter_ptrs(&mut self) -> GridScatterPtrs {
+        GridScatterPtrs {
+            meta: self.meta.as_ptr(),
+            slot_cell: self.slot_cell.as_ptr(),
+            local_rank: self.local_rank.as_ptr(),
+            slot_order: self.slot_order.as_mut_ptr(),
+            items: self.items.as_mut_ptr(),
+            px: self.px.as_mut_ptr(),
+            py: self.py.as_mut_ptr(),
+            prev4_x: self.prev4_x.as_mut_ptr(),
+            prev4_y: self.prev4_y.as_mut_ptr(),
+            gid: self.gid.as_mut_ptr(),
+            moved_flag: self.moved_flag.as_mut_ptr(),
+            recs_bytes: self.recs_bytes.as_mut_ptr(),
+            has_prev4: self.has_prev4,
         }
+    }
+
+    /// Bit-pack contiguous `moved_flag[0..total_alive]` into L1-resident `moved_bits` (~2 us at 30k).
+    pub fn pack_moved_bits(&mut self) {
+        let n = self.moved_flag.len();
+        let full_words = n >> 6;
+        let flags = self.moved_flag.as_slice();
+        for w in 0..full_words {
+            let base = w << 6;
+            let mut word = 0u64;
+            for b in 0..64 {
+                word |= (unsafe { *flags.get_unchecked(base + b) } as u64) << b;
+            }
+            self.moved_bits[w] = word;
+        }
+        let rem_base = full_words << 6;
+        let mut tail = 0u64;
+        for (b, &f) in flags[rem_base..].iter().enumerate() {
+            tail |= (f as u64) << b;
+        }
+        self.moved_bits[full_words] = tail;
+        self.moved_bits[full_words + 1] = 0;
     }
 
     /// Iterate occupied column indices `tx` in `[x0..=x1]` on row `gy` using the

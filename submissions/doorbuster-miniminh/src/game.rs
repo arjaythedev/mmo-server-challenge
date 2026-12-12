@@ -413,6 +413,11 @@ struct MutPtr<T>(*mut T);
 unsafe impl<T: Send> Sync for MutPtr<T> {}
 impl<T> MutPtr<T> {
     #[inline]
+    fn as_ptr(&self) -> *mut T {
+        self.0
+    }
+
+    #[inline]
     #[allow(clippy::mut_from_ref)]
     unsafe fn slice(&self, start: usize, len: usize) -> &mut [T] {
         std::slice::from_raw_parts_mut(self.0.add(start), len)
@@ -518,53 +523,39 @@ pub struct World {
 }
 
 /// Build the Layer-0 spawn mask: on maps with restricted hotspot zones (`hot != free`),
-/// exclude a 10-cell (`250u`) buffer outside hotspot cores (exact `375u` around each Atrium)
-/// so new shoppers spawn into the open Main Sales Floor courtyards rather than inside Flash Sales.
+/// exclude a 21-cell (`525u`) Euclidean radius around every hotspot cell (strictly exceeding
+/// `300u` chaser rest radius + `150u` AOI + `62.5u` atrium half-width = `512.5u`) so new
+/// shoppers & stationary `User` players spawn cleanly into the open Main Sales Floor courtyards
+/// with zero accidental AOI overlap into Flash Sale Atriums!
 fn build_spawn_mask(map: &TerrainMap) -> (Vec<bool>, Vec<u32>) {
     let mut mask = vec![false; GRID_CELLS];
     for (i, m) in mask.iter_mut().enumerate() {
         *m = map.allowed(i, 0);
     }
     if map.hot != map.free {
-        // 19-cell Manhattan BFS outside HOT_R=2 cores covers >= 2 + 19/sqrt(2) ≈ 15.4 cells
-        // Euclidean in all directions -> guaranteed >= 375u clear radius around every Flash Sale Atrium!
-        const EXCLUDE_CELLS: u8 = 19;
-        let mut dist = vec![u8::MAX; GRID_CELLS];
-        let mut q = VecDeque::with_capacity(4096);
+        const EXCLUDE_R: isize = 21; // 21 * 25u = 525u exact Euclidean clearance from every hot cell
+        const EXCLUDE_R2: isize = EXCLUDE_R * EXCLUDE_R;
+        // Collect hotspot boundary/interior cells and stamp exact Euclidean disk (only 225 cells -> < 0.1ms).
         for c in 0..GRID_CELLS {
-            if map.is_hot(c) {
-                dist[c] = 0;
-                mask[c] = false;
-                q.push_back(c as u32);
-            }
-        }
-        while let Some(c) = q.pop_front() {
-            let cu = c as usize;
-            let d = dist[cu];
-            if d >= EXCLUDE_CELLS {
+            if !map.is_hot(c) {
                 continue;
             }
-            let r = cu / GRID_DIM;
-            let col = cu % GRID_DIM;
-            let nd = d + 1;
-            let mut visit = |nb: usize| {
-                if dist[nb] == u8::MAX {
-                    dist[nb] = nd;
-                    mask[nb] = false;
-                    q.push_back(nb as u32);
+            let hr = (c / GRID_DIM) as isize;
+            let hc = (c % GRID_DIM) as isize;
+            let r0 = (hr - EXCLUDE_R).max(0);
+            let r1 = (hr + EXCLUDE_R).min(GRID_DIM as isize - 1);
+            let c0 = (hc - EXCLUDE_R).max(0);
+            let c1 = (hc + EXCLUDE_R).min(GRID_DIM as isize - 1);
+            for r in r0..=r1 {
+                let dr = r - hr;
+                let dr2 = dr * dr;
+                let row_off = r as usize * GRID_DIM;
+                for col in c0..=c1 {
+                    let dc = col - hc;
+                    if dr2 + dc * dc <= EXCLUDE_R2 {
+                        mask[row_off + col as usize] = false;
+                    }
                 }
-            };
-            if r > 0 {
-                visit(cu - GRID_DIM);
-            }
-            if r + 1 < GRID_DIM {
-                visit(cu + GRID_DIM);
-            }
-            if col > 0 {
-                visit(cu - 1);
-            }
-            if col + 1 < GRID_DIM {
-                visit(cu + 1);
             }
         }
     }
@@ -2269,49 +2260,75 @@ impl World {
     }
 
     pub fn rebuild_grid(&mut self) {
-        let prev4: &[HistPoint] = if self.tick >= 4 { self.history.frame_age(4) } else { &[] };
-        self.grid.rebuild(
-            self.tick,
+        let tick = self.tick;
+        let n = self.alive.len();
+        let has_prev4 = tick >= 4;
+        let (cur_hist, prev4) = self.history.prepare_cur_and_prev4(n, has_prev4);
+        self.grid.prepare_rebuild(
+            tick,
             &self.alive,
-            &self.ids,
             &self.xs,
             &self.ys,
-            &self.flags,
             &self.join_tick,
             &self.last_moved_tick,
-            prev4,
+            !prev4.is_empty(),
         );
-        let n = self.alive.len();
+        let scatter = self.grid.scatter_ptrs();
         let workers = self.pool.size();
+        let hist_ptr = MutPtr(cur_hist.as_mut_ptr());
         if workers <= 1 || n < 512 {
-            self.history.record_frame(&self.alive, &self.ids, &self.xs, &self.ys);
-            self.step_arena();
-            return;
-        }
-        let frame = self.history.prepare_frame(n);
-        let alive = &self.alive;
-        let ids = &self.ids;
-        let xs = &self.xs;
-        let ys = &self.ys;
-        let f_ptr = MutPtr(frame.as_mut_ptr());
-        self.pool.run(&|w| {
-            let start = (n * w) / workers;
-            let end = (n * (w + 1)) / workers;
-            if start >= end {
-                return;
+            // SAFETY: single-threaded full-range scatter across `[0..n)`.
+            unsafe {
+                scatter.scatter_range(
+                    0,
+                    n,
+                    tick,
+                    &self.alive,
+                    &self.ids,
+                    &self.xs,
+                    &self.ys,
+                    &self.flags,
+                    &self.join_tick,
+                    &self.last_moved_tick,
+                    prev4,
+                    hist_ptr.0,
+                );
             }
-            let len = end - start;
-            // SAFETY: disjoint `[start..end)` partitions of `frame[..n]`.
-            let out = unsafe { f_ptr.slice(start, len) };
-            for (i, dst) in out.iter_mut().enumerate() {
-                let slot = start + i;
-                if alive[slot] {
-                    *dst = HistPoint { id: ids[slot], x: xs[slot], y: ys[slot] };
-                } else {
-                    dst.id = 0;
+        } else {
+            let alive = &self.alive;
+            let ids = &self.ids;
+            let xs = &self.xs;
+            let ys = &self.ys;
+            let flags = &self.flags;
+            let join_tick = &self.join_tick;
+            let last_moved_tick = &self.last_moved_tick;
+            self.pool.run(&|w| {
+                let start = (n * w) / workers;
+                let end = (n * (w + 1)) / workers;
+                if start >= end {
+                    return;
                 }
-            }
-        });
+                // SAFETY: disjoint `[start..end)` slot partitions map to mathematically unique
+                // `dst = meta[cell].start + local_rank[i]` entries and disjoint `hist_ptr[start..end)`.
+                unsafe {
+                    scatter.scatter_range(
+                        start,
+                        end,
+                        tick,
+                        alive,
+                        ids,
+                        xs,
+                        ys,
+                        flags,
+                        join_tick,
+                        last_moved_tick,
+                        prev4,
+                        hist_ptr.as_ptr(),
+                    );
+                }
+            });
+        }
+        self.grid.pack_moved_bits();
         self.step_arena();
     }
 
@@ -3252,28 +3269,42 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
         }
     }
 
-    // 2. Scan occupied cells within exact viewer-displacement reach using tight occupied AABBs.
-    //    When the viewer didn't move (`viewer_still`), `center == (vx, vy)` so stationary cells
-    //    (`!m.any_moved`) have ZERO enter/exit transitions and skip `prev_hist` + dual/triple SIMD!
+    // 2. Scan occupied cells within the exact union of `[v ± AOI]` and `[center ± mov_possible]`
+    //    (zero `sqrt`, ~20% fewer scanned cells during transit!). When the viewer didn't move
+    //    (`viewer_still`), `center == (vx, vy)` so stationary cells (`!m.any_moved`) have ZERO
+    //    enter/exit transitions and skip `prev_hist` + dual/triple SIMD completely.
     let viewer_still = !first_view && center.x == vx && center.y == vy;
-    let dv = if first_view || viewer_still {
-        0.0f32
-    } else {
-        let dx = vx - center.x;
-        let dy = vy - center.y;
-        (dx * dx + dy * dy).sqrt()
-    };
-    let reach = if first_view { AOI } else { AOI + 1.0 + dv + 5.0 * (age as f32) };
-    let reach2 = reach * reach;
     let mov_safe = AOI - 1.0 - 5.0 * (age as f32);
     let mov_safe2 = if mov_safe > 0.0 { mov_safe * mov_safe } else { -1.0 };
     let mov_possible = AOI + 1.0 + 5.0 * (age as f32);
     let mov_possible2 = mov_possible * mov_possible;
 
-    let x0 = (((vx - reach).max(0.0)) / CELL_SIZE) as usize;
-    let x1 = (((vx + reach).min(10_000.0)) / CELL_SIZE).min((GRID_DIM - 1) as f32) as usize;
-    let y0 = (((vy - reach).max(0.0)) / CELL_SIZE) as usize;
-    let y1 = (((vy + reach).min(10_000.0)) / CELL_SIZE).min((GRID_DIM - 1) as f32) as usize;
+    let (min_x, max_x, min_y, max_y) = if first_view {
+        (
+            (vx - AOI).max(0.0),
+            (vx + AOI).min(10_000.0),
+            (vy - AOI).max(0.0),
+            (vy + AOI).min(10_000.0),
+        )
+    } else if viewer_still {
+        (
+            (vx - mov_possible).max(0.0),
+            (vx + mov_possible).min(10_000.0),
+            (vy - mov_possible).max(0.0),
+            (vy + mov_possible).min(10_000.0),
+        )
+    } else {
+        (
+            (vx - AOI).min(center.x - mov_possible).max(0.0),
+            (vx + AOI).max(center.x + mov_possible).min(10_000.0),
+            (vy - AOI).min(center.y - mov_possible).max(0.0),
+            (vy + AOI).max(center.y + mov_possible).min(10_000.0),
+        )
+    };
+    let x0 = (min_x / CELL_SIZE) as usize;
+    let x1 = (max_x / CELL_SIZE).min((GRID_DIM - 1) as f32) as usize;
+    let y0 = (min_y / CELL_SIZE) as usize;
+    let y1 = (max_y / CELL_SIZE).min((GRID_DIM - 1) as f32) as usize;
 
     let use_prev4 = !first_view && age == 4 && g.has_prev4;
 
@@ -3288,16 +3319,14 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
             let (xlo, xhi) = axis_bounds(vx, m.x0, m.x1);
             let (ylo, yhi) = axis_bounds(vy, m.y0, m.y1);
             let cur_min2 = xlo + ylo;
-            if cur_min2 > reach2 {
-                return;
-            }
+            let cur_all_out = cur_min2 > AOI2;
             let cur_max2 = xhi + yhi;
             let cur_all_in = cur_max2 <= AOI2;
 
             // ZERO-MOTION SUPER-FAST PATH: neither viewer nor anyone in cell `m` moved or joined
             // since `survey_tick` -> membership inside `AOI` is 100% unchanged (0 S_INFO, 0 S_LEAVE, 0 prev_hist)!
             if viewer_still && !m.any_moved {
-                if cur_min2 > AOI2 {
+                if cur_all_out {
                     return;
                 }
                 if cur_all_in {
@@ -3337,7 +3366,7 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
                 let (pylo, pyhi) = axis_bounds(center.y, m.y0, m.y1);
                 (pxlo + pylo, pxhi + pyhi)
             };
-            if cur_min2 > AOI2 && (first_view || prev_min2 > possible2) {
+            if cur_all_out && (first_view || prev_min2 > possible2) {
                 return;
             }
 
@@ -3365,6 +3394,14 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
 
             if previously_full {
                 // Everyone in this cell was already known at `survey_tick` (zero S_INFO possible).
+                if cur_all_out {
+                    for k in first..stop {
+                        if k != own {
+                            ws.queue_leave(&mut view.rel_out, tick, g.gid[k as usize]);
+                        }
+                    }
+                    return;
+                }
                 let mut base = first;
                 while base < stop {
                     let len = (stop - base).min(32) as usize;
@@ -3422,7 +3459,39 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
             } else if use_prev4 {
                 // CONTIGUOUS `tick - 4` SIMD FAST PATH (99.99% of all surveys!):
                 // Computes exact `was_in` directly from L1-streaming `prev4_x`/`prev4_y` with
-                // ZERO random-access `prev_hist[s]` L3 cache misses and ZERO ambiguous scalar loop!
+                // ZERO random-access `prev_hist[s]` L3 cache misses; skips `px`/`py` SIMD completely
+                // on outer-ring exit-only cells (`cur_all_out`)!
+                if cur_all_out {
+                    let mut base = first;
+                    while base < stop {
+                        let len = (stop - base).min(32) as usize;
+                        let all_bits = if len == 32 { u32::MAX } else { (1u32 << len) - 1 };
+                        let own_mask = if own >= base && own < base + len as u32 {
+                            !(1u32 << (own - base))
+                        } else {
+                            u32::MAX
+                        };
+                        let valid = all_bits & own_mask;
+                        if viewer_still && (g.moved_mask32(base) & valid) == 0 {
+                            base += len as u32;
+                            continue;
+                        }
+                        let bu = base as usize;
+                        let (p4x_slice, p4y_slice) = if m.any_moved {
+                            (&g.prev4_x[bu..], &g.prev4_y[bu..])
+                        } else {
+                            (&g.px[bu..], &g.py[bu..])
+                        };
+                        let mut leave = dist_le_mask32(p4x_slice, p4y_slice, len, center.x, center.y, AOI2) & valid;
+                        while leave != 0 {
+                            let bit = leave.trailing_zeros();
+                            leave &= leave - 1;
+                            ws.queue_leave(&mut view.rel_out, tick, g.gid[bu + bit as usize]);
+                        }
+                        base += len as u32;
+                    }
+                    return;
+                }
                 let mut base = first;
                 while base < stop {
                     let len = (stop - base).min(32) as usize;
@@ -3485,7 +3554,11 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
                     };
                     let valid = all_bits & own_mask;
                     let bu = base as usize;
-                    let (in_mask, raw_safe, raw_poss) = if cur_all_in {
+                    let (in_mask, raw_safe, raw_poss) = if cur_all_out {
+                        let (rs, rp) =
+                            dist_dual_mask32(&g.px[bu..], &g.py[bu..], len, center.x, center.y, safe2, possible2);
+                        (0, rs, rp)
+                    } else if cur_all_in {
                         let (rs, rp) =
                             dist_dual_mask32(&g.px[bu..], &g.py[bu..], len, center.x, center.y, safe2, possible2);
                         (valid, rs, rp)
@@ -5140,5 +5213,197 @@ mod tests {
             stats.slow_kicks.load(Ordering::Relaxed),
             stats.tx_drops.load(Ordering::Relaxed),
         );
+    }
+
+    #[test]
+    fn spawn_mask_clears_full_aoi_beyond_chaser_rest_disk() {
+        let map = generate_warehouse_map();
+        let mut w = World::new(42, map, 4, 2, false, dummy_stats());
+        let centers = [66.5f32 * 25.0, 186.5 * 25.0, 306.5 * 25.0];
+        for _ in 0..4000 {
+            let (x, y) = w.spawn_point();
+            for &cy in &centers {
+                for &cx in &centers {
+                    let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+                    // Strictly > 300u chaser rest radius + 150u AOI + 62.5u atrium half-width = 512.5u
+                    assert!(
+                        d >= 525.0,
+                        "spawn ({x}, {y}) landed within AOI of Flash Sale Atrium ({cx}, {cy}) at d={d:.1}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn parallel_grid_scatter_and_history_exact_across_churn() {
+        let map = TerrainMap::open();
+        let mut w = World::new(7, map, 4, 4, false, dummy_stats());
+        let mut rng = SplitMix64(0x1234_5678);
+        let mut next_conn = 1u32;
+        for _ in 0..1024 {
+            let c = next_conn;
+            next_conn += 1;
+            w.add_player(c, dummy_session(c, (c as usize) % 4), &format!("p{c}"));
+            let s = *w.conn_slot.get(&c).unwrap();
+            w.xs[s] = 4800.0 + (rng.f64() as f32) * 400.0;
+            w.ys[s] = 4800.0 + (rng.f64() as f32) * 400.0;
+            if c.is_multiple_of(3) {
+                let a = rng.f64() as f32 * std::f32::consts::TAU;
+                w.dirs[s] = unit_dir(a.cos(), a.sin());
+            }
+        }
+        for t in 0..10u32 {
+            if t == 5 {
+                let victims: Vec<usize> = w.conn_slot.values().copied().take(64).collect();
+                for s in victims {
+                    w.remove_player(s);
+                }
+                for _ in 0..48 {
+                    let c = next_conn;
+                    next_conn += 1;
+                    w.add_player(c, dummy_session(c, (c as usize) % 4), &format!("r{c}"));
+                    let s = *w.conn_slot.get(&c).unwrap();
+                    w.xs[s] = 4900.0 + (rng.f64() as f32) * 200.0;
+                    w.ys[s] = 4900.0 + (rng.f64() as f32) * 200.0;
+                }
+            }
+            w.simulate();
+            w.rebuild_grid();
+            assert_eq!(w.grid.items.len(), w.online);
+            let hist0 = w.history.frame_age(0);
+            let mut seen_slots = vec![false; w.alive.len()];
+            for (dst, &slot_u32) in w.grid.items.iter().enumerate() {
+                let s = slot_u32 as usize;
+                assert!(w.alive[s], "dead slot {s} in grid");
+                assert!(!seen_slots[s], "duplicate slot {s} in parallel scatter");
+                seen_slots[s] = true;
+                assert_eq!(w.grid.slot_order[s] as usize, dst);
+                assert_eq!(w.grid.gid[dst], w.ids[s]);
+                assert_eq!(w.grid.px[dst], w.xs[s]);
+                assert_eq!(w.grid.py[dst], w.ys[s]);
+                assert_eq!(hist0[s].id, w.ids[s]);
+                assert_eq!(hist0[s].x, w.xs[s]);
+                assert_eq!(hist0[s].y, w.ys[s]);
+                let off = dst * STATE_RECORD;
+                assert_eq!(u32::from_le_bytes(w.grid.recs_bytes[off..off + 4].try_into().unwrap()), w.ids[s]);
+                let want_moved = (w.last_moved_tick[s] != NONE && w.tick.wrapping_sub(w.last_moved_tick[s]) < 4)
+                    || w.tick.wrapping_sub(w.join_tick[s]) < 4;
+                let got_moved = (w.grid.moved_mask32(dst as u32) & 1) != 0;
+                assert_eq!(got_moved, want_moved, "moved_bits mismatch at dst={dst} tick={t}");
+            }
+            for s in 0..w.alive.len() {
+                assert_eq!(seen_slots[s], w.alive[s]);
+                if !w.alive[s] {
+                    assert_eq!(hist0[s].id, 0);
+                }
+            }
+            w.end_tick();
+        }
+    }
+
+    #[test]
+    fn survey_union_box_and_cur_all_out_exact_on_moving_viewer() {
+        let map = TerrainMap::open();
+        let mut w = World::new(99, map, 2, 1, false, dummy_stats());
+        let mut next_conn = 1u32;
+        let mut spawn = |w: &mut World, x: f32, y: f32, dx: f32, dy: f32| -> usize {
+            let c = next_conn;
+            next_conn += 1;
+            w.add_player(c, dummy_session(c, 0), &format!("u{c}"));
+            let s = *w.conn_slot.get(&c).unwrap();
+            w.xs[s] = x;
+            w.ys[s] = y;
+            w.dirs[s] = unit_dir(dx, dy);
+            s
+        };
+        // Viewer sprints EAST (+5u/tick -> +20u per 4-tick survey)
+        let v_slot = spawn(&mut w, 5000.0, 5000.0, 1.0, 0.0);
+        // Cluster of targets behind viewer sprinting WEST (-5u/tick -> relative separation +40u -> d = 148 -> 188!)
+        // Exercises `cur_all_out` across `previously_full` (cell inside safe at tick-4) AND `use_prev4` outer ring!
+        for k in 0..16 {
+            let dy = (k as f32 - 8.0) * 1.5;
+            let _ = spawn(&mut w, 4880.0 - (k % 3) as f32 * 10.0, 5000.0 + dy, -1.0, 0.0);
+        }
+        // Stationary targets behind viewer transitioning cleanly from d=145 -> 165 (`!m.any_moved`, `cur_all_out`)
+        for k in 0..8 {
+            let _ = spawn(&mut w, 4855.0, 4990.0 + k as f32 * 2.0, 0.0, 0.0);
+        }
+        // Targets ahead of viewer sprinting WEST toward viewer (d=188 -> 148 -> enter!)
+        for k in 0..12 {
+            let _ = spawn(&mut w, 5188.0 + (k % 3) as f32 * 5.0, 4995.0 + k as f32, -1.0, 0.0);
+        }
+
+        let mut known = std::collections::HashSet::<u32>::new();
+        let mut ws = WorkerScratch::default();
+        for t in 0..16u32 {
+            w.simulate();
+            w.rebuild_grid();
+            let bchunks = Vec::new();
+            let ctx = FanCtx {
+                tick: w.tick,
+                alive: &w.alive,
+                ids: &w.ids,
+                xs: &w.xs,
+                ys: &w.ys,
+                flags: &w.flags,
+                layers: &w.layers,
+                move_seq: &w.move_seq,
+                join_tick: &w.join_tick,
+                info_frames: &w.info_frames,
+                info_lens: &w.info_lens,
+                chats: &w.chats,
+                chat_speakers: &w.chat_speakers,
+                grid: &w.grid,
+                history: &w.history,
+                bchunks: &bchunks,
+                hotspot_k: w.hotspot_k,
+                hotspot_frame: &w.hotspot_frame,
+                boss_frame: &[],
+                lb_frame: &[],
+                pa_frame: &[],
+                pa_seq: 0,
+                boss_x: 0.0,
+                boss_y: 0.0,
+            };
+            let (sock, idx) = w.view_loc[v_slot];
+            let view = &mut w.sock_views[sock][idx].1;
+            build_view(v_slot, view, &ctx, &mut ws);
+            for_each_frame(&view.rel_out, |op, p| {
+                let mut r = Rd::new(p);
+                if op == S_INFO {
+                    let id = r.u32().unwrap();
+                    let _ = r.str().unwrap();
+                    assert!(known.insert(id), "duplicate S_INFO for {id} on tick {t}");
+                } else if op == S_LEAVE {
+                    let _ = r.u32().unwrap();
+                    let n = u16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]);
+                    for _ in 0..n {
+                        let id = r.u32().unwrap();
+                        assert!(known.remove(&id), "bogus S_LEAVE for unknown {id} on tick {t}");
+                    }
+                }
+                true
+            })
+            .unwrap();
+            let (vx, vy) = (ctx.xs[v_slot], ctx.ys[v_slot]);
+            if view.survey_tick == t {
+                // On every survey tick, `known` MUST equal the exact mathematical set of alive players <= 150u!
+                let mut exact = std::collections::HashSet::new();
+                for s in 0..w.alive.len() {
+                    if s == v_slot || !w.alive[s] {
+                        continue;
+                    }
+                    let dx = w.xs[s] - vx;
+                    let dy = w.ys[s] - vy;
+                    if dx * dx + dy * dy <= AOI2 {
+                        exact.insert(w.ids[s]);
+                    }
+                }
+                assert_eq!(known, exact, "survey known set diverged from exact AOI on tick {t}");
+            }
+            view.rel_out.clear();
+            w.end_tick();
+        }
     }
 }
