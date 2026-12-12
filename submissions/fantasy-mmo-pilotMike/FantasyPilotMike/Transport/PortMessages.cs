@@ -16,6 +16,15 @@ public sealed class DrainCredit
     }
 }
 
+/// <summary>Wake one egress actor to take its published slot. Not a snapshot.</summary>
+public sealed class FlushSignal
+{
+    public static readonly FlushSignal Instance = new();
+    private FlushSignal()
+    {
+    }
+}
+
 /// <summary>One finished datagram for a remote endpoint. Buffer may be batch-retained or ArrayPool-rented.</summary>
 public readonly struct OutboundDatagram
 {
@@ -63,6 +72,12 @@ public sealed class PortBatch
     }
 
     public int PortIndex { get; }
+
+    /// <summary>Monotonic per port. Zero until <see cref="PortBatchPool"/> assigns one.</summary>
+    public long Generation { get; internal set; }
+
+    /// <summary>Snapshot tick packed into this batch.</summary>
+    public uint Tick { get; internal set; }
 
     /// <summary>Stopwatch timestamp when the tick thread <c>Tell</c>s this batch (egress mailbox lag).</summary>
     public long EnqueuedTimestamp { get; set; }
@@ -116,7 +131,20 @@ public sealed class PortBatch
         LayerRejectFrames = 0;
     }
 
-    /// <summary>Clock thread, after the batch is packed and before <c>Tell</c>. Unpublished batches are reclaimed on the next acquire.</summary>
+    /// <summary>
+    /// Clock thread, after the batch is packed. Publishes it as the port's one unsent snapshot.
+    /// </summary>
+    public bool Publish() => _pool?.Publish(this) ?? false;
+
+    /// <summary>
+    /// Test seam. Claims this batch when it is still the published slot.
+    /// A newer publish wins, and this call leaves that newer batch in the slot.
+    /// </summary>
+    public bool TryTake() => _pool?.TryTake(this) ?? false;
+
+    /// <summary>
+    /// Fixture stand-in for egress take. The batch stays intact across later steps and its generation is claimed.
+    /// </summary>
     public void HandOff() => _pool?.MarkHandedOff(this);
 
     /// <summary>Egress thread, after send returns. A second call is a no-op.</summary>

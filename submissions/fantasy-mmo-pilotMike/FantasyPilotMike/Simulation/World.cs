@@ -40,6 +40,7 @@ public sealed class World
     private readonly Dictionary<uint, int> _bySession = new();
     private readonly List<SessionRow> _sessions = new();
     private readonly PortBatchPool _pool = new();
+    internal PortBatchPool Pool => _pool;
     private readonly PortBatch[] _packed = new PortBatch[ProtocolConstants.PortCount];
     private uint _nextPlayerId = 1;
     private GameMetrics.TickCounts _stepMetrics;

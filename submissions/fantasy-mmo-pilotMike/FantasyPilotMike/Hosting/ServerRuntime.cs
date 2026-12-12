@@ -107,9 +107,9 @@ public sealed class ServerRuntime
                 datagrams += batch.Datagrams.Count;
                 for (var d = 0; d < batch.Datagrams.Count; d++)
                     bytes += batch.Datagrams[d].Length;
-                batch.EnqueuedTimestamp = stepEnd;
-                batch.HandOff();
-                Egress[i].Tell(batch);
+                batch.Publish();
+                if (World.Pool.TryArmFlush(i, stepEnd))
+                    Egress[i].Tell(FlushSignal.Instance);
             }
 
             for (var i = 0; i < Ingress.Length; i++)
