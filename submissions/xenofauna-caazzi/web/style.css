@@ -259,11 +259,6 @@ body {
   56%, 100% { opacity: 0.35; }
 }
 
-@keyframes pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.3; transform: scale(0.72); }
-}
-
 .balance {
   margin-top: 0.28rem;
   display: flex;
@@ -411,7 +406,8 @@ kbd {
     var(--red) 0 6px, var(--void) 6px 12px);
 }
 
-.tag {
+.tag,
+.scan-badge {
   display: inline-block;
   padding: 2px 6px;
   border: 1px solid currentColor;
@@ -593,20 +589,24 @@ kbd {
 }
 
 .toast {
-  padding: 0.45rem 0.9rem;
-  border-radius: 999px;
-  border: 1px solid rgba(50, 245, 208, 0.28);
-  background: rgba(5, 7, 26, 0.82);
-  color: #d8e6ff;
-  font-size: 0.76rem;
-  letter-spacing: 0.05em;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  max-width: 28rem;
+  padding: 0.42rem 0.85rem 0.42rem 0.75rem;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--amber);
+  border-radius: 0;
+  background: var(--black);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.45;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   animation: toast-in 2.9s ease forwards;
 }
 
-.toast.good { border-color: rgba(50, 245, 208, 0.5); color: #bffcef; }
-.toast.warn { border-color: rgba(255, 200, 87, 0.5); color: #ffe2a3; }
-.toast.bad { border-color: rgba(255, 79, 216, 0.5); color: #ffc5f1; }
+.toast.good { border-color: var(--line); border-left-color: var(--mint); color: var(--mint); }
+.toast.warn { border-color: var(--line); border-left-color: var(--amber); color: var(--amber); }
+.toast.bad { border-color: var(--red-dim); border-left-color: var(--red); color: var(--red); }
 
 @keyframes toast-in {
   0% { opacity: 0; transform: translateY(-6px) scale(0.97); }
@@ -622,13 +622,15 @@ kbd {
   transform: translateX(-50%);
   z-index: 8;
   padding: 0.42rem 0.9rem;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 79, 216, 0.4);
-  background: rgba(20, 5, 24, 0.82);
-  color: #ffc5f1;
-  font-size: 0.74rem;
-  letter-spacing: 0.08em;
-  animation: pulse 1.6s ease-in-out infinite;
+  border: 1px solid var(--red);
+  border-radius: 0;
+  background: var(--black);
+  color: var(--red);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .link-banner[hidden] { display: none; }
@@ -723,18 +725,31 @@ kbd {
   bottom: 4.6rem;
   transform: translateX(-50%);
   z-index: 7;
-  padding: 0.34rem 0.75rem;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 200, 87, 0.4);
-  background: rgba(8, 7, 26, 0.78);
-  color: #ffe2a3;
-  font-size: 0.72rem;
-  letter-spacing: 0.06em;
+  display: flex;
+  align-items: baseline;
+  gap: 0.42rem;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
   pointer-events: none;
-  animation: pulse 1.8s ease-in-out infinite;
 }
 
 .scan-ready[hidden] { display: none; }
+.scan-ready .touch-only { display: none; }
+
+#scan-ready-label::before {
+  content: "SCAN // ";
+  color: var(--amber);
+  font-weight: 700;
+}
 
 .scan-card {
   position: fixed;
@@ -742,16 +757,37 @@ kbd {
   bottom: 4.8rem;
   z-index: 7;
   width: 16rem;
-  padding: 0.8rem 0.9rem;
-  border-radius: 12px;
-  border: 1px solid rgba(50, 245, 208, 0.4);
-  background: linear-gradient(160deg, rgba(12, 22, 52, 0.94), rgba(4, 6, 22, 0.9));
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55), 0 0 34px rgba(50, 245, 208, 0.12);
   pointer-events: none;
 }
 
 .scan-card[hidden] { display: none; }
 .scan-card.is-live { animation: scan-card-in 3s ease forwards; }
+
+.scan-card > .hazard { height: 5px; }
+
+.scan-card-frame {
+  position: relative;
+  padding: 0.68rem 0.82rem 0.7rem;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--black);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px),
+    calc(100% - 10px) 100%, 0 100%);
+}
+
+/* 180 ms amber edge confirmation, opacity only, restarted by is-live. */
+.scan-card-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--amber);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.scan-card.is-live .scan-card-frame::after {
+  animation: scan-flash 0.18s ease-out;
+}
 
 @keyframes scan-card-in {
   0% { opacity: 0; transform: translateY(10px) scale(0.97); }
@@ -760,70 +796,83 @@ kbd {
   100% { opacity: 0; transform: translateY(-6px) scale(0.99); }
 }
 
+@keyframes scan-flash {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
 .scan-card-head {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 0.6rem;
 }
 
+.scan-card-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
 .scan-variant {
+  flex: none;
   font-family: var(--mono);
-  font-size: 0.64rem;
+  font-size: 0.56rem;
   letter-spacing: 0.1em;
   color: var(--muted);
 }
 
 .scan-species {
   margin-top: 0.3rem;
-  font-size: 1.28rem;
+  font-size: 1.35rem;
+  line-height: 1.12;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #f4f7ff;
-  text-shadow: 0 0 20px rgba(50, 245, 208, 0.45);
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+  color: var(--ink);
 }
 
 .scan-badges {
-  margin-top: 0.5rem;
+  margin-top: 0.45rem;
   display: flex;
   flex-wrap: wrap;
   gap: 0.3rem;
   min-height: 1.1rem;
 }
 
-.scan-badge {
-  padding: 0.1rem 0.42rem;
-  border-radius: 999px;
-  border: 1px solid rgba(120, 180, 255, 0.3);
-  font-size: 0.58rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.scan-badge.good { border-color: rgba(50, 245, 208, 0.5); color: #bffcef; }
-.scan-badge.studied { border-color: rgba(110, 168, 255, 0.6); color: #cfe2ff; }
-.scan-badge.aurora { border-color: rgba(255, 200, 87, 0.6); color: #ffe2a3; }
+.scan-badge.good { color: var(--amber); }
+.scan-badge.studied { color: var(--mint); }
+.scan-badge.aurora { color: var(--ink); }
 
 .scan-card-foot {
   margin-top: 0.55rem;
   padding-top: 0.4rem;
-  border-top: 1px solid rgba(120, 180, 255, 0.14);
-  display: flex;
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: 1fr auto;
   align-items: baseline;
-  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
 }
 
 .scan-card-foot strong {
   color: var(--amber);
+  font-family: var(--mono);
   font-size: 0.9rem;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.scan-meter {
+  grid-column: 1 / -1;
+  height: 6px;
 }
 
 .codex {
   position: fixed;
   inset: 0;
-  z-index: 11;
+  z-index: 13;
   display: grid;
   place-content: center;
   padding: 1.2rem;
@@ -922,6 +971,10 @@ kbd {
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 12;
+  width: min(30rem, calc(100vw - 2.4rem));
+  border: 1px solid var(--red);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--black);
   text-align: center;
   pointer-events: none;
 }
@@ -929,22 +982,25 @@ kbd {
 .contact-banner[hidden] { display: none; }
 .contact-banner.is-live { animation: contact-banner 4.2s ease forwards; }
 
+.contact-banner > .hazard { height: 5px; }
+
+.contact-body { padding: 0.8rem 1.2rem 0.9rem; }
+
 .contact-sub {
-  font-size: 0.68rem;
-  letter-spacing: 0.48em;
+  font-size: 10px;
+  letter-spacing: 0.4em;
   text-transform: uppercase;
-  color: var(--teal);
+  color: var(--muted);
 }
 
 .contact-title {
-  margin-top: 0.25rem;
-  font-size: clamp(2rem, 7vw, 4.4rem);
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  color: #fff7e2;
-  text-shadow:
-    0 0 24px rgba(255, 200, 87, 0.8),
-    0 0 70px rgba(255, 79, 216, 0.45);
+  margin-top: 0.3rem;
+  font-family: var(--font-ui);
+  font-size: clamp(2.125rem, 6vw, 3rem);
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink);
 }
 
 @keyframes contact-banner {
@@ -961,27 +1017,25 @@ kbd {
   pointer-events: none;
   opacity: 0;
   background:
-    radial-gradient(ellipse at 50% 30%, rgba(255, 200, 87, 0.34), transparent 46%),
-    radial-gradient(ellipse at 50% 70%, rgba(255, 79, 216, 0.28), transparent 58%),
-    radial-gradient(ellipse at 50% 50%, rgba(50, 245, 208, 0.22), transparent 52%);
+    radial-gradient(ellipse at 50% 30%, rgba(227, 28, 24, 0.22), transparent 48%),
+    radial-gradient(ellipse at 50% 70%, rgba(240, 135, 36, 0.18), transparent 58%);
 }
 
-.contact-flash.is-live { animation: contact-flash 1.7s ease-out forwards; }
+.contact-flash.is-live { animation: contact-flash 0.6s ease-out forwards; }
 
 @keyframes contact-flash {
   0% { opacity: 0; }
-  12% { opacity: 1; }
-  55% { opacity: 0.5; }
+  18% { opacity: 0.6; }
   100% { opacity: 0; }
 }
 
 body.contacted .vignette {
   background:
-    radial-gradient(ellipse at 50% 42%, rgba(255, 200, 87, 0.06), transparent 42%),
-    radial-gradient(ellipse at 50% 50%, transparent 52%, rgba(3, 1, 14, 0.66) 100%);
+    radial-gradient(ellipse at 50% 42%, rgba(240, 135, 36, 0.05), transparent 42%),
+    radial-gradient(ellipse at 50% 50%, transparent 52%, rgba(6, 4, 5, 0.78) 100%);
 }
 
-body.contacted .callsign { text-shadow: 0 0 18px rgba(255, 200, 87, 0.4); }
+body.contacted .callsign { color: var(--amber); }
 
 /* ---------- Small screens ---------- */
 
@@ -1004,6 +1058,7 @@ body.contacted .callsign { text-shadow: 0 0 18px rgba(255, 200, 87, 0.4); }
   .debug { right: 0.6rem; bottom: 3.6rem; }
   .scan-card { right: 0.6rem; bottom: 4.2rem; width: 13.5rem; }
   .scan-ready { bottom: 4.2rem; }
+  .link-banner { top: 9.5rem; }
   .codex-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; }
   .codex-shell { padding: 0.8rem; }
   .codex-frame { height: 4.6rem; }
@@ -1142,7 +1197,7 @@ body.contacted .callsign { text-shadow: 0 0 18px rgba(255, 200, 87, 0.4); }
 
   /* Compact card so scan feedback fits between the HUD and the pad in
    * landscape 844 x 390. */
-  .scan-card { padding: 0.62rem 0.72rem; }
+  .scan-card-frame { padding: 0.5rem 0.72rem 0.52rem; }
   .scan-species { font-size: 1.15rem; }
   .scan-badges { margin-top: 0.35rem; min-height: 1rem; }
   .scan-card-foot { margin-top: 0.4rem; padding-top: 0.3rem; }
@@ -1155,6 +1210,7 @@ body.contacted .callsign { text-shadow: 0 0 18px rgba(255, 200, 87, 0.4); }
 /* Short landscape: the card shares a narrow band between the HUD and the
  * pad. Beacon charge is already in the top HUD, so drop the card foot to fit. */
 @media (pointer: coarse) and (max-height: 480px) {
+  .scan-card-frame { padding-top: 0.32rem; padding-bottom: 0.34rem; }
   .scan-card-foot { display: none; }
 }
 
@@ -1177,11 +1233,25 @@ body.contacted .callsign { text-shadow: 0 0 18px rgba(255, 200, 87, 0.4); }
   .panel,
   .eyebrow,
   .tag,
+  .scan-badge,
   .meter,
   kbd,
   .jp,
   .hazard,
   .overlay {
+    animation: none;
+    transition: none;
+  }
+
+  .scan-card,
+  .scan-card.is-live,
+  .scan-card-frame::after,
+  .scan-card.is-live .scan-card-frame::after,
+  .toast,
+  .contact-banner,
+  .contact-banner.is-live,
+  .contact-flash,
+  .contact-flash.is-live {
     animation: none;
     transition: none;
   }

@@ -61,20 +61,31 @@
   <div id="contact-flash" class="contact-flash" aria-hidden="true"></div>
 
   <div id="contact-banner" class="contact-banner" hidden aria-live="polite">
-    <div class="contact-sub">aurora surge detected</div>
-    <div class="contact-title">FIRST CONTACT</div>
+    <div class="hazard" aria-hidden="true"></div>
+    <div class="contact-body">
+      <div class="contact-sub">aurora surge detected</div>
+      <div class="contact-title">FIRST CONTACT</div>
+    </div>
+    <div class="hazard" aria-hidden="true"></div>
   </div>
 
   <aside id="scan-card" class="scan-card" hidden aria-live="polite">
-    <div class="scan-card-head">
-      <span class="eyebrow">scan logged</span>
-      <span id="scan-variant" class="scan-variant">variant I</span>
-    </div>
-    <div id="scan-species" class="scan-species">Grazer</div>
-    <div id="scan-badges" class="scan-badges"></div>
-    <div class="scan-card-foot">
-      <span class="label">beacon charge</span>
-      <strong id="scan-beacon">0%</strong>
+    <div class="hazard" aria-hidden="true"></div>
+    <div class="scan-card-frame">
+      <div class="scan-card-head">
+        <span class="eyebrow">scan // logged</span>
+        <span class="scan-card-meta">
+          <span class="jp" lang="ja" aria-hidden="true">走査記録</span>
+          <span id="scan-variant" class="scan-variant tag">variant I</span>
+        </span>
+      </div>
+      <div id="scan-species" class="scan-species">Grazer</div>
+      <div id="scan-badges" class="scan-badges"></div>
+      <div class="scan-card-foot">
+        <span class="label">beacon charge</span>
+        <strong id="scan-beacon">0%</strong>
+        <div class="meter scan-meter" aria-hidden="true"></div>
+      </div>
     </div>
   </aside>
 
@@ -96,7 +107,7 @@
     </div>
   </div>
 
-  <div id="link-banner" class="link-banner" hidden>signal lost, relinking...</div>
+  <div id="link-banner" class="link-banner" hidden>signal lost // relinking</div>
 
   <div id="overlay" class="overlay">
     <div class="overlay-frame panel">
