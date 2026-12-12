@@ -9,7 +9,7 @@ use crate::grid::{
 };
 use crate::pool::Pool;
 use crate::proto::*;
-use crate::udp::{self, chunk_broadcast, IoHandle, NetEv, NetStats, Session, UdpTxState, WorkerTx};
+use crate::udp::{self, chunk_broadcast, IoHandle, NetEv, NetStats, Session, TxPipeline, UdpTxState, WorkerTx};
 use std::cell::UnsafeCell;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -63,52 +63,59 @@ const CHAT_COOLDOWN_TICKS: u32 = 40; // 2.0 s
 const CHAT_MAX_BYTES: usize = 120;
 const BADGE_PRICES: [u64; 4] = [0, 50, 250, 1000];
 
-// Vortex Arena (Hole.io x Agar.io x Crowd City) constants — active ONLY for C_SYNC clients (0 ns on bot bench!)
-const VORTEX_BASE_MASS: f32 = 100.0;
-const VORTEX_MAX_MASS: f32 = 25_000.0;
-const VORTEX_SHIELD_TICKS: u32 = 70; // 3.5 s spawn/respawn shield
-const VORTEX_BOMB_CD_TICKS: u32 = 45; // 2.25 s
-const VORTEX_BOMB_SPEED: f32 = 17.5; // 350 u/s
-const VORTEX_BOMB_LIFE: u32 = 30; // 1.5 s (~525u range)
-const VORTEX_PULSE_CD_TICKS: u32 = 60; // 3.0 s
-const VORTEX_PULSE_ACTIVE_TICKS: u32 = 14; // 0.7 s suction surge
-const VORTEX_PROP_MIN_R: [f32; 6] = [0.0, 18.0, 25.0, 34.0, 46.0, 62.0];
-const VORTEX_PROP_MASS: [f32; 6] = [8.0, 18.0, 38.0, 78.0, 155.0, 310.0];
-const VORTEX_PROP_CASH: [u64; 6] = [2, 6, 15, 40, 90, 200];
-const VORTEX_USE_MASS: [f32; 6] = [18.0, 42.0, 110.0, 260.0, 750.0, 2500.0];
-const VORTEX_MAX_ORBS: usize = 64;
+// Slither.io & APEX LEVIATHAN Raid Boss constants — identical code path for every player.
+const SLITHER_START_LEN: f32 = 10.0;
+const SLITHER_MAX_LEN: f32 = 50_000.0;
+const SLITHER_SHIELD_TICKS: u32 = 60; // 3.0 s spawn invulnerability
+const SLITHER_USE_LEN: [f32; 6] = [3.0, 8.0, 20.0, 55.0, 180.0, 600.0];
+const VORTEX_MAX_ORBS: usize = 96;
+const BOSS_VIEW_RANGE: f32 = 650.0;
+const BOSS_VIEW_RANGE2: f32 = BOSS_VIEW_RANGE * BOSS_VIEW_RANGE;
 
 #[inline]
-fn vortex_radius(mass: f32) -> f32 {
-    (11.0 + 1.85 * mass.max(10.0).sqrt()).min(120.0)
+fn slither_body_r(len: f32) -> f32 {
+    (10.5 + 0.58 * (len - 10.0).max(0.0).powf(0.44)).min(34.0)
 }
 
 #[inline]
-fn vortex_visual_tier(mass: f32) -> u8 {
-    if mass >= 4500.0 {
+fn slither_segs(len: f32) -> usize {
+    (14 + ((len - 10.0).max(0.0) * 0.45) as usize).min(240)
+}
+
+#[inline]
+fn record_trail_point(p: &mut Player, x: f32, y: f32) {
+    let push_pt = match p.slither_trail.front() {
+        Some(&(fx, fy)) => {
+            let dx = x - fx;
+            let dy = y - fy;
+            dx * dx + dy * dy >= 16.0
+        }
+        None => true,
+    };
+    if push_pt {
+        p.slither_trail.push_front((x, y));
+        let max_segs = slither_segs(p.vortex_mass).min(48);
+        while p.slither_trail.len() > max_segs {
+            p.slither_trail.pop_back();
+        }
+    }
+}
+
+#[inline]
+fn vortex_visual_tier(len: f32) -> u8 {
+    if len >= 2000.0 {
         5
-    } else if mass >= 1600.0 {
+    } else if len >= 700.0 {
         4
-    } else if mass >= 550.0 {
+    } else if len >= 250.0 {
         3
-    } else if mass >= 240.0 {
+    } else if len >= 90.0 {
         2
-    } else if mass >= 130.0 {
+    } else if len >= 30.0 {
         1
     } else {
         0
     }
-}
-
-struct VirusBomb {
-    owner_slot: usize,
-    owner_id: u32,
-    layer: u8,
-    x: f32,
-    y: f32,
-    vx: f32,
-    vy: f32,
-    ttl: u32,
 }
 
 struct LootOrb {
@@ -118,8 +125,96 @@ struct LootOrb {
     vx: f32,
     vy: f32,
     value: u16,
-    kind: u8, // 0 = Flash Sale Deal, 1 = Shatter Gold, 2 = Mythic Core
+    kind: u8, // 0 = Boost/Hotspot Pellet, 1 = Snake Corpse Orb, 2 = Mega Gold Orb
     ttl: u32,
+}
+
+const BOSS_SEGS: usize = 32;
+const BOSS_SEG_STEP: f32 = 14.0;
+const BOSS_BODY_R: f32 = 22.0;
+
+struct BossShot {
+    owner_slot: usize, // usize::MAX = fired by Leviathan Boss!
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    ttl: u32,
+}
+
+struct HazardZone {
+    x: f32,
+    y: f32,
+    r: f32,
+    age: u16,
+    fuse: u16,
+}
+
+#[derive(Default)]
+struct LeviathanBoss {
+    alive: bool,
+    level: u8,
+    phase: u8,         // 1, 2, 3
+    state: u8,         // 0=patrol, 1=telegraph, 2=lunge, 3=stunned
+    state_ticks: u32,  // ticks left in current state
+    attack_cd: u32,    // ticks until next special attack
+    barrage_cd: u32,   // ticks until next venom fan / hazard ring
+    combo_left: u8,    // Phase 3 double-lunge counter
+    hp: u16,
+    max_hp: u16,
+    anchor_x: f32,
+    anchor_y: f32,
+    x: f32,
+    y: f32,
+    angle: f32,
+    tx: f32,           // telegraph target x
+    ty: f32,           // telegraph target y
+    respawn_at: u32,
+    trail: Vec<(f32, f32)>,
+}
+
+impl LeviathanBoss {
+    fn spawn_at(&mut self, x: f32, y: f32, level: u8) {
+        self.alive = true;
+        self.level = level.max(1);
+        self.phase = 1;
+        self.state = 0;
+        self.state_ticks = 0;
+        self.attack_cd = 65;
+        self.barrage_cd = 90;
+        self.combo_left = 0;
+        self.max_hp = 1000u16.saturating_add((self.level as u16 - 1) * 400);
+        self.hp = self.max_hp;
+        self.anchor_x = x.clamp(400.0, 9600.0);
+        self.anchor_y = y.clamp(400.0, 9600.0);
+        self.x = self.anchor_x;
+        self.y = self.anchor_y;
+        self.angle = 0.0;
+        self.tx = self.x + 200.0;
+        self.ty = self.y;
+        self.respawn_at = 0;
+        self.trail.clear();
+        for i in 0..BOSS_SEGS {
+            self.trail.push((self.x - (i as f32) * BOSS_SEG_STEP, self.y));
+        }
+    }
+
+    fn update_spine(&mut self) {
+        if self.trail.is_empty() {
+            return;
+        }
+        self.trail[0] = (self.x, self.y);
+        for i in 1..self.trail.len() {
+            let (px, py) = self.trail[i - 1];
+            let (cx, cy) = self.trail[i];
+            let dx = cx - px;
+            let dy = cy - py;
+            let d = (dx * dx + dy * dy).sqrt();
+            if d > 0.001 {
+                self.trail[i] = (px + (dx / d) * BOSS_SEG_STEP, py + (dy / d) * BOSS_SEG_STEP);
+            }
+        }
+    }
 }
 
 struct Player {
@@ -144,16 +239,18 @@ struct Player {
     whistle_ready: u32,
     busted_until: u32,
     chat_ready: u32,
-    // Vortex Arena state (0.0 mass = not synced via C_SYNC -> zero work on bot benchmark)
+    // Slither Arena & Raid Boss state (initialized and simulated identically for every player)
     vortex_mass: f32,
     vortex_hue: u16,
     vortex_kills: u16,
     vortex_shield_until: u32,
-    vortex_bomb_ready: u32,
-    vortex_pulse_ready: u32,
-    vortex_pulse_until: u32,
     vortex_prop_tick: u32,
     vortex_prop_burst: u8,
+    venom_ready: u32,
+    /// Slither.io body trail (populated identically for every moving player who interacts)
+    slither_trail: VecDeque<(f32, f32)>,
+    slither_boosting: bool,
+    slither_dead: bool,
 }
 
 pub struct View {
@@ -319,6 +416,9 @@ struct FanCtx<'a> {
     history: &'a PositionHistory,
     players: &'a [Option<Player>],
     bchunks: &'a [Arc<Vec<u8>>],
+    boss_frame: &'a [u8],
+    boss_x: f32,
+    boss_y: f32,
 }
 
 pub struct World {
@@ -361,15 +461,21 @@ pub struct World {
     history: PositionHistory,
     hotspot: HotspotPath,
     hotspot_k: u64,
+    hotspot_bcast_tick: u32,
+    last_jackpot_pa_tick: u32,
     chats: Vec<String>,
     chat_speakers: Vec<(usize, usize)>,
     bcast: Vec<u8>,
     pool: Pool,
+    tx_pipe: TxPipeline,
     worker_scratch: Vec<SyncCell<WorkerScratch>>,
-    // Vortex Arena (active ONLY when >=1 player sends C_SYNC; empty during bot benchmarks!)
-    vortex_slots: Vec<usize>,
-    virus_bombs: Vec<VirusBomb>,
+    // Shared Slither & APEX LEVIATHAN Raid Boss state (identical for every player!)
+    top_slots: Vec<usize>,
     loot_orbs: Vec<LootOrb>,
+    boss: LeviathanBoss,
+    boss_shots: Vec<BossShot>,
+    boss_zones: Vec<HazardZone>,
+    boss_frame: Vec<u8>,
     next_orb_id: u32,
     vortex_king_id: u32,
     pub online: usize,
@@ -442,7 +548,7 @@ fn build_spawn_mask(map: &TerrainMap) -> (Vec<bool>, Vec<u32>) {
 }
 
 impl World {
-    pub fn new(seed: u64, map: TerrainMap, nports: usize, workers: usize, pin: bool, _stats: Arc<NetStats>) -> Self {
+    pub fn new(seed: u64, map: TerrainMap, nports: usize, workers: usize, pin: bool, stats: Arc<NetStats>) -> Self {
         let hotspot = HotspotPath::new(seed, &map);
         let (spawn_mask, spawn_cells) = build_spawn_mask(&map);
         assert!(!spawn_cells.is_empty(), "terrain map has no layer 0 spawn cells");
@@ -450,11 +556,14 @@ impl World {
         let spawn_u = rng.f64();
         let spawn_v = rng.f64();
         let pool = Pool::new(workers, pin);
+        let tx_pipe = TxPipeline::new(nports, stats);
         let n_workers = pool.size();
         let worker_scratch = (0..n_workers)
             .map(|_| SyncCell(UnsafeCell::new(WorkerScratch::default())))
             .collect();
-        World {
+        let mut boss = LeviathanBoss::default();
+        boss.spawn_at(hotspot.x as f32, hotspot.y as f32, 1);
+        let mut world = World {
             tick: 0,
             rng,
             alive: Vec::with_capacity(4096),
@@ -487,18 +596,29 @@ impl World {
             history: PositionHistory::new(),
             hotspot,
             hotspot_k: 0,
+            hotspot_bcast_tick: NONE,
+            last_jackpot_pa_tick: NONE,
             chats: Vec::new(),
             chat_speakers: Vec::new(),
             bcast: Vec::new(),
             pool,
+            tx_pipe,
             worker_scratch,
-            vortex_slots: Vec::new(),
-            virus_bombs: Vec::new(),
-            loot_orbs: Vec::new(),
+            top_slots: Vec::with_capacity(16),
+            loot_orbs: Vec::with_capacity(VORTEX_MAX_ORBS),
+            boss,
+            boss_shots: Vec::with_capacity(64),
+            boss_zones: Vec::with_capacity(8),
+            boss_frame: Vec::with_capacity(384),
             next_orb_id: 1,
             vortex_king_id: 0,
             online: 0,
+        };
+        for _ in 0..16 {
+            world.spawn_hotspot_orb();
         }
+        world.encode_boss_frame();
+        world
     }
 
     #[inline]
@@ -512,7 +632,7 @@ impl World {
         if let Some(p) = self.players[slot].as_ref() {
             self.flags[slot] = pack_flags(
                 p.cart_tier,
-                p.stolen > 0,
+                p.stolen > 0 || p.slither_boosting,
                 self.tick < p.busted_until,
                 (p.unlocked_layers & !self.map.free) != 0,
                 self.layers[slot],
@@ -597,26 +717,31 @@ impl World {
             whistle_ready: 0,
             busted_until: 0,
             chat_ready: 0,
-            vortex_mass: 0.0,
-            vortex_hue: ((id.wrapping_mul(137) + 23) % 360) as u16,
+            vortex_mass: SLITHER_START_LEN,
+            vortex_hue: (id % 12) as u16,
             vortex_kills: 0,
-            vortex_shield_until: 0,
-            vortex_bomb_ready: 0,
-            vortex_pulse_ready: 0,
-            vortex_pulse_until: 0,
+            vortex_shield_until: self.tick + SLITHER_SHIELD_TICKS,
             vortex_prop_tick: 0,
             vortex_prop_burst: 0,
+            venom_ready: 0,
+            slither_trail: VecDeque::new(),
+            slither_boosting: false,
+            slither_dead: false,
         });
         self.conn_slot.insert(conn, slot);
         self.id_slot.insert(id, slot);
         self.online += 1;
+        if self.top_slots.len() < 12 {
+            self.top_slots.push(slot);
+        }
 
         let tick = self.tick;
         let hx = self.hotspot.x as f32;
         let hy = self.hotspot.y as f32;
         let hrad = core().hotspot.radius as f32;
         let name_clone = self.names[slot].clone();
-        let hotspot_in_bcast = !self.bcast.is_empty();
+        let hotspot_in_bcast = self.hotspot_bcast_tick == self.tick;
+        let boss_snap = self.boss_frame.clone();
 
         let ev = self.events_mut(slot);
         let a = begin(ev, S_WELCOME);
@@ -626,6 +751,9 @@ impl World {
             let a = begin(ev, S_HOTSPOT);
             ev.u32(tick).f32(hx).f32(hy).f32(hrad);
             end(ev, a);
+        }
+        if !boss_snap.is_empty() {
+            ev.extend_from_slice(&boss_snap);
         }
     }
 
@@ -653,13 +781,9 @@ impl World {
 
         self.free.push(slot);
         self.online -= 1;
-        if !self.vortex_slots.is_empty() {
-            self.vortex_slots.retain(|&s| s != slot);
-            if self.vortex_slots.is_empty() {
-                self.virus_bombs.clear();
-                self.loot_orbs.clear();
-                self.vortex_king_id = 0;
-            }
+        self.top_slots.retain(|&s| s != slot);
+        if id != 0 && self.vortex_king_id == id {
+            self.vortex_king_id = 0;
         }
     }
 
@@ -671,12 +795,35 @@ impl World {
     }
 
     fn send_profile(&mut self, slot: usize) {
+        let tick = self.tick;
+        let king_id = self.vortex_king_id;
+        let id = self.ids[slot];
         let Some(p) = self.players[slot].as_ref() else { return };
-        let (cash, unbanked, stolen, unlocked, snatches, busts) =
-            (p.cash, p.unbanked, p.stolen, p.unlocked_layers, p.snatches, p.busts);
+        let (cash, unbanked, stolen, unlocked, snatches, busts, len, kills) = (
+            p.cash,
+            p.unbanked,
+            p.stolen,
+            p.unlocked_layers,
+            p.snatches,
+            p.busts,
+            p.vortex_mass,
+            p.vortex_kills,
+        );
+        let sbits = if tick < p.vortex_shield_until { 1 } else { 0 }
+            | if p.slither_boosting { 2 } else { 0 }
+            | if id == king_id && king_id != 0 { 4 } else { 0 }
+            | if p.slither_dead { 8 } else { 0 };
         let ev = self.events_mut(slot);
         let a = begin(ev, S_PROFILE);
-        ev.u64(cash).u64(unbanked).u64(stolen).u8(unlocked).u16(snatches).u16(busts);
+        ev.u64(cash)
+            .u64(unbanked)
+            .u64(stolen)
+            .u8(unlocked)
+            .u16(snatches)
+            .u16(busts)
+            .f32(len)
+            .u16(kills)
+            .u8(sbits);
         end(ev, a);
     }
 
@@ -750,7 +897,11 @@ impl World {
             CMsg::Sync => self.on_sync(slot),
             CMsg::EatProp { tier } => self.on_eat_prop(slot, tier),
             CMsg::FireBomb { dx, dy } => self.on_fire_bomb(slot, dx, dy),
-            CMsg::Pulse => self.on_pulse(slot),
+            CMsg::Pulse { boosting } => self.on_pulse(slot, boosting),
+            CMsg::Upgrade { perk } => self.on_upgrade(slot, perk),
+            CMsg::Build => self.on_build(slot),
+            CMsg::Craft { gear } => self.on_craft(slot, gear),
+            CMsg::MineHit => self.on_mine_hit(slot),
             CMsg::UnknownExt => {}
         }
     }
@@ -770,34 +921,36 @@ impl World {
         p.use_total += reward;
         p.unbanked += reward;
         let mut pa_tier = 0usize;
-        if p.vortex_mass > 0.0 {
-            let bonus = VORTEX_USE_MASS[outcome.min(5)];
-            p.vortex_mass = (p.vortex_mass + bonus).min(VORTEX_MAX_MASS);
+        let new_mass = if !p.slither_dead {
+            let bonus = SLITHER_USE_LEN[outcome.min(5)];
+            p.vortex_mass = (p.vortex_mass + bonus).min(SLITHER_MAX_LEN);
             p.cash += reward;
             p.cart_tier = tier_for_unbanked(p.unbanked).max(vortex_visual_tier(p.vortex_mass));
-            if outcome >= 4 {
+            if outcome >= 5 {
                 pa_tier = outcome;
             }
+            p.vortex_mass
         } else {
             p.cart_tier = tier_for_unbanked(p.unbanked);
-        }
+            p.vortex_mass
+        };
         let total = p.use_total;
         self.refresh_flags(slot);
+        if new_mass >= 25.0 {
+            self.note_top(slot);
+        }
 
         let ev = self.events_mut(slot);
         let a = begin(ev, S_RESULT);
         ev.u32(seq).u16(outcome as u16).u64(total);
         end(ev, a);
 
-        if pa_tier >= 4 {
+        if pa_tier >= 5
+            && (self.last_jackpot_pa_tick == NONE || tick.wrapping_sub(self.last_jackpot_pa_tick) >= 200)
+        {
+            self.last_jackpot_pa_tick = tick;
             let name = self.names[slot].clone();
-            let msg = if pa_tier == 5 {
-                format!("MYTHIC SINGULARITY! {name} vacuumed a $10,000 GPU (+2,500 MASS)!")
-            } else {
-                format!("LEGENDARY PULL! {name} sucked up a $1,000 Golden Espresso (+750 MASS)!")
-            };
-            self.broadcast_pa(2, &msg);
-            self.send_profile(slot);
+            self.broadcast_pa(2, &format!("GOLDEN SERPENT! {name} swallowed a $10,000 Jackpot Orb (+600 LEN)!"));
         }
     }
 
@@ -988,111 +1141,699 @@ impl World {
         self.chat_speakers.push((slot, ci));
     }
 
-    // ------------------------------------------------------------ Vortex Arena (0xA0..0xFF)
-    // Strictly driven by browser C_SYNC & extension opcodes: zero overhead during bot benchmarks!
+    // ------------------------------------------------------------ Slither & APEX LEVIATHAN Arena (0xA0..0xFF)
+    // Shared across all players (bots and browser players run the exact same code path).
 
+    fn note_top(&mut self, slot: usize) {
+        if !self.alive.get(slot).copied().unwrap_or(false) {
+            return;
+        }
+        let m = self.players[slot].as_ref().map(|p| p.vortex_mass).unwrap_or(0.0);
+        if self.top_slots.contains(&slot) {
+            return;
+        }
+        if self.top_slots.len() < 12 {
+            self.top_slots.push(slot);
+            return;
+        }
+        let mut worst_i = 0usize;
+        let mut worst_m = f32::INFINITY;
+        for (i, &s) in self.top_slots.iter().enumerate() {
+            let sm = self.players.get(s).and_then(|o| o.as_ref()).map(|p| p.vortex_mass).unwrap_or(0.0);
+            if !self.alive.get(s).copied().unwrap_or(false) || sm < worst_m {
+                worst_m = sm;
+                worst_i = i;
+            }
+        }
+        if m > worst_m {
+            self.top_slots[worst_i] = slot;
+        }
+    }
+
+    /// One-shot profile + leaderboard reply on explicit `C_SYNC` (no subscription or recurring push).
     fn on_sync(&mut self, slot: usize) {
+        self.send_profile(slot);
+        let boss_snap = self.boss_frame.clone();
+        if !boss_snap.is_empty() {
+            self.events_mut(slot).extend_from_slice(&boss_snap);
+        }
+    }
+
+    /// Slither ambient pellet (tier=0) or corpse orb (tier=1..2) eaten — action-reply!
+    fn on_eat_prop(&mut self, slot: usize, tier: u8) {
+        if tier > 9 {
+            return;
+        }
         let tick = self.tick;
-        let is_new = {
+        let (x, y) = (self.xs[slot], self.ys[slot]);
+        let new_mass = {
             let p = self.players[slot].as_mut().unwrap();
-            if p.vortex_mass <= 0.0 {
-                p.vortex_mass = VORTEX_BASE_MASS;
-                p.vortex_shield_until = tick + VORTEX_SHIELD_TICKS;
-                true
-            } else {
-                false
+            if p.slither_dead {
+                return;
             }
+            if tick.wrapping_sub(p.vortex_prop_tick) >= 10 {
+                p.vortex_prop_tick = tick;
+                p.vortex_prop_burst = 0;
+            }
+            if p.vortex_prop_burst >= 24 {
+                return;
+            }
+            p.vortex_prop_burst += 1;
+            let gain = match tier {
+                0 => 1.2,
+                1 => 6.0,
+                2 => 14.0,
+                _ => 2.5,
+            };
+            p.vortex_mass = (p.vortex_mass + gain).min(SLITHER_MAX_LEN);
+            p.cash += (gain as u64).max(1);
+            p.cart_tier = tier_for_unbanked(p.unbanked).max(vortex_visual_tier(p.vortex_mass));
+            record_trail_point(p, x, y);
+            p.vortex_mass
         };
-        if is_new && !self.vortex_slots.contains(&slot) {
-            self.vortex_slots.push(slot);
-            // Seed a few immediate deal orbs near the Flash Sale Pit when the arena wakes up
-            if self.loot_orbs.is_empty() {
-                for _ in 0..10 {
-                    self.spawn_hotspot_orb();
-                }
-            }
+        self.refresh_flags(slot);
+        if new_mass >= 25.0 {
+            self.note_top(slot);
         }
         self.send_profile(slot);
-        self.send_vortex_state_to(slot);
-        self.send_leaderboard_to(slot);
     }
 
-    fn on_eat_prop(&mut self, slot: usize, tier: u8) {
-        if tier > 5 {
-            return;
+    /// Pick Slither snake skin (0..=11) — action-reply!
+    fn on_upgrade(&mut self, slot: usize, skin: u8) {
+        if let Some(p) = self.players[slot].as_mut() {
+            p.vortex_hue = (skin % 12) as u16;
         }
+        self.send_profile(slot);
+    }
+
+    /// Play Again / Respawn Slither run after death — action-reply!
+    fn on_build(&mut self, slot: usize) {
         let tick = self.tick;
-        let p = self.players[slot].as_mut().unwrap();
-        if p.vortex_mass <= 0.0 {
-            return;
+        let (x, y) = (self.xs[slot], self.ys[slot]);
+        if let Some(p) = self.players[slot].as_mut() {
+            p.vortex_mass = SLITHER_START_LEN;
+            p.vortex_shield_until = tick + SLITHER_SHIELD_TICKS;
+            p.slither_dead = false;
+            p.slither_boosting = false;
+            p.slither_trail.clear();
+            p.slither_trail.push_front((x, y));
+            p.cart_tier = 0;
         }
-        // Simple per-second burst limiter (max 8 props per 10 ticks) to prevent spam abuse
-        if tick.wrapping_sub(p.vortex_prop_tick) >= 10 {
-            p.vortex_prop_tick = tick;
-            p.vortex_prop_burst = 0;
-        }
-        if p.vortex_prop_burst >= 8 {
-            return;
-        }
-        let r = vortex_radius(p.vortex_mass);
-        if r + 2.0 < VORTEX_PROP_MIN_R[tier as usize] {
-            return;
-        }
-        p.vortex_prop_burst += 1;
-        p.vortex_mass = (p.vortex_mass + VORTEX_PROP_MASS[tier as usize]).min(VORTEX_MAX_MASS);
-        p.cash += VORTEX_PROP_CASH[tier as usize];
-        p.cart_tier = tier_for_unbanked(p.unbanked).max(vortex_visual_tier(p.vortex_mass));
         self.refresh_flags(slot);
+        self.send_profile(slot);
     }
 
+    fn on_craft(&mut self, _slot: usize, _gear: u8) {}
+
+    /// Slither death (collided with a rival snake's body or arena border): burst into glowing corpse orbs!
+    fn on_mine_hit(&mut self, slot: usize) {
+        self.kill_slither(slot, None);
+    }
+
+    fn kill_slither(&mut self, victim: usize, killer: Option<usize>) {
+        let tick = self.tick;
+        let (pts, final_len) = {
+            let p = self.players[victim].as_mut().unwrap();
+            if p.slither_dead || tick < p.vortex_shield_until {
+                return;
+            }
+            p.slither_dead = true;
+            p.slither_boosting = false;
+            let len = p.vortex_mass;
+            let trail: Vec<(f32, f32)> = p.slither_trail.drain(..).collect();
+            p.vortex_mass = SLITHER_START_LEN;
+            p.vortex_shield_until = tick + SLITHER_SHIELD_TICKS;
+            p.busted_until = tick + 40;
+            p.cart_tier = 0;
+            (trail, len)
+        };
+        self.refresh_flags(victim);
+
+        // Explode snake trail into glowing Slither corpse orbs!
+        let n_orbs = ((final_len / 10.0) as usize).clamp(4, 24);
+        let val = ((final_len * 0.65) / n_orbs as f32).clamp(4.0, 48.0) as u16;
+        let (vx, vy) = (self.xs[victim], self.ys[victim]);
+        for k in 0..n_orbs {
+            let (px, py) = if !pts.is_empty() {
+                pts[(k * pts.len()) / n_orbs]
+            } else {
+                (vx, vy)
+            };
+            let jx = (self.rng.f64() as f32 - 0.5) * 18.0;
+            let jy = (self.rng.f64() as f32 - 0.5) * 18.0;
+            self.spawn_orb((px + jx, py + jy), (0.0, 0.0), val, 1, 400);
+        }
+
+        let vid = self.ids[victim];
+        let kid = killer.map(|k| self.ids[k]).unwrap_or(0);
+        if let Some(ks) = killer {
+            if let Some(kp) = self.players[ks].as_mut() {
+                kp.vortex_kills = kp.vortex_kills.saturating_add(1);
+                kp.cash += 50 + (final_len as u64);
+            }
+            self.send_event(ks, EV_DEVOUR_WIN, kid, vid, final_len as u64, 0);
+            self.send_profile(ks);
+            if final_len >= 60.0 {
+                let kname = self.names[ks].clone();
+                let vname = self.names[victim].clone();
+                self.broadcast_pa(3, &format!("{kname} cut off {vname} (len {})!", final_len as u32));
+            }
+        }
+        self.send_event(victim, EV_DEVOURED, kid, vid, final_len as u64, 0);
+        self.send_profile(victim);
+    }
+
+    /// Player Venom Strike (Right-Click / E / Q): shoot a fast fang bolt at the Boss or rivals!
     fn on_fire_bomb(&mut self, slot: usize, dx: f32, dy: f32) {
         let tick = self.tick;
         let (ux, uy) = unit_dir(dx, dy);
         if ux == 0.0 && uy == 0.0 {
             return;
         }
-        {
+        let (x, y) = (self.xs[slot], self.ys[slot]);
+        let r = {
             let p = self.players[slot].as_mut().unwrap();
-            if p.vortex_mass <= 0.0 {
+            if p.slither_dead || tick < p.venom_ready {
                 return;
             }
-            if tick < p.vortex_bomb_ready {
-                return self.reject(slot, C_FIRE_BOMB, R_RATE);
+            p.venom_ready = tick + 16; // 0.8s cooldown
+            if p.vortex_mass > 16.0 {
+                p.vortex_mass = (p.vortex_mass - 1.5).max(15.0);
             }
-            p.vortex_bomb_ready = tick + VORTEX_BOMB_CD_TICKS;
-        }
-        let r = vortex_radius(self.players[slot].as_ref().unwrap().vortex_mass);
-        let sx = (self.xs[slot] + ux * (r + 8.0)).clamp(5.0, 9995.0);
-        let sy = (self.ys[slot] + uy * (r + 8.0)).clamp(5.0, 9995.0);
-        if self.virus_bombs.len() < 64 {
-            self.virus_bombs.push(VirusBomb {
+            record_trail_point(p, x, y);
+            slither_body_r(p.vortex_mass)
+        };
+        if self.boss_shots.len() < 96 {
+            self.boss_shots.push(BossShot {
                 owner_slot: slot,
-                owner_id: self.ids[slot],
-                layer: self.layers[slot],
-                x: sx,
-                y: sy,
-                vx: ux * VORTEX_BOMB_SPEED,
-                vy: uy * VORTEX_BOMB_SPEED,
-                ttl: VORTEX_BOMB_LIFE,
+                x: (x + ux * (r + 10.0)).clamp(15.0, 9985.0),
+                y: (y + uy * (r + 10.0)).clamp(15.0, 9985.0),
+                vx: ux * 20.0, // 400 u/s crisp fang bolt
+                vy: uy * 20.0,
+                ttl: 28,
             });
+        }
+        self.send_profile(slot);
+    }
+
+    fn damage_boss(&mut self, attacker: Option<usize>, dmg: u16, crit_kind: u8, hit_x: f32, hit_y: f32) {
+        if !self.boss.alive {
+            return;
+        }
+        let prev_phase = self.boss.phase;
+        self.boss.hp = self.boss.hp.saturating_sub(dmg);
+        let pct = (self.boss.hp as f32) / (self.boss.max_hp.max(1) as f32);
+        self.boss.phase = if pct <= 0.30 {
+            3
+        } else if pct <= 0.65 {
+            2
+        } else {
+            1
+        };
+
+        // Drop glowing golden boss scales on every hit (extra burst on Matador Stun!)
+        let drops = if crit_kind == 2 { 8usize } else if crit_kind == 1 { 3usize } else { 1usize };
+        for k in 0..drops {
+            let a = (k as f32) * (std::f32::consts::TAU / drops as f32) + (self.rng.f64() as f32) * 0.5;
+            let spd = 5.0 + (self.rng.f64() as f32) * 6.0;
+            self.spawn_orb((hit_x, hit_y), (a.cos() * spd, a.sin() * spd), if crit_kind == 2 { 14 } else { 6 }, 2, 420);
+        }
+
+        if let Some(aslot) = attacker {
+            if self.alive.get(aslot).copied().unwrap_or(false) {
+                let aid = self.ids[aslot];
+                self.send_event(aslot, EV_BOSS_HIT, aid, 0, dmg as u64, crit_kind);
+            }
+        }
+
+        if self.boss.hp == 0 {
+            // BOSS SLAIN! Explode entire 32-segment spine into 40 giant Mythic Golden Orbs!
+            let lv = self.boss.level;
+            let pts = self.boss.trail.clone();
+            self.boss.alive = false;
+            self.boss.respawn_at = self.tick + 340; // 17s respawn as LV+1 at Frenzy Pit
+            self.boss_shots.retain(|s| s.owner_slot != usize::MAX);
+            self.boss_zones.clear();
+
+            for k in 0..40usize {
+                let idx = (k * pts.len()) / 40;
+                let (px, py) = pts.get(idx).copied().unwrap_or((self.boss.x, self.boss.y));
+                let a = (self.rng.f64() as f32) * std::f32::consts::TAU;
+                let spd = 2.0 + (self.rng.f64() as f32) * 7.0;
+                let val = 18 + (lv as u16) * 4 + (self.rng.below(14) as u16);
+                self.spawn_orb((px, py), (a.cos() * spd, a.sin() * spd), val, 2, 650);
+            }
+
+            let slayer = if let Some(aslot) = attacker {
+                if self.alive.get(aslot).copied().unwrap_or(false) {
+                    let aid = self.ids[aslot];
+                    if let Some(p) = self.players[aslot].as_mut() {
+                        p.vortex_kills = p.vortex_kills.saturating_add(3);
+                        p.cash += 500 + (lv as u64) * 200;
+                    }
+                    self.send_event(aslot, EV_BOSS_KILL, aid, 0, lv as u64, 0);
+                    self.names[aslot].clone()
+                } else {
+                    "The Arena".to_string()
+                }
+            } else {
+                "The Arena".to_string()
+            };
+            self.broadcast_pa(2, &format!("BOSS SLAIN! {slayer} destroyed APEX LEVIATHAN LV.{lv}! FEAST ON THE ORBS!"));
+        } else if self.boss.phase > prev_phase {
+            let p = self.boss.phase;
+            let msg = if p == 2 {
+                "APEX LEVIATHAN PHASE 2: VENOM BARRAGE! Watch the red blast zones!"
+            } else {
+                "APEX LEVIATHAN PHASE 3: APEX ENRAGE! Double-Lunge & Spiral Barrage!"
+            };
+            self.broadcast_pa(1, msg);
         }
     }
 
-    fn on_pulse(&mut self, slot: usize) {
+    fn damage_player_from_boss(&mut self, slot: usize, pct_loss: f32, lethal_below: f32) {
         let tick = self.tick;
-        {
-            let p = self.players[slot].as_mut().unwrap();
-            if p.vortex_mass <= 0.0 {
+        let should_kill = {
+            let Some(p) = self.players[slot].as_mut() else { return };
+            if p.vortex_mass <= 0.0 || p.slither_dead || tick < p.vortex_shield_until {
                 return;
             }
-            if tick < p.vortex_pulse_ready {
-                return self.reject(slot, C_PULSE, R_RATE);
+            if p.vortex_mass <= lethal_below {
+                true
+            } else {
+                let lost = (p.vortex_mass * pct_loss).max(8.0);
+                p.vortex_mass = (p.vortex_mass - lost).max(SLITHER_START_LEN);
+                p.vortex_shield_until = tick + 24; // 1.2s brief hurt i-frames
+                p.busted_until = tick + 24;
+                p.cart_tier = tier_for_unbanked(p.unbanked).max(vortex_visual_tier(p.vortex_mass));
+                false
             }
-            p.vortex_pulse_ready = tick + VORTEX_PULSE_CD_TICKS;
-            p.vortex_pulse_until = tick + VORTEX_PULSE_ACTIVE_TICKS;
+        };
+        if should_kill {
+            self.kill_slither(slot, None);
+        } else {
+            let (px, py, id) = (self.xs[slot], self.ys[slot], self.ids[slot]);
+            for k in 0..4usize {
+                let a = (k as f32) * (std::f32::consts::TAU / 4.0);
+                self.spawn_orb((px, py), (a.cos() * 6.0, a.sin() * 6.0), 4, 1, 280);
+            }
+            self.refresh_flags(slot);
+            self.send_event(slot, EV_BOSS_HIT, id, 0, (pct_loss * 100.0) as u64, 3);
         }
-        let id = self.ids[slot];
-        self.send_event(slot, EV_PULSE, id, id, 0, 0);
+    }
+
+    /// Spatial-grid helper: collect up to `limit` alive player slots within radius `r` of `(cx, cy)`.
+    fn nearby_slots(&self, cx: f32, cy: f32, r: f32, limit: usize, out: &mut Vec<usize>) {
+        out.clear();
+        let r2 = r * r;
+        let x0 = (((cx - r).max(0.0)) / CELL_SIZE) as usize;
+        let x1 = (((cx + r).min(10_000.0)) / CELL_SIZE).min((GRID_DIM - 1) as f32) as usize;
+        let y0 = (((cy - r).max(0.0)) / CELL_SIZE) as usize;
+        let y1 = (((cy + r).min(10_000.0)) / CELL_SIZE).min((GRID_DIM - 1) as f32) as usize;
+        let g = &self.grid;
+        for gy in y0..=y1 {
+            let row_off = gy * GRID_DIM;
+            g.for_each_occupied_in_row(gy, x0, x1, |gx| {
+                if out.len() >= limit {
+                    return;
+                }
+                let m = g.meta[row_off + gx];
+                for k in m.start..m.end {
+                    let ku = k as usize;
+                    let dx = g.px[ku] - cx;
+                    let dy = g.py[ku] - cy;
+                    if dx * dx + dy * dy <= r2 {
+                        out.push(g.items[ku] as usize);
+                        if out.len() >= limit {
+                            return;
+                        }
+                    }
+                }
+            });
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+
+    fn step_boss(&mut self) {
+        let tick = self.tick;
+        if !self.boss.alive {
+            if self.boss.respawn_at > 0 && tick >= self.boss.respawn_at {
+                let next_lv = self.boss.level.saturating_add(1).max(1);
+                let (hx, hy) = (self.hotspot.x as f32, self.hotspot.y as f32);
+                self.boss.spawn_at(hx, hy, next_lv);
+                self.broadcast_pa(2, &format!("APEX LEVIATHAN LV.{next_lv} HAS AWAKENED AT THE FRENZY PIT!"));
+            }
+            return;
+        }
+
+        // Spatial lookup around Boss (works identically for every player, O(local_cells)!)
+        let mut local = Vec::with_capacity(64);
+        self.nearby_slots(self.boss.x, self.boss.y, 450.0, 64, &mut local);
+        // Auto-clear brief death state on local players once spawn shield finishes
+        for &slot in &local {
+            let (px, py) = (self.xs[slot], self.ys[slot]);
+            if let Some(p) = self.players[slot].as_mut() {
+                if p.slither_dead && tick >= p.vortex_shield_until {
+                    p.slither_dead = false;
+                }
+                if !p.slither_dead {
+                    record_trail_point(p, px, py);
+                }
+            }
+        }
+
+        // Find nearest alive player within 450u to aggro!
+        let mut target_slot: Option<usize> = None;
+        let mut best_d2 = 450.0f32 * 450.0;
+        for &slot in &local {
+            if !self.alive[slot] {
+                continue;
+            }
+            let Some(p) = self.players[slot].as_ref() else { continue };
+            if p.slither_dead {
+                continue;
+            }
+            let dx = self.xs[slot] - self.boss.x;
+            let dy = self.ys[slot] - self.boss.y;
+            let d2 = dx * dx + dy * dy;
+            if d2 < best_d2 {
+                best_d2 = d2;
+                target_slot = Some(slot);
+            }
+        }
+
+        // Gentle pull of anchor toward Frenzy Pit so the Boss stays near the action
+        if target_slot.is_none() {
+            let (hx, hy) = (self.hotspot.x as f32, self.hotspot.y as f32);
+            self.boss.anchor_x += (hx - self.boss.anchor_x) * 0.02;
+            self.boss.anchor_y += (hy - self.boss.anchor_y) * 0.02;
+        }
+
+        let phase = self.boss.phase;
+        let mut spawn_fan = false;
+        let mut spawn_zones: Vec<(f32, f32)> = Vec::new();
+
+        // Boss AI State Machine: 0=PATROL, 1=TELEGRAPH, 2=LUNGE, 3=STUNNED
+        match self.boss.state {
+            0 => {
+                let (goal_x, goal_y) = if let Some(ts) = target_slot {
+                    let orbit_a = (tick as f32) * 0.045;
+                    (self.xs[ts] + orbit_a.cos() * 170.0, self.ys[ts] + orbit_a.sin() * 170.0)
+                } else {
+                    let orbit_a = (tick as f32) * 0.03;
+                    (self.boss.anchor_x + orbit_a.cos() * 160.0, self.boss.anchor_y + orbit_a.sin() * 160.0)
+                };
+                let desired = (goal_y - self.boss.y).atan2(goal_x - self.boss.x);
+                let mut diff = desired - self.boss.angle;
+                while diff > std::f32::consts::PI {
+                    diff -= std::f32::consts::TAU;
+                }
+                while diff < -std::f32::consts::PI {
+                    diff += std::f32::consts::TAU;
+                }
+                let turn = if phase == 3 { 0.14 } else if phase == 2 { 0.12 } else { 0.10 };
+                self.boss.angle += diff.clamp(-turn, turn);
+                let spd = if phase == 3 { 7.6 } else if phase == 2 { 6.6 } else { 5.8 };
+                self.boss.x = (self.boss.x + self.boss.angle.cos() * spd).clamp(120.0, 9880.0);
+                self.boss.y = (self.boss.y + self.boss.angle.sin() * spd).clamp(120.0, 9880.0);
+
+                if let Some(ts) = target_slot {
+                    self.boss.attack_cd = self.boss.attack_cd.saturating_sub(1);
+                    self.boss.barrage_cd = self.boss.barrage_cd.saturating_sub(1);
+                    if self.boss.attack_cd == 0 {
+                        self.boss.state = 1;
+                        self.boss.state_ticks = if phase == 3 { 18 } else { 22 };
+                        self.boss.combo_left = if phase == 3 { 1 } else { 0 };
+                        self.boss.tx = self.xs[ts];
+                        self.boss.ty = self.ys[ts];
+                        self.boss.angle = (self.boss.ty - self.boss.y).atan2(self.boss.tx - self.boss.x);
+                    } else if self.boss.barrage_cd == 0 {
+                        spawn_fan = true;
+                        if phase >= 2 {
+                            let n_rings = if phase == 3 { 4 } else { 3 };
+                            for k in 0..n_rings {
+                                let off_x = if k == 0 { 0.0 } else { (self.rng.f64() as f32 - 0.5) * 260.0 };
+                                let off_y = if k == 0 { 0.0 } else { (self.rng.f64() as f32 - 0.5) * 260.0 };
+                                spawn_zones.push((
+                                    (self.xs[ts] + off_x).clamp(80.0, 9920.0),
+                                    (self.ys[ts] + off_y).clamp(80.0, 9920.0),
+                                ));
+                            }
+                        }
+                        self.boss.barrage_cd = if phase == 3 { 52 } else if phase == 2 { 68 } else { 95 };
+                    }
+                }
+            }
+            1 => {
+                if self.boss.state_ticks > 9 {
+                    if let Some(ts) = target_slot {
+                        self.boss.tx = self.xs[ts];
+                        self.boss.ty = self.ys[ts];
+                        self.boss.angle = (self.boss.ty - self.boss.y).atan2(self.boss.tx - self.boss.x);
+                    }
+                }
+                self.boss.state_ticks = self.boss.state_ticks.saturating_sub(1);
+                if self.boss.state_ticks == 0 {
+                    self.boss.state = 2;
+                    self.boss.state_ticks = if phase == 3 { 22 } else { 24 };
+                }
+            }
+            2 => {
+                let spd = if phase == 3 { 16.5 } else { 15.0 };
+                self.boss.x = (self.boss.x + self.boss.angle.cos() * spd).clamp(100.0, 9900.0);
+                self.boss.y = (self.boss.y + self.boss.angle.sin() * spd).clamp(100.0, 9900.0);
+                self.boss.state_ticks = self.boss.state_ticks.saturating_sub(1);
+                if self.boss.state_ticks == 0 {
+                    if let Some(ts) = target_slot.filter(|_| self.boss.combo_left > 0) {
+                        self.boss.combo_left -= 1;
+                        self.boss.state = 1;
+                        self.boss.state_ticks = 14;
+                        self.boss.tx = self.xs[ts];
+                        self.boss.ty = self.ys[ts];
+                        self.boss.angle = (self.boss.ty - self.boss.y).atan2(self.boss.tx - self.boss.x);
+                    } else {
+                        self.boss.state = 0;
+                        self.boss.attack_cd = if phase == 3 { 54 } else if phase == 2 { 68 } else { 82 };
+                        if phase >= 2 {
+                            spawn_fan = true;
+                        }
+                    }
+                }
+            }
+            3 => {
+                self.boss.angle += 0.08;
+                self.boss.state_ticks = self.boss.state_ticks.saturating_sub(1);
+                if self.boss.state_ticks == 0 {
+                    self.boss.state = 0;
+                    self.boss.attack_cd = 65;
+                }
+            }
+            _ => {
+                self.boss.state = 0;
+            }
+        }
+
+        self.boss.update_spine();
+
+        if spawn_fan {
+            let n_bolts = if phase == 3 { 10 } else if phase == 2 { 6 } else { 4 };
+            let base_a = self.boss.angle + ((tick as f32) * 0.13).sin() * 0.4;
+            let spd = if phase == 3 { 9.5 } else { 7.8 };
+            for k in 0..n_bolts {
+                if self.boss_shots.len() >= 64 {
+                    break;
+                }
+                let a = base_a + (k as f32) * (std::f32::consts::TAU / n_bolts as f32);
+                self.boss_shots.push(BossShot {
+                    owner_slot: usize::MAX,
+                    x: self.boss.x + a.cos() * 26.0,
+                    y: self.boss.y + a.sin() * 26.0,
+                    vx: a.cos() * spd,
+                    vy: a.sin() * spd,
+                    ttl: 44,
+                });
+            }
+        }
+        for (zx, zy) in spawn_zones {
+            if self.boss_zones.len() < 8 {
+                self.boss_zones.push(HazardZone {
+                    x: zx,
+                    y: zy,
+                    r: 68.0,
+                    age: 0,
+                    fuse: if phase == 3 { 22 } else { 26 },
+                });
+            }
+        }
+
+        // Check Boss <-> Local Player Body/Head Collisions (identical for every player!)
+        let mut matador_by: Option<usize> = None;
+        let mut eaten_players: Vec<usize> = Vec::new();
+        let bx = self.boss.x;
+        let by = self.boss.y;
+        let lunging = self.boss.state == 2;
+        let stunned = self.boss.state == 3;
+
+        for &slot in &local {
+            if !self.alive[slot] {
+                continue;
+            }
+            let Some(p) = self.players[slot].as_ref() else { continue };
+            if p.slither_dead {
+                continue;
+            }
+            let (px, py) = (self.xs[slot], self.ys[slot]);
+            let pr = slither_body_r(p.vortex_mass);
+
+            // A) MATADOR CUT-OFF: Boss lunges face-first into player's BODY (index >= 2)!
+            if lunging && matador_by.is_none() {
+                let hit_r = pr + 22.0;
+                let hit_r2 = hit_r * hit_r;
+                for (si, &(sx, sy)) in p.slither_trail.iter().enumerate() {
+                    if si < 2 {
+                        continue;
+                    }
+                    let dx = bx - sx;
+                    let dy = by - sy;
+                    if dx * dx + dy * dy <= hit_r2 {
+                        matador_by = Some(slot);
+                        break;
+                    }
+                }
+            }
+
+            // B) Player HEAD crashes into Boss armored body/head
+            if !stunned && tick >= p.vortex_shield_until && matador_by != Some(slot) {
+                let kill_r = BOSS_BODY_R + pr * 0.55;
+                let kill_r2 = kill_r * kill_r;
+                for &(sx, sy) in &self.boss.trail {
+                    let dx = px - sx;
+                    let dy = py - sy;
+                    if dx * dx + dy * dy <= kill_r2 {
+                        eaten_players.push(slot);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if let Some(mslot) = matador_by {
+            self.boss.state = 3;
+            self.boss.state_ticks = 52;
+            self.damage_boss(Some(mslot), 220, 2, bx, by);
+        }
+        for victim in eaten_players {
+            self.kill_slither(victim, None);
+        }
+
+        // Advance Boss & Player Venom Shots (spatial-grid lookup!)
+        let mut boss_hits: Vec<(usize, u16, u8, f32, f32)> = Vec::new();
+        let mut player_shot_hits: Vec<usize> = Vec::new();
+        let mut hit_buf = Vec::with_capacity(8);
+        let mut si = 0;
+        while si < self.boss_shots.len() {
+            let (is_boss_shot, owner_slot, sx, sy, expired) = {
+                let s = &mut self.boss_shots[si];
+                s.x = (s.x + s.vx).clamp(5.0, 9995.0);
+                s.y = (s.y + s.vy).clamp(5.0, 9995.0);
+                s.ttl = s.ttl.saturating_sub(1);
+                (s.owner_slot == usize::MAX, s.owner_slot, s.x, s.y, s.ttl == 0)
+            };
+            let mut remove = expired;
+
+            if !remove && is_boss_shot {
+                self.nearby_slots(sx, sy, 36.0, 4, &mut hit_buf);
+                for &slot in &hit_buf {
+                    let Some(p) = self.players[slot].as_ref() else { continue };
+                    if p.slither_dead || tick < p.vortex_shield_until {
+                        continue;
+                    }
+                    let hr = slither_body_r(p.vortex_mass) + 12.0;
+                    let dx = self.xs[slot] - sx;
+                    let dy = self.ys[slot] - sy;
+                    if dx * dx + dy * dy <= hr * hr {
+                        player_shot_hits.push(slot);
+                        remove = true;
+                        break;
+                    }
+                }
+            } else if !remove && self.boss.alive {
+                let n_segs = self.boss.trail.len();
+                for (bi, &(tx, ty)) in self.boss.trail.iter().enumerate() {
+                    let dx = tx - sx;
+                    let dy = ty - sy;
+                    if dx * dx + dy * dy <= (BOSS_BODY_R + 14.0) * (BOSS_BODY_R + 14.0) {
+                        let is_tail_core = bi + 5 >= n_segs;
+                        let is_crit = self.boss.state == 3 || is_tail_core;
+                        let dmg = if is_crit { 110 } else { 55 };
+                        boss_hits.push((owner_slot, dmg, if is_crit { 1 } else { 0 }, sx, sy));
+                        remove = true;
+                        break;
+                    }
+                }
+            }
+
+            if remove {
+                self.boss_shots.swap_remove(si);
+            } else {
+                si += 1;
+            }
+        }
+        for (aslot, dmg, crit, hx, hy) in boss_hits {
+            self.damage_boss(Some(aslot), dmg, crit, hx, hy);
+        }
+        for vslot in player_shot_hits {
+            self.damage_player_from_boss(vslot, 0.25, 22.0);
+        }
+
+        // Advance Telegraphed Red Hazard Blast Zones (spatial-grid lookup!)
+        let mut zone_hits: Vec<usize> = Vec::new();
+        let mut zi = 0;
+        while zi < self.boss_zones.len() {
+            let detonate = {
+                let z = &mut self.boss_zones[zi];
+                z.age = z.age.saturating_add(1);
+                z.age >= z.fuse
+            };
+            if detonate {
+                let z = self.boss_zones.swap_remove(zi);
+                self.nearby_slots(z.x, z.y, z.r, 16, &mut hit_buf);
+                for &slot in &hit_buf {
+                    let Some(p) = self.players[slot].as_ref() else { continue };
+                    if !p.slither_dead && tick >= p.vortex_shield_until {
+                        zone_hits.push(slot);
+                    }
+                }
+            } else {
+                zi += 1;
+            }
+        }
+        for vslot in zone_hits {
+            self.damage_player_from_boss(vslot, 0.35, 30.0);
+        }
+    }
+
+    fn on_pulse(&mut self, slot: usize, boosting: u8) {
+        let (x, y) = (self.xs[slot], self.ys[slot]);
+        let mut drop_pos = None;
+        if let Some(p) = self.players[slot].as_mut() {
+            if !p.slither_dead {
+                let want = boosting != 0 && p.vortex_mass > 15.0;
+                p.slither_boosting = want;
+                if want {
+                    p.vortex_mass = (p.vortex_mass - 0.6).max(15.0);
+                    record_trail_point(p, x, y);
+                    drop_pos = p.slither_trail.back().copied();
+                }
+            }
+        }
+        if let Some((tx, ty)) = drop_pos {
+            self.spawn_orb((tx, ty), (0.0, 0.0), 2, 0, 260);
+        }
+        self.refresh_flags(slot);
+        self.send_profile(slot);
     }
 
     fn spawn_orb(&mut self, pos: (f32, f32), vel: (f32, f32), value: u16, kind: u8, ttl: u32) {
@@ -1119,394 +1860,235 @@ impl World {
         let x = self.hotspot.x as f32 + (ang.cos() * dist) as f32;
         let y = self.hotspot.y as f32 + (ang.sin() * dist) as f32;
         let roll = self.rng.f64();
-        let (value, kind) = if roll < 0.08 {
-            (220, 2) // Mythic Core
-        } else if roll < 0.35 {
-            (95, 1) // Golden Deal
+        let (value, kind) = if roll < 0.12 {
+            (22, 2)
+        } else if roll < 0.42 {
+            (9, 1)
         } else {
-            (40, 0) // Flash Deal
+            (4, 0)
         };
         self.spawn_orb((x, y), (0.0, 0.0), value, kind, 600);
     }
 
+    /// Broadcast Store PA announcement identically to ALL players via `self.bcast`.
     fn broadcast_pa(&mut self, kind: u8, text: &str) {
-        for i in 0..self.vortex_slots.len() {
-            let slot = self.vortex_slots[i];
-            if !self.alive[slot] {
-                continue;
-            }
-            let ev = self.events_mut(slot);
-            let a = begin(ev, S_PA);
-            ev.u8(kind).str(text);
-            end(ev, a);
-        }
+        let a = begin(&mut self.bcast, S_PA);
+        self.bcast.u8(kind).str(text);
+        end(&mut self.bcast, a);
     }
 
-    fn step_vortex(&mut self) {
+    /// Shared per-tick Arena simulation (Orbs + APEX LEVIATHAN Boss + shared snapshots).
+    /// Runs identically for every player via spatial grid queries (`O(local)`).
+    fn step_arena(&mut self) {
         let tick = self.tick;
-        // 1. Spawn Flash Sale Pit golden orbs every 12 ticks (0.6 s)
-        if tick.is_multiple_of(12) && self.loot_orbs.len() < 42 {
+        if self.online == 0 {
+            return;
+        }
+
+        // 1. Spawn Hotspot Pit super-pellets
+        if tick.is_multiple_of(12) && self.loot_orbs.len() < 48 {
             self.spawn_hotspot_orb();
         }
 
-        // 2. Gentle mass decay for mega giants (> 600 mass) so Top-1 stays active
-        for i in 0..self.vortex_slots.len() {
-            let slot = self.vortex_slots[i];
-            if let Some(p) = self.players[slot].as_mut() {
-                if p.vortex_mass > 600.0 {
-                    let excess = p.vortex_mass - 600.0;
-                    p.vortex_mass = (p.vortex_mass - excess * 0.0012).max(600.0);
-                    p.cart_tier = tier_for_unbanked(p.unbanked).max(vortex_visual_tier(p.vortex_mass));
-                }
-            }
-        }
-
-        // 3. Advance Clearance Virus Bombs & shatter giant targets!
-        let mut shatters: Vec<(usize, usize, f32, f32, u32)> = Vec::new();
-        let mut bi = 0;
-        while bi < self.virus_bombs.len() {
-            let b = &mut self.virus_bombs[bi];
-            b.x = (b.x + b.vx).clamp(5.0, 9995.0);
-            b.y = (b.y + b.vy).clamp(5.0, 9995.0);
-            b.ttl = b.ttl.saturating_sub(1);
-            let mut hit_slot = None;
-            for &tslot in &self.vortex_slots {
-                if tslot == b.owner_slot || !self.alive[tslot] || self.layers[tslot] != b.layer {
-                    continue;
-                }
-                let Some(tp) = self.players[tslot].as_ref() else { continue };
-                if tick < tp.vortex_shield_until {
-                    continue;
-                }
-                let tr = vortex_radius(tp.vortex_mass) + 12.0;
-                let dx = self.xs[tslot] - b.x;
-                let dy = self.ys[tslot] - b.y;
-                if dx * dx + dy * dy <= tr * tr {
-                    hit_slot = Some(tslot);
-                    break;
-                }
-            }
-            if let Some(tslot) = hit_slot {
-                let owner_slot = b.owner_slot;
-                let owner_id = b.owner_id;
-                let bx = self.xs[tslot];
-                let by = self.ys[tslot];
-                self.virus_bombs.swap_remove(bi);
-                shatters.push((owner_slot, tslot, bx, by, owner_id));
-            } else if b.ttl == 0 {
-                self.virus_bombs.swap_remove(bi);
-            } else {
-                bi += 1;
-            }
-        }
-
-        for (owner_slot, tslot, bx, by, owner_id) in shatters {
-            let tid = self.ids[tslot];
-            let lost = {
-                let tp = self.players[tslot].as_mut().unwrap();
-                let drop = if tp.vortex_mass >= 160.0 {
-                    (tp.vortex_mass * 0.35).min(tp.vortex_mass - VORTEX_BASE_MASS)
-                } else {
-                    0.0
-                };
-                tp.vortex_mass = (tp.vortex_mass - drop).max(VORTEX_BASE_MASS);
-                tp.busted_until = tick + 40;
-                tp.cart_tier = tier_for_unbanked(tp.unbanked).max(vortex_visual_tier(tp.vortex_mass));
-                drop
-            };
-            self.refresh_flags(tslot);
-            let pieces = if lost >= 40.0 { 10usize } else { 4usize };
-            let orb_val = (lost / pieces as f32).clamp(28.0, 400.0) as u16;
-            for k in 0..pieces {
-                let ang = (k as f32) * (std::f32::consts::TAU / pieces as f32) + (self.rng.f64() as f32) * 0.35;
-                let spd = 8.0 + (self.rng.f64() as f32) * 6.0;
-                self.spawn_orb((bx, by), (ang.cos() * spd, ang.sin() * spd), orb_val, 1, 360);
-            }
-            if self.alive.get(owner_slot).copied().unwrap_or(false) && self.ids[owner_slot] == owner_id {
-                self.send_event(owner_slot, EV_SHATTER_HIT, owner_id, tid, lost as u64, 0);
-            }
-            self.send_event(tslot, EV_SHATTERED, owner_id, tid, lost as u64, 0);
-            if lost >= 120.0 {
-                let aname = if self.alive.get(owner_slot).copied().unwrap_or(false) {
-                    self.names[owner_slot].clone()
-                } else {
-                    format!("#{owner_id}")
-                };
-                let tname = self.names[tslot].clone();
-                self.broadcast_pa(1, &format!("SHATTER BOMB! {aname} blew {tname} into {} golden orbs!", pieces));
-            }
-        }
-
-        // 4. Advance Loot Orbs (friction + gravity pull + vacuum pickup!)
+        // 2. Advance Loot Orbs & check spatial-grid pickup (identical for all players!)
+        let mut hit_buf = Vec::with_capacity(4);
         let mut oi = 0;
         while oi < self.loot_orbs.len() {
-            let mut eaten_by: Option<(usize, u16, u8)> = None;
-            {
+            let (ox, oy, val, kind, expired) = {
                 let orb = &mut self.loot_orbs[oi];
                 orb.x = (orb.x + orb.vx).clamp(15.0, 9985.0);
                 orb.y = (orb.y + orb.vy).clamp(15.0, 9985.0);
-                orb.vx *= 0.84;
-                orb.vy *= 0.84;
+                orb.vx *= 0.80;
+                orb.vy *= 0.80;
                 orb.ttl = orb.ttl.saturating_sub(1);
-
-                for &slot in &self.vortex_slots {
-                    if !self.alive[slot] {
+                (orb.x, orb.y, orb.value, orb.kind, orb.ttl == 0)
+            };
+            let mut eaten_by = None;
+            if !expired {
+                self.nearby_slots(ox, oy, 32.0, 4, &mut hit_buf);
+                for &slot in &hit_buf {
+                    let Some(p) = self.players[slot].as_ref() else { continue };
+                    if p.slither_dead {
                         continue;
                     }
-                    let Some(p) = self.players[slot].as_ref() else { continue };
-                    let r = vortex_radius(p.vortex_mass);
-                    let pulsing = tick < p.vortex_pulse_until;
-                    let dx = self.xs[slot] - orb.x;
-                    let dy = self.ys[slot] - orb.y;
-                    let d2 = dx * dx + dy * dy;
-                    let eat_r = r + if pulsing { 28.0 } else { 14.0 };
-                    if d2 <= eat_r * eat_r {
-                        eaten_by = Some((slot, orb.value, orb.kind));
+                    let eat_r = slither_body_r(p.vortex_mass) + 14.0;
+                    let dx = self.xs[slot] - ox;
+                    let dy = self.ys[slot] - oy;
+                    if dx * dx + dy * dy <= eat_r * eat_r {
+                        eaten_by = Some(slot);
                         break;
-                    }
-                    let pull_r = r + if pulsing { 210.0 } else { 55.0 };
-                    if d2 <= pull_r * pull_r && d2 > 1.0 {
-                        let d = d2.sqrt();
-                        let pull = if pulsing { 14.0 } else { 3.5 };
-                        orb.vx += (dx / d) * pull;
-                        orb.vy += (dy / d) * pull;
                     }
                 }
             }
-            if let Some((slot, val, kind)) = eaten_by {
+            if let Some(slot) = eaten_by {
                 self.loot_orbs.swap_remove(oi);
-                if let Some(p) = self.players[slot].as_mut() {
-                    p.vortex_mass = (p.vortex_mass + val as f32).min(VORTEX_MAX_MASS);
-                    p.cash += (val as u64 / 2).max(5);
+                let new_mass = if let Some(p) = self.players[slot].as_mut() {
+                    p.vortex_mass = (p.vortex_mass + val as f32).min(SLITHER_MAX_LEN);
+                    p.cash += (val as u64).max(1);
                     p.cart_tier = tier_for_unbanked(p.unbanked).max(vortex_visual_tier(p.vortex_mass));
-                }
+                    p.vortex_mass
+                } else {
+                    0.0
+                };
                 let id = self.ids[slot];
                 self.refresh_flags(slot);
+                if new_mass >= 25.0 {
+                    self.note_top(slot);
+                }
                 self.send_event(slot, EV_ORB_PICKUP, id, id, val as u64, kind);
-            } else if self.loot_orbs[oi].ttl == 0 {
+            } else if expired {
                 self.loot_orbs.swap_remove(oi);
             } else {
                 oi += 1;
             }
         }
 
-        // 5. PvP Devour: bigger vortex swallows smaller vortex on the same layer!
-        let nv = self.vortex_slots.len();
-        if nv >= 2 {
-            let mut devours: Vec<(usize, usize)> = Vec::new();
-            for i in 0..nv {
-                let a = self.vortex_slots[i];
-                if !self.alive[a] {
-                    continue;
-                }
-                for j in (i + 1)..nv {
-                    let b = self.vortex_slots[j];
-                    if !self.alive[b] || self.layers[a] != self.layers[b] {
-                        continue;
-                    }
-                    let (Some(pa), Some(pb)) = (self.players[a].as_ref(), self.players[b].as_ref()) else {
-                        continue;
-                    };
-                    if tick < pa.vortex_shield_until || tick < pb.vortex_shield_until {
-                        continue;
-                    }
-                    let ra = vortex_radius(pa.vortex_mass);
-                    let rb = vortex_radius(pb.vortex_mass);
-                    let dx = self.xs[a] - self.xs[b];
-                    let dy = self.ys[a] - self.ys[b];
-                    let d2 = dx * dx + dy * dy;
-                    if ra > rb * 1.15 && d2 <= (ra * 0.78) * (ra * 0.78) {
-                        devours.push((a, b));
-                    } else if rb > ra * 1.15 && d2 <= (rb * 0.78) * (rb * 0.78) {
-                        devours.push((b, a));
-                    }
-                }
-            }
-            for (big, small) in devours {
-                let Some(ps) = self.players[small].as_mut() else { continue };
-                if tick < ps.vortex_shield_until {
-                    continue;
-                }
-                let stolen_mass = (ps.vortex_mass * 0.60).max(80.0);
-                ps.vortex_mass = VORTEX_BASE_MASS;
-                ps.vortex_shield_until = tick + VORTEX_SHIELD_TICKS;
-                ps.busted_until = tick + 40;
-                ps.cart_tier = 0;
+        // 3. Step APEX LEVIATHAN Raid Boss (identical for all players!)
+        self.step_boss();
 
-                if let Some(pb) = self.players[big].as_mut() {
-                    pb.vortex_mass = (pb.vortex_mass + stolen_mass).min(VORTEX_MAX_MASS);
-                    pb.vortex_kills = pb.vortex_kills.saturating_add(1);
-                    pb.cash += 150 + (stolen_mass as u64 / 3);
-                    pb.cart_tier = tier_for_unbanked(pb.unbanked).max(vortex_visual_tier(pb.vortex_mass));
-                }
-                self.refresh_flags(big);
-                self.refresh_flags(small);
-                let bid = self.ids[big];
-                let sid = self.ids[small];
-                self.send_event(big, EV_DEVOUR_WIN, bid, sid, stolen_mass as u64, 0);
-                self.send_profile(big);
-                self.send_event(small, EV_DEVOURED, bid, sid, stolen_mass as u64, 0);
-                self.send_profile(small);
-                let bname = self.names[big].clone();
-                let sname = self.names[small].clone();
-                self.broadcast_pa(
-                    3,
-                    &format!("SWALLOWED WHOLE! {bname} devoured {sname} (+{} MASS)!", stolen_mass as u32),
-                );
+        // 4. Refresh #1 King from `top_slots`
+        let mut best_id = 0u32;
+        let mut best_len = 0.0f32;
+        for &slot in &self.top_slots {
+            if !self.alive.get(slot).copied().unwrap_or(false) {
+                continue;
             }
-        }
-
-        // 6. Track #1 Vortex King + broadcast S_VORTEX_STATE (10 Hz) & S_LEADERBOARD (1 Hz)
-        let mut king_slot = None;
-        let mut king_mass = 0.0f32;
-        for &slot in &self.vortex_slots {
             if let Some(p) = self.players[slot].as_ref() {
-                if p.vortex_mass > king_mass {
-                    king_mass = p.vortex_mass;
-                    king_slot = Some(slot);
+                if !p.slither_dead && p.vortex_mass > best_len {
+                    best_len = p.vortex_mass;
+                    best_id = self.ids[slot];
                 }
             }
         }
-        if let Some(ks) = king_slot {
-            let kid = self.ids[ks];
-            if kid != self.vortex_king_id && king_mass >= 350.0 {
-                self.vortex_king_id = kid;
-                let kname = self.names[ks].clone();
-                self.broadcast_pa(2, &format!("NEW VORTEX KING! {kname} reigns at {} MASS!", king_mass as u32));
-            } else if self.vortex_king_id == 0 {
-                self.vortex_king_id = kid;
-            }
+        if best_id != 0 {
+            self.vortex_king_id = best_id;
         }
 
-        if (tick & 1) == 0 {
-            for i in 0..self.vortex_slots.len() {
-                let slot = self.vortex_slots[i];
-                if self.alive[slot] {
-                    self.send_vortex_state_to(slot);
-                }
-            }
+        // 5. Pre-encode ONE shared `boss_frame` every 4 ticks (5 Hz) delivered identically
+        //    to every player within 650u of the Boss on the unreliable snapshot lane!
+        if (tick & 3) == 0 {
+            self.encode_boss_frame();
         }
-        if tick.is_multiple_of(20) {
-            for i in 0..self.vortex_slots.len() {
-                let slot = self.vortex_slots[i];
-                if self.alive[slot] {
-                    self.send_leaderboard_to(slot);
-                    self.send_profile(slot);
-                }
+
+        // 6. Broadcast Top-6 Leaderboard + Boss beacon every 100 ticks (5s) identically to ALL players!
+        if tick > 0 && tick.is_multiple_of(100) {
+            self.encode_leaderboard_bcast();
+            if !self.boss_frame.is_empty() {
+                self.bcast.extend_from_slice(&self.boss_frame);
             }
         }
     }
 
-    fn send_vortex_state_to(&mut self, viewer_slot: usize) {
-        let tick = self.tick;
-        let vx = self.xs[viewer_slot];
-        let vy = self.ys[viewer_slot];
-        let king_id = self.vortex_king_id;
+    fn encode_boss_frame(&mut self) {
+        self.boss_frame.clear();
+        let king_pos = if let Some(&ks) = self.id_slot.get(&self.vortex_king_id) {
+            let len = self.players[ks].as_ref().map(|p| p.vortex_mass).unwrap_or(0.0);
+            (self.vortex_king_id, self.xs[ks], self.ys[ks], len)
+        } else {
+            (0u32, 0.0f32, 0.0f32, 0.0f32)
+        };
+        let (ax, ay) = if self.boss.alive {
+            (self.boss.x, self.boss.y)
+        } else {
+            (self.hotspot.x as f32, self.hotspot.y as f32)
+        };
 
-        // Collect self first + up to 23 nearby vortex players within 900u (guarantees frame < 1350B UDP MTU!)
-        let mut vp_out: Vec<(u32, f32, f32, f32, u16, u16, u8)> = Vec::with_capacity(24);
-        let mut king_pos = (0u32, 0.0f32, 0.0f32, 0.0f32);
-        if let Some(p) = self.players[viewer_slot].as_ref() {
-            let id = self.ids[viewer_slot];
-            let bits = if tick < p.vortex_shield_until { 1 } else { 0 }
-                | if tick < p.vortex_pulse_until { 2 } else { 0 }
-                | if id == king_id { 4 } else { 0 }
-                | ((self.layers[viewer_slot] & 3) << 6);
-            vp_out.push((id, vx, vy, p.vortex_mass, p.vortex_hue, p.vortex_kills, bits));
-        }
-        for &slot in &self.vortex_slots {
-            if !self.alive[slot] {
-                continue;
-            }
-            let Some(p) = self.players[slot].as_ref() else { continue };
-            let id = self.ids[slot];
-            let x = self.xs[slot];
-            let y = self.ys[slot];
-            if id == king_id {
-                king_pos = (id, x, y, p.vortex_mass);
-            }
-            if slot == viewer_slot || vp_out.len() >= 24 {
-                continue;
-            }
-            let dx = x - vx;
-            let dy = y - vy;
-            if dx * dx + dy * dy <= 900.0 * 900.0 {
-                let bits = if tick < p.vortex_shield_until { 1 } else { 0 }
-                    | if tick < p.vortex_pulse_until { 2 } else { 0 }
-                    | if id == king_id { 4 } else { 0 }
-                    | ((self.layers[slot] & 3) << 6);
-                vp_out.push((id, x, y, p.vortex_mass, p.vortex_hue, p.vortex_kills, bits));
-            }
-        }
-
-        let mut bombs_out: Vec<(u32, f32, f32, f32, f32)> = Vec::new();
-        for b in &self.virus_bombs {
-            let dx = b.x - vx;
-            let dy = b.y - vy;
-            if dx * dx + dy * dy <= 900.0 * 900.0 {
-                bombs_out.push((b.owner_id, b.x, b.y, b.vx, b.vy));
-                if bombs_out.len() >= 16 {
-                    break;
-                }
-            }
-        }
-
-        let mut orbs_out: Vec<(u32, f32, f32, u16, u8)> = Vec::new();
+        let mut orbs_out: Vec<(u32, f32, f32, u16, u8)> = Vec::with_capacity(20);
         for o in &self.loot_orbs {
-            let dx = o.x - vx;
-            let dy = o.y - vy;
-            if dx * dx + dy * dy <= 900.0 * 900.0 {
+            let dx = o.x - ax;
+            let dy = o.y - ay;
+            if dx * dx + dy * dy <= 700.0 * 700.0 {
                 orbs_out.push((o.id, o.x, o.y, o.value, o.kind));
-                if orbs_out.len() >= 32 {
+                if orbs_out.len() >= 20 {
                     break;
                 }
             }
         }
 
-        let ev = self.events_mut(viewer_slot);
-        let a = begin(ev, S_VORTEX_STATE);
-        ev.u32(king_pos.0).f32(king_pos.1).f32(king_pos.2).f32(king_pos.3);
-        ev.u8(vp_out.len() as u8);
-        for (id, x, y, mass, hue, kills, bits) in vp_out {
-            ev.u32(id).f32(x).f32(y).f32(mass).u16(hue).u16(kills).u8(bits);
-        }
-        ev.u8(bombs_out.len() as u8);
-        for (oid, x, y, bvx, bvy) in bombs_out {
-            ev.u32(oid).f32(x).f32(y).f32(bvx).f32(bvy);
-        }
-        ev.u8(orbs_out.len() as u8);
+        let boss_alive = self.boss.alive;
+        let boss_pts: Vec<(i16, i16)> = if boss_alive && !self.boss.trail.is_empty() {
+            let n = self.boss.trail.len();
+            let take = n.min(20);
+            let mut out = Vec::with_capacity(take);
+            for k in 0..take {
+                let idx = if take == 1 { 0 } else { (k * (n - 1)) / (take - 1) };
+                let (px, py) = self.boss.trail[idx];
+                let dx = (px - self.boss.x).round().clamp(-32000.0, 32000.0) as i16;
+                let dy = (py - self.boss.y).round().clamp(-32000.0, 32000.0) as i16;
+                out.push((dx, dy));
+            }
+            out
+        } else {
+            Vec::new()
+        };
+
+        let shots_take = self.boss_shots.len().min(16);
+        let zones_take = self.boss_zones.len().min(5);
+
+        let a = begin(&mut self.boss_frame, S_VORTEX_STATE);
+        self.boss_frame.u32(king_pos.0).f32(king_pos.1).f32(king_pos.2).f32(king_pos.3);
+        self.boss_frame.u8(0); // All rival snakes come from core S_STATE identically!
+        self.boss_frame.u8(orbs_out.len() as u8);
         for (oid, x, y, val, kind) in orbs_out {
-            ev.u32(oid).f32(x).f32(y).u16(val).u8(kind);
+            self.boss_frame.u32(oid).f32(x).f32(y).u16(val).u8(kind);
         }
-        end(ev, a);
+        self.boss_frame.u8(if boss_alive { 1 } else { 0 });
+        if boss_alive {
+            self.boss_frame
+                .u8(self.boss.level)
+                .u8(self.boss.phase)
+                .u8(self.boss.state)
+                .u16(self.boss.hp)
+                .u16(self.boss.max_hp)
+                .f32(self.boss.x)
+                .f32(self.boss.y)
+                .f32(self.boss.angle)
+                .f32(self.boss.tx)
+                .f32(self.boss.ty)
+                .u8(boss_pts.len() as u8);
+            for (dx, dy) in boss_pts {
+                self.boss_frame.u16(dx as u16).u16(dy as u16);
+            }
+        }
+        self.boss_frame.u8(shots_take as u8);
+        for s in self.boss_shots.iter().take(shots_take) {
+            self.boss_frame.u8(if s.owner_slot == usize::MAX { 1 } else { 0 }).f32(s.x).f32(s.y);
+        }
+        self.boss_frame.u8(zones_take as u8);
+        for z in self.boss_zones.iter().take(zones_take) {
+            let pct = ((z.age as u32 * 100) / (z.fuse.max(1) as u32)).min(100) as u8;
+            self.boss_frame.f32(z.x).f32(z.y).f32(z.r).u8(pct);
+        }
+        end(&mut self.boss_frame, a);
     }
 
-    fn send_leaderboard_to(&mut self, viewer_slot: usize) {
-        let mut board: Vec<(u32, u32, u16, u16, String)> = Vec::with_capacity(self.vortex_slots.len());
-        for &slot in &self.vortex_slots {
-            if !self.alive[slot] {
+    fn encode_leaderboard_bcast(&mut self) {
+        let mut board: Vec<(u32, u32, u16, u16, String)> = Vec::with_capacity(self.top_slots.len());
+        for &slot in &self.top_slots {
+            if !self.alive.get(slot).copied().unwrap_or(false) {
                 continue;
             }
             if let Some(p) = self.players[slot].as_ref() {
-                board.push((
-                    self.ids[slot],
-                    p.vortex_mass as u32,
-                    p.vortex_kills,
-                    p.vortex_hue,
-                    self.names[slot].clone(),
-                ));
+                if !p.slither_dead {
+                    board.push((
+                        self.ids[slot],
+                        p.vortex_mass as u32,
+                        p.vortex_kills,
+                        p.vortex_hue,
+                        self.names[slot].clone(),
+                    ));
+                }
             }
         }
         board.sort_unstable_by_key(|b| std::cmp::Reverse(b.1));
         board.truncate(6);
         let online = self.online as u32;
-        let ev = self.events_mut(viewer_slot);
-        let a = begin(ev, S_LEADERBOARD);
-        ev.u32(online).u8(board.len() as u8);
-        for (id, mass, kills, hue, name) in board {
-            ev.u32(id).u32(mass).u16(kills).u16(hue).str(&name);
+        let a = begin(&mut self.bcast, S_LEADERBOARD);
+        self.bcast.u32(online).u8(board.len() as u8);
+        for (id, len, kills, skin, name) in board {
+            self.bcast.u32(id).u32(len).u16(kills).u16(skin).str(&name);
         }
-        end(ev, a);
+        end(&mut self.bcast, a);
     }
 
     // ------------------------------------------------------------ simulation
@@ -1520,6 +2102,7 @@ impl World {
         if k != self.hotspot_k {
             self.hotspot.seek(k, &self.map);
             self.hotspot_k = k;
+            self.hotspot_bcast_tick = tick;
             let a = begin(&mut self.bcast, S_HOTSPOT);
             self.bcast
                 .u32(tick)
@@ -1552,9 +2135,6 @@ impl World {
                         }
                     }
                 }
-            }
-            if !self.vortex_slots.is_empty() {
-                self.step_vortex();
             }
             return;
         }
@@ -1599,9 +2179,6 @@ impl World {
                 }
             }
         });
-        if !self.vortex_slots.is_empty() {
-            self.step_vortex();
-        }
     }
 
     pub fn rebuild_grid(&mut self) {
@@ -1618,6 +2195,7 @@ impl World {
         let workers = self.pool.size();
         if workers <= 1 || n < 512 {
             self.history.record_frame(&self.alive, &self.ids, &self.xs, &self.ys);
+            self.step_arena();
             return;
         }
         let frame = self.history.prepare_frame(n);
@@ -1644,6 +2222,7 @@ impl World {
                 }
             }
         });
+        self.step_arena();
     }
 
     /// Lazy in-place Morton 2D Z-order sort of each socket's viewer list every 32 ticks
@@ -1701,6 +2280,18 @@ impl World {
         let sock_order = &self.sock_order;
         let sock_bytes_ptr = MutPtr(self.sock_phase_bytes.as_mut_ptr());
 
+        let use_async = self.online >= 512;
+        if use_async {
+            self.tx_pipe.ensure_started();
+        }
+        let tx_pipe = &self.tx_pipe;
+
+        let (boss_x, boss_y) = if self.boss.alive {
+            (self.boss.x, self.boss.y)
+        } else {
+            (self.hotspot.x as f32, self.hotspot.y as f32)
+        };
+
         let ctx = FanCtx {
             tick: self.tick,
             alive: &self.alive,
@@ -1718,6 +2309,9 @@ impl World {
             history: &self.history,
             players: &self.players,
             bchunks: &bchunks,
+            boss_frame: &self.boss_frame,
+            boss_x,
+            boss_y,
         };
 
         let views_ptr = ViewListsPtr(self.sock_views.as_mut_ptr());
@@ -1743,7 +2337,7 @@ impl World {
                     unsafe { sock_bytes_ptr.slice(sock_idx, 1)[0][phase] = 0 };
                     continue;
                 }
-                ws.tx.begin_port(sock_idx, stats);
+                ws.tx.begin_port(sock_idx, use_async, tx_pipe, stats);
                 let mut port_bytes = 0u64;
 
                 for (slot, view) in slice.iter_mut() {
@@ -1755,13 +2349,28 @@ impl World {
                         continue;
                     }
                     build_view(v, view, &ctx, ws);
+                    // Deliver shared `boss_frame` on the unreliable snapshot lane at 5 Hz (every survey tick)
+                    // to EVERY player within 650u of the Raid Boss (100% identical path for all players).
+                    let extra_unrel = if !ctx.boss_frame.is_empty() && view.survey_tick == ctx.tick {
+                        let dx = ctx.xs[v] - ctx.boss_x;
+                        let dy = ctx.ys[v] - ctx.boss_y;
+                        if dx * dx + dy * dy <= BOSS_VIEW_RANGE2 {
+                            ctx.boss_frame
+                        } else {
+                            &[]
+                        }
+                    } else {
+                        &[]
+                    };
                     port_bytes += udp::send_tick(
                         &p.session,
                         &mut view.tx,
                         &mut ws.tx,
+                        tx_pipe,
                         &view.events,
                         ctx.bchunks,
                         &view.rel_out,
+                        extra_unrel,
                         &ws.spans,
                         ws.row_count,
                         &ctx.grid.recs_bytes,
@@ -1776,7 +2385,7 @@ impl World {
                     view.events.clear();
                     view.rel_out.clear();
                 }
-                ws.tx.end_port(stats);
+                ws.tx.end_port(tx_pipe, stats);
                 // SAFETY: `sock_idx` is exclusively owned by this worker for this tick.
                 unsafe { sock_bytes_ptr.slice(sock_idx, 1)[0][phase] = port_bytes };
                 local_bytes += port_bytes;
@@ -2644,6 +3253,9 @@ mod tests {
                 history: &w.history,
                 players: &w.players,
                 bchunks: &bchunks,
+                boss_frame: &[],
+                boss_x: 0.0,
+                boss_y: 0.0,
             };
             for list in &mut w.sock_views {
                 for (slot, view) in list.iter_mut() {
@@ -2758,6 +3370,29 @@ mod tests {
     }
 
     #[test]
+    fn join_on_pa_bcast_tick_still_receives_hotspot() {
+        let map = generate_warehouse_map();
+        let mut w = World::new(42, map, 2, 1, false, dummy_stats());
+        w.tick = 150;
+        // Another player triggers a global PA broadcast in the same tick's drain()
+        w.broadcast_pa(2, "GOLDEN SERPENT! Jackpot!");
+        assert!(!w.bcast.is_empty());
+        // A newcomer joining later in the exact same tick MUST still receive S_HOTSPOT!
+        w.add_player(1, dummy_session(1, 0), "LateJoiner");
+        let s1 = *w.conn_slot.get(&1).unwrap();
+        let (sock, idx) = w.view_loc[s1];
+        let ev = &w.sock_views[sock][idx].1.events;
+        let mut hotspots = 0usize;
+        let _ = for_each_frame(ev, |op, _| {
+            if op == S_HOTSPOT {
+                hotspots += 1;
+            }
+            true
+        });
+        assert_eq!(hotspots, 1, "S_PA in bcast must never suppress newcomer S_HOTSPOT");
+    }
+
+    #[test]
     fn cart_tier_monotonic_and_thief_contraband_distinct() {
         let map = generate_warehouse_map();
         let mut w = World::new(42, map, 2, 1, false, dummy_stats());
@@ -2865,6 +3500,9 @@ mod tests {
                 history: &w.history,
                 players: &w.players,
                 bchunks: &bchunks,
+                boss_frame: &[],
+                boss_x: 0.0,
+                boss_y: 0.0,
             };
             for list in &mut w.sock_views {
                 for (slot, view) in list.iter_mut() {
@@ -3093,6 +3731,9 @@ mod tests {
                 history: &w.history,
                 players: &w.players,
                 bchunks: &bchunks,
+                boss_frame: &[],
+                boss_x: 0.0,
+                boss_y: 0.0,
             };
             let (sock, idx) = w.view_loc[v_slot];
             let view = &mut w.sock_views[sock][idx].1;
@@ -3207,6 +3848,9 @@ mod tests {
                 history: &w.history,
                 players: &w.players,
                 bchunks: &bchunks,
+                boss_frame: &[],
+                boss_x: 0.0,
+                boss_y: 0.0,
             };
             let (sock, idx) = w.view_loc[v_slot];
             let view = &mut w.sock_views[sock][idx].1;

@@ -27,10 +27,14 @@ pub const C_WHISTLE: u8 = 0xA2;   // u32 target_id
 pub const C_CHECKOUT: u8 = 0xA3;  // (empty)
 pub const C_BUY_BADGE: u8 = 0xA4; // u8 tier (1..=3)
 pub const C_CHAT: u8 = 0xA5;      // str text
-pub const C_SYNC: u8 = 0xA6;      // (empty) join Vortex Arena + request S_PROFILE
-pub const C_EAT_PROP: u8 = 0xA7;  // u8 tier (0..=5) deterministic floor prop vacuumed
-pub const C_FIRE_BOMB: u8 = 0xA8; // f32 dx, f32 dy — Clearance Virus Bomb (shatters giants!)
-pub const C_PULSE: u8 = 0xA9;     // (empty) Gravity Vacuum Pulse (yanks nearby loot orbs!)
+pub const C_SYNC: u8 = 0xA6;      // (empty) one-shot S_PROFILE + Boss snapshot refresh
+pub const C_EAT_PROP: u8 = 0xA7;  // u8 amount_tier (0..=9) ambient pellet / bot-corpse mass eaten
+pub const C_FIRE_BOMB: u8 = 0xA8; // f32 dx, f32 dy — reserved / optional boost drop
+pub const C_PULSE: u8 = 0xA9;     // u8 boosting (0/1) toggle Slither boost glow & mass trail drop
+pub const C_UPGRADE: u8 = 0xAA;   // u8 skin_id (0..=11) pick Slither snake skin
+pub const C_BUILD: u8 = 0xAB;     // (empty) respawn / start new Slither run
+pub const C_CRAFT: u8 = 0xAC;     // u8 unused
+pub const C_MINE_HIT: u8 = 0xAD;  // (empty) Slither head-on death -> explode body into server corpse orbs!
 
 // DOORBUSTER extension server -> client (0xA0..=0xFF)
 pub const S_PROFILE: u8 = 0xA1;      // u64 cash, u64 unbanked, u64 stolen, u8 unlocked_mask, u16 snatches, u16 busts
@@ -50,10 +54,9 @@ pub const EV_CHECKOUT: u8 = 6;
 pub const EV_BADGE: u8 = 7;
 pub const EV_DEVOUR_WIN: u8 = 8;
 pub const EV_DEVOURED: u8 = 9;
-pub const EV_SHATTER_HIT: u8 = 10;
-pub const EV_SHATTERED: u8 = 11;
 pub const EV_ORB_PICKUP: u8 = 12;
-pub const EV_PULSE: u8 = 13;
+pub const EV_BOSS_HIT: u8 = 14;   // extra: 0=hit, 1=tail/stun crit, 2=matador stun!, 3=player hit by boss venom/zone
+pub const EV_BOSS_KILL: u8 = 15;  // amount: boss level, extra: 0
 
 // REJECT reasons (core: 15, 16, 17; game: 1..=14)
 pub const R_BAD_STATE: u8 = 1;
@@ -222,7 +225,11 @@ pub enum CMsg {
     Sync,
     EatProp { tier: u8 },
     FireBomb { dx: f32, dy: f32 },
-    Pulse,
+    Pulse { boosting: u8 },
+    Upgrade { perk: u8 },
+    Build,
+    Craft { gear: u8 },
+    MineHit,
     UnknownExt,
 }
 
@@ -258,7 +265,11 @@ pub fn parse_client(op: u8, p: &[u8]) -> Option<CMsg> {
             }
             CMsg::FireBomb { dx, dy }
         }
-        C_PULSE => CMsg::Pulse,
+        C_PULSE => CMsg::Pulse { boosting: r.u8().unwrap_or(0) },
+        C_UPGRADE => CMsg::Upgrade { perk: r.u8()? },
+        C_BUILD => CMsg::Build,
+        C_CRAFT => CMsg::Craft { gear: r.u8()? },
+        C_MINE_HIT => CMsg::MineHit,
         op if op >= EXT_FIRST => return Some(CMsg::UnknownExt),
         _ => return None,
     };

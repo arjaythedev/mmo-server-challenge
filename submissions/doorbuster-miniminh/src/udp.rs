@@ -18,7 +18,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Fast random-seeded FxHasher for hot SocketAddr session tables (~3x faster than SipHash).
@@ -98,13 +98,18 @@ const BATCH: usize = 64;
 const RX_PACE: Duration = Duration::from_millis(2);
 /// Per-port per-sweep safety cap so one flooded port cannot starve its siblings.
 const MAX_SWEEP_PKTS: usize = 4096;
-/// Max UDP GSO segments per `sendmmsg` entry (44 * 1400 = 61,600 B < 65,507 B IPv4 UDP max).
+/// Max UDP GSO segments per `sendmmsg` entry (46 * 1400 = 64,400 B < 65,507 B IPv4 UDP max).
 #[cfg(target_os = "linux")]
-const MAX_GSO_SEGS: usize = 44;
+const MAX_GSO_SEGS: usize = 46;
 /// Max protocol segments per snapshot (`nseg` is u8).
 const MAX_SNAP_SEGS: usize = 255;
-/// Single reusable L2-resident payload slab per fan-out worker (~1.03 MiB fits in Ice Lake 1.25 MiB L2!).
-const SLAB_BYTES: usize = 768 * DGRAM_MAX;
+/// Compact L2-hot TX block size (~392 KiB): fits inside each core's L2 while packing,
+/// and 16 ports * 4 blocks = ~25 MiB fits cleanly inside Ice Lake's 36 MiB L3!
+const BLOCK_BYTES: usize = 280 * DGRAM_MAX;
+/// Max in-flight blocks per UDP port (bounded backpressure; ~1.5 MiB max per port).
+const PIPE_DEPTH: usize = 4;
+/// Unpinned async UDP sender threads (1 thread per 2 exclusive UDP ports -> zero `sk_lock`).
+const PIPE_SENDERS: usize = 8;
 
 static NEXT_CONN: AtomicU32 = AtomicU32::new(1);
 
@@ -873,15 +878,183 @@ impl Default for LinuxTxScratch {
 #[cfg(target_os = "linux")]
 unsafe impl Send for LinuxTxScratch {}
 
-/// Per-worker synchronous L2-hot TX batcher: packs snapshots straight into a single
-/// ~1.03 MiB slab (fits entirely inside each core's Ice Lake 1.25 MiB L2 cache!) and flushes every `BATCH`
-/// (64) clients directly via `sendmmsg(64)` + `UDP_SEGMENT` GSO on the worker's exclusive
-/// UDP socket. Zero extra TX threads, zero `Mutex`/`Condvar`, zero L3 slab thrashing,
-/// zero hidden FIFO queue latency!
-pub struct WorkerTx {
+struct TxBlock {
     port: usize,
     payload: Vec<u8>,
     deliveries: Vec<Delivery>,
+}
+
+impl TxBlock {
+    fn new(port: usize) -> Self {
+        TxBlock {
+            port,
+            payload: Vec::with_capacity(BLOCK_BYTES),
+            deliveries: Vec::with_capacity(BATCH),
+        }
+    }
+}
+
+struct SenderState {
+    pending: VecDeque<TxBlock>,
+    free: Vec<Vec<TxBlock>>,
+    shutdown: bool,
+}
+
+struct SenderGroup {
+    st: Mutex<SenderState>,
+    ready: Condvar,
+    returned: Condvar,
+}
+
+/// Compact L3-resident pipelined UDP TX pool: 8 unpinned sender threads owning
+/// disjoint UDP ports (zero `sk_lock`), recycling 4 x 392 KiB blocks per port (~25 MiB total).
+/// Overlaps `sendmmsg` GSO kernel TX with fan-out packing and inter-tick sleep while
+/// applying tight bounded backpressure if the NIC ever slows down.
+pub struct TxPipeline {
+    nports: usize,
+    groups: Vec<Arc<SenderGroup>>,
+    handles: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    started: AtomicBool,
+    stats: Arc<NetStats>,
+}
+
+impl TxPipeline {
+    pub fn new(nports: usize, stats: Arc<NetStats>) -> Self {
+        let nports = nports.max(1);
+        let ng = PIPE_SENDERS.min(nports);
+        let mut groups = Vec::with_capacity(ng);
+        for g in 0..ng {
+            let mut free: Vec<Vec<TxBlock>> = (0..nports).map(|_| Vec::new()).collect();
+            for (p, slot) in free.iter_mut().enumerate() {
+                if p % ng == g {
+                    for _ in 0..PIPE_DEPTH {
+                        slot.push(TxBlock::new(p));
+                    }
+                }
+            }
+            groups.push(Arc::new(SenderGroup {
+                st: Mutex::new(SenderState { pending: VecDeque::with_capacity(32), free, shutdown: false }),
+                ready: Condvar::new(),
+                returned: Condvar::new(),
+            }));
+        }
+        TxPipeline {
+            nports,
+            groups,
+            handles: Mutex::new(Vec::new()),
+            started: AtomicBool::new(false),
+            stats,
+        }
+    }
+
+    pub fn ensure_started(&self) {
+        if self.started.load(Ordering::Acquire) {
+            return;
+        }
+        let mut hs = self.handles.lock().unwrap();
+        if self.started.load(Ordering::Relaxed) {
+            return;
+        }
+        for (gid, grp) in self.groups.iter().enumerate() {
+            let grp = grp.clone();
+            let stats = self.stats.clone();
+            let h = std::thread::Builder::new()
+                .name(format!("tx-{gid}"))
+                .spawn(move || {
+                    #[cfg(target_os = "linux")]
+                    let mut linux = LinuxTxScratch::default();
+                    loop {
+                        let mut blk = {
+                            let mut st = grp.st.lock().unwrap();
+                            while st.pending.is_empty() && !st.shutdown {
+                                st = grp.ready.wait(st).unwrap();
+                            }
+                            if st.shutdown && st.pending.is_empty() {
+                                return;
+                            }
+                            st.pending.pop_front().unwrap()
+                        };
+                        let port = blk.port;
+                        if let Some(sock) = sockets().get(port) {
+                            #[cfg(target_os = "linux")]
+                            let (dropped, bytes) =
+                                send_block_linux(sock, port, &blk.payload, &blk.deliveries, &mut linux);
+                            #[cfg(not(target_os = "linux"))]
+                            let (dropped, bytes) = send_block_portable(sock, &blk.payload, &blk.deliveries);
+                            stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
+                            if dropped > 0 {
+                                stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
+                            }
+                        }
+                        blk.payload.clear();
+                        blk.deliveries.clear();
+                        let mut st = grp.st.lock().unwrap();
+                        st.free[port].push(blk);
+                        grp.returned.notify_all();
+                    }
+                })
+                .expect("spawn tx sender");
+            hs.push(h);
+        }
+        self.started.store(true, Ordering::Release);
+    }
+
+    fn take_free(&self, port: usize) -> TxBlock {
+        let p = port.min(self.nports - 1);
+        let grp = &self.groups[p % self.groups.len()];
+        let mut st = grp.st.lock().unwrap();
+        loop {
+            if let Some(mut b) = st.free[p].pop() {
+                b.port = p;
+                b.payload.clear();
+                b.deliveries.clear();
+                return b;
+            }
+            st = grp.returned.wait(st).unwrap();
+        }
+    }
+
+    fn submit(&self, blk: TxBlock) {
+        let p = blk.port.min(self.nports - 1);
+        let grp = &self.groups[p % self.groups.len()];
+        let mut st = grp.st.lock().unwrap();
+        st.pending.push_back(blk);
+        grp.ready.notify_one();
+    }
+
+    fn recycle_empty(&self, mut blk: TxBlock) {
+        let p = blk.port.min(self.nports - 1);
+        blk.payload.clear();
+        blk.deliveries.clear();
+        let grp = &self.groups[p % self.groups.len()];
+        let mut st = grp.st.lock().unwrap();
+        st.free[p].push(blk);
+        grp.returned.notify_all();
+    }
+}
+
+impl Drop for TxPipeline {
+    fn drop(&mut self) {
+        for grp in &self.groups {
+            let mut st = grp.st.lock().unwrap();
+            st.shutdown = true;
+            grp.ready.notify_all();
+        }
+        let mut hs = self.handles.lock().unwrap();
+        for h in hs.drain(..) {
+            let _ = h.join();
+        }
+    }
+}
+
+/// Per-worker TX batcher: packs snapshots directly into a 392 KiB L2-hot `TxBlock`.
+/// Uses direct synchronous `sendmmsg` below 512 players and hands off blocks to
+/// `TxPipeline` at >= 512 players to overlap kernel GSO TX with fan-out & tick sleep!
+pub struct WorkerTx {
+    port: usize,
+    use_async: bool,
+    cur: Option<TxBlock>,
+    sync_blk: TxBlock,
     #[cfg(target_os = "linux")]
     linux: LinuxTxScratch,
 }
@@ -890,8 +1063,9 @@ impl Default for WorkerTx {
     fn default() -> Self {
         WorkerTx {
             port: 0,
-            payload: Vec::with_capacity(SLAB_BYTES),
-            deliveries: Vec::with_capacity(BATCH),
+            use_async: false,
+            cur: None,
+            sync_blk: TxBlock::new(0),
             #[cfg(target_os = "linux")]
             linux: LinuxTxScratch::default(),
         }
@@ -900,50 +1074,86 @@ impl Default for WorkerTx {
 
 impl WorkerTx {
     #[inline]
-    pub fn begin_port(&mut self, port: usize, stats: &NetStats) {
-        if !self.deliveries.is_empty() {
-            self.flush(stats);
-        }
+    pub fn begin_port(&mut self, port: usize, use_async: bool, pipe: &TxPipeline, stats: &NetStats) {
+        self.end_port(pipe, stats);
         self.port = port;
-        self.payload.clear();
-    }
-
-    #[inline]
-    pub fn end_port(&mut self, stats: &NetStats) {
-        if !self.deliveries.is_empty() {
-            self.flush(stats);
-        }
-        self.payload.clear();
-    }
-
-    #[inline]
-    fn ensure_room(&mut self, need_bytes: usize, stats: &NetStats) {
-        if !self.deliveries.is_empty()
-            && (self.deliveries.len() >= BATCH || self.payload.len() + need_bytes > SLAB_BYTES)
-        {
-            self.flush(stats);
+        self.use_async = use_async;
+        if use_async {
+            self.cur = Some(pipe.take_free(port));
+        } else {
+            self.sync_blk.port = port;
+            self.sync_blk.payload.clear();
+            self.sync_blk.deliveries.clear();
         }
     }
 
-    fn flush(&mut self, stats: &NetStats) {
-        if self.deliveries.is_empty() {
+    #[inline]
+    pub fn end_port(&mut self, pipe: &TxPipeline, stats: &NetStats) {
+        if self.use_async {
+            if let Some(blk) = self.cur.take() {
+                if !blk.deliveries.is_empty() {
+                    pipe.submit(blk);
+                } else {
+                    pipe.recycle_empty(blk);
+                }
+            }
+        } else if !self.sync_blk.deliveries.is_empty() {
+            self.flush_sync(stats);
+        }
+    }
+
+    #[inline]
+    fn active_mut(&mut self) -> &mut TxBlock {
+        if self.use_async {
+            self.cur.as_mut().expect("async block active")
+        } else {
+            &mut self.sync_blk
+        }
+    }
+
+    #[inline]
+    fn ensure_room(&mut self, need_bytes: usize, pipe: &TxPipeline, stats: &NetStats) {
+        let should_flush = {
+            let b = self.active_mut();
+            !b.deliveries.is_empty() && (b.deliveries.len() >= BATCH || b.payload.len() + need_bytes > BLOCK_BYTES)
+        };
+        if !should_flush {
+            return;
+        }
+        if self.use_async {
+            if let Some(blk) = self.cur.take() {
+                pipe.submit(blk);
+            }
+            self.cur = Some(pipe.take_free(self.port));
+        } else {
+            self.flush_sync(stats);
+        }
+    }
+
+    fn flush_sync(&mut self, stats: &NetStats) {
+        if self.sync_blk.deliveries.is_empty() {
             return;
         }
         let port = self.port;
         if let Some(sock) = sockets().get(port) {
             #[cfg(target_os = "linux")]
-            let (dropped, bytes) =
-                send_block_linux(sock, port, &self.payload, &self.deliveries, &mut self.linux);
+            let (dropped, bytes) = send_block_linux(
+                sock,
+                port,
+                &self.sync_blk.payload,
+                &self.sync_blk.deliveries,
+                &mut self.linux,
+            );
             #[cfg(not(target_os = "linux"))]
-            let (dropped, bytes) = send_block_portable(sock, &self.payload, &self.deliveries);
+            let (dropped, bytes) = send_block_portable(sock, &self.sync_blk.payload, &self.sync_blk.deliveries);
 
             stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
             if dropped > 0 {
                 stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
             }
         }
-        self.payload.clear();
-        self.deliveries.clear();
+        self.sync_blk.payload.clear();
+        self.sync_blk.deliveries.clear();
     }
 }
 
@@ -1231,6 +1441,23 @@ impl<'a> DirectPacker<'a> {
         }
     }
 
+    /// Append a pre-encoded unreliable extension frame (e.g. shared Boss state) directly.
+    #[inline]
+    fn unrel_frame(&mut self, frame: &[u8]) {
+        if frame.is_empty() || self.overflow {
+            return;
+        }
+        if frame.len() > self.room() && self.has_content() {
+            self.next_seg();
+            if self.overflow {
+                return;
+            }
+        }
+        if frame.len() <= self.room() {
+            self.buf.extend_from_slice(frame);
+        }
+    }
+
     /// Append the 21-byte core `S_TICK_END` frame directly.
     #[inline]
     fn tick_end(&mut self, tick: u32, move_seq: u32, x: f32, y: f32, flags: u8, layer: u8) {
@@ -1270,16 +1497,18 @@ impl<'a> DirectPacker<'a> {
     }
 }
 
-/// Lock-free per-client tick send: packs reliable frames, grid `STATE` spans directly
-/// into the worker's L2-hot slab, and flushes every `BATCH` (64) clients via `sendmmsg` GSO.
+/// Lock-free per-client tick send: packs reliable frames, grid `STATE` spans, optional
+/// shared unreliable snapshot frames, and `TICK_END` straight into the active 392 KiB `TxBlock`.
 #[allow(clippy::too_many_arguments)]
 pub fn send_tick(
     s: &Session,
     tx_st: &mut UdpTxState,
     wtx: &mut WorkerTx,
+    pipe: &TxPipeline,
     events: &[u8],
     bcast: &[Arc<Vec<u8>>],
     rel: &[u8],
+    extra_unrel: &[u8],
     spans: &[(u32, u32)],
     total_rows: usize,
     grid_recs: &[u8],
@@ -1315,9 +1544,6 @@ pub fn send_tick(
     let recv_next = s.recv_next.load(Ordering::Acquire);
     let hdr = (s.id, recv_next, tick, tx_st.next_seq);
 
-    // Tight conservative upper bound on bytes actually due this tick so the L2 slab achieves
-    // full BATCH=64 flushes without reserving phantom segments for unacked messages still inside
-    // their 6-tick resend cooldown window.
     let mut due_rel_msgs = 0usize;
     let mut due_rel_bytes = 0usize;
     for m in tx_st.msgs.iter() {
@@ -1336,10 +1562,12 @@ pub fn send_tick(
     } else {
         due_rel_msgs.min(due_rel_bytes.div_ceil(680) + 1)
     };
-    let est_bytes = ((est_state_segs + est_rel_segs + 1).min(MAX_SNAP_SEGS)) * DGRAM_MAX;
-    wtx.ensure_room(est_bytes, stats);
+    let est_extra = if extra_unrel.is_empty() { 0 } else { 1 };
+    let est_bytes = ((est_state_segs + est_rel_segs + est_extra + 1).min(MAX_SNAP_SEGS)) * DGRAM_MAX;
+    wtx.ensure_room(est_bytes, pipe, stats);
 
-    let mut pk = DirectPacker::new(&mut wtx.payload, hdr);
+    let blk = wtx.active_mut();
+    let mut pk = DirectPacker::new(&mut blk.payload, hdr);
     if due_rel_msgs > 0 {
         let mut sent_rel = 0usize;
         for m in tx_st.msgs.iter_mut() {
@@ -1357,11 +1585,12 @@ pub fn send_tick(
         }
     }
     pk.pack_spans(tick, spans, total_rows, grid_recs);
+    pk.unrel_frame(extra_unrel);
     pk.tick_end(tick, move_seq, x, y, flags, layer);
 
     match pk.finish() {
         Some((off, len, _segs)) => {
-            wtx.deliveries.push(Delivery { addr: s.addr, off, len });
+            blk.deliveries.push(Delivery { addr: s.addr, off, len });
             len as u64
         }
         None => {
@@ -1509,6 +1738,7 @@ mod tests {
     #[test]
     fn unacked_reliable_cooldown_does_not_trigger_premature_slab_flush() {
         let stats = Arc::new(NetStats::default());
+        let pipe = TxPipeline::new(1, stats.clone());
         let sess = Session {
             id: 77,
             addr: "127.0.0.1:40000".parse().unwrap(),
@@ -1519,6 +1749,7 @@ mod tests {
         };
         let mut tx_st = UdpTxState::default();
         let mut wtx = WorkerTx::default();
+        wtx.begin_port(0, false, &pipe, &stats);
         // Queue a 12 KB reliable burst on tick 10 (sent immediately)
         let mut rel = Vec::new();
         for i in 0..20u32 {
@@ -1527,15 +1758,23 @@ mod tests {
             crate::proto::Put::str(&mut rel, "ShopperLongName!");
             crate::proto::end(&mut rel, a);
         }
-        let b0 = send_tick(&sess, &mut tx_st, &mut wtx, &[], &[], &rel, &[], 0, &[], 10, 0, 0.0, 0.0, 0, 0, &stats);
+        let b0 = send_tick(
+            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &rel, &[], &[], 0, &[], 10, 0, 0.0, 0.0, 0, 0, &stats,
+        );
         assert!(b0 > 400);
-        // Simulate filling the slab nearly full (leave only 2 * DGRAM_MAX room)
-        wtx.payload.resize(SLAB_BYTES - 2 * DGRAM_MAX, 0);
-        let deliv_before = wtx.deliveries.len();
+        // Simulate filling the block nearly full (leave only 2 * DGRAM_MAX room)
+        wtx.sync_blk.payload.resize(BLOCK_BYTES - 2 * DGRAM_MAX, 0);
+        let deliv_before = wtx.sync_blk.deliveries.len();
         // On tick 11 (< RESEND_TICKS), unacked messages are NOT due, so est_rel_segs == 0
-        // and send_tick must pack into the existing slab WITHOUT prematurely flushing!
-        let b1 = send_tick(&sess, &mut tx_st, &mut wtx, &[], &[], &[], &[], 0, &[], 11, 0, 0.0, 0.0, 0, 0, &stats);
+        // and send_tick must pack into the existing block WITHOUT prematurely flushing!
+        let b1 = send_tick(
+            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &[], &[], &[], 0, &[], 11, 0, 0.0, 0.0, 0, 0, &stats,
+        );
         assert_eq!(b1, (DATA_HDR + 21) as u64, "tick 11 must send only header + TICK_END");
-        assert_eq!(wtx.deliveries.len(), deliv_before + 1, "must NOT flush slab for non-due reliable backlog");
+        assert_eq!(
+            wtx.sync_blk.deliveries.len(),
+            deliv_before + 1,
+            "must NOT flush block for non-due reliable backlog"
+        );
     }
 }
