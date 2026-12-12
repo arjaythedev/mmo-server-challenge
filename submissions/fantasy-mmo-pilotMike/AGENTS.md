@@ -64,7 +64,7 @@ dotnet run --project tools/GenProtocolJs
 
 ## Current work
 
-M6.5 gives each port one unsent snapshot. The clock publishes it. Egress takes it when the previous send returns and finishes that batch. Reliable credit starts at the claim, and an unclaimed far stripe is repaid from the visible set. The Release ramp has not been measured. Do not start M7 until that ramp is recorded.
+M6.5 gives each port one unsent snapshot. The clock publishes it. Egress takes it when the previous send returns and finishes that batch. Reliable credit starts at the claim, and an unclaimed far stripe is repaid from the visible set. Release ramp, 2026-12-12, `PORT=7200`, seed 1, `terrain.txt`: score **3500**, tie-break 22,197 bytes/player/s. 1000, 2000, 3000, and 3500 passed with visibility 100%. 4000 failed on input latency and 1.13% missed ticks. Mailbox p99 at that stall was 55 ms. `aged_sent` stayed 0 on the passing steps and spiked only while send p99 was about 200 ms. The 3500 half-step received ticks (`results/m6.5-egress-slot-ramp.json`). M7 packaging is not started.
 
 M6.4 keeps near and far on fixed schedules. The near walk runs every tick. The 155 walk and far `STATE` run only on the viewer's stripe, including while a batch is still unreleased. A held batch no longer drops `STATE`. The 255 cap drops far records before near records. F-SnapshotOmit covers that. The two sheds on `m6.4-interest-shed` scored 1500 and 2000 (`docs/m6.4-shed-review.md`). This attempt's Release ramp scored **3000** (visibility 100% at 1000, 2000, and 3000). 4000 collapsed on a ~40 s mailbox backlog, and the 3500 half-step received no ticks (`results/m6.4-always-tier-ramp.json`). Do not start M7 `install.sh`, `build.sh`, or `run.sh` until a ramp clears 3000.
 
