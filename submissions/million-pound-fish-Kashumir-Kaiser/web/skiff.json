@@ -1,0 +1,87 @@
+[
+  {
+    "id": 1,
+    "slot": 0,
+    "name": "Reef Echo Sounder",
+    "rarity": "Uncommon",
+    "coins": 260,
+    "materials": 10,
+    "min_rank": 2,
+    "effects": {
+      "rare": 5
+    },
+    "description": "+5 percentage points rare-fish chance on ordinary regional surface casts."
+  },
+  {
+    "id": 2,
+    "slot": 0,
+    "name": "Wave-Dampening Outriggers",
+    "rarity": "Uncommon",
+    "coins": 220,
+    "materials": 8,
+    "min_rank": 2,
+    "effects": {
+      "tension": 8
+    },
+    "description": "Begin surface encounters with 8 less line tension."
+  },
+  {
+    "id": 3,
+    "slot": 0,
+    "name": "Expedition Medicine Locker",
+    "rarity": "Legendary",
+    "coins": 500,
+    "materials": 18,
+    "min_rank": 4,
+    "effects": {
+      "recovery": 1
+    },
+    "description": "Allows a third personal recovery item in advanced surface encounters. Still at most one per round."
+  },
+  {
+    "id": 4,
+    "slot": 0,
+    "name": "Meditation Seat",
+    "rarity": "Rare",
+    "coins": 360,
+    "materials": 12,
+    "min_rank": 3,
+    "effects": {
+      "focus": 10
+    },
+    "description": "+10 starting focus on surface encounters, capped at 100."
+  },
+  {
+    "id": 5,
+    "slot": 1,
+    "name": "Seafoam Trim",
+    "rarity": "Uncommon",
+    "coins": 80,
+    "materials": 0,
+    "min_rank": 1,
+    "color": "#65c6b4",
+    "description": "Sea-green painted rail. Cosmetic only."
+  },
+  {
+    "id": 6,
+    "slot": 1,
+    "name": "Coral Trim",
+    "rarity": "Rare",
+    "coins": 140,
+    "materials": 0,
+    "min_rank": 2,
+    "color": "#e28f71",
+    "description": "Warm coral painted rail. Cosmetic only."
+  },
+  {
+    "id": 7,
+    "slot": 1,
+    "name": "Royal Azure Trim",
+    "rarity": "Legendary",
+    "coins": 250,
+    "materials": 0,
+    "min_rank": 4,
+    "color": "#9cacef",
+    "description": "Blue-violet painted rail. Cosmetic only."
+  }
+]

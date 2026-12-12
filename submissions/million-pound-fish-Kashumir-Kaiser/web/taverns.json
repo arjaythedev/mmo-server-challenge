@@ -1,0 +1,440 @@
+{
+  "window_ticks": 6000,
+  "chart_standing": 3,
+  "radius": 44,
+  "inns": [
+    {
+      "id": 0,
+      "region": 0,
+      "name": "The Salt & Lantern",
+      "host": "Nessa",
+      "cell": [
+        367,
+        295
+      ],
+      "layer": 0,
+      "actor": 2,
+      "favors": [
+        {
+          "title": "A Light in the Window",
+          "species": 1,
+          "weight": 60,
+          "goal": 2,
+          "max_misses": 3,
+          "standing": 0,
+          "coins": 15,
+          "materials": 1,
+          "brief": "My father lit this lantern for boats that came home after dark. The first catch belongs to a fisherman, but would you tell me about two silverfin landings?",
+          "complete": "Two safe returns. I'll keep the lantern burning for yours, too."
+        },
+        {
+          "title": "The Empty Table",
+          "species": 2,
+          "weight": 250,
+          "goal": 1,
+          "max_misses": 0,
+          "standing": 3,
+          "coins": 35,
+          "materials": 2,
+          "brief": "A crew never returned to its usual table. Show me a clean copper bream catch; I want to remember how calmly they fished.",
+          "complete": "That patience would have made them proud."
+        },
+        {
+          "title": "Lantern of Remembrance",
+          "species": 3,
+          "weight": 365,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 65,
+          "materials": 3,
+          "brief": "Reef spinebacks were their favorite. Bring the story of a strong landing, and I'll hang your name beside the old crew's.",
+          "complete": "There is room for new memories beside the old ones. Your place at this inn is assured."
+        }
+      ]
+    },
+    {
+      "id": 1,
+      "region": 0,
+      "name": "Northgrove Tea House",
+      "host": "Aster",
+      "cell": [
+        362,
+        278
+      ],
+      "layer": 0,
+      "actor": 32,
+      "favors": [
+        {
+          "title": "Tea Before Dawn",
+          "species": 1,
+          "weight": 40,
+          "goal": 2,
+          "max_misses": 1,
+          "standing": 0,
+          "coins": 15,
+          "materials": 1,
+          "brief": "I used to rise before the orchard workers. Two steady silverfin catches would remind me of the old mornings.",
+          "complete": "You understand the value of a slow morning."
+        },
+        {
+          "title": "The Orchard Ledger",
+          "species": 2,
+          "weight": 270,
+          "goal": 2,
+          "max_misses": 2,
+          "standing": 3,
+          "coins": 35,
+          "materials": 2,
+          "brief": "When the trees failed, my neighbors lived on the coast's bounty. Land two good bream; I'll write their weight in the old ledger.",
+          "complete": "Those figures are more hopeful than the harvest that year."
+        },
+        {
+          "title": "The Moon Garden",
+          "species": 4,
+          "weight": 398,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 65,
+          "materials": 3,
+          "brief": "My sister painted moonstripe bass on our cups. I have never seen a living one; tell me of a genuine catch.",
+          "complete": "I can almost see the colors. Come sit with me whenever you return."
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "region": 0,
+      "name": "Southshore Sailors' Rest",
+      "host": "Milo",
+      "cell": [
+        369,
+        369
+      ],
+      "layer": 0,
+      "actor": 33,
+      "favors": [
+        {
+          "title": "A Sailor's Welcome",
+          "species": 2,
+          "weight": 230,
+          "goal": 1,
+          "max_misses": 3,
+          "standing": 0,
+          "coins": 15,
+          "materials": 1,
+          "brief": "I used to cook aboard the ferry. Can you land a copper bream and tell me how it fought?",
+          "complete": "The old galley would have cheered for that catch."
+        },
+        {
+          "title": "The Broken Oar",
+          "species": 1,
+          "weight": 150,
+          "goal": 2,
+          "max_misses": 0,
+          "standing": 3,
+          "coins": 35,
+          "materials": 2,
+          "brief": "I lost a voyage to my own impatience. Show me two clean, heavy silverfin landings.",
+          "complete": "The sea rewards the calm hand. You have earned my confidence."
+        },
+        {
+          "title": "The Last Voyage",
+          "species": 4,
+          "weight": 398,
+          "goal": 1,
+          "max_misses": 2,
+          "standing": 8,
+          "coins": 65,
+          "materials": 3,
+          "brief": "One night we saw a moonstripe bass flash beside the ferry. Land one and I'll finally finish that story.",
+          "complete": "My traveling days are over, but the sea's stories are not. Return any time."
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "region": 1,
+      "name": "Red Dragon Wine House",
+      "host": "Mei Rong",
+      "cell": [
+        167,
+        250
+      ],
+      "layer": 3,
+      "actor": 201,
+      "favors": [
+        {
+          "title": "Coals at Dawn",
+          "species": 5,
+          "weight": 200,
+          "goal": 2,
+          "max_misses": 3,
+          "standing": 0,
+          "coins": 35,
+          "materials": 1,
+          "brief": "I once carried meals up to the forge, watching apprentices train. Land two bronze dragon carp as a tribute to their work.",
+          "complete": "Your efforts have fed our stories of the mountain."
+        },
+        {
+          "title": "The Tempering Lesson",
+          "species": 6,
+          "weight": 650,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 3,
+          "coins": 70,
+          "materials": 2,
+          "brief": "My brother was a smith. He said a strong line must bend without breaking. Land an emberfin with at most one failed check.",
+          "complete": "He would have called that fine tempering."
+        },
+        {
+          "title": "A Red Dragon's Toast",
+          "species": 7,
+          "weight": 1600,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 130,
+          "materials": 3,
+          "brief": "My brother dreamed of landing a crimson hornfish. Fulfill the dream he never had time to chase.",
+          "complete": "Tonight I'll raise a cup to both of you. You are family at this wine house."
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "region": 2,
+      "name": "Moon Reflection Tea Pavilion",
+      "host": "Bai Lian",
+      "cell": [
+        229,
+        175
+      ],
+      "layer": 3,
+      "actor": 202,
+      "favors": [
+        {
+          "title": "Tea on Still Water",
+          "species": 8,
+          "weight": 180,
+          "goal": 2,
+          "max_misses": 2,
+          "standing": 0,
+          "coins": 35,
+          "materials": 1,
+          "brief": "The first lesson my teacher gave me was to listen. Land two cloudveil koi without rushing the checks.",
+          "complete": "You have begun to hear the current."
+        },
+        {
+          "title": "Two Cups",
+          "species": 9,
+          "weight": 550,
+          "goal": 1,
+          "max_misses": 0,
+          "standing": 3,
+          "coins": 70,
+          "materials": 2,
+          "brief": "I set out two cups each evening for my absent teacher. Show me a flawless silver taiji koi landing.",
+          "complete": "Your calm hand reminds me of her."
+        },
+        {
+          "title": "The Third Reflection",
+          "species": 10,
+          "weight": 1450,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 130,
+          "materials": 3,
+          "brief": "She told me the rare mirrorfish reflects what the angler brings to the water. Land a worthy one.",
+          "complete": "I will keep a cup ready for you. The pavilion is your home away from home."
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "region": 3,
+      "name": "Jade Sail Tavern",
+      "host": "Hai Yun",
+      "cell": [
+        111,
+        160
+      ],
+      "layer": 3,
+      "actor": 203,
+      "favors": [
+        {
+          "title": "The Captain's Journal",
+          "species": 11,
+          "weight": 180,
+          "goal": 2,
+          "max_misses": 3,
+          "standing": 0,
+          "coins": 35,
+          "materials": 1,
+          "brief": "My first captain wrote down every fish we landed. Help me begin a new journal with two jade shoalfish.",
+          "complete": "The logbook has a new beginning."
+        },
+        {
+          "title": "A Sail for the Wind",
+          "species": 12,
+          "weight": 600,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 3,
+          "coins": 70,
+          "materials": 2,
+          "brief": "We lost a sail in a squall; a lantern ray guided us back. Land one with a steady line.",
+          "complete": "I can still see that glow in the waves. Thank you."
+        },
+        {
+          "title": "The Homeward Tide",
+          "species": 13,
+          "weight": 1700,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 130,
+          "materials": 3,
+          "brief": "A shellback surfaced on the night we reached home. Land one and I will finish the account for the crew.",
+          "complete": "The journal is complete. You have a berth in our stories and a seat at my table."
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "region": 4,
+      "name": "Thunder Lantern Inn",
+      "host": "Lei Shu",
+      "cell": [
+        194,
+        97
+      ],
+      "layer": 3,
+      "actor": 204,
+      "favors": [
+        {
+          "title": "The Watchman's Bell",
+          "species": 14,
+          "weight": 220,
+          "goal": 2,
+          "max_misses": 3,
+          "standing": 0,
+          "coins": 35,
+          "materials": 1,
+          "brief": "I kept the lighthouse bell during the worst storms. Bring news of two slate mackerel landings.",
+          "complete": "The sea is busy again. That's a sound I missed."
+        },
+        {
+          "title": "When the Lightning Came",
+          "species": 15,
+          "weight": 700,
+          "goal": 1,
+          "max_misses": 0,
+          "standing": 3,
+          "coins": 70,
+          "materials": 2,
+          "brief": "A careless pull once cost my crew their last line. Land a thunderjaw pike flawlessly.",
+          "complete": "That discipline is rarer than fine tackle."
+        },
+        {
+          "title": "The Unlit Lantern",
+          "species": 16,
+          "weight": 1800,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 130,
+          "materials": 3,
+          "brief": "My crew's final challenge was a stormcrest shark. Finish a strong landing and I will light their lantern once more.",
+          "complete": "Their lantern burns tonight. You have my friendship for as long as you sail these waters."
+        }
+      ]
+    }
+  ],
+  "chapters": [
+    {
+      "region": 0,
+      "chart_cost": 0,
+      "meal": {
+        "item": 4,
+        "quantity": 2,
+        "coins": 50,
+        "rank": 1
+      },
+      "rumors": [
+        "Finish the village head's first-fish quest to unlock the skiff. The pier and marked beaches both support starter fishing.",
+        "The village cooperative rotates its orders every five minutes. Three standing unlocks the fishing association.",
+        "A ferry ticket can carry you to a school island. Returning to Ternhaven is free; the far northwest trench is not a ferry destination."
+      ]
+    },
+    {
+      "region": 1,
+      "chart_cost": 60,
+      "meal": {
+        "item": 5,
+        "quantity": 2,
+        "coins": 65,
+        "rank": 2
+      },
+      "rumors": [
+        "Big Cousin teaches the Eighteen Fish-Taming Forms. Complete the school quests rather than trying to buy a guardian permit.",
+        "Solar Flare Carp scales can be harvested into spirit bait for the Crimson Dragon Spring.",
+        "A Fishing King with the right rod and school mastery can seek the Mountain-Breaking Catfish. Watch its migration schedule."
+      ]
+    },
+    {
+      "region": 2,
+      "chart_cost": 75,
+      "meal": {
+        "item": 4,
+        "quantity": 2,
+        "coins": 50,
+        "rank": 1
+      },
+      "rumors": [
+        "Elder Jiang teaches balance and control. When a fish surges, yield before the next strong pull.",
+        "Nightglass Mirrorfish pearls are ingredients for the matching spirit bait at the hidden moon ground.",
+        "The Moon-Devouring Mirror Koi regenerates its strength. Bring a well-trained crew and counter its recovery."
+      ]
+    },
+    {
+      "region": 3,
+      "chart_cost": 90,
+      "meal": {
+        "item": 5,
+        "quantity": 2,
+        "coins": 65,
+        "rank": 2
+      },
+      "rumors": [
+        "Little Cousin rewards genuine cooperation. Invited helpers must contribute verified hits; merely joining is not enough.",
+        "Sunpetal Ray membranes are used for regional spirit bait. Save the right specimen for harvesting instead of selling.",
+        "The Ancient Golden Dragon Sturgeon requires all four guardian victories. A strong crew is worth more than a lone boast."
+      ]
+    },
+    {
+      "region": 4,
+      "chart_cost": 110,
+      "meal": {
+        "item": 6,
+        "quantity": 2,
+        "coins": 75,
+        "rank": 2
+      },
+      "rumors": [
+        "Long Diaohai values clean catches and discipline. Improve your line as well as your rod.",
+        "Ghostfin Shark spines can be harvested for storm-region spirit bait. Use matching bait in its own waters.",
+        "The Heaven-Splitting Shark King is a late-game hunt. All four guardians and advanced cultivation are prerequisites."
+      ]
+    }
+  ],
+  "relationships": [
+    "Stranger",
+    "Acquaintance",
+    "Trusted friend",
+    "Sworn friend"
+  ]
+}

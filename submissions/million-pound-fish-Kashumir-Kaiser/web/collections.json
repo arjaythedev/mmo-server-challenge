@@ -1,0 +1,58 @@
+{
+  "repeat_milestones": [
+    5,
+    10
+  ],
+  "trophy_percent": 90,
+  "collections": [
+    {
+      "id": 0,
+      "name": "Ternhaven Naturalist",
+      "coins": 100,
+      "materials": 5,
+      "required": 4
+    },
+    {
+      "id": 1,
+      "name": "Dragonhook Cataloguer",
+      "coins": 350,
+      "materials": 12,
+      "required": 11
+    },
+    {
+      "id": 2,
+      "name": "Mirror-Water Naturalist",
+      "coins": 400,
+      "materials": 14,
+      "required": 11
+    },
+    {
+      "id": 3,
+      "name": "Jade Sea Archivist",
+      "coins": 500,
+      "materials": 16,
+      "required": 11
+    },
+    {
+      "id": 4,
+      "name": "Stormfang Chronicler",
+      "coins": 600,
+      "materials": 18,
+      "required": 11
+    },
+    {
+      "id": 5,
+      "name": "Abyssal Naturalist",
+      "coins": 750,
+      "materials": 20,
+      "required": 9
+    },
+    {
+      "id": 6,
+      "name": "Myriad Fish Immortal",
+      "coins": 2000,
+      "materials": 50,
+      "required": 57
+    }
+  ]
+}

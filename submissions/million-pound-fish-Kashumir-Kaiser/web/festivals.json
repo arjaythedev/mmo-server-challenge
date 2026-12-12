@@ -1,0 +1,198 @@
+{
+  "cycle_ticks": 24000,
+  "active_ticks": 18000,
+  "discount_percent": 80,
+  "deal_standing": 3,
+  "chapters": [
+    {
+      "region": 0,
+      "offset_ticks": 0,
+      "events": [
+        {
+          "name": "Ternhaven Lantern Fair",
+          "description": "Harbor families gather to celebrate the fleet's return.",
+          "kind": "haul",
+          "goal": 450,
+          "min_weight": 50,
+          "max_misses": 255,
+          "coins": 25,
+          "materials": 1,
+          "deal": {
+            "item": 1,
+            "quantity": 2,
+            "coins": 20,
+            "rank": 1
+          }
+        },
+        {
+          "name": "Silverfin Precision Day",
+          "description": "The village celebrates steady hands and clean landings.",
+          "kind": "precision",
+          "goal": 2,
+          "min_weight": 50,
+          "max_misses": 0,
+          "coins": 20,
+          "materials": 1,
+          "deal": {
+            "item": 4,
+            "quantity": 2,
+            "coins": 56,
+            "rank": 1
+          }
+        }
+      ]
+    },
+    {
+      "region": 1,
+      "offset_ticks": 4800,
+      "events": [
+        {
+          "name": "Dragon Gate Forge Festival",
+          "description": "Apprentices fill the forge kitchens with substantial local catches.",
+          "kind": "haul",
+          "goal": 2000,
+          "min_weight": 200,
+          "max_misses": 255,
+          "coins": 65,
+          "materials": 2,
+          "deal": {
+            "item": 2,
+            "quantity": 2,
+            "coins": 45,
+            "rank": 2
+          }
+        },
+        {
+          "name": "Iron-Line Demonstration",
+          "description": "The smiths honor anglers who keep a line unbroken.",
+          "kind": "precision",
+          "goal": 2,
+          "min_weight": 200,
+          "max_misses": 0,
+          "coins": 52,
+          "materials": 2,
+          "deal": {
+            "item": 5,
+            "quantity": 2,
+            "coins": 72,
+            "rank": 2
+          }
+        }
+      ]
+    },
+    {
+      "region": 2,
+      "offset_ticks": 9600,
+      "events": [
+        {
+          "name": "Mirrorwater Moon Festival",
+          "description": "The tea pavilions prepare an evening feast beside the still waters.",
+          "kind": "haul",
+          "goal": 1800,
+          "min_weight": 200,
+          "max_misses": 255,
+          "coins": 60,
+          "materials": 2,
+          "deal": {
+            "item": 4,
+            "quantity": 2,
+            "coins": 56,
+            "rank": 1
+          }
+        },
+        {
+          "name": "Stillwater Trial Day",
+          "description": "Local masters judge discipline by flawless catches.",
+          "kind": "precision",
+          "goal": 2,
+          "min_weight": 200,
+          "max_misses": 0,
+          "coins": 48,
+          "materials": 2,
+          "deal": {
+            "item": 2,
+            "quantity": 2,
+            "coins": 45,
+            "rank": 2
+          }
+        }
+      ]
+    },
+    {
+      "region": 3,
+      "offset_ticks": 14400,
+      "events": [
+        {
+          "name": "Jade Sail Regatta",
+          "description": "Crews provision the harbor for its ceremonial sailing day.",
+          "kind": "haul",
+          "goal": 2200,
+          "min_weight": 200,
+          "max_misses": 255,
+          "coins": 70,
+          "materials": 2,
+          "deal": {
+            "item": 5,
+            "quantity": 2,
+            "coins": 72,
+            "rank": 2
+          }
+        },
+        {
+          "name": "Lantern Tide Celebration",
+          "description": "The dock crews celebrate careful handling of the sea's bounty.",
+          "kind": "precision",
+          "goal": 2,
+          "min_weight": 200,
+          "max_misses": 0,
+          "coins": 56,
+          "materials": 2,
+          "deal": {
+            "item": 2,
+            "quantity": 2,
+            "coins": 45,
+            "rank": 2
+          }
+        }
+      ]
+    },
+    {
+      "region": 4,
+      "offset_ticks": 19200,
+      "events": [
+        {
+          "name": "Thunder Harbor Beacon Fair",
+          "description": "The lighthouse keepers gather supplies for their annual harbor celebration.",
+          "kind": "haul",
+          "goal": 2400,
+          "min_weight": 200,
+          "max_misses": 255,
+          "coins": 75,
+          "materials": 3,
+          "deal": {
+            "item": 6,
+            "quantity": 2,
+            "coins": 80,
+            "rank": 2
+          }
+        },
+        {
+          "name": "Storm-Line Exhibition",
+          "description": "The riggers challenge anglers to keep their checks clean.",
+          "kind": "precision",
+          "goal": 2,
+          "min_weight": 200,
+          "max_misses": 0,
+          "coins": 60,
+          "materials": 3,
+          "deal": {
+            "item": 3,
+            "quantity": 2,
+            "coins": 104,
+            "rank": 4
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,354 @@
+[
+  {
+    "id": 1,
+    "species": 18,
+    "name": "Horned Dragon Carp",
+    "weight": 10000,
+    "value": 2200,
+    "offset": [
+      9,
+      10
+    ],
+    "radius": 50,
+    "cooldown": 1800,
+    "first_coins": 200,
+    "first_parts": 8,
+    "phases": [
+      {
+        "name": "Iron Scales",
+        "pulls": 16,
+        "quality": 110,
+        "weak_cap": 1,
+        "bonus": 0,
+        "miss_damage": 0,
+        "crew_bonus": 0,
+        "description": "Quality below 110 removes at most one pull."
+      },
+      {
+        "name": "Dragon's Fury",
+        "pulls": 20,
+        "quality": 0,
+        "weak_cap": 1,
+        "bonus": 0,
+        "miss_damage": 1,
+        "crew_bonus": 0,
+        "description": "A miss inflicts one extra line damage, even through a basic guard."
+      },
+      {
+        "name": "Heavenward Leap",
+        "pulls": 24,
+        "quality": 120,
+        "weak_cap": 1,
+        "bonus": 1,
+        "miss_damage": 0,
+        "crew_bonus": 0,
+        "description": "Quality 120+ removes one extra pull; weaker hits remove at most one."
+      }
+    ],
+    "ascended": {
+      "name": "Heaven-Piercing Dragon Carp",
+      "title": "Dragon Ascendant",
+      "rank": 7,
+      "blank": 4,
+      "line": 4,
+      "coins": 480,
+      "parts": 10,
+      "phases": [
+        {
+          "name": "Awakened Iron Scales",
+          "pulls": 30,
+          "quality": 115,
+          "weak_cap": 1,
+          "bonus": 0,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Attacks every other round. Quality 115+ required for full pull power; weaker hits remove at most one."
+        },
+        {
+          "name": "Ascendant Dragon's Fury",
+          "pulls": 38,
+          "quality": 120,
+          "weak_cap": 1,
+          "bonus": 0,
+          "miss_damage": 1,
+          "crew_bonus": 0,
+          "description": "Attacks every other round. Quality 120+ required for full pull power; weaker hits remove at most one."
+        },
+        {
+          "name": "Transcendent Heavenward Leap",
+          "pulls": 46,
+          "quality": 125,
+          "weak_cap": 1,
+          "bonus": 1,
+          "miss_damage": 1,
+          "crew_bonus": 0,
+          "description": "Attacks every other round. Quality 125+ required for full pull power; weaker hits remove at most one. Misses cause extra line damage; quality 125+ adds a pull."
+        }
+      ]
+    }
+  },
+  {
+    "id": 2,
+    "species": 19,
+    "name": "Twin-Soul Koi",
+    "weight": 12000,
+    "value": 2500,
+    "offset": [
+      9,
+      10
+    ],
+    "radius": 50,
+    "cooldown": 1800,
+    "first_coins": 220,
+    "first_parts": 8,
+    "phases": [
+      {
+        "name": "Still Reflection",
+        "pulls": 18,
+        "quality": 100,
+        "weak_cap": 1,
+        "bonus": 0,
+        "miss_damage": 0,
+        "crew_bonus": 0,
+        "description": "Weak successful checks remove at most one pull."
+      },
+      {
+        "name": "Opposing Currents",
+        "pulls": 24,
+        "quality": 115,
+        "weak_cap": 2,
+        "bonus": 1,
+        "miss_damage": 0,
+        "crew_bonus": 0,
+        "description": "Quality 115+ removes one extra pull; weaker hits are capped at two."
+      },
+      {
+        "name": "United Souls",
+        "pulls": 26,
+        "quality": 120,
+        "weak_cap": 1,
+        "bonus": 1,
+        "miss_damage": 0,
+        "crew_bonus": 0,
+        "description": "Quality 120+ removes one extra pull; weaker hits remove at most one."
+      }
+    ],
+    "ascended": {
+      "name": "Celestial Twin-Soul Koi",
+      "title": "Mirror Ascendant",
+      "rank": 7,
+      "blank": 4,
+      "line": 4,
+      "coins": 540,
+      "parts": 12,
+      "phases": [
+        {
+          "name": "Awakened Still Reflection",
+          "pulls": 34,
+          "quality": 115,
+          "weak_cap": 1,
+          "bonus": 0,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Attacks every other round. Quality 115+ required for full pull power; weaker hits remove at most one."
+        },
+        {
+          "name": "Ascendant Opposing Currents",
+          "pulls": 42,
+          "quality": 120,
+          "weak_cap": 1,
+          "bonus": 0,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Attacks every other round. Quality 120+ required for full pull power; weaker hits remove at most one."
+        },
+        {
+          "name": "Transcendent United Souls",
+          "pulls": 50,
+          "quality": 125,
+          "weak_cap": 1,
+          "bonus": 1,
+          "miss_damage": 1,
+          "crew_bonus": 0,
+          "description": "Attacks every other round. Quality 125+ required for full pull power; weaker hits remove at most one. Misses cause extra line damage; quality 125+ adds a pull."
+        }
+      ]
+    }
+  },
+  {
+    "id": 3,
+    "species": 20,
+    "name": "Jadeback Guardian",
+    "weight": 15000,
+    "value": 2800,
+    "offset": [
+      9,
+      10
+    ],
+    "radius": 50,
+    "cooldown": 1800,
+    "first_coins": 240,
+    "first_parts": 8,
+    "phases": [
+      {
+        "name": "Ancient Shell",
+        "pulls": 20,
+        "quality": 110,
+        "weak_cap": 2,
+        "bonus": 0,
+        "miss_damage": 0,
+        "crew_bonus": 0,
+        "description": "Weak successful checks remove at most two pulls."
+      },
+      {
+        "name": "Tidal Formation",
+        "pulls": 26,
+        "quality": 0,
+        "weak_cap": 2,
+        "bonus": 0,
+        "miss_damage": 0,
+        "crew_bonus": 2,
+        "description": "Owner and an invited helper hitting together remove two extra pulls once per round."
+      },
+      {
+        "name": "Guardian's Resolve",
+        "pulls": 30,
+        "quality": 105,
+        "weak_cap": 2,
+        "bonus": 1,
+        "miss_damage": 0,
+        "crew_bonus": 2,
+        "description": "Quality 105+ removes one extra pull. Allied paired hits grant two more once per round."
+      }
+    ],
+    "ascended": {
+      "name": "Imperial Jadeback Guardian",
+      "title": "Jade Ascendant",
+      "rank": 7,
+      "blank": 4,
+      "line": 4,
+      "coins": 600,
+      "parts": 14,
+      "phases": [
+        {
+          "name": "Awakened Ancient Shell",
+          "pulls": 38,
+          "quality": 115,
+          "weak_cap": 1,
+          "bonus": 0,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Attacks every other round. Quality 115+ required for full pull power; weaker hits remove at most one."
+        },
+        {
+          "name": "Ascendant Tidal Formation",
+          "pulls": 46,
+          "quality": 120,
+          "weak_cap": 1,
+          "bonus": 0,
+          "miss_damage": 0,
+          "crew_bonus": 2,
+          "description": "Attacks every other round. Quality 120+ required for full pull power; weaker hits remove at most one. Owner/helper paired hits remove two extra pulls once per round."
+        },
+        {
+          "name": "Transcendent Guardian's Resolve",
+          "pulls": 56,
+          "quality": 125,
+          "weak_cap": 1,
+          "bonus": 1,
+          "miss_damage": 1,
+          "crew_bonus": 2,
+          "description": "Attacks every other round. Quality 125+ required for full pull power; weaker hits remove at most one. Misses cause extra line damage; quality 125+ adds a pull. Owner/helper paired hits remove two extra pulls once per round."
+        }
+      ]
+    }
+  },
+  {
+    "id": 4,
+    "species": 21,
+    "name": "Thunderjaw Shark",
+    "weight": 18000,
+    "value": 3200,
+    "offset": [
+      9,
+      10
+    ],
+    "radius": 50,
+    "cooldown": 1800,
+    "first_coins": 260,
+    "first_parts": 8,
+    "phases": [
+      {
+        "name": "Hunting Wake",
+        "pulls": 22,
+        "quality": 105,
+        "weak_cap": 1,
+        "bonus": 1,
+        "miss_damage": 0,
+        "crew_bonus": 0,
+        "description": "Quality 105+ removes one extra pull; weaker hits remove at most one."
+      },
+      {
+        "name": "Lightning Charge",
+        "pulls": 28,
+        "quality": 115,
+        "weak_cap": 1,
+        "bonus": 1,
+        "miss_damage": 1,
+        "crew_bonus": 0,
+        "description": "Quality 115+ adds one pull. Misses inflict one extra damage, even through a basic guard."
+      },
+      {
+        "name": "Stormfang Frenzy",
+        "pulls": 32,
+        "quality": 120,
+        "weak_cap": 1,
+        "bonus": 2,
+        "miss_damage": 1,
+        "crew_bonus": 0,
+        "description": "Quality 120+ adds two pulls; weaker hits remove at most one. Misses inflict one extra damage, even through a basic guard."
+      }
+    ],
+    "ascended": {
+      "name": "World-Rending Thunderjaw",
+      "title": "Thunder Ascendant",
+      "rank": 7,
+      "blank": 4,
+      "line": 4,
+      "coins": 680,
+      "parts": 16,
+      "phases": [
+        {
+          "name": "Awakened Hunting Wake",
+          "pulls": 42,
+          "quality": 115,
+          "weak_cap": 1,
+          "bonus": 0,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Attacks every other round. Quality 115+ required for full pull power; weaker hits remove at most one."
+        },
+        {
+          "name": "Ascendant Lightning Charge",
+          "pulls": 52,
+          "quality": 120,
+          "weak_cap": 1,
+          "bonus": 0,
+          "miss_damage": 1,
+          "crew_bonus": 0,
+          "description": "Attacks every other round. Quality 120+ required for full pull power; weaker hits remove at most one."
+        },
+        {
+          "name": "Transcendent Stormfang Frenzy",
+          "pulls": 60,
+          "quality": 125,
+          "weak_cap": 1,
+          "bonus": 1,
+          "miss_damage": 1,
+          "crew_bonus": 0,
+          "description": "Attacks every other round. Quality 125+ required for full pull power; weaker hits remove at most one. Misses cause extra line damage; quality 125+ adds a pull."
+        }
+      ]
+    }
+  }
+]

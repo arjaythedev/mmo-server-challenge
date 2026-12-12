@@ -1,0 +1,74 @@
+{
+  "center": [
+    42,
+    42
+  ],
+  "radius": 34,
+  "lair_radius": 3,
+  "bands": [
+    {
+      "id": 0,
+      "name": "Sunlit shelf",
+      "species": [
+        42,
+        43
+      ],
+      "rare_chance": 25,
+      "sample": [
+        75,
+        42
+      ],
+      "recommendation": "Blank level 2+"
+    },
+    {
+      "id": 1,
+      "name": "Kelp gardens",
+      "species": [
+        44,
+        45
+      ],
+      "rare_chance": 25,
+      "sample": [
+        63,
+        42
+      ],
+      "recommendation": "Blank level 3+"
+    },
+    {
+      "id": 2,
+      "name": "Twilight reef",
+      "species": [
+        46,
+        47
+      ],
+      "rare_chance": 20,
+      "sample": [
+        55,
+        42
+      ],
+      "recommendation": "Blank level 4+"
+    },
+    {
+      "id": 3,
+      "name": "Abyssal basin",
+      "species": [
+        48,
+        49
+      ],
+      "rare_chance": 15,
+      "sample": [
+        48,
+        42
+      ],
+      "recommendation": "Blank level 5+; mastered techniques"
+    }
+  ],
+  "practice": {
+    "name": "Ternhaven practice reef",
+    "center": [
+      270,
+      317
+    ],
+    "radius": 2
+  }
+}

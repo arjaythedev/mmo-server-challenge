@@ -1,0 +1,9 @@
+{
+  "phase_ticks": 3600,
+  "phases": [
+    "Rising tide",
+    "High tide",
+    "Ebb tide"
+  ],
+  "variant_divisor": 3
+}

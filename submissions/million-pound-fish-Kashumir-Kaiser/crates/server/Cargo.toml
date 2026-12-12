@@ -1,0 +1,29 @@
+[package]
+name = "tide-server"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+devtools = []
+compact-accounts = []
+udp-mailbox-isolated = []
+udp-queue-soa = []
+udp-lazy-reorder = []
+udp-native-address = []
+udp-class-bitmap = []
+udp-reverse-compact = []
+udp-wake-isolated = []
+udp-compact-out = []
+udp-inline-stage = []
+
+[dependencies]
+tide = { path = "../common" }
+mio = { version = "1", features = ["os-poll", "net"] }
+rayon = "1"
+libc = "0.2"
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+
+[build-dependencies]
+serde_json = "1"

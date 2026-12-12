@@ -1,0 +1,72 @@
+[
+  {
+    "id": 1,
+    "name": "Dragonhook Codex",
+    "seal": "Seal of the Uncoiling Dragon",
+    "required": 6,
+    "coins": 300,
+    "materials": 8,
+    "region": 1,
+    "parts": 4
+  },
+  {
+    "id": 2,
+    "name": "Yin-Yang Codex",
+    "seal": "Seal of the Returning Moon",
+    "required": 6,
+    "coins": 350,
+    "materials": 10,
+    "region": 2,
+    "parts": 5
+  },
+  {
+    "id": 3,
+    "name": "Jade Current Codex",
+    "seal": "Seal of the United Tide",
+    "required": 6,
+    "coins": 400,
+    "materials": 12,
+    "region": 3,
+    "parts": 6
+  },
+  {
+    "id": 4,
+    "name": "Stormfang Codex",
+    "seal": "Seal of the Shattered Thunder",
+    "required": 6,
+    "coins": 450,
+    "materials": 14,
+    "region": 4,
+    "parts": 7
+  },
+  {
+    "id": 5,
+    "name": "Mountain Road Codex",
+    "seal": "Seal of the Immovable Peak",
+    "required": 4,
+    "coins": 700,
+    "materials": 16,
+    "region": 0,
+    "parts": 0
+  },
+  {
+    "id": 6,
+    "name": "Northern Immortal Codex",
+    "seal": "Seal of the Northern Firmament",
+    "required": 4,
+    "coins": 900,
+    "materials": 20,
+    "region": 0,
+    "parts": 0
+  },
+  {
+    "id": 7,
+    "name": "Complete Codex of the Four Seas",
+    "seal": "Myriad Techniques · Vạn Pháp Quy Nhất",
+    "required": 32,
+    "coins": 1600,
+    "materials": 40,
+    "region": 0,
+    "parts": 0
+  }
+]

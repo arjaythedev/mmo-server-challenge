@@ -1,0 +1,284 @@
+{
+  "window_ticks": 6000,
+  "standing_cap": 99,
+  "tiers": [
+    {
+      "name": "Visitor",
+      "required": 0
+    },
+    {
+      "name": "Trusted",
+      "required": 3
+    },
+    {
+      "name": "Patron",
+      "required": 8
+    },
+    {
+      "name": "Honorary resident",
+      "required": 20
+    }
+  ],
+  "villages": [
+    {
+      "region": 0,
+      "name": "Ternhaven",
+      "market": "Ternhaven fish cooperative",
+      "merchant": "Maris and the village market keepers",
+      "role": "Fishmonger",
+      "specialty": "Meals for fishing families, preserved food for ferry crews and feast supplies.",
+      "offers": [
+        {
+          "id": 1,
+          "tier": 0,
+          "name": "Galley provisions",
+          "client": "Village cooks",
+          "species": [
+            1,
+            2
+          ],
+          "bonus": 8,
+          "materials": 0,
+          "standing": 1,
+          "required": 0
+        },
+        {
+          "id": 2,
+          "tier": 1,
+          "name": "Smokehouse order",
+          "client": "Net shed and smokehouse",
+          "species": [
+            2,
+            3
+          ],
+          "bonus": 20,
+          "materials": 1,
+          "standing": 2,
+          "required": 3
+        },
+        {
+          "id": 3,
+          "tier": 2,
+          "name": "Village feast",
+          "client": "Village head",
+          "species": [
+            3,
+            4
+          ],
+          "bonus": 40,
+          "materials": 2,
+          "standing": 3,
+          "required": 8
+        }
+      ]
+    },
+    {
+      "region": 1,
+      "name": "Dragonhook",
+      "market": "Dragon Gate forge exchange",
+      "merchant": "Han Tie",
+      "role": "Forge provisioner",
+      "specialty": "Carp for training meals and heat-resistant oils and scales for the mountain forges.",
+      "offers": [
+        {
+          "id": 4,
+          "tier": 0,
+          "name": "Training hall supper",
+          "client": "Training hall cooks",
+          "species": [
+            5,
+            22
+          ],
+          "bonus": 20,
+          "materials": 0,
+          "standing": 1,
+          "required": 0
+        },
+        {
+          "id": 5,
+          "tier": 1,
+          "name": "Forge oil stock",
+          "client": "Mountain smiths",
+          "species": [
+            6,
+            23
+          ],
+          "bonus": 50,
+          "materials": 1,
+          "standing": 2,
+          "required": 3
+        },
+        {
+          "id": 6,
+          "tier": 2,
+          "name": "Dragon-scale commission",
+          "client": "Dragon Gate artisans",
+          "species": [
+            7,
+            24
+          ],
+          "bonus": 100,
+          "materials": 2,
+          "standing": 3,
+          "required": 8
+        }
+      ]
+    },
+    {
+      "region": 2,
+      "name": "Yin-Yang",
+      "market": "Mirrorwater apothecary",
+      "merchant": "Lin Su",
+      "role": "Apothecary and koi buyer",
+      "specialty": "Medicinal fish broth, balanced spirit preparations and reflective scales for school artisans.",
+      "offers": [
+        {
+          "id": 7,
+          "tier": 0,
+          "name": "Meditation broth",
+          "client": "Tea pavilion",
+          "species": [
+            8,
+            25
+          ],
+          "bonus": 20,
+          "materials": 0,
+          "standing": 1,
+          "required": 0
+        },
+        {
+          "id": 8,
+          "tier": 1,
+          "name": "Balancing tincture",
+          "client": "Island apothecary",
+          "species": [
+            9,
+            26
+          ],
+          "bonus": 50,
+          "materials": 1,
+          "standing": 2,
+          "required": 3
+        },
+        {
+          "id": 9,
+          "tier": 2,
+          "name": "Mirror-scale remedy",
+          "client": "Sanctuary healers",
+          "species": [
+            10,
+            27
+          ],
+          "bonus": 100,
+          "materials": 2,
+          "standing": 3,
+          "required": 8
+        }
+      ]
+    },
+    {
+      "region": 3,
+      "name": "Jade Current",
+      "market": "Jade tide chandlery",
+      "merchant": "Shen Hai",
+      "role": "Ship chandler",
+      "specialty": "Crews' provisions, ray membranes for sails and shell plates for the boatyards.",
+      "offers": [
+        {
+          "id": 10,
+          "tier": 0,
+          "name": "Crew provisions",
+          "client": "Harbor galley",
+          "species": [
+            11,
+            28
+          ],
+          "bonus": 20,
+          "materials": 0,
+          "standing": 1,
+          "required": 0
+        },
+        {
+          "id": 11,
+          "tier": 1,
+          "name": "Ray membrane order",
+          "client": "Sailmakers",
+          "species": [
+            12,
+            29
+          ],
+          "bonus": 50,
+          "materials": 1,
+          "standing": 2,
+          "required": 3
+        },
+        {
+          "id": 12,
+          "tier": 2,
+          "name": "Jade shell plates",
+          "client": "Boat builders",
+          "species": [
+            13,
+            30
+          ],
+          "bonus": 100,
+          "materials": 2,
+          "standing": 3,
+          "required": 8
+        }
+      ]
+    },
+    {
+      "region": 4,
+      "name": "Stormfang",
+      "market": "Thunder harbor outfitters",
+      "merchant": "Lei Fen",
+      "role": "Storm outfitter",
+      "specialty": "Storm-watch rations, pike oil for waterproofing and shark hide for heavy tackle.",
+      "offers": [
+        {
+          "id": 13,
+          "tier": 0,
+          "name": "Storm-watch rations",
+          "client": "Lighthouse watch",
+          "species": [
+            14,
+            31
+          ],
+          "bonus": 20,
+          "materials": 0,
+          "standing": 1,
+          "required": 0
+        },
+        {
+          "id": 14,
+          "tier": 1,
+          "name": "Weatherproofing oil",
+          "client": "Rope makers",
+          "species": [
+            15,
+            32
+          ],
+          "bonus": 50,
+          "materials": 1,
+          "standing": 2,
+          "required": 3
+        },
+        {
+          "id": 15,
+          "tier": 2,
+          "name": "Stormhide reinforcement",
+          "client": "Stormfang riggers",
+          "species": [
+            16,
+            33
+          ],
+          "bonus": 100,
+          "materials": 2,
+          "standing": 3,
+          "required": 8
+        }
+      ]
+    }
+  ]
+}

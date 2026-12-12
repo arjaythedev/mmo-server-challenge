@@ -1,0 +1,146 @@
+[
+  {
+    "id": 1,
+    "metric": "landings",
+    "goal": 10,
+    "title": "Harbor Regular",
+    "description": "Land 10 qualifying personal catches.",
+    "coins": 60,
+    "materials": 2
+  },
+  {
+    "id": 2,
+    "metric": "landings",
+    "goal": 50,
+    "title": "Sea-Worn Angler",
+    "description": "Land 50 qualifying personal catches.",
+    "coins": 180,
+    "materials": 5
+  },
+  {
+    "id": 3,
+    "metric": "landings",
+    "goal": 200,
+    "title": "Unyielding Line",
+    "description": "Land 200 qualifying personal catches.",
+    "coins": 500,
+    "materials": 12
+  },
+  {
+    "id": 4,
+    "metric": "weight",
+    "goal": 10000,
+    "title": "Ten-Thousand-Pound Hauler",
+    "description": "Personally land a cumulative 10,000 lb.",
+    "coins": 120,
+    "materials": 3
+  },
+  {
+    "id": 5,
+    "metric": "weight",
+    "goal": 100000,
+    "title": "Tidebreaker",
+    "description": "Personally land a cumulative 100,000 lb.",
+    "coins": 300,
+    "materials": 8
+  },
+  {
+    "id": 6,
+    "metric": "weight",
+    "goal": 1000000,
+    "title": "Mountain of Fish",
+    "description": "Personally land a cumulative 1,000,000 lb.",
+    "coins": 650,
+    "materials": 15
+  },
+  {
+    "id": 7,
+    "metric": "species",
+    "goal": 20,
+    "title": "Wandering Naturalist",
+    "description": "Personally land 20 distinct exact species.",
+    "coins": 250,
+    "materials": 6
+  },
+  {
+    "id": 8,
+    "metric": "species",
+    "goal": 40,
+    "title": "Ocean Chronicler",
+    "description": "Personally land 40 distinct exact species.",
+    "coins": 550,
+    "materials": 12
+  },
+  {
+    "id": 9,
+    "metric": "flawless",
+    "goal": 10,
+    "title": "Steady Hands",
+    "description": "Win 10 owner catches without a missed check.",
+    "coins": 120,
+    "materials": 3
+  },
+  {
+    "id": 10,
+    "metric": "flawless",
+    "goal": 50,
+    "title": "Silent Hook",
+    "description": "Win 50 owner catches without a missed check.",
+    "coins": 400,
+    "materials": 10
+  },
+  {
+    "id": 11,
+    "metric": "assists",
+    "goal": 20,
+    "title": "Trusted Deckhand",
+    "description": "Survive 20 qualifying invited assists.",
+    "coins": 200,
+    "materials": 5
+  },
+  {
+    "id": 12,
+    "metric": "crew_boss",
+    "goal": 5,
+    "title": "Brotherhood of the Tide",
+    "description": "Win or meaningfully assist in five boss victories with a qualifying crew.",
+    "coins": 300,
+    "materials": 8
+  },
+  {
+    "id": 13,
+    "metric": "solo_boss",
+    "goal": 5,
+    "title": "Lone Tide Hunter",
+    "description": "Personally win five boss encounters with nobody else admitted.",
+    "coins": 350,
+    "materials": 9
+  },
+  {
+    "id": 14,
+    "metric": "legends",
+    "goal": 4,
+    "title": "Legend Seeker",
+    "description": "Personally defeat four distinct guardians, roaming giants or Leviathan.",
+    "coins": 400,
+    "materials": 10
+  },
+  {
+    "id": 15,
+    "metric": "legends",
+    "goal": 9,
+    "title": "Nine Legends Vanquisher",
+    "description": "Personally defeat all nine distinct guardians, roaming giants and Leviathan.",
+    "coins": 1000,
+    "materials": 25
+  },
+  {
+    "id": 16,
+    "metric": "ascended",
+    "goal": 4,
+    "title": "Four Seas Ascendant",
+    "description": "Earn all four Ascended Guardian titles.",
+    "coins": 1000,
+    "materials": 25
+  }
+]

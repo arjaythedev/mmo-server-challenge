@@ -1,0 +1,125 @@
+{
+  "window_ticks": 12000,
+  "villages": [
+    {
+      "id": 0,
+      "name": "Ternhaven",
+      "head": "Old Tern",
+      "merchant": "Maris",
+      "role": "Harbor provisioning",
+      "market": "Ternhaven fish cooperative",
+      "description": "The main harbor provisions ferries, smokehouses and visiting fishing crews. Deliver sought-after catch for additional coins.",
+      "guide": "Maris buys provisions for the ferry crews. After earning your skiff license, visit the main harbor market to complete your first provisioning order.",
+      "intro": {
+        "name": "A Supper for the Fleet",
+        "story": "The ferry is returning late. Help Maris prepare a fresh meal for the crew.",
+        "species": 1,
+        "min_weight": 30,
+        "bonus": 12,
+        "materials": 1
+      },
+      "orders": [
+        {
+          "name": "Ferry galley order",
+          "species": 2,
+          "min_weight": 230,
+          "bonus": 24,
+          "materials": 0,
+          "item": 0,
+          "quantity": 0,
+          "rank": 0
+        },
+        {
+          "name": "Smokehouse special",
+          "species": 3,
+          "min_weight": 350,
+          "bonus": 32,
+          "materials": 0,
+          "item": 0,
+          "quantity": 0,
+          "rank": 0
+        }
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Northgrove",
+      "head": "Elder Rowan",
+      "merchant": "Elin",
+      "role": "Farm and materials exchange",
+      "market": "Northgrove growers' exchange",
+      "description": "Farmers and woodworkers trade reclaimed timber, fiber and crafting materials for fish to feed the inland households.",
+      "guide": "Elin keeps the growers' exchange near the orchard. Once licensed, help feed a household and trade later catches for crafting materials.",
+      "intro": {
+        "name": "The Orchard Workers' Meal",
+        "story": "The orchard workers have been tending the trees since dawn. Elin needs a fresh silverfin for their lunch.",
+        "species": 1,
+        "min_weight": 30,
+        "bonus": 5,
+        "materials": 2
+      },
+      "orders": [
+        {
+          "name": "Farmhouse provisions",
+          "species": 1,
+          "min_weight": 80,
+          "bonus": 0,
+          "materials": 2,
+          "item": 0,
+          "quantity": 0,
+          "rank": 0
+        },
+        {
+          "name": "Woodworkers' lunch",
+          "species": 2,
+          "min_weight": 230,
+          "bonus": 0,
+          "materials": 3,
+          "item": 0,
+          "quantity": 0,
+          "rank": 0
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Southshore",
+      "head": "Elder Mira",
+      "merchant": "Tess",
+      "role": "Bait and coastal trade",
+      "market": "Southshore bait & fish market",
+      "description": "Tess supplies the local bait kitchen with fresh fish. Trade selected catches directly for ready-made bait instead of selling them.",
+      "guide": "Tess and Sela prepare bait for the fishing boats. After earning a skiff license, visit Tess's market to learn the local barter trade.",
+      "intro": {
+        "name": "The Bait Kitchen's First Basket",
+        "story": "Sela needs a fresh silverfin for her recipe. Tess will introduce you to the coastal barter stalls.",
+        "species": 1,
+        "min_weight": 30,
+        "bonus": 8,
+        "materials": 1
+      },
+      "orders": [
+        {
+          "name": "Kelp chum barter",
+          "species": 1,
+          "min_weight": 80,
+          "bonus": 0,
+          "materials": 0,
+          "item": 1,
+          "quantity": 2,
+          "rank": 1
+        },
+        {
+          "name": "Pearl lure barter",
+          "species": 3,
+          "min_weight": 350,
+          "bonus": 0,
+          "materials": 0,
+          "item": 2,
+          "quantity": 2,
+          "rank": 2
+        }
+      ]
+    }
+  ]
+}

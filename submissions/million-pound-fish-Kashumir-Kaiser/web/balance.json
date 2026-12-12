@@ -1,0 +1,58 @@
+{
+  "upgrades": [
+    {
+      "materials": 1,
+      "coins": 0
+    },
+    {
+      "materials": 4,
+      "coins": 50
+    },
+    {
+      "materials": 8,
+      "coins": 150
+    },
+    {
+      "materials": 14,
+      "coins": 350
+    }
+  ],
+  "rod_quality": [
+    0,
+    0,
+    0,
+    100,
+    115
+  ],
+  "shoal_weight_step": 400,
+  "regional_weight_bonus": 2,
+  "leviathan_pulls": [
+    24,
+    32,
+    40,
+    48,
+    36
+  ],
+  "leviathan_phases": [
+    {
+      "name": "The Awakening",
+      "description": "Establish control. Save focus and endurance for the descent."
+    },
+    {
+      "name": "Abyssal Descent",
+      "description": "Follow the abyssal drag with a verified Release; resisting consumes enormous endurance."
+    },
+    {
+      "name": "Ocean's Wrath",
+      "description": "Alternate defensive and offensive tactics against lightning, surges, armor and essence siphons."
+    },
+    {
+      "name": "Primordial Frenzy",
+      "description": "Attacks every other round. Counter rending strikes, siphons and regeneration; exploit single-round openings."
+    },
+    {
+      "name": "The Final Cast",
+      "description": "Reduce stamina, then the owner must counter Final Cast: Reel, quality 120+, at least 20 endurance and at most 70 tension after the pull. Recover between attempts."
+    }
+  ]
+}

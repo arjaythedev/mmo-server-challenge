@@ -1,0 +1,26 @@
+[
+  {
+    "name": "Bronze Legacy",
+    "catches": 10,
+    "legends": 2,
+    "solo": 1,
+    "coins": 500,
+    "materials": 10
+  },
+  {
+    "name": "Silver Legacy",
+    "catches": 20,
+    "legends": 4,
+    "solo": 2,
+    "coins": 1000,
+    "materials": 20
+  },
+  {
+    "name": "Golden Legacy",
+    "catches": 30,
+    "legends": 9,
+    "solo": 3,
+    "coins": 2000,
+    "materials": 40
+  }
+]

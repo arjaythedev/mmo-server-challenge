@@ -1,0 +1,35 @@
+{
+  "capacity": 8,
+  "tiers": [
+    {
+      "id": 1,
+      "name": "Harbor Fellowship",
+      "xp": 100,
+      "catches": 5,
+      "legends": 0,
+      "contribution": 50,
+      "coins": 200,
+      "materials": 5
+    },
+    {
+      "id": 2,
+      "name": "Tide Vanguard",
+      "xp": 500,
+      "catches": 15,
+      "legends": 2,
+      "contribution": 150,
+      "coins": 500,
+      "materials": 12
+    },
+    {
+      "id": 3,
+      "name": "Four Seas Brotherhood",
+      "xp": 1500,
+      "catches": 40,
+      "legends": 5,
+      "contribution": 400,
+      "coins": 1200,
+      "materials": 30
+    }
+  ]
+}

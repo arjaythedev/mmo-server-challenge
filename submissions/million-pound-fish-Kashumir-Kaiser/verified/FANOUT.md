@@ -1,0 +1,39 @@
+# Fanout verification on the optimization branch
+
+Use `TIDE_VIEW_REUSE=stationary` for whole-view reuse and `partial` to also reuse mixed-tile geometry. `TIDE_TX_SHARED_STATE=scatter TIDE_TX_PARTIAL_SCATTER=1` enables mixed shared/private packet plans. With `TIDE_FANOUT_COUNTERS=1`, the server samples changing viewer and session cohorts, UDP sender dispatch and ring occupancy. The existing threshold profile supplies the remaining settings. These are independent switches.
+
+## Implementation and model correspondence
+
+| Fanout.lean declaration | Production operation and scope |
+|---|---|
+| `repair_trace`, `mask_hit`, `two_word_guard`, `word_guard_masks` | `PartialMasks::resolve`, `Geometry::prepare`, `View::apply_tiles_mode`. The trace covers an arbitrary tick sequence per directed identity, including emit, membership, INFO and LEAVE. Equality of certified inputs is a hypothesis. Rust checks current viewer coordinate bits, key, ordered 16-row word revisions, offset, length and due status. A newly scanned cell runs normally. Cache collisions replace a slot. |
+| `certified_or_exact` | Full, outside and mixed tile classification. The native rounded rectangle hypothesis is specified in NativeBounds.lean. Uncertain geometry uses the existing kernel. |
+| `lane_membership`, `each_lane_once`, `due_lane`, `departure_bit`, `near_between_due`, `retention_band` | `apply_geometry_mode`, `append_mask`, `Membership::departures`. Finite ordered lanes exclude invalid tail indices. Threshold comparisons consume rounded kernel results. Self and membership decisions stay directed on both sides of a shared distance. |
+| `persistent_frame`, `scatter_packet`, `partial_body_bytes`, `coalesce_records`, `current_headers_and_tail`, `exactly_one_end`, `with_headers_fits` | `Cache::prepare/plan/copy_into`, `SharedBody::parts`, `View::write_tail`. Ordered concatenation of validated resident bytes and exact private bytes preserves payload. Reliable bytes and TICK_END consume real room. The ordinary Rust and C packers, wire decoder, allocation lifetime and system calls remain implementation obligations. |
+| `retry_suffix`, `same_loss_trace`, `receive`, `duplicate_after_delivery`, `future_reliable_waits`, `retry_delivers_expected` | Prefix completion of a send batch and ordered reliable reception. Eventual progress requires a live connection, eventual retransmission, and delivery of the next expected message and ACK. Snapshot loss remains possible. |
+| `exhaustion_exact`, `wrap_nonzero`, `split_ownership`, `mandatory_near`, `crowd_record_bytes`, `stale_session_blocked`, `publication_advances` | Viewer partition and session publication invariants. World owns joins and closes. A new view replaces the old value on close. Async packets carry the destination/session in owned descriptors. A dense group owes 13 × k × (k − 1) STATE bytes per tick before framing. |
+| `slide_x_precedes_y`, `ack_at_rest`, `sleeping_all_observations` | `step_terrain`, MOVE dispatch and `View::write_tail`. Fixed-point and wake lemmas in InteractionSleep.lean cover unchanged inputs. Native checks cover the f32 gate. |
+| `free_only_account`, `hotspot_same_oracle`, `early_use_quiet`, `legal_use_once`, `terrain_before_unlock`, `locked_layer` | `World::handle` checks cooldown before the reference RNG, adds one reward, and prioritizes terrain validity in LAYER. Tests compare the actual serialized result and next draw across a rejected USE and tick wrap. Hotspot coordinates still come from the shared seeded generator. |
+
+## Counter interpretation
+
+- `fanout_sample` reports totals for the sampled viewers. Near and far-only records are counted from emitted runs. Tile geometry, bulk membership and membership/INFO/run-emission timers cover the dense tile path. Direct exact lanes include partial-cache misses and ordinary direct kernel calls. Temporal and symmetric precomputation have separate costs. Worker times are sampled sums, and prior-wait/flush durations are elapsed wall time.
+- `udp_plan_sample` reports resident and inspected blocks, readiness and preparation time. `udp_pack_sample` splits shared-body construction or contiguous copying from enqueue. The contiguous byte count includes headers and padding. Scatter still incurs descriptor/header work and copies private fragments.
+- `udp_send_sample` measures dispatch through staging/backpressure to sender service and the service interval through the kernel send return. A combined send reports the number of original batch owners. Queue depth is the per-lane observed maximum of published, unread batches at publication observations; completion may lag dequeue.
+- `udp_reliable_sample` counts previously sent reliable frames due for retransmission in a sampled private tick. Transport retries and network arrival are separate phenomena.
+
+Partial masks allocate one 32-slot table only for viewers reaching an eligible mixed tile. Each key carries exact coordinates, the greatest revision of the one or two 16-row words it intersects, phase mode and lane range. A changed row stamps its own word with the current monotonically increasing epoch. Old and new word-epoch vectors require two u64 entries per live grid row at current lengths. Vector capacity follows the historical allocation high-water mark. Partial scatter admits at most 128 private frame blocks per worker publication and consumes the existing plan budget. Queued owners can span publications.
+
+Run `sh tools/verify-core.sh` for model and generated-header checks and `cargo test --release -p tide-server` for the production-path differential suite. `sh tools/verify-native.sh --exhaustive` exercises every nonnegative binary32 coordinate through 10,000. No proof here assumes that a 16k or 20k hold passed.
+
+## Worker completion, event encoding and decoded delivery
+
+On sampled ticks, `last_worker` and `last_worker_finish_ns` use completion timestamps for every participating worker. The origin is the start of fanout. For spatial-owned and affine execution the timestamp follows the worker's flush callback. For shared task scheduling it follows the last live viewer processed on that thread. The global flush and async sender completion are measured separately.
+
+For the sampled viewer cohort, `membership_ns` includes selection and departure discovery. `info_encode_ns` and `leave_encode_ns` cover writing the reliable events. `state_run_plan_ns` covers emitted runs, common-run copying and cached replay. Timing an operation includes clock overhead. The full view-build duration also includes traversal, cache preparation and the recipient tail.
+
+| Model or witness | Implementation link |
+|---|---|
+| `flatten_workers`, `rebalanced_live_jobs` | SpatialWorkers builds offsets from sorted cuts and enumerates each adjacent range in order. The permutation and unique-live-slot hypotheses are checked against the actual job list before unsafe visits in debug builds. The existing churn test compares the indexed schedule against the player scan after slot replacement and a worker-count change. |
+| `frame_roundtrip` | The client's frame parser reads the same two little-endian length bytes, consumes the opcode plus body, and advances to the suffix. The theorem models valid octets and a complete frame. The mixed-plan client test also uses the actual DATA decoder, segment numbers, record count and record bytes. |
+| `drain_sequence`, `trace_contiguous` | ClientConn starts from recv_next and removes consecutive buffered entries as gaps close. The executable model represents each arrival by available sequences and a finite drain limit. Its trace contains each delivered sequence once, in order, up to the final frontier. Delivery progress requires eventual arrival of each missing frame while the connection stays live. The native test retries WELCOME after later INFO frames, duplicates deliveries, injects a stale session and reverses snapshot segments. |

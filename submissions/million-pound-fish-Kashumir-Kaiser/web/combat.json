@@ -1,0 +1,585 @@
+{
+  "attacks": {
+    "steady": {
+      "name": "Steady current",
+      "counter": "Any tactic",
+      "description": "Normal resistance. Manage your resources."
+    },
+    "surge": {
+      "name": "Violent surge",
+      "counter": "Brace (X)",
+      "description": "A verified Brace counters the surge. Otherwise +18 tension."
+    },
+    "dive": {
+      "name": "Deep dive",
+      "counter": "Release (C)",
+      "description": "A verified Release follows the dive. Otherwise lose 12 endurance and gain 6 tension."
+    },
+    "armor": {
+      "name": "Armored defense",
+      "counter": "Reel (Z), quality 120+",
+      "description": "A strong verified Reel exposes a weak point. Other hits remove at most one stamina; no bonus on Release."
+    },
+    "lightning": {
+      "name": "Lightning charge",
+      "counter": "Release (C) or Brace (X), quality 110+",
+      "description": "A verified Release or high-quality Brace counters the charge. Otherwise +24 tension and lose 8 endurance."
+    },
+    "siphon": {
+      "name": "Essence siphon",
+      "counter": "Brace (X), quality 110+",
+      "description": "A verified precise Brace interrupts the siphon. Otherwise lose 24 endurance and gain 10 tension."
+    },
+    "rend": {
+      "name": "Rending strike",
+      "counter": "Release (C) or Brace (X), quality 120+",
+      "description": "An uncanceled strike deals one additional line damage and raises tension by 8. A missed check cannot counter."
+    },
+    "mend": {
+      "name": "Mutant regeneration",
+      "counter": "Reel (Z), quality 120+",
+      "description": "A strong, non-exhausted Reel by any surviving angler prevents the fish recovering 2 stamina. Never revives a finished fish."
+    },
+    "dragon_crush": {
+      "name": "Dragon Gate Crush",
+      "counter": "Brace (X), quality 110+",
+      "description": "Redirect the slam: +2 stamina damage on a productive Brace and an opening next round. Otherwise +22 tension and lose 8 endurance."
+    },
+    "mirror": {
+      "name": "Twin-Soul Reflection",
+      "counter": "Release (C)",
+      "description": "Let both currents pass. Otherwise the fish reflects 4 tension per actual pull (up to 24), and your hit removes at most one stamina."
+    },
+    "bulwark": {
+      "name": "Jade Fortress",
+      "counter": "Reel (Z), quality 120+, not exhausted",
+      "description": "Pierce the shell with a precise Reel. Other hits remove at most one stamina; if no surviving angler counters, the fish recovers 3 stamina once per round, never after defeat."
+    },
+    "storm_rend": {
+      "name": "Heaven-Rending Thunder",
+      "counter": "Release (C) or Brace (X), quality 120+",
+      "description": "Otherwise +20 tension and lose 12 endurance. At 70+ resulting tension, the strike deals one extra line damage; overload remains dangerous."
+    },
+    "abyssal_drag": {
+      "name": "Abyssal Drag",
+      "counter": "Release (C), quality 100+",
+      "description": "Follow the descent to recover and open a counter window. Otherwise gain 18 tension and lose 28 endurance."
+    },
+    "final_cast": {
+      "name": "The Final Cast",
+      "counter": "Reel (Z), quality 120+, after pull: endurance 20+, tension 70 or less",
+      "description": "Only the owner's verified counter on the finishing round can land the fish. Other attempts on this attack remove at most one stamina. Brace or Release safely to prepare another attempt."
+    }
+  },
+  "profiles": [
+    {
+      "species": 6,
+      "intensity": 1,
+      "name": "Emberfin rush",
+      "phases": [
+        [
+          "surge"
+        ]
+      ]
+    },
+    {
+      "species": 7,
+      "intensity": 2,
+      "name": "Horned assault",
+      "phases": [
+        [
+          "armor",
+          "surge"
+        ]
+      ]
+    },
+    {
+      "species": 9,
+      "intensity": 1,
+      "name": "Flowing retreat",
+      "phases": [
+        [
+          "dive"
+        ]
+      ]
+    },
+    {
+      "species": 10,
+      "intensity": 2,
+      "name": "Mirror defense",
+      "phases": [
+        [
+          "dive",
+          "armor"
+        ]
+      ]
+    },
+    {
+      "species": 12,
+      "intensity": 1,
+      "name": "Ray's sweeping wake",
+      "phases": [
+        [
+          "surge",
+          "dive"
+        ]
+      ]
+    },
+    {
+      "species": 13,
+      "intensity": 2,
+      "name": "Shell fortress",
+      "phases": [
+        [
+          "armor"
+        ]
+      ]
+    },
+    {
+      "species": 15,
+      "intensity": 1,
+      "name": "Lightning ambush",
+      "phases": [
+        [
+          "lightning"
+        ]
+      ]
+    },
+    {
+      "species": 16,
+      "intensity": 2,
+      "name": "Predator's charge",
+      "phases": [
+        [
+          "lightning",
+          "surge"
+        ]
+      ]
+    },
+    {
+      "species": 17,
+      "intensity": 4,
+      "name": "Abyssal sovereign",
+      "phases": [
+        [
+          "dive",
+          "surge"
+        ],
+        [
+          "abyssal_drag",
+          "siphon",
+          "armor"
+        ],
+        [
+          "lightning",
+          "surge",
+          "armor",
+          "siphon"
+        ],
+        [
+          "rend",
+          "siphon",
+          "lightning",
+          "mend"
+        ],
+        [
+          "final_cast"
+        ]
+      ]
+    },
+    {
+      "species": 18,
+      "intensity": 3,
+      "name": "Dragon's wrath",
+      "phases": [
+        [
+          "dragon_crush",
+          "armor"
+        ],
+        [
+          "dragon_crush",
+          "surge"
+        ],
+        [
+          "dragon_crush",
+          "armor",
+          "lightning"
+        ]
+      ]
+    },
+    {
+      "species": 19,
+      "intensity": 3,
+      "name": "Twin currents",
+      "phases": [
+        [
+          "mirror",
+          "dive"
+        ],
+        [
+          "mirror",
+          "surge"
+        ],
+        [
+          "mirror",
+          "armor",
+          "lightning"
+        ]
+      ]
+    },
+    {
+      "species": 20,
+      "intensity": 3,
+      "name": "Guardian's bulwark",
+      "phases": [
+        [
+          "bulwark",
+          "armor"
+        ],
+        [
+          "bulwark",
+          "surge"
+        ],
+        [
+          "bulwark",
+          "armor",
+          "dive"
+        ]
+      ]
+    },
+    {
+      "species": 21,
+      "intensity": 3,
+      "name": "Storm predator",
+      "phases": [
+        [
+          "storm_rend",
+          "lightning"
+        ],
+        [
+          "storm_rend",
+          "dive"
+        ],
+        [
+          "storm_rend",
+          "lightning",
+          "armor"
+        ]
+      ]
+    },
+    {
+      "species": 34,
+      "intensity": 3,
+      "name": "Molten Crown Carp",
+      "phases": [
+        [
+          "siphon",
+          "surge"
+        ]
+      ]
+    },
+    {
+      "species": 35,
+      "intensity": 3,
+      "name": "Ironblood Hornfish",
+      "phases": [
+        [
+          "armor",
+          "rend",
+          "surge"
+        ]
+      ]
+    },
+    {
+      "species": 36,
+      "intensity": 3,
+      "name": "Wraithveil Koi",
+      "phases": [
+        [
+          "siphon",
+          "dive"
+        ]
+      ]
+    },
+    {
+      "species": 37,
+      "intensity": 3,
+      "name": "Eclipse Mirrorfish",
+      "phases": [
+        [
+          "mend",
+          "armor",
+          "dive"
+        ]
+      ]
+    },
+    {
+      "species": 38,
+      "intensity": 3,
+      "name": "Thornwing Ray",
+      "phases": [
+        [
+          "rend",
+          "dive"
+        ]
+      ]
+    },
+    {
+      "species": 39,
+      "intensity": 3,
+      "name": "Verdant Hydra Shellback",
+      "phases": [
+        [
+          "mend",
+          "armor",
+          "surge"
+        ]
+      ]
+    },
+    {
+      "species": 40,
+      "intensity": 3,
+      "name": "Voltaic Glass Pike",
+      "phases": [
+        [
+          "lightning",
+          "siphon"
+        ]
+      ]
+    },
+    {
+      "species": 41,
+      "intensity": 3,
+      "name": "Riftmaw Shark",
+      "phases": [
+        [
+          "rend",
+          "lightning",
+          "mend"
+        ]
+      ]
+    },
+    {
+      "species": 42,
+      "intensity": 1,
+      "name": "Sunscale Mud Carp",
+      "phases": [
+        [
+          "surge"
+        ]
+      ]
+    },
+    {
+      "species": 43,
+      "intensity": 1,
+      "name": "Silverblade Whitefish",
+      "phases": [
+        [
+          "dive",
+          "surge"
+        ]
+      ]
+    },
+    {
+      "species": 44,
+      "intensity": 2,
+      "name": "Greenhide Grass Carp",
+      "phases": [
+        [
+          "armor",
+          "surge"
+        ]
+      ]
+    },
+    {
+      "species": 45,
+      "intensity": 2,
+      "name": "Thousand-Knot Catfish",
+      "phases": [
+        [
+          "siphon",
+          "dive"
+        ]
+      ]
+    },
+    {
+      "species": 46,
+      "intensity": 2,
+      "name": "Dragonback Grouper",
+      "phases": [
+        [
+          "armor",
+          "rend"
+        ]
+      ]
+    },
+    {
+      "species": 47,
+      "intensity": 3,
+      "name": "Splinter Suckerfish",
+      "phases": [
+        [
+          "mend",
+          "siphon",
+          "armor"
+        ]
+      ]
+    },
+    {
+      "species": 48,
+      "intensity": 3,
+      "name": "Ghost-Horn Shark",
+      "phases": [
+        [
+          "rend",
+          "dive",
+          "lightning"
+        ]
+      ]
+    },
+    {
+      "species": 49,
+      "intensity": 3,
+      "name": "Goldcrest Sturgeon",
+      "phases": [
+        [
+          "armor",
+          "mend",
+          "surge",
+          "siphon"
+        ]
+      ]
+    },
+    {
+      "species": 50,
+      "intensity": 3,
+      "name": "Mountain-Breaking Catfish",
+      "phases": [
+        [
+          "surge",
+          "siphon"
+        ],
+        [
+          "armor",
+          "rend"
+        ],
+        [
+          "siphon",
+          "surge",
+          "rend"
+        ]
+      ]
+    },
+    {
+      "species": 51,
+      "intensity": 3,
+      "name": "Moon-Devouring Mirror Koi",
+      "phases": [
+        [
+          "dive",
+          "siphon"
+        ],
+        [
+          "mend",
+          "armor"
+        ],
+        [
+          "mend",
+          "dive",
+          "siphon"
+        ]
+      ]
+    },
+    {
+      "species": 52,
+      "intensity": 4,
+      "name": "Ancient Golden Dragon Sturgeon",
+      "phases": [
+        [
+          "armor",
+          "surge"
+        ],
+        [
+          "mend",
+          "siphon",
+          "armor"
+        ],
+        [
+          "rend",
+          "mend",
+          "surge"
+        ]
+      ]
+    },
+    {
+      "species": 53,
+      "intensity": 4,
+      "name": "Heaven-Splitting Shark King",
+      "phases": [
+        [
+          "lightning",
+          "dive"
+        ],
+        [
+          "rend",
+          "siphon",
+          "lightning"
+        ],
+        [
+          "rend",
+          "lightning",
+          "mend",
+          "surge"
+        ]
+      ]
+    },
+    {
+      "species": 54,
+      "intensity": 3,
+      "name": "Crimson Vein Catfish",
+      "phases": [
+        [
+          "siphon",
+          "surge",
+          "rend"
+        ]
+      ]
+    },
+    {
+      "species": 55,
+      "intensity": 3,
+      "name": "Moonlit Twin-Scale Koi",
+      "phases": [
+        [
+          "mend",
+          "armor",
+          "dive"
+        ]
+      ]
+    },
+    {
+      "species": 56,
+      "intensity": 3,
+      "name": "Spirit-Vein Dragon Grouper",
+      "phases": [
+        [
+          "armor",
+          "mend",
+          "rend"
+        ]
+      ]
+    },
+    {
+      "species": 57,
+      "intensity": 3,
+      "name": "Thunder-Crested Spirit Eel",
+      "phases": [
+        [
+          "lightning",
+          "siphon",
+          "rend"
+        ]
+      ]
+    }
+  ]
+}

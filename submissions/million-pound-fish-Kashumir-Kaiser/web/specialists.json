@@ -1,0 +1,158 @@
+{
+  "radius": 36,
+  "labor_percent": 90,
+  "sites": [
+    {
+      "id": 0,
+      "region": 0,
+      "name": "Bram's Rodworks",
+      "host": "Bram",
+      "role": "Rodsmith",
+      "kind": "rod",
+      "cell": [
+        370,
+        305
+      ],
+      "layer": 0,
+      "actor": 1,
+      "job": 1,
+      "description": "Commission stronger rod blanks and lines, then collect the finished work."
+    },
+    {
+      "id": 1,
+      "region": 0,
+      "name": "Southshore Bait Kitchen",
+      "host": "Sela",
+      "role": "Bait mixer",
+      "kind": "bait",
+      "cell": [
+        371,
+        369
+      ],
+      "layer": 0,
+      "actor": 34,
+      "job": 5,
+      "description": "Turn harvested materials into ordinary fishing chum and lures."
+    },
+    {
+      "id": 2,
+      "region": 1,
+      "name": "Dragon Gate Ironworks",
+      "host": "Qiao Shan",
+      "role": "Master blacksmith",
+      "kind": "forge",
+      "cell": [
+        166,
+        243
+      ],
+      "layer": 3,
+      "actor": 301,
+      "job": 1,
+      "description": "Forge and refine local reels with a reduced labor fee."
+    },
+    {
+      "id": 3,
+      "region": 2,
+      "name": "Moon Dew Apothecary",
+      "host": "Wen Yu",
+      "role": "Apothecary",
+      "kind": "medicine",
+      "cell": [
+        238,
+        163
+      ],
+      "layer": 3,
+      "actor": 302,
+      "job": 6,
+      "description": "Prepare tea, endurance elixirs and cooling salves from harvested materials."
+    },
+    {
+      "id": 4,
+      "region": 3,
+      "name": "Jade Sail Shipyard",
+      "host": "Luo Hai",
+      "role": "Shipwright",
+      "kind": "shipyard",
+      "cell": [
+        129,
+        162
+      ],
+      "layer": 3,
+      "actor": 303,
+      "job": 3,
+      "description": "Purchase skiff modules at a reduced labor fee and install owned fittings."
+    },
+    {
+      "id": 5,
+      "region": 4,
+      "name": "Thunder Thread Workshop",
+      "host": "Feng Lan",
+      "role": "Rigging smith",
+      "kind": "forge",
+      "cell": [
+        193,
+        90
+      ],
+      "layer": 3,
+      "actor": 304,
+      "job": 1,
+      "description": "Forge and refine local hooks with a reduced labor fee."
+    }
+  ],
+  "recipes": [
+    {
+      "id": 1,
+      "item": 1,
+      "quantity": 3,
+      "coins": 20,
+      "materials": 2,
+      "rank": 1,
+      "kind": "bait"
+    },
+    {
+      "id": 2,
+      "item": 2,
+      "quantity": 3,
+      "coins": 45,
+      "materials": 3,
+      "rank": 2,
+      "kind": "bait"
+    },
+    {
+      "id": 3,
+      "item": 3,
+      "quantity": 3,
+      "coins": 110,
+      "materials": 5,
+      "rank": 4,
+      "kind": "bait"
+    },
+    {
+      "id": 4,
+      "item": 4,
+      "quantity": 3,
+      "coins": 60,
+      "materials": 2,
+      "rank": 1,
+      "kind": "medicine"
+    },
+    {
+      "id": 5,
+      "item": 5,
+      "quantity": 3,
+      "coins": 80,
+      "materials": 3,
+      "rank": 2,
+      "kind": "medicine"
+    },
+    {
+      "id": 6,
+      "item": 6,
+      "quantity": 3,
+      "coins": 90,
+      "materials": 3,
+      "rank": 2,
+      "kind": "medicine"
+    }
+  ]
+}

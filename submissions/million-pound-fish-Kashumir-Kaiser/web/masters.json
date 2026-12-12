@@ -1,0 +1,283 @@
+[
+  {
+    "id": 1,
+    "key": "bieu_ca",
+    "name": "Big Cousin",
+    "native": "表哥",
+    "title": "Master of the Eighteen Forms",
+    "island": 1,
+    "home": [
+      -3,
+      -8
+    ],
+    "stand": [
+      -3,
+      -7
+    ],
+    "school": "Power",
+    "technique": "Eighteen Fish-Taming Forms",
+    "description": "A fiercely confident angler who believes strength begins with an unshakable stance.",
+    "greeting": "Ha! So you crossed the sea to learn from me? Plant your feet first. The fish should be the one afraid of the rod.",
+    "advice": "Raw power without a firm grip is just a broken rod waiting to happen. Master the first pull before dreaming of opening the Heavenly Gate.",
+    "palette": {
+      "hair": "#252c30",
+      "hairLight": "#4b5250",
+      "skin": "#e4ae86",
+      "shade": "#ae715e",
+      "body": "#376d9e",
+      "light": "#6ba9c3",
+      "trim": "#e6c26e",
+      "pants": "#394b54",
+      "roof": "#ad513c",
+      "roofLight": "#e3a067",
+      "wall": "#edd2a0",
+      "symbol": "#f4cf74"
+    }
+  },
+  {
+    "id": 2,
+    "key": "khuong_lao",
+    "name": "Elder Jiang",
+    "native": "姜佬 / 姜老",
+    "title": "Elder of the Taiji School",
+    "island": 2,
+    "home": [
+      -3,
+      -8
+    ],
+    "stand": [
+      -3,
+      -7
+    ],
+    "school": "Control",
+    "technique": "Taiji Fishing Art",
+    "description": "A patient elder who values timing, balance and the ability to redirect a giant fish's force.",
+    "greeting": "Sit quietly, young angler. Listen to the water before you pull. Every force has a direction, and every direction has its opposite.",
+    "advice": "When the fish surges, yield; when it tires, guide it. The strongest line is not always the thickest one.",
+    "palette": {
+      "hair": "#e4e4db",
+      "hairLight": "#ffffff",
+      "skin": "#e2b28b",
+      "shade": "#ac795f",
+      "body": "#e1ddca",
+      "light": "#f5eddf",
+      "trim": "#365c58",
+      "pants": "#394d4a",
+      "roof": "#397b72",
+      "roofLight": "#8eb5a1",
+      "wall": "#dce2c4",
+      "symbol": "#293f41"
+    }
+  },
+  {
+    "id": 3,
+    "key": "bieu_de",
+    "name": "Little Cousin",
+    "native": "表弟",
+    "title": "Master of the Jade Crew",
+    "island": 3,
+    "home": [
+      -3,
+      -8
+    ],
+    "stand": [
+      -3,
+      -7
+    ],
+    "school": "Cooperation",
+    "technique": "Crew fishing",
+    "description": "An inventive, energetic cousin whose island teaches anglers to fish together.",
+    "greeting": "Hey, cousin! You've got good timing. A giant fish is a lot easier to handle when someone has your back.",
+    "advice": "Don't fight your crew for the catch. A good helper earns their share by keeping the line alive. Bring a friend, or practice on your own.",
+    "palette": {
+      "hair": "#353e40",
+      "hairLight": "#6b7165",
+      "skin": "#efba93",
+      "shade": "#bb8268",
+      "body": "#41866a",
+      "light": "#85b993",
+      "trim": "#f0d08a",
+      "pants": "#414e49",
+      "roof": "#438875",
+      "roofLight": "#95bda0",
+      "wall": "#e3c89a",
+      "symbol": "#f1dc91"
+    }
+  },
+  {
+    "id": 4,
+    "key": "long_dieu_hai",
+    "name": "Long Diaohai",
+    "native": "龙钓海",
+    "title": "The Stormfang Challenger",
+    "island": 4,
+    "home": [
+      -3,
+      -8
+    ],
+    "stand": [
+      -3,
+      -7
+    ],
+    "school": "Competition",
+    "technique": "Precision and power",
+    "description": "A demanding rival who measures an angler's worth by the quality of their catches.",
+    "greeting": "Another challenger? Names mean nothing at my pier. Show me a catch worthy of Stormfang, and perhaps I will remember yours.",
+    "advice": "A rival is not your enemy. A sloppy pull is. Prove that you can handle a heavy fish before asking for my advanced techniques.",
+    "palette": {
+      "hair": "#3d333c",
+      "hairLight": "#795b63",
+      "skin": "#dcae8e",
+      "shade": "#a66d60",
+      "body": "#51465d",
+      "light": "#83758b",
+      "trim": "#d2ac69",
+      "pants": "#313d49",
+      "roof": "#465261",
+      "roofLight": "#9394a5",
+      "wall": "#b8bdba",
+      "symbol": "#e3c478"
+    }
+  },
+  {
+    "id": 5,
+    "key": "ha_dieu_de",
+    "name": "Fishing Emperor He",
+    "native": "贺钓帝",
+    "title": "Mountain-route tackle merchant",
+    "island": 1,
+    "home": [
+      3,
+      -7
+    ],
+    "stand": [
+      3,
+      -6
+    ],
+    "school": "Tackle & trade",
+    "technique": "Shu Dao Mountain Fishing Art",
+    "description": "A visiting master who carries mountain-forged tackle and tests anglers' strength.",
+    "greeting": "The mountains taught me to trust the rod, not my luck. Show me your strength and I can spare some supplies.",
+    "advice": "My scales and materials can help a workshop, but I cannot sell you a rare-fish blueprint. Earn that yourself.",
+    "palette": {
+      "hair": "#382e29",
+      "hairLight": "#72554a",
+      "skin": "#e7b18b",
+      "shade": "#b17c60",
+      "body": "#a34e37",
+      "light": "#d38150",
+      "trim": "#f0cf7d",
+      "pants": "#403b35",
+      "roof": "#a65437",
+      "roofLight": "#e5a268",
+      "wall": "#e5cba1",
+      "symbol": "#f5d879"
+    },
+    "service": "supplies"
+  },
+  {
+    "id": 6,
+    "key": "bac_minh",
+    "name": "Immortal Beiming",
+    "native": "北冥仙人",
+    "title": "Hermit of the southern pavilion",
+    "island": 2,
+    "home": [
+      -4,
+      11
+    ],
+    "stand": [
+      -4,
+      12
+    ],
+    "school": "Hidden tides",
+    "technique": "Stillwater observation",
+    "description": "A secluded angler whose retreat hides a cross-island challenge.",
+    "greeting": "Few follow the path this far. The sea keeps its deepest secrets for those who listen.",
+    "advice": "Four guardians, four lessons. Keep their records; the currents converge when you understand them all.",
+    "palette": {
+      "hair": "#e2dbd0",
+      "hairLight": "#faf1de",
+      "skin": "#dfaa82",
+      "shade": "#9e705e",
+      "body": "#6b718c",
+      "light": "#a8aec5",
+      "trim": "#ddca91",
+      "pants": "#3b4950",
+      "roof": "#4b596e",
+      "roofLight": "#9eafbc",
+      "wall": "#c6d3c6",
+      "symbol": "#e4d19d"
+    }
+  },
+  {
+    "id": 7,
+    "key": "co_ba_thuong",
+    "name": "Ji Bochang",
+    "native": "姬伯常",
+    "title": "Traveling angler",
+    "island": 3,
+    "home": [
+      5,
+      9
+    ],
+    "stand": [
+      5,
+      10
+    ],
+    "school": "Voyage & fieldwork",
+    "technique": "Apprentice's journey",
+    "description": "A visiting angler keeping a log of unusual catches and preparing for another voyage.",
+    "greeting": "I am taking a break here before sailing again. A good fishing log is worth more than boasting at the dock.",
+    "advice": "Different islands have different fish. Keep track of them, and harvest what the harbor needs before you leave.",
+    "palette": {
+      "hair": "#303740",
+      "hairLight": "#56616d",
+      "skin": "#e7ae85",
+      "shade": "#ab745e",
+      "body": "#426e74",
+      "light": "#8bb9b0",
+      "trim": "#e1b36a",
+      "pants": "#354852",
+      "roof": "#446e79",
+      "roofLight": "#91b6b3",
+      "wall": "#ddca98",
+      "symbol": "#a7dbc4"
+    }
+  },
+  {
+    "id": 8,
+    "key": "dieu_bat_quan",
+    "name": "Diao Buqun",
+    "native": "钓不群",
+    "title": "Keeper of the rival's challenge board",
+    "island": 4,
+    "home": [
+      7,
+      4
+    ],
+    "stand": [
+      7,
+      5
+    ],
+    "school": "Rival records",
+    "technique": "Precision wagers",
+    "description": "A proud rival who records clean catches and challenges anglers to beat his standards.",
+    "greeting": "Another angler with grand ambitions? Leave your claims at the door. I only record actual results.",
+    "advice": "The board measures your performance against fixed records, not against a scripted opponent. Win cleanly and return.",
+    "palette": {
+      "hair": "#302c3b",
+      "hairLight": "#6b5367",
+      "skin": "#e1ae8e",
+      "shade": "#a87766",
+      "body": "#78445a",
+      "light": "#b37587",
+      "trim": "#e9bf81",
+      "pants": "#403b49",
+      "roof": "#663b53",
+      "roofLight": "#ba8590",
+      "wall": "#d4bba1",
+      "symbol": "#edcf9a"
+    }
+  }
+]
