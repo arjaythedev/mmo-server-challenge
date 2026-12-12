@@ -120,11 +120,12 @@ public sealed class PortBatchPool
         _handedOff[port] = true;
         batch.Arm();
         var previous = Interlocked.Exchange(ref _slot[port], batch);
-        if (previous is null)
-            return false;
+        if (previous is not null)
+        {
+            previous.Release();
+            GameMetrics.NoteSlotReplace();
+        }
 
-        previous.Release();
-        GameMetrics.NoteSlotReplace();
         return true;
     }
 

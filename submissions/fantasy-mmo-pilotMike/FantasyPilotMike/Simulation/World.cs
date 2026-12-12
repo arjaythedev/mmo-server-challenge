@@ -13,7 +13,7 @@ namespace FantasyPilotMike.Simulation;
 
 /// <summary>
 /// Sole mutator of world state. The dedicated tick thread calls <see cref="Step"/>
-/// and then hands the returned batches to the egress actors.
+/// and publishes each returned batch into that port's slot.
 /// Actors never call into this type, and this type never sends a socket datagram.
 /// Phase order is the contract in Plan.md section 7.
 /// Hot position/direction/sequence state is SoA; cold session metadata stays AoS.
@@ -804,7 +804,13 @@ public sealed class World
     private PortBatch[] SnapshotAndPack(uint tick, long drainTicks, long gridTicks)
     {
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
-            _packed[port] = _pool.Acquire(port);
+        {
+            var batch = _pool.Acquire(port);
+            batch.Tick = tick;
+            _packed[port] = batch;
+        }
+
+        ApplyClaims();
 
         VisiblePairsThisTick = 0;
         StateRecordsThisTick = 0;
@@ -1032,6 +1038,8 @@ public sealed class World
         }
 
         session.StateNearCount = nearCount;
+        if (session.StateCount > session.StateNearCount)
+            session.FarOwed = true;
 
         scratch.Pairs += scan.Count;
 
@@ -1044,7 +1052,7 @@ public sealed class World
 
     /// <summary>
     /// Non-stripe tick: 50-unit walk only. Far ids already visible stay, with no STATE and no
-    /// LEAVE, unless the session is gone or past 155.
+    /// LEAVE, unless the session is gone, past 155, or a stripe's far STATE is still unclaimed.
     /// </summary>
     private void BuildNearInterest(int selfSlot, SessionRow session, PortScratch scratch)
     {
@@ -1098,6 +1106,7 @@ public sealed class World
             }
         }
 
+        session.StateNearCount = session.StateCount;
         foreach (var id in session.Visible)
         {
             if (scratch.Stamp[id] != gen)
@@ -1105,10 +1114,13 @@ public sealed class World
             if (LeavesView(id, sx, sy))
                 session.PendingLeaveIds.Add(id);
             else
+            {
                 scan.Add(id);
+                if (session.FarOwed)
+                    AppendState(session, id);
+            }
         }
 
-        session.StateNearCount = session.StateCount;
         scratch.Pairs += scan.Count;
 
         foreach (var id in scratch.Touched)
@@ -1217,9 +1229,8 @@ public sealed class World
         EnqueueReliableScratch(row, tick, scratch);
         NoteStaleLayerRejects(row, tick);
 
-        // Due chunks ride this snapshot, oldest first. A chunk is due when it has
-        // never been packed, or when the last pack was at least 5 ticks ago.
-        // FirstSentTick is written only for a datagram this snapshot packs.
+        // Due chunks ride this snapshot, oldest first. A chunk stays due until the
+        // batch that copied it is claimed. An aged resend waits 5 ticks after that claim.
         scratch.Due.Clear();
         var resendAfter = (uint)ProtocolConstants.ReliableResendTicks;
         for (var i = row.OutboundHead; i < row.Outbound.Count; i++)
@@ -1443,6 +1454,9 @@ public sealed class World
             stateSegs = SegmentsFor(stateCount);
         }
 
+        if (stateCount > nearCount)
+            row.FarPackedGeneration = batch.Generation;
+
         Span<int> statePerSeg = stackalloc int[64];
         var packedStateSegs = stateCount > 0 ? PlanStateSegments(stateCount, statePerSeg) : 0;
         var reliableToPack = Math.Min(dueCount, cap);
@@ -1473,7 +1487,7 @@ public sealed class World
                 queued.LayerRejectFrames,
                 stateBearing: false,
                 scratch);
-            NotePacked(row, index, tick, scratch);
+            NotePacked(row, index, tick, batch.Generation, scratch);
             seg++;
         }
 
@@ -1509,26 +1523,68 @@ public sealed class World
         }
     }
 
-    /// <summary>Record a send only after the datagram is in the batch. A skipped slot stays due.</summary>
-    private static void NotePacked(SessionRow row, int index, uint tick, PortScratch scratch)
+    /// <summary>
+    /// Stamp the batch generation on a copied chunk. <see cref="ApplyClaims"/> writes
+    /// <c>FirstSentTick</c> once that generation is taken. A 255-cap skip is not stamped.
+    /// </summary>
+    private static void NotePacked(SessionRow row, int index, uint tick, long generation, PortScratch scratch)
     {
         var queued = row.Outbound[index];
-        if (queued.Due)
+        if (queued.IncludedInGeneration == 0)
         {
-            scratch.Counts.RejectSent += queued.LayerRejectFrames;
-            var initial = queued.InitialSendTick == 0 ? tick : queued.InitialSendTick;
-            row.Outbound[index] = queued with
+            if (queued.Due)
             {
-                Due = false,
-                FirstSentTick = tick,
-                InitialSendTick = initial,
-            };
-        }
-        else
-        {
+                scratch.Counts.RejectSent += queued.LayerRejectFrames;
+                var initial = queued.InitialSendTick == 0 ? tick : queued.InitialSendTick;
+                row.Outbound[index] = queued with
+                {
+                    IncludedInGeneration = generation,
+                    InitialSendTick = initial,
+                };
+                return;
+            }
+
             scratch.Counts.AgedSent++;
             scratch.Counts.RejectResent += queued.LayerRejectFrames;
-            row.Outbound[index] = queued with { FirstSentTick = tick };
+        }
+
+        row.Outbound[index] = queued with { IncludedInGeneration = generation };
+    }
+
+    /// <summary>
+    /// Credit reliable chunks and far <c>STATE</c> that rode a batch egress took,
+    /// or that a fixture reclaimed without publishing.
+    /// </summary>
+    private void ApplyClaims()
+    {
+        for (var i = 0; i < _sessions.Count; i++)
+        {
+            var row = _sessions[i];
+            var generation = _pool.ClaimedGeneration(row.PortIndex);
+            if (generation == 0)
+                continue;
+
+            var claimedTick = _pool.ClaimedTick(row.PortIndex);
+            if (row.FarPackedGeneration == generation)
+            {
+                row.FarOwed = false;
+                row.FarPackedGeneration = 0;
+            }
+
+            for (var n = row.OutboundHead; n < row.Outbound.Count; n++)
+            {
+                var queued = row.Outbound[n];
+                if (queued.IncludedInGeneration != generation)
+                    continue;
+                var initial = queued.InitialSendTick == 0 ? claimedTick : queued.InitialSendTick;
+                row.Outbound[n] = queued with
+                {
+                    Due = false,
+                    FirstSentTick = claimedTick,
+                    InitialSendTick = initial,
+                    IncludedInGeneration = 0,
+                };
+            }
         }
     }
 
@@ -1936,6 +1992,10 @@ public sealed class World
         public int StateCount;
         /// <summary>Leading <see cref="StateCount"/> entries that are inside 50 units. Far records follow.</summary>
         public int StateNearCount;
+        /// <summary>A stripe's far <c>STATE</c> has not been claimed yet. Later ticks repay it.</summary>
+        public bool FarOwed;
+        /// <summary>Generation of the batch that copied this viewer's far <c>STATE</c>. Zero if none.</summary>
+        public long FarPackedGeneration;
         public List<OutboundReliable> Outbound { get; } = new();
         /// <summary>Index of the HOTSPOT-only outbound slot for coalesce, or -1.</summary>
         public int HotspotOutboundIndex = -1;
@@ -1952,7 +2012,8 @@ public sealed class World
         int LayerRejectFrames = 0,
         int ChunksAhead = 0,
         bool SlowNoted = false,
-        bool Due = false);
+        bool Due = false,
+        long IncludedInGeneration = 0);
 }
 
 public enum SessionPhase : byte

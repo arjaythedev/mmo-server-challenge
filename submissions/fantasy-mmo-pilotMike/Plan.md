@@ -228,7 +228,8 @@ So at 2,000–5,000 the conformance risk is a gen-2 pause, a drifting clock, or 
 7. Pack one snapshot per welcomed session: reliable frames (WELCOME, HOTSPOT,
    INFO, LEAVE, RESULT, REJECT, resends that are at least 5 ticks old),
    then STATE if any records, then TICK_END.
-   Return the 16 port batches. The clock thread Tells egress. Step does not send.
+   Return the 16 port batches. The clock publishes each batch into that port's slot.
+   Egress takes the slot when the previous send returns. Step does not send.
 ```
 
 A player is excluded from step 6 until game `HELLO` has been applied and `WELCOME` is in that same snapshot's reliable prefix. `WELCOME.tick` is this tick. Spawn is the uniform draw from Q7, redrawn until the cell allows layer 0. On the open map the first draw stands.
@@ -316,7 +317,9 @@ _touched.Clear();
 (session.Visible, session.VisibleScratch) = (_current, session.Visible);
 ```
 
-`QueueInfo` / `QueueLeave` append to the reliable prefix. They do not write a socket. Every new reliable chunk enqueues the same way: `REJECT` / `RESULT` first in the tick, then `INFO` / `LEAVE` / a new `HOTSPOT` (Tidepool's `events` then `view.out`). In-place `HOTSPOT` coalesce does not add a chunk. An aged resend waits 5 ticks. Due chunks then ride the snapshot in order, oldest first, up to 255 datagrams (`nseg` is a `u8`). The tail stays queued and is still due next tick. There is no REJECT priority lane. Past 512 KB unacked, the session is dropped.
+`QueueInfo` / `QueueLeave` append to the reliable prefix. They do not write a socket. Every new reliable chunk enqueues the same way: `REJECT` / `RESULT` first in the tick, then `INFO` / `LEAVE` / a new `HOTSPOT` (Tidepool's `events` then `view.out`). In-place `HOTSPOT` coalesce does not add a chunk. A chunk stays due until the batch that copied it is claimed. The resend wait is 5 ticks after that claim. Due chunks then ride the snapshot in order, oldest first, up to 255 datagrams (`nseg` is a `u8`). The tail stays queued and is still due next tick. There is no REJECT priority lane. Past 512 KB unacked, the session is dropped.
+
+A far id's `STATE` is owed from the stripe walk until a batch that copied those records is claimed. While it is owed, a non-stripe tick packs it from the visible set. That repays a stripe snapshot the slot replaced before egress took it. Near records in that tick are still this tick's positions.
 
 ### 7.3 Who owns what
 
@@ -328,7 +331,7 @@ _touched.Clear();
 
 That is 32 actors, the tick thread, and 16 receive threads blocked in `recvfrom`. Say this in the README when it exists, so the actor count reads as a choice.
 
-**Buffers.** A batch has one owner. The clock does not wait for egress, and the next `Step` can start before the previous `Tell` has run, so `Step` must hand off a buffer it will not write again. `PortBatchPool` keeps a per-port LIFO of batches (three preallocated, more if every one is still in flight). `Step` acquires a free batch and clears it on the tick thread. The clock calls `HandOff` before `Tell`. Egress `Release`s in a `finally` after `sendmmsg` / `sendto` returns, and only then may a later `Step` clear that batch. Callers that never hand off (fixtures, alloc probe) get the previous batch back on the next `Step`. Retained MTU slots stay pinned on Linux. Two owners of one array is a use-after-return.
+**Buffers.** A batch has one owner. The clock does not wait for egress, and the next `Step` can start before egress has sent, so `Step` must publish a buffer it will not write again. `PortBatchPool` keeps a per-port LIFO of batches (three preallocated, more if takes are not released) and one slot. `Step` acquires a free batch and clears it on the tick thread. The clock `Publish`es into the slot. A newer publish releases the previous unsent batch and does not claim it. Egress `TryTake`s the slot, claims that generation before the first syscall, sends every datagram, and `Release`s in a `finally`. A `Flush` tell is only the wake-up, and only when one is not already pending. `HandOff` is the fixture stand-in for a take: the bytes stay intact and the generation is claimed. A batch nobody publishes or hands off is claimed when the next `Acquire` reclaims it. Retained MTU slots stay pinned on Linux. Two owners of one array is a use-after-return.
 
 **Backlog.** If a session's unacked reliable bytes exceed 512 KB, drop the session through the same `LEAVE` path. One client does not get to stall the port.
 
@@ -455,6 +458,19 @@ This attempt, from `2efc56a`, does not shed interest on `InFlight`. Near and far
 **Result (macOS Release, 2026-12-12):** same bot command as M6.3, tick logs on, `PORT=7200`, seed 1, `terrain.txt`. **1000 PASS** (tick p99 47 ms, visibility 100%), **2000 PASS** (tick p99 32 ms, visibility 100%), **3000 PASS** (tick p99 30 ms, visibility 100%, 0 drops). Score **3000**, tie-break 19,612 bytes/player/s. **4000 FAIL** (tick p99 2001 ms, visibility 99.913% on 56,608 checks, missed ticks 66.98%, login timeouts 93.09%, 0 of 4000 connected). **3500 FAIL** (no ticks, login timeouts 100%). The process stayed up. At the 4000 collapse the mailbox p99 was about 40 s, `snapshot_omit` stayed 0, and interest p99 stayed about 16 ms while aged resends ran away. The half-step never got a tick because that backlog was still draining. Report: `results/m6.4-always-tier-ramp.json`. Server log: `results/m6.4-always-tier-ramp-server.log`.
 
 **Non-goals:** superseding sequenced `REJECT` / RESULT / INFO; region actors or splitting `World.Step`; treating macOS `sendto` vs Linux `sendmmsg` as the primary fix.
+
+#### M6.5 — One unsent snapshot per port
+M6.4 kept the schedules and still `Tell`ed every tick's batch into an unbounded mailbox. At 4000 that mailbox was about 40 seconds deep, `aged_sent` copied reliable bytes into each queued batch, and the 3500 half-step received no ticks.
+
+Each port has one slot. The tick thread publishes the sealed snapshot (`nseg` already written). A newer tick replaces an unsent batch and releases its buffer. Egress takes the slot when the previous send returns and finishes every datagram of the batch it took. A flush tell wakes an idle actor, and a second flush is not queued while one is pending.
+
+`FirstSentTick` is written when that generation is claimed, not when the chunk is copied. Until then the chunk stays due, so an unsent replace recopies it into the one live batch and does not count as `aged_sent`. The 255 tail is not stamped. The 512 KB cap still closes that session. `HOTSPOT` still coalesces in `Outbound`.
+
+Far `STATE` packed on a stripe stays owed until a batch that contains it is claimed. A non-stripe tick repays it from the visible set, with no second 155-walk. `INFO` and `LEAVE` stay in the reliable prefix of the snapshot that is actually taken.
+
+**Gate:** F-BatchHold, F-Resend, F-SnapshotOmit, F-NsegCap, F-FarSkip, F-Info, F-Leave, and F-LeaveSplit stay green. A publish that is not taken leaves the reliable chunk due, and the replaced batch is not the one a later take returns. A take keeps the chunk out for four ticks and sends it on the fifth. A published stripe is repaid as far `STATE` on the next non-stripe tick, and after that repay is taken a later non-stripe omits it, with no `LEAVE`.
+
+**Result:** not measured yet.
 
 ### M7 — Submission packaging
 `install.sh`, `build.sh` (10 minutes, network), `run.sh` (`PORT`, `HOTSPOT_SEED`), `web/` committed, README with this architecture in a few paragraphs. Rehearse `build.sh` on a clean Ubuntu 24.04. That rehearsal is the point at which a container is worth having. Until then, debug on the host.
