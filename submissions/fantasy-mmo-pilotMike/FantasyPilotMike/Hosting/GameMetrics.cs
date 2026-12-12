@@ -71,6 +71,7 @@ public static class GameMetrics
     private static long _agedSent;
     private static long _agedSkipped;
     private static long _snapshotOmit;
+    private static long _slotReplace;
     private static long _ingressDatagrams;
     private static long _ingressAllocBytes;
     private static long _moveDropped;
@@ -116,6 +117,7 @@ public static class GameMetrics
     private static long _markAgedSent;
     private static long _markAgedSkipped;
     private static long _markSnapshotOmit;
+    private static long _markSlotReplace;
     private static long _markIngressDatagrams;
     private static long _markIngressAllocBytes;
     private static long _markMoveDropped;
@@ -153,6 +155,7 @@ public static class GameMetrics
         Counter("aged_sent", () => Volatile.Read(ref _agedSent));
         Counter("aged_skipped", () => Volatile.Read(ref _agedSkipped));
         Counter("snapshot_omit", () => Volatile.Read(ref _snapshotOmit));
+        Counter("slot_replace", () => Volatile.Read(ref _slotReplace));
         Counter("ingress_datagrams", () => Volatile.Read(ref _ingressDatagrams));
         Counter("ingress_alloc_bytes", () => Volatile.Read(ref _ingressAllocBytes), "By");
         Counter("move_dropped", () => Volatile.Read(ref _moveDropped));
@@ -219,6 +222,7 @@ public static class GameMetrics
         Set(ref _agedSent, ref _markAgedSent);
         Set(ref _agedSkipped, ref _markAgedSkipped);
         Set(ref _snapshotOmit, ref _markSnapshotOmit);
+        Set(ref _slotReplace, ref _markSlotReplace);
         Set(ref _ingressDatagrams, ref _markIngressDatagrams);
         Set(ref _ingressAllocBytes, ref _markIngressAllocBytes);
         Set(ref _moveDropped, ref _markMoveDropped);
@@ -275,6 +279,8 @@ public static class GameMetrics
         if (datagrams > 0)
             Interlocked.Add(ref _sendDatagrams, datagrams);
     }
+
+    internal static void NoteSlotReplace() => Interlocked.Increment(ref _slotReplace);
 
     internal static void NoteRejectHandedOff(int frames)
     {
@@ -399,6 +405,7 @@ public static class GameMetrics
             AgedSent = Delta(ref _agedSent, ref _markAgedSent),
             AgedSkipped = Delta(ref _agedSkipped, ref _markAgedSkipped),
             SnapshotOmit = Delta(ref _snapshotOmit, ref _markSnapshotOmit),
+            SlotReplace = Delta(ref _slotReplace, ref _markSlotReplace),
             IngressDatagrams = Delta(ref _ingressDatagrams, ref _markIngressDatagrams),
             IngressAllocBytes = Delta(ref _ingressAllocBytes, ref _markIngressAllocBytes),
             MoveDropped = Delta(ref _moveDropped, ref _markMoveDropped),
@@ -558,6 +565,7 @@ public static class GameMetrics
         public long AgedSent;
         public long AgedSkipped;
         public long SnapshotOmit;
+        public long SlotReplace;
         public long IngressDatagrams;
         public long IngressAllocBytes;
         public long MoveDropped;

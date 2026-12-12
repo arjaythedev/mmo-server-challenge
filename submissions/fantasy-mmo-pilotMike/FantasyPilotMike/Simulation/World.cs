@@ -13,7 +13,7 @@ namespace FantasyPilotMike.Simulation;
 
 /// <summary>
 /// Sole mutator of world state. The dedicated tick thread calls <see cref="Step"/>
-/// and then hands the returned batches to the egress actors.
+/// and publishes each returned batch into that port's slot.
 /// Actors never call into this type, and this type never sends a socket datagram.
 /// Phase order is the contract in Plan.md section 7.
 /// Hot position/direction/sequence state is SoA; cold session metadata stays AoS.
@@ -40,8 +40,8 @@ public sealed class World
     private readonly Dictionary<uint, int> _bySession = new();
     private readonly List<SessionRow> _sessions = new();
     private readonly PortBatchPool _pool = new();
+    internal PortBatchPool Pool => _pool;
     private readonly PortBatch[] _packed = new PortBatch[ProtocolConstants.PortCount];
-    private readonly int[] _inFlight = new int[ProtocolConstants.PortCount];
     private uint _nextPlayerId = 1;
     private GameMetrics.TickCounts _stepMetrics;
     private readonly PortScratch[] _scratch;
@@ -143,7 +143,7 @@ public sealed class World
     /// <summary>Largest reliable-group chunk count among welcomed sessions this tick.</summary>
     public int MaxReliableChunksThisTick { get; private set; }
 
-    /// <summary>Ports that omitted STATE this tick. One per port, not per session.</summary>
+    /// <summary>Ports that dropped STATE records to stay within 255 datagrams. One per port, not per session.</summary>
     public int SnapshotOmitThisTick { get; private set; }
 
     public int WelcomedCount
@@ -559,8 +559,9 @@ public sealed class World
                 row.Phase = SessionPhase.Closing;
             }
         }
-        // Disconnect LEAVE is emitted by BuildInterest: Closing slots are off-grid,
-        // so observers who still list the id QueueLeave via the stamp path.
+        // Disconnect LEAVE is emitted by interest: Closing slots are off-grid.
+        // The stripe walk misses them and queues LEAVE. A non-stripe tick checks
+        // the held id and queues LEAVE without walking the far ring.
     }
 
     private void ApplyInputsThenMove(uint tick)
@@ -804,9 +805,12 @@ public sealed class World
     {
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
         {
-            _packed[port] = _pool.Acquire(port);
-            _inFlight[port] = _pool.InFlight(port);
+            var batch = _pool.Acquire(port);
+            batch.Tick = tick;
+            _packed[port] = batch;
         }
+
+        ApplyClaims();
 
         VisiblePairsThisTick = 0;
         StateRecordsThisTick = 0;
@@ -839,8 +843,12 @@ public sealed class World
             for (var n = 0; n < slots.Count; n++)
             {
                 var i = slots[n];
-                BuildInterest(i, _sessions[i], tick, scratch);
-                scratch.Records += _sessions[i].StateCount;
+                var session = _sessions[i];
+                if ((tick & 3) == (session.PlayerId & 3))
+                    BuildInterest(i, session, scratch);
+                else
+                    BuildNearInterest(i, session, scratch);
+                scratch.Records += session.StateCount;
             }
         });
 
@@ -867,7 +875,7 @@ public sealed class World
             for (var n = 0; n < slots.Count; n++)
             {
                 var i = slots[n];
-                PackSession(batch, i, _sessions[i], tick, scratch, _inFlight[port]);
+                PackSession(batch, i, _sessions[i], tick, scratch);
             }
         });
 
@@ -936,7 +944,11 @@ public sealed class World
         }
     }
 
-    private void BuildInterest(int selfSlot, SessionRow session, uint tick, PortScratch scratch)
+    /// <summary>
+    /// Stripe tick: full keep radius. Near and far STATE both go out. Far enter and leave
+    /// are reconciled here. Called only when <c>(tick &amp; 3) == (playerId &amp; 3)</c>.
+    /// </summary>
+    private void BuildInterest(int selfSlot, SessionRow session, PortScratch scratch)
     {
         session.PendingInfoIds.Clear();
         session.PendingLeaveIds.Clear();
@@ -1008,19 +1020,105 @@ public sealed class World
                 session.PendingLeaveIds.Add(id);
         }
 
-        var emitFar = (tick & 3) == (session.PlayerId & 3);
         EnsureStateCapacity(session, scan.Count);
+        var nearCount = 0;
         for (var n = 0; n < scan.Count; n++)
         {
-            if (scratch.Dist2[n] > NearR2 && !emitFar)
+            if (scratch.Dist2[n] > NearR2)
                 continue;
-            var id = scan[n];
-            var slot = _slotOf[id];
-            var si = session.StateCount++;
-            session.StateIds[si] = id;
-            session.StateX[si] = _x[slot];
-            session.StateY[si] = _y[slot];
-            session.StateFlags[si] = _flags[slot];
+            AppendState(session, scan[n]);
+            nearCount++;
+        }
+
+        for (var n = 0; n < scan.Count; n++)
+        {
+            if (scratch.Dist2[n] <= NearR2)
+                continue;
+            AppendState(session, scan[n]);
+        }
+
+        session.StateNearCount = nearCount;
+        if (session.StateCount > session.StateNearCount)
+            session.FarOwed = true;
+
+        scratch.Pairs += scan.Count;
+
+        foreach (var id in scratch.Touched)
+            scratch.Stamp[id] = 0;
+        scratch.Touched.Clear();
+
+        (session.Visible, session.VisibleScratch) = (scan, session.Visible);
+    }
+
+    /// <summary>
+    /// Non-stripe tick: 50-unit walk only. Far ids already visible stay, with no STATE and no
+    /// LEAVE, unless the session is gone, past 155, or a stripe's far STATE is still unclaimed.
+    /// </summary>
+    private void BuildNearInterest(int selfSlot, SessionRow session, PortScratch scratch)
+    {
+        session.PendingInfoIds.Clear();
+        session.PendingLeaveIds.Clear();
+        session.StateCount = 0;
+
+        if (scratch.Gen > int.MaxValue - 2)
+        {
+            Array.Clear(scratch.Stamp);
+            scratch.Gen = 2;
+        }
+
+        var gen = scratch.Gen += 2;
+        foreach (var id in session.Visible)
+        {
+            scratch.Stamp[id] = gen;
+            scratch.Touched.Add(id);
+        }
+
+        var scan = session.VisibleScratch;
+        scan.Clear();
+        var sx = _x[selfSlot];
+        var sy = _y[selfSlot];
+        var window = SpatialGrid.NearWindow(sx, sy);
+        for (var r = window.R0; r <= window.R1; r++)
+        {
+            for (var c = window.C0; c <= window.C1; c++)
+            {
+                var cell = r * SpatialGrid.GridSize + c;
+                var start = _cellStart[cell];
+                var end = start + _cellCounts[cell];
+                for (var k = start; k < end; k++)
+                {
+                    var slot = _items[k];
+                    if (slot == selfSlot)
+                        continue;
+                    var dx = _gridX[k] - sx;
+                    var dy = _gridY[k] - sy;
+                    var d2 = dx * dx + dy * dy;
+                    if (d2 > NearR2)
+                        continue;
+                    var id = _gridId[k];
+                    if (scratch.Stamp[id] != gen)
+                        session.PendingInfoIds.Add(id);
+                    scratch.Stamp[id] = gen + 1;
+                    scratch.Touched.Add(id);
+                    scan.Add(id);
+                    AppendState(session, id);
+                }
+            }
+        }
+
+        session.StateNearCount = session.StateCount;
+        foreach (var id in session.Visible)
+        {
+            if (scratch.Stamp[id] != gen)
+                continue;
+            if (LeavesView(id, sx, sy))
+                session.PendingLeaveIds.Add(id);
+            else
+            {
+                scan.Add(id);
+                if (session.FarOwed)
+                    AppendState(session, id);
+            }
         }
 
         scratch.Pairs += scan.Count;
@@ -1032,7 +1130,34 @@ public sealed class World
         (session.Visible, session.VisibleScratch) = (scan, session.Visible);
     }
 
-    private void PackSession(PortBatch batch, int slot, SessionRow row, uint tick, PortScratch scratch, int inFlight)
+    /// <summary>A held id the near walk did not see. Closing and missing rows leave even inside 155.</summary>
+    private bool LeavesView(uint id, float sx, float sy)
+    {
+        if (id >= (uint)_slotOf.Length)
+            return true;
+        var slot = _slotOf[id];
+        if ((uint)slot >= (uint)_sessions.Count)
+            return true;
+        var row = _sessions[slot];
+        if (row.Phase == SessionPhase.Closing || row.PlayerId != id)
+            return true;
+        var dx = _x[slot] - sx;
+        var dy = _y[slot] - sy;
+        return dx * dx + dy * dy > KeepR2;
+    }
+
+    private void AppendState(SessionRow session, uint id)
+    {
+        var slot = _slotOf[id];
+        EnsureStateCapacity(session, session.StateCount + 1);
+        var si = session.StateCount++;
+        session.StateIds[si] = id;
+        session.StateX[si] = _x[slot];
+        session.StateY[si] = _y[slot];
+        session.StateFlags[si] = _flags[slot];
+    }
+
+    private void PackSession(PortBatch batch, int slot, SessionRow row, uint tick, PortScratch scratch)
     {
         scratch.FrameScratch.Clear();
         var x = _x[slot];
@@ -1104,9 +1229,8 @@ public sealed class World
         EnqueueReliableScratch(row, tick, scratch);
         NoteStaleLayerRejects(row, tick);
 
-        // Due chunks ride this snapshot, oldest first. A chunk is due when it has
-        // never been packed, or when the last pack was at least 5 ticks ago.
-        // FirstSentTick is written only for a datagram this snapshot packs.
+        // Due chunks ride this snapshot, oldest first. A chunk stays due until the
+        // batch that copied it is claimed. An aged resend waits 5 ticks after that claim.
         scratch.Due.Clear();
         var resendAfter = (uint)ProtocolConstants.ReliableResendTicks;
         for (var i = row.OutboundHead; i < row.Outbound.Count; i++)
@@ -1118,7 +1242,7 @@ public sealed class World
             scratch.Due.Add(i);
         }
 
-        EmitSnapshotDatagrams(batch, row, tick, row.SendNext, scratch, inFlight);
+        EmitSnapshotDatagrams(batch, row, tick, row.SendNext, scratch);
     }
 
     /// <summary>Split the port frame scratch into reliable chunks and append them.</summary>
@@ -1300,15 +1424,15 @@ public sealed class World
         SessionRow row,
         uint tick,
         uint relNext,
-        PortScratch scratch,
-        int inFlight)
+        PortScratch scratch)
     {
         var stateCount = row.StateCount;
+        var nearCount = row.StateNearCount;
 
         // STATE plan assumes reliable datagrams are separate; TICK_END rides the last
-        // reliable datagram when there is no STATE.
-        Span<int> statePerSeg = stackalloc int[64];
-        var stateSegs = stateCount > 0 ? PlanStateSegments(stateCount, statePerSeg) : 0;
+        // reliable datagram when there is no STATE. Near records are a prefix of the
+        // state arrays, so a cap trim drops the far tail first.
+        var stateSegs = SegmentsFor(stateCount);
 
         var dueCount = scratch.Due.Count;
         var demand = dueCount + stateSegs;
@@ -1320,12 +1444,22 @@ public sealed class World
             scratch.MaxReliable = dueCount;
 
         var cap = ProtocolConstants.MaxDatagramsPerTick;
-        var omitState = stateCount > 0 && (inFlight > 0 || dueCount + stateSegs > cap);
-        if (omitState)
-            scratch.Counts.SnapshotOmit = 1;
+        if (dueCount + stateSegs > cap)
+        {
+            var room = Math.Max(0, cap - dueCount);
+            var fitted = FitStateRecords(nearCount, stateCount, room);
+            if (fitted < stateCount)
+                scratch.Counts.SnapshotOmit = 1;
+            stateCount = fitted;
+            stateSegs = SegmentsFor(stateCount);
+        }
 
-        var packedStateSegs = omitState ? 0 : stateSegs;
-        var reliableToPack = omitState || dueCount > cap ? Math.Min(dueCount, cap) : dueCount;
+        if (stateCount > nearCount)
+            row.FarPackedGeneration = batch.Generation;
+
+        Span<int> statePerSeg = stackalloc int[64];
+        var packedStateSegs = stateCount > 0 ? PlanStateSegments(stateCount, statePerSeg) : 0;
+        var reliableToPack = Math.Min(dueCount, cap);
         if (dueCount > reliableToPack)
         {
             scratch.Counts.NsegTruncated++;
@@ -1353,7 +1487,7 @@ public sealed class World
                 queued.LayerRejectFrames,
                 stateBearing: false,
                 scratch);
-            NotePacked(row, index, tick, scratch);
+            NotePacked(row, index, tick, batch.Generation, scratch);
             seg++;
         }
 
@@ -1389,26 +1523,68 @@ public sealed class World
         }
     }
 
-    /// <summary>Record a send only after the datagram is in the batch. A skipped slot stays due.</summary>
-    private static void NotePacked(SessionRow row, int index, uint tick, PortScratch scratch)
+    /// <summary>
+    /// Stamp the batch generation on a copied chunk. <see cref="ApplyClaims"/> writes
+    /// <c>FirstSentTick</c> once that generation is taken. A 255-cap skip is not stamped.
+    /// </summary>
+    private static void NotePacked(SessionRow row, int index, uint tick, long generation, PortScratch scratch)
     {
         var queued = row.Outbound[index];
-        if (queued.Due)
+        if (queued.IncludedInGeneration == 0)
         {
-            scratch.Counts.RejectSent += queued.LayerRejectFrames;
-            var initial = queued.InitialSendTick == 0 ? tick : queued.InitialSendTick;
-            row.Outbound[index] = queued with
+            if (queued.Due)
             {
-                Due = false,
-                FirstSentTick = tick,
-                InitialSendTick = initial,
-            };
-        }
-        else
-        {
+                scratch.Counts.RejectSent += queued.LayerRejectFrames;
+                var initial = queued.InitialSendTick == 0 ? tick : queued.InitialSendTick;
+                row.Outbound[index] = queued with
+                {
+                    IncludedInGeneration = generation,
+                    InitialSendTick = initial,
+                };
+                return;
+            }
+
             scratch.Counts.AgedSent++;
             scratch.Counts.RejectResent += queued.LayerRejectFrames;
-            row.Outbound[index] = queued with { FirstSentTick = tick };
+        }
+
+        row.Outbound[index] = queued with { IncludedInGeneration = generation };
+    }
+
+    /// <summary>
+    /// Credit reliable chunks and far <c>STATE</c> that rode a batch egress took,
+    /// or that a fixture reclaimed without publishing.
+    /// </summary>
+    private void ApplyClaims()
+    {
+        for (var i = 0; i < _sessions.Count; i++)
+        {
+            var row = _sessions[i];
+            var generation = _pool.ClaimedGeneration(row.PortIndex);
+            if (generation == 0)
+                continue;
+
+            var claimedTick = _pool.ClaimedTick(row.PortIndex);
+            if (row.FarPackedGeneration == generation)
+            {
+                row.FarOwed = false;
+                row.FarPackedGeneration = 0;
+            }
+
+            for (var n = row.OutboundHead; n < row.Outbound.Count; n++)
+            {
+                var queued = row.Outbound[n];
+                if (queued.IncludedInGeneration != generation)
+                    continue;
+                var initial = queued.InitialSendTick == 0 ? claimedTick : queued.InitialSendTick;
+                row.Outbound[n] = queued with
+                {
+                    Due = false,
+                    FirstSentTick = claimedTick,
+                    InitialSendTick = initial,
+                    IncludedInGeneration = 0,
+                };
+            }
         }
     }
 
@@ -1495,6 +1671,56 @@ public sealed class World
 
         if (cursor > start)
             chunks.Add((start, cursor - start));
+    }
+
+    /// <summary>
+    /// Largest prefix of the state array that fits in <paramref name="room"/> datagrams.
+    /// Near records are kept whole, or the prefix is empty when they do not fit.
+    /// </summary>
+    private static int FitStateRecords(int nearCount, int stateCount, int room)
+    {
+        if (room <= 0 || stateCount <= 0)
+            return 0;
+        if (SegmentsFor(stateCount) <= room)
+            return stateCount;
+        if (nearCount > 0 && SegmentsFor(nearCount) > room)
+            return 0;
+
+        var lo = nearCount;
+        var hi = stateCount;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo + 1) / 2);
+            if (SegmentsFor(mid) <= room)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+
+        return lo;
+    }
+
+    /// <summary>Datagrams a STATE record count needs. Matches <see cref="PlanStateSegments"/>.</summary>
+    private static int SegmentsFor(int stateCount)
+    {
+        if (stateCount <= 0)
+            return 0;
+
+        var budget = Wire.DataPayloadBudget(0, hasReliable: false);
+        var per = MaxStateRecords(budget);
+        var withEnd = MaxStateRecords(budget - TickEndFrameBytes);
+        if (stateCount <= withEnd)
+            return 1;
+
+        var segs = 0;
+        var remaining = stateCount;
+        while (remaining > withEnd)
+        {
+            segs++;
+            remaining -= per;
+        }
+
+        return segs + 1;
     }
 
     /// <summary>
@@ -1764,6 +1990,12 @@ public sealed class World
         public float[] StateY = Array.Empty<float>();
         public byte[] StateFlags = Array.Empty<byte>();
         public int StateCount;
+        /// <summary>Leading <see cref="StateCount"/> entries that are inside 50 units. Far records follow.</summary>
+        public int StateNearCount;
+        /// <summary>A stripe's far <c>STATE</c> has not been claimed yet. Later ticks repay it.</summary>
+        public bool FarOwed;
+        /// <summary>Generation of the batch that copied this viewer's far <c>STATE</c>. Zero if none.</summary>
+        public long FarPackedGeneration;
         public List<OutboundReliable> Outbound { get; } = new();
         /// <summary>Index of the HOTSPOT-only outbound slot for coalesce, or -1.</summary>
         public int HotspotOutboundIndex = -1;
@@ -1780,7 +2012,8 @@ public sealed class World
         int LayerRejectFrames = 0,
         int ChunksAhead = 0,
         bool SlowNoted = false,
-        bool Due = false);
+        bool Due = false,
+        long IncludedInGeneration = 0);
 }
 
 public enum SessionPhase : byte

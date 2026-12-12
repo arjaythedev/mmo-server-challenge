@@ -1,12 +1,15 @@
 using System.Collections.Concurrent;
 using FantasyPilotMike.Contracts;
+using FantasyPilotMike.Hosting;
 
 namespace FantasyPilotMike.Transport;
 
 /// <summary>
-/// Per-port LIFO of <see cref="PortBatch"/>. The tick thread acquires and clears.
-/// Egress pushes a batch back only after send. Three batches are preallocated;
-/// a port with every batch still in flight gets another, and that batch stays.
+/// Per-port LIFO of <see cref="PortBatch"/> plus one published slot.
+/// The tick thread acquires, packs, and publishes. A newer publish releases the
+/// previous unsent batch without claiming it. Egress takes the slot when the
+/// previous send returns. Three batches are preallocated; a port that takes
+/// more batches than it releases still grows, and that batch stays.
 /// </summary>
 public sealed class PortBatchPool
 {
@@ -16,9 +19,15 @@ public sealed class PortBatchPool
     private readonly ConcurrentStack<PortBatch>[] _released;
     private readonly List<PortBatch>[] _drain;
     private readonly PortBatch?[] _current;
+    private readonly PortBatch?[] _slot;
     private readonly bool[] _handedOff;
     private readonly int[] _allocated;
     private readonly int[] _inFlight;
+    private readonly long[] _nextGeneration;
+    private readonly long[] _claimedGeneration;
+    private readonly uint[] _claimedTick;
+    private readonly int[] _flushPending;
+    private readonly long[] _flushAt;
 
     public PortBatchPool()
     {
@@ -27,9 +36,15 @@ public sealed class PortBatchPool
         _released = new ConcurrentStack<PortBatch>[ports];
         _drain = new List<PortBatch>[ports];
         _current = new PortBatch?[ports];
+        _slot = new PortBatch?[ports];
         _handedOff = new bool[ports];
         _allocated = new int[ports];
         _inFlight = new int[ports];
+        _nextGeneration = new long[ports];
+        _claimedGeneration = new long[ports];
+        _claimedTick = new uint[ports];
+        _flushPending = new int[ports];
+        _flushAt = new long[ports];
         for (var port = 0; port < ports; port++)
         {
             _free[port] = new Stack<PortBatch>(PreallocatedPerPort);
@@ -47,12 +62,24 @@ public sealed class PortBatchPool
     /// </summary>
     public int InFlight(int port) => _inFlight[port];
 
-    /// <summary>Tick thread. Reclaims the previous batch when it was never handed off.</summary>
+    /// <summary>Generation egress has taken, or that a fixture reclaimed without publishing.</summary>
+    internal long ClaimedGeneration(int port) => Volatile.Read(ref _claimedGeneration[port]);
+
+    /// <summary>Snapshot tick of <see cref="ClaimedGeneration"/>.</summary>
+    internal uint ClaimedTick(int port) => Volatile.Read(ref _claimedTick[port]);
+
+    /// <summary>
+    /// Tick thread. Reclaims the previous batch when it was never published or handed off,
+    /// and claims that batch so a fixture that only calls <c>Step</c> still credits the send.
+    /// </summary>
     public PortBatch Acquire(int port)
     {
         var free = _free[port];
         if (_current[port] is { } previous && !_handedOff[port])
+        {
+            Claim(previous);
             free.Push(previous);
+        }
 
         var released = _released[port];
         var drain = _drain[port];
@@ -75,10 +102,52 @@ public sealed class PortBatchPool
         _current[port] = batch;
         _handedOff[port] = false;
         batch.Clear();
+        batch.Generation = ++_nextGeneration[port];
         _inFlight[port] = _allocated[port] - free.Count - 1;
         return batch;
     }
 
+    /// <summary>
+    /// Tick thread. The batch becomes the one unsent snapshot for its port.
+    /// A snapshot already in the slot is released and not claimed.
+    /// </summary>
+    internal bool Publish(PortBatch batch)
+    {
+        var port = batch.PortIndex;
+        if (!ReferenceEquals(_current[port], batch) || _handedOff[port])
+            return false;
+
+        _handedOff[port] = true;
+        batch.Arm();
+        var previous = Interlocked.Exchange(ref _slot[port], batch);
+        if (previous is not null)
+        {
+            previous.Release();
+            GameMetrics.NoteSlotReplace();
+        }
+
+        return true;
+    }
+
+    /// <summary>Egress thread. Removes the published batch without claiming it.</summary>
+    internal PortBatch? TryTake(int port) => Interlocked.Exchange(ref _slot[port], null);
+
+    /// <summary>Test seam. Claims <paramref name="batch"/> only if it is still the published slot.</summary>
+    internal bool TryTake(PortBatch batch)
+    {
+        var port = batch.PortIndex;
+        var taken = Interlocked.CompareExchange(ref _slot[port], null, batch);
+        if (!ReferenceEquals(taken, batch))
+            return false;
+
+        Claim(batch);
+        return true;
+    }
+
+    /// <summary>
+    /// Tick thread, for fixtures. The batch is taken: its bytes stay intact and its
+    /// generation is claimed. It is not placed in the slot.
+    /// </summary>
     internal void MarkHandedOff(PortBatch batch)
     {
         var port = batch.PortIndex;
@@ -86,6 +155,34 @@ public sealed class PortBatchPool
             return;
         _handedOff[port] = true;
         batch.Arm();
+        Claim(batch);
+    }
+
+    /// <summary>Egress thread, before the first send of a taken batch. Tick is stored first.</summary>
+    internal void Claim(PortBatch batch)
+    {
+        if (batch.Generation == 0)
+            return;
+        var port = batch.PortIndex;
+        Volatile.Write(ref _claimedTick[port], batch.Tick);
+        Volatile.Write(ref _claimedGeneration[port], batch.Generation);
+    }
+
+    /// <summary>
+    /// Tick thread. Arms one flush wake-up for this port. A pending flush is left in place.
+    /// </summary>
+    internal bool TryArmFlush(int port, long enqueuedTimestamp)
+    {
+        Volatile.Write(ref _flushAt[port], enqueuedTimestamp);
+        return Interlocked.CompareExchange(ref _flushPending[port], 1, 0) == 0;
+    }
+
+    /// <summary>Egress thread. Clears the pending flush and returns the enqueue timestamp.</summary>
+    internal long BeginFlush(int port)
+    {
+        var at = Volatile.Read(ref _flushAt[port]);
+        Volatile.Write(ref _flushPending[port], 0);
+        return at;
     }
 
     internal void PushReleased(PortBatch batch) => _released[batch.PortIndex].Push(batch);

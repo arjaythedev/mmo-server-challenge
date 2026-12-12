@@ -85,7 +85,7 @@ builder.Services.AddAkka("FantasyPilotMike", (akka, _) =>
 
         for (var i = 0; i < ProtocolConstants.PortCount; i++)
         {
-            egress[i] = system.ActorOf(EgressActor.Props(telemetry), $"egress-{i}");
+            egress[i] = system.ActorOf(EgressActor.Props(telemetry, world.Pool, i), $"egress-{i}");
             ingress[i] = system.ActorOf(
                 IngressActor.Props(i, port + i, cookies, moveLanes[i], reliableLanes[i], laneStats, egress[i]),
                 $"ingress-{i}");
