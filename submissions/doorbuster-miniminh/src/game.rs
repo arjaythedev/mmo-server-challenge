@@ -2011,11 +2011,7 @@ impl World {
                 if new_mass >= 25.0 {
                     self.note_top(slot);
                 }
-                // Only emit reliable S_EVENT for rare Mega Gold Boss Orbs (`kind == 2`);
-                // regular pellets update `flags` immediately without reliable-queue churn!
-                if kind == 2 {
-                    self.send_event(slot, EV_ORB_PICKUP, id, id, val as u64, kind);
-                }
+                self.send_event(slot, EV_ORB_PICKUP, id, id, val as u64, kind);
             } else if expired {
                 self.loot_orbs.swap_remove(oi);
             } else {
@@ -2353,15 +2349,53 @@ impl World {
 
         self.maybe_morton_sort();
 
-        // 4-phase Graham LPT: sort sockets descending by same-phase (`tick & 3`) TX bytes from
-        // `tick - 4` (exact same 1/4 survey cohort!), falling back to viewer count on cold-start
-        // ticks `0..3`, so heaviest ports start first and pair with lightest ports across P=8 cores.
+        // Group-disjoint Wave-0 / Wave-1 4-phase LPT port scheduling (zero heap allocations):
+        // `TxPipeline` assigns port `p` to sender thread `g = p % ng`. Sorting globally by weight
+        // can hand two heavy ports in the same `tx-g` group to Wave 0 while another `tx-h` sits idle!
+        // Instead, dispatch Wave 0 = heaviest port of each `tx-g` group (descending by group total),
+        // then Wave 1 = sibling port of each group -> 100% 8-way TX pipeline overlap from block 1!
         let phase = (self.tick & 3) as usize;
         let phase_bytes = &self.sock_phase_bytes;
         let sock_views = &self.sock_views;
-        self.sock_order.sort_unstable_by(|&a, &b| {
-            (phase_bytes[b][phase], sock_views[b].len()).cmp(&(phase_bytes[a][phase], sock_views[a].len()))
-        });
+        let ng = udp::PIPE_SENDERS.min(nsocks).max(1);
+        let weight = |p: usize| (phase_bytes[p][phase], sock_views[p].len());
+        if nsocks <= 32 {
+            let mut g_order = [0usize; udp::PIPE_SENDERS];
+            let mut g_sum = [(0u64, 0usize); udp::PIPE_SENDERS];
+            let mut g_ports = [[0usize; 4]; udp::PIPE_SENDERS];
+            let mut g_lens = [0usize; udp::PIPE_SENDERS];
+            let mut max_depth = 0usize;
+            for g in 0..ng {
+                g_order[g] = g;
+                let mut len = 0usize;
+                let mut p = g;
+                let (mut sb, mut sn) = (0u64, 0usize);
+                while p < nsocks {
+                    g_ports[g][len] = p;
+                    len += 1;
+                    sb += phase_bytes[p][phase];
+                    sn += sock_views[p].len();
+                    p += ng;
+                }
+                g_ports[g][..len].sort_unstable_by_key(|&b| std::cmp::Reverse(weight(b)));
+                g_lens[g] = len;
+                g_sum[g] = (sb, sn);
+                max_depth = max_depth.max(len);
+            }
+            g_order[..ng].sort_unstable_by_key(|&b| std::cmp::Reverse(g_sum[b]));
+            self.sock_order.clear();
+            let mut wave = 0usize;
+            while wave < max_depth {
+                for &g in &g_order[..ng] {
+                    if wave < g_lens[g] {
+                        self.sock_order.push(g_ports[g][wave]);
+                    }
+                }
+                wave += 1;
+            }
+        } else {
+            self.sock_order.sort_unstable_by_key(|&b| std::cmp::Reverse(weight(b)));
+        }
         let sock_order = &self.sock_order;
         let sock_bytes_ptr = MutPtr(self.sock_phase_bytes.as_mut_ptr());
 
@@ -2710,7 +2744,7 @@ unsafe fn dist_le_mask32_avx512(px: &[f32], py: &[f32], len: usize, vx: f32, vy:
     while i + 16 <= len {
         let dx = _mm512_sub_ps(_mm512_loadu_ps(pxp.add(i)), vvx);
         let dy = _mm512_sub_ps(_mm512_loadu_ps(pyp.add(i)), vvy);
-        let d2 = _mm512_fmadd_ps(dx, dx, _mm512_mul_ps(dy, dy));
+        let d2 = _mm512_add_ps(_mm512_mul_ps(dx, dx), _mm512_mul_ps(dy, dy));
         mask |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d2, vr2) as u32) << i;
         i += 16;
     }
@@ -2718,7 +2752,7 @@ unsafe fn dist_le_mask32_avx512(px: &[f32], py: &[f32], len: usize, vx: f32, vy:
         let tail_k = ((1u32 << (len - i)) - 1) as __mmask16;
         let dx = _mm512_sub_ps(_mm512_maskz_loadu_ps(tail_k, pxp.add(i)), vvx);
         let dy = _mm512_sub_ps(_mm512_maskz_loadu_ps(tail_k, pyp.add(i)), vvy);
-        let d2 = _mm512_fmadd_ps(dx, dx, _mm512_mul_ps(dy, dy));
+        let d2 = _mm512_add_ps(_mm512_mul_ps(dx, dx), _mm512_mul_ps(dy, dy));
         mask |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d2, vr2) as u32) << i;
     }
     mask
@@ -2747,7 +2781,7 @@ unsafe fn dist_dual_mask32_avx512(
     while i + 16 <= len {
         let dx = _mm512_sub_ps(_mm512_loadu_ps(pxp.add(i)), vcx);
         let dy = _mm512_sub_ps(_mm512_loadu_ps(pyp.add(i)), vcy);
-        let d2 = _mm512_fmadd_ps(dx, dx, _mm512_mul_ps(dy, dy));
+        let d2 = _mm512_add_ps(_mm512_mul_ps(dx, dx), _mm512_mul_ps(dy, dy));
         m1 |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d2, vr1) as u32) << i;
         m2 |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d2, vr2) as u32) << i;
         i += 16;
@@ -2756,7 +2790,7 @@ unsafe fn dist_dual_mask32_avx512(
         let tail_k = ((1u32 << (len - i)) - 1) as __mmask16;
         let dx = _mm512_sub_ps(_mm512_maskz_loadu_ps(tail_k, pxp.add(i)), vcx);
         let dy = _mm512_sub_ps(_mm512_maskz_loadu_ps(tail_k, pyp.add(i)), vcy);
-        let d2 = _mm512_fmadd_ps(dx, dx, _mm512_mul_ps(dy, dy));
+        let d2 = _mm512_add_ps(_mm512_mul_ps(dx, dx), _mm512_mul_ps(dy, dy));
         m1 |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d2, vr1) as u32) << i;
         m2 |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d2, vr2) as u32) << i;
     }
@@ -2795,11 +2829,11 @@ unsafe fn dist_triple_mask32_avx512(
         let y = _mm512_loadu_ps(pyp.add(i));
         let dx0 = _mm512_sub_ps(x, vvx);
         let dy0 = _mm512_sub_ps(y, vvy);
-        let d0 = _mm512_fmadd_ps(dx0, dx0, _mm512_mul_ps(dy0, dy0));
+        let d0 = _mm512_add_ps(_mm512_mul_ps(dx0, dx0), _mm512_mul_ps(dy0, dy0));
         m0 |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d0, vrc) as u32) << i;
         let dx1 = _mm512_sub_ps(x, vcx);
         let dy1 = _mm512_sub_ps(y, vcy);
-        let d1 = _mm512_fmadd_ps(dx1, dx1, _mm512_mul_ps(dy1, dy1));
+        let d1 = _mm512_add_ps(_mm512_mul_ps(dx1, dx1), _mm512_mul_ps(dy1, dy1));
         m1 |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d1, vrs) as u32) << i;
         m2 |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d1, vrp) as u32) << i;
         i += 16;
@@ -2810,20 +2844,19 @@ unsafe fn dist_triple_mask32_avx512(
         let y = _mm512_maskz_loadu_ps(tail_k, pyp.add(i));
         let dx0 = _mm512_sub_ps(x, vvx);
         let dy0 = _mm512_sub_ps(y, vvy);
-        let d0 = _mm512_fmadd_ps(dx0, dx0, _mm512_mul_ps(dy0, dy0));
+        let d0 = _mm512_add_ps(_mm512_mul_ps(dx0, dx0), _mm512_mul_ps(dy0, dy0));
         m0 |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d0, vrc) as u32) << i;
         let dx1 = _mm512_sub_ps(x, vcx);
         let dy1 = _mm512_sub_ps(y, vcy);
-        let d1 = _mm512_fmadd_ps(dx1, dx1, _mm512_mul_ps(dy1, dy1));
+        let d1 = _mm512_add_ps(_mm512_mul_ps(dx1, dx1), _mm512_mul_ps(dy1, dy1));
         m1 |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d1, vrs) as u32) << i;
         m2 |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d1, vrp) as u32) << i;
     }
     (m0, m1, m2)
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx512f")))]
 #[target_feature(enable = "avx2")]
-#[cfg_attr(target_feature = "fma", target_feature(enable = "fma"))]
 unsafe fn dist_le_mask32_avx2(px: &[f32], py: &[f32], len: usize, vx: f32, vy: f32, r2: f32) -> u32 {
     use std::arch::x86_64::*;
     let vvx = _mm256_set1_ps(vx);
@@ -2836,9 +2869,6 @@ unsafe fn dist_le_mask32_avx2(px: &[f32], py: &[f32], len: usize, vx: f32, vy: f
     while i + 8 <= len {
         let dx = _mm256_sub_ps(_mm256_loadu_ps(pxp.add(i)), vvx);
         let dy = _mm256_sub_ps(_mm256_loadu_ps(pyp.add(i)), vvy);
-        #[cfg(target_feature = "fma")]
-        let d2 = _mm256_fmadd_ps(dx, dx, _mm256_mul_ps(dy, dy));
-        #[cfg(not(target_feature = "fma"))]
         let d2 = _mm256_add_ps(_mm256_mul_ps(dx, dx), _mm256_mul_ps(dy, dy));
         let cmp = _mm256_cmp_ps::<_CMP_LE_OQ>(d2, vr2);
         mask |= (_mm256_movemask_ps(cmp) as u32) << i;
@@ -2855,7 +2885,7 @@ unsafe fn dist_le_mask32_avx2(px: &[f32], py: &[f32], len: usize, vx: f32, vy: f
     mask
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx512f")))]
 #[target_feature(enable = "avx2")]
 unsafe fn dist_dual_mask32_avx2(
     px: &[f32],
@@ -2898,7 +2928,7 @@ unsafe fn dist_dual_mask32_avx2(
     (m1, m2)
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx512f")))]
 #[target_feature(enable = "avx2")]
 #[allow(clippy::too_many_arguments)]
 unsafe fn dist_triple_mask32_avx2(
@@ -2983,7 +3013,7 @@ unsafe fn dist_le_mask32_neon(px: &[f32], py: &[f32], len: usize, vx: f32, vy: f
     while i + 4 <= len {
         let dx = vsubq_f32(vld1q_f32(pxp.add(i)), vvx);
         let dy = vsubq_f32(vld1q_f32(pyp.add(i)), vvy);
-        let d2 = vfmaq_f32(vmulq_f32(dy, dy), dx, dx);
+        let d2 = vaddq_f32(vmulq_f32(dx, dx), vmulq_f32(dy, dy));
         mask |= neon_movemask_u32x4(vcleq_f32(d2, vr2)) << i;
         i += 4;
     }
@@ -3020,7 +3050,7 @@ unsafe fn dist_dual_mask32_neon(
     while i + 4 <= len {
         let dx = vsubq_f32(vld1q_f32(pxp.add(i)), vcx);
         let dy = vsubq_f32(vld1q_f32(pyp.add(i)), vcy);
-        let d2 = vfmaq_f32(vmulq_f32(dy, dy), dx, dx);
+        let d2 = vaddq_f32(vmulq_f32(dx, dx), vmulq_f32(dy, dy));
         m1 |= neon_movemask_u32x4(vcleq_f32(d2, vr1)) << i;
         m2 |= neon_movemask_u32x4(vcleq_f32(d2, vr2)) << i;
         i += 4;
@@ -3071,11 +3101,11 @@ unsafe fn dist_triple_mask32_neon(
         let y = vld1q_f32(pyp.add(i));
         let dx0 = vsubq_f32(x, vvx);
         let dy0 = vsubq_f32(y, vvy);
-        let d0 = vfmaq_f32(vmulq_f32(dy0, dy0), dx0, dx0);
+        let d0 = vaddq_f32(vmulq_f32(dx0, dx0), vmulq_f32(dy0, dy0));
         m0 |= neon_movemask_u32x4(vcleq_f32(d0, vrc)) << i;
         let dx1 = vsubq_f32(x, vcx);
         let dy1 = vsubq_f32(y, vcy);
-        let d1 = vfmaq_f32(vmulq_f32(dy1, dy1), dx1, dx1);
+        let d1 = vaddq_f32(vmulq_f32(dx1, dx1), vmulq_f32(dy1, dy1));
         m1 |= neon_movemask_u32x4(vcleq_f32(d1, vrs)) << i;
         m2 |= neon_movemask_u32x4(vcleq_f32(d1, vrp)) << i;
         i += 4;
@@ -3415,8 +3445,12 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
                         base += len as u32;
                         continue;
                     }
-                    let was_in =
-                        dist_le_mask32(&g.prev4_x[bu..], &g.prev4_y[bu..], len, center.x, center.y, AOI2) & valid;
+                    let (p4x_slice, p4y_slice) = if m.any_moved {
+                        (&g.prev4_x[bu..], &g.prev4_y[bu..])
+                    } else {
+                        (&g.px[bu..], &g.py[bu..])
+                    };
+                    let was_in = dist_le_mask32(p4x_slice, p4y_slice, len, center.x, center.y, AOI2) & valid;
                     let mut enter = in_mask & !was_in;
                     while enter != 0 {
                         let bit = enter.trailing_zeros();
@@ -4062,6 +4096,60 @@ mod tests {
             }
             assert_eq!((m0, m1, m2), (e0, e1, e2), "triple mask mismatch at len={len}");
         }
+    }
+
+    #[test]
+    fn simd_and_scalar_agree_on_exact_fma_boundary_ulp() {
+        // Exact IEEE-754 f32 boundary point where `fma(dx, dx, dy*dy) = 22500.001953125 > 22500.0`
+        // while `dx*dx + dy*dy = 22500.0 <= 22500.0`. SIMD lanes and scalar tail / `inside_previous_radius`
+        // MUST agree bit-for-bit or a player shifting lanes triggers duplicate S_INFO / bogus S_LEAVE!
+        let (vx, vy) = (5000.0_f32, 5000.0_f32);
+        let px = [5000.0_f32 + 100.0 + 3.0 / 1024.0; 8]; // exact 5100.0029296875_f32
+        let py = [5000.0_f32 + 111.0 + 205.0 / 256.0; 8]; // exact 5111.80078125_f32
+        let dx = px[0] - vx;
+        let dy = py[0] - vy;
+        assert!(dx * dx + dy * dy <= AOI2, "test point must satisfy scalar dx*dx + dy*dy <= AOI2");
+        assert!(dx.mul_add(dx, dy * dy) > AOI2, "test point must diverge under FMA");
+        let m_tail = dist_le_mask32(&px, &py, 3, vx, vy, AOI2);
+        let m_simd = dist_le_mask32(&px, &py, 5, vx, vy, AOI2);
+        assert_eq!(m_tail, 0b111, "tail lanes must match scalar");
+        assert_eq!(m_simd, 0b11111, "SIMD lanes 0..4 and tail lane 4 must agree identically with scalar");
+        let (d1, d2) = dist_dual_mask32(&px, &py, 5, vx, vy, AOI2, AOI2);
+        assert_eq!((d1, d2), (0b11111, 0b11111), "dual mask SIMD must agree identically with scalar");
+        let (t0, t1, t2) = dist_triple_mask32(&px, &py, 5, vx, vy, AOI2, vx, vy, AOI2, AOI2);
+        assert_eq!((t0, t1, t2), (0b11111, 0b11111, 0b11111), "triple mask SIMD must agree identically with scalar");
+    }
+
+    #[test]
+    fn wave_disjoint_port_scheduling_uses_all_tx_groups_in_wave_zero() {
+        let stats = dummy_stats();
+        let mut w = World::new(7, TerrainMap::open(), 16, 4, false, stats.clone());
+        // Make ports 0 and 8 (same tx-0 group!) the two heaviest ports by far!
+        for p in 0..16usize {
+            let count = if p == 0 || p == 8 { 20 } else { 2 };
+            for k in 0..count {
+                let conn = (p * 100 + k + 1) as u32;
+                w.add_player(conn, dummy_session(conn, p), &format!("w{conn}"));
+            }
+        }
+        w.rebuild_grid();
+        let _ = w.fanout(&stats);
+        // Wave 0 (`sock_order[0..8]`) MUST cover all 8 distinct `p % 8` TX sender groups!
+        let mut seen_wave0 = [false; 8];
+        for &p in &w.sock_order[..8] {
+            let g = p % udp::PIPE_SENDERS;
+            assert!(!seen_wave0[g], "Wave 0 collided two ports onto tx-{g}: {:?}", &w.sock_order[..8]);
+            seen_wave0[g] = true;
+        }
+        assert!(seen_wave0.iter().all(|&b| b), "Wave 0 must activate all 8 TX sender threads");
+        // Wave 1 (`sock_order[8..16]`) must also cover all 8 distinct groups.
+        let mut seen_wave1 = [false; 8];
+        for &p in &w.sock_order[8..16] {
+            let g = p % udp::PIPE_SENDERS;
+            assert!(!seen_wave1[g], "Wave 1 collided two ports onto tx-{g}: {:?}", &w.sock_order[8..16]);
+            seen_wave1[g] = true;
+        }
+        assert!(seen_wave1.iter().all(|&b| b), "Wave 1 must cover remaining 8 ports");
     }
 
     #[test]

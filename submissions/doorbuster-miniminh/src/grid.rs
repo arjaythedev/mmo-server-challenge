@@ -335,17 +335,19 @@ impl SpatialGrid {
         //    index `0..total_alive` exactly once (proven by `cursor == total_alive`).
         debug_assert_eq!(cursor as usize, total_alive);
         let rec_bytes_len = total_alive * STATE_RECORD;
-        if self.items.capacity() < total_alive {
-            self.items.reserve(total_alive - self.items.len());
-            self.px.reserve(total_alive - self.px.len());
-            self.py.reserve(total_alive - self.py.len());
-            self.prev4_x.reserve(total_alive - self.prev4_x.len());
-            self.prev4_y.reserve(total_alive - self.prev4_y.len());
-            self.gid.reserve(total_alive - self.gid.len());
+        #[inline(always)]
+        fn ensure_cap<T>(v: &mut Vec<T>, need: usize) {
+            if v.capacity() < need {
+                v.reserve(need - v.len());
+            }
         }
-        if self.recs_bytes.capacity() < rec_bytes_len {
-            self.recs_bytes.reserve(rec_bytes_len - self.recs_bytes.len());
-        }
+        ensure_cap(&mut self.items, total_alive);
+        ensure_cap(&mut self.px, total_alive);
+        ensure_cap(&mut self.py, total_alive);
+        ensure_cap(&mut self.prev4_x, total_alive);
+        ensure_cap(&mut self.prev4_y, total_alive);
+        ensure_cap(&mut self.gid, total_alive);
+        ensure_cap(&mut self.recs_bytes, rec_bytes_len);
         let mb_words = (total_alive >> 6) + 2;
         if self.moved_bits.len() < mb_words {
             self.moved_bits.resize(mb_words, 0);

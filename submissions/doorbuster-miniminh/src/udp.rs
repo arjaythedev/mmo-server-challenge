@@ -124,7 +124,7 @@ const SOCK_BUF: usize = 128 << 20;
 /// `sendmmsg` batch size (64 datagrams/GSO super-packets per syscall).
 const BATCH: usize = 64;
 /// Max clients packed per `TxBlock` before handing off to `TxPipeline` (coalesces wanderers).
-const BLOCK_CLIENTS: usize = 512;
+const BLOCK_CLIENTS: usize = 256;
 /// Paced RX sweep interval after all sockets in the group are drained empty.
 /// Prevents RX threads from busy-spinning cores away from the 8 pinned fan-out workers
 /// while keeping worst-case RX wake delay <= 2 ms (~1 ms avg) for tight input latency!
@@ -136,16 +136,17 @@ const MAX_SWEEP_PKTS: usize = 4096;
 const MAX_GSO_SEGS: usize = 46;
 /// Max protocol segments per snapshot (`nseg` is u8).
 const MAX_SNAP_SEGS: usize = 255;
-/// Compact L2/L3-hot TX block size (~716 KiB): halves `TxPipeline` lock handoffs at 25 Gbps!
-const BLOCK_BYTES: usize = 512 * DGRAM_MAX;
+/// Compact L2/L3-hot TX block size (~358 KiB): fits inside Ice Lake L2 while packing,
+/// starts `tx-*` overlap 2x earlier per tick, and keeps 2 hot blocks x 16 ports (~11.4 MiB) L3-resident!
+const BLOCK_BYTES: usize = 256 * DGRAM_MAX;
 /// Max in-flight blocks per UDP port (LIFO recycle keeps 2 blocks L3-hot in steady state
-/// while absorbing transient ENA/softIRQ bursts without stalling fan-out workers!).
-const PIPE_DEPTH: usize = 6;
+/// while absorbing up to ~2.87 MiB/port of transient ENA/softIRQ bursts without stalling workers!).
+const PIPE_DEPTH: usize = 8;
 /// Unpinned async UDP sender threads (1 thread per 2 exclusive UDP ports -> zero `sk_lock`).
-const PIPE_SENDERS: usize = 8;
+pub const PIPE_SENDERS: usize = 8;
 
 #[cfg(target_os = "linux")]
-static SOCK_GSO_DEFAULT: AtomicBool = AtomicBool::new(false);
+static SOCK_GSO: [AtomicBool; 64] = [const { AtomicBool::new(false) }; 64];
 
 static NEXT_CONN: AtomicU32 = AtomicU32::new(1);
 
@@ -290,22 +291,16 @@ pub fn start(
 ) -> std::io::Result<Vec<Arc<IoHandle>>> {
     let nports = ports.len();
     let mut socks = Vec::with_capacity(nports);
-    #[cfg(target_os = "linux")]
-    let mut all_sock_gso = nports > 0;
-    for port in ports {
+    for (port_idx, port) in ports.enumerate() {
         let s = UdpSocket::bind(format!("{bind}:{port}"))?;
         s.set_nonblocking(true)?;
         let gso_set = set_buffers(&s);
         #[cfg(target_os = "linux")]
-        {
-            all_sock_gso &= gso_set;
-        }
+        SOCK_GSO[port_idx & 63].store(gso_set, Ordering::Release);
         #[cfg(not(target_os = "linux"))]
-        let _ = gso_set;
+        let _ = (port_idx, gso_set);
         socks.push(s);
     }
-    #[cfg(target_os = "linux")]
-    SOCK_GSO_DEFAULT.store(all_sock_gso, Ordering::Release);
     let clones: Vec<UdpSocket> = socks.iter().map(|s| s.try_clone()).collect::<Result<_, _>>()?;
     SOCKETS.set(socks).map_err(|_| std::io::Error::other("udp already started"))?;
 
@@ -350,15 +345,24 @@ fn set_buffers(s: &UdpSocket) -> bool {
                 const SOL_UDP: libc::c_int = 17;
                 const UDP_SEGMENT: libc::c_int = 103;
                 let gso: libc::c_int = DGRAM_MAX as libc::c_int;
-                return libc::setsockopt(s.as_raw_fd(), SOL_UDP, UDP_SEGMENT, &gso as *const _ as *const _, sz) == 0;
+                libc::setsockopt(s.as_raw_fd(), SOL_UDP, UDP_SEGMENT, &gso as *const _ as *const _, sz) == 0
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                false
             }
         }
     }
-    false
+    #[cfg(not(unix))]
+    {
+        let _ = s;
+        false
+    }
 }
 
 // ------------------------------------------------------------ wire helpers
 
+#[cfg(test)]
 #[inline(always)]
 pub fn put_data_header(out: &mut Vec<u8>, session: u32, ack: u32, tick: u32, rel_next: u32, seg: u8, nseg: u8) -> usize {
     let mut hdr = [0u8; DATA_HDR];
@@ -892,12 +896,13 @@ struct Delivery {
 
 #[cfg(target_os = "linux")]
 struct LinuxTxScratch {
-    addrs: Vec<libc::sockaddr_in>,
-    iovs: Vec<libc::iovec>,
-    cmsgs: Vec<[u64; 4]>,
-    msgs: Vec<libc::mmsghdr>,
-    segs: Vec<usize>,
-    fallback: Vec<(SocketAddr, *const u8, usize)>,
+    addrs: Box<[libc::sockaddr_in; BATCH]>,
+    iovs: Box<[libc::iovec; BATCH]>,
+    cmsgs: Box<[[u64; 4]; BATCH]>,
+    msgs: Box<[libc::mmsghdr; BATCH]>,
+    segs: [usize; BATCH],
+    fallback: [(SocketAddr, *const u8, usize); BATCH],
+    len: usize,
     gso_ok: [bool; 64],
 }
 
@@ -906,13 +911,16 @@ impl Default for LinuxTxScratch {
     fn default() -> Self {
         const SOL_UDP: libc::c_int = 17;
         const UDP_SEGMENT: libc::c_int = 103;
-        let mut cmsgs = vec![[0u64; 4]; BATCH];
-        // Pre-build static SOL_UDP / UDP_SEGMENT cmsg headers once per worker thread
-        // (eliminates per-datagram zeroing & CMSG_FIRSTHDR construction on the hot path).
-        for slot in &mut cmsgs {
+        let mut addrs: Box<[libc::sockaddr_in; BATCH]> = Box::new(unsafe { std::mem::zeroed() });
+        let mut iovs: Box<[libc::iovec; BATCH]> = Box::new(unsafe { std::mem::zeroed() });
+        let mut cmsgs: Box<[[u64; 4]; BATCH]> = Box::new([[0u64; 4]; BATCH]);
+        let mut msgs: Box<[libc::mmsghdr; BATCH]> = Box::new(unsafe { std::mem::zeroed() });
+        // Pre-wire static `msg_name`, `msg_iov`, and `SOL_UDP`/`UDP_SEGMENT` cmsg headers ONCE
+        // per sender thread (eliminates zeroing & rebuilding 3.5 KB of msghdr on every batch!).
+        for i in 0..BATCH {
             unsafe {
                 let mut h: libc::msghdr = std::mem::zeroed();
-                h.msg_control = slot.as_mut_ptr() as *mut _;
+                h.msg_control = cmsgs[i].as_mut_ptr() as *mut _;
                 h.msg_controllen = libc::CMSG_SPACE(2) as _;
                 let c = libc::CMSG_FIRSTHDR(&h);
                 (*c).cmsg_level = SOL_UDP;
@@ -920,14 +928,20 @@ impl Default for LinuxTxScratch {
                 (*c).cmsg_len = libc::CMSG_LEN(2) as _;
                 std::ptr::write_unaligned(libc::CMSG_DATA(c) as *mut u16, DGRAM_MAX as u16);
             }
+            msgs[i].msg_hdr.msg_name = &mut addrs[i] as *mut _ as *mut _;
+            msgs[i].msg_hdr.msg_namelen = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+            msgs[i].msg_hdr.msg_iov = &mut iovs[i] as *mut _;
+            msgs[i].msg_hdr.msg_iovlen = 1;
         }
+        let dummy_addr: SocketAddr = SocketAddr::from(([0, 0, 0, 0], 0));
         LinuxTxScratch {
-            addrs: Vec::with_capacity(BATCH),
-            iovs: Vec::with_capacity(BATCH),
+            addrs,
+            iovs,
             cmsgs,
-            msgs: Vec::with_capacity(BATCH),
-            segs: Vec::with_capacity(BATCH),
-            fallback: Vec::with_capacity(BATCH),
+            msgs,
+            segs: [0; BATCH],
+            fallback: [(dummy_addr, std::ptr::null(), 0); BATCH],
+            len: 0,
             gso_ok: [true; 64],
         }
     }
@@ -951,6 +965,10 @@ impl TxBlock {
             payload: Vec::with_capacity(BLOCK_BYTES),
             deliveries: Vec::with_capacity(BLOCK_CLIENTS),
         }
+    }
+
+    fn empty(port: usize) -> Self {
+        TxBlock { port, payload: Vec::new(), deliveries: Vec::new() }
     }
 }
 
@@ -1146,7 +1164,7 @@ impl Default for WorkerTx {
             port: 0,
             use_async: false,
             cur: None,
-            sync_blk: TxBlock::new(0),
+            sync_blk: TxBlock::empty(0),
             #[cfg(target_os = "linux")]
             linux: LinuxTxScratch::default(),
         }
@@ -1266,25 +1284,26 @@ fn send_block_portable(sock: &UdpSocket, payload: &[u8], deliveries: &[Delivery]
 fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> (usize, usize) {
     use std::os::fd::AsRawFd;
 
-    let n = sc.iovs.len();
+    let n = sc.len;
     if n == 0 {
         return (0, 0);
     }
-    sc.msgs.clear();
-    let use_gso = sc.gso_ok[port & 63];
-    let sock_gso = use_gso && SOCK_GSO_DEFAULT.load(Ordering::Relaxed);
+    let pidx = port & 63;
+    let use_gso = sc.gso_ok[pidx];
+    let sock_gso = use_gso && SOCK_GSO[pidx].load(Ordering::Acquire);
+    let cmsg_space = unsafe { libc::CMSG_SPACE(2) } as _;
     for i in 0..n {
-        let mut h: libc::msghdr = unsafe { std::mem::zeroed() };
-        h.msg_name = &mut sc.addrs[i] as *mut _ as *mut _;
-        h.msg_namelen = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
-        h.msg_iov = unsafe { sc.iovs.as_mut_ptr().add(i) };
-        h.msg_iovlen = 1;
+        let h = &mut sc.msgs[i].msg_hdr;
         // Skip per-message cmsg entirely when socket-level UDP_SEGMENT = 1400 is active!
         if use_gso && !sock_gso && sc.segs[i] > 1 {
             h.msg_control = sc.cmsgs[i].as_mut_ptr() as *mut _;
-            h.msg_controllen = unsafe { libc::CMSG_SPACE(2) } as _;
+            h.msg_controllen = cmsg_space;
+        } else {
+            h.msg_control = std::ptr::null_mut();
+            h.msg_controllen = 0;
         }
-        sc.msgs.push(libc::mmsghdr { msg_hdr: h, msg_len: 0 });
+        h.msg_flags = 0;
+        sc.msgs[i].msg_len = 0;
     }
 
     let (mut done, mut bytes, mut dropped) = (0usize, 0usize, 0usize);
@@ -1321,7 +1340,7 @@ fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> 
                 std::thread::sleep(Duration::from_micros(50));
                 continue;
             }
-            dropped += sc.segs[done..].iter().sum::<usize>();
+            dropped += sc.segs[done..n].iter().sum::<usize>();
             break;
         }
         if use_gso
@@ -1330,8 +1349,9 @@ fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> 
                 Some(libc::EINVAL | libc::EOPNOTSUPP | libc::ENOPROTOOPT | libc::EIO | libc::EPERM | libc::EMSGSIZE)
             )
         {
-            sc.gso_ok[port & 63] = false;
+            sc.gso_ok[pidx] = false;
             if sock_gso {
+                SOCK_GSO[pidx].store(false, Ordering::Release);
                 const SOL_UDP: libc::c_int = 17;
                 const UDP_SEGMENT: libc::c_int = 103;
                 let zero: libc::c_int = 0;
@@ -1340,7 +1360,7 @@ fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> 
                     libc::setsockopt(sock.as_raw_fd(), SOL_UDP, UDP_SEGMENT, &zero as *const _ as *const _, sz);
                 }
             }
-            for &(addr, ptr, len) in &sc.fallback[done..] {
+            for &(addr, ptr, len) in &sc.fallback[done..n] {
                 let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
                 let (dr, by) = send_slice_portable(sock, addr, slice);
                 dropped += dr;
@@ -1352,10 +1372,7 @@ fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> 
         done += 1;
     }
 
-    sc.addrs.clear();
-    sc.iovs.clear();
-    sc.segs.clear();
-    sc.fallback.clear();
+    sc.len = 0;
     (dropped, bytes)
 }
 
@@ -1367,16 +1384,13 @@ fn send_block_linux(
     deliveries: &[Delivery],
     sc: &mut LinuxTxScratch,
 ) -> (usize, usize) {
-    sc.addrs.clear();
-    sc.iovs.clear();
-    sc.segs.clear();
-    sc.fallback.clear();
+    sc.len = 0;
     let (mut total_dropped, mut total_bytes) = (0usize, 0usize);
     let max_chunk_bytes = MAX_GSO_SEGS * DGRAM_MAX;
+    let pidx = port & 63;
 
     for d in deliveries {
         let data = &payload[d.off..d.off + d.len];
-        let use_gso = sc.gso_ok[port & 63];
         let SocketAddr::V4(v4) = d.addr else {
             let (dr, by) = send_slice_portable(sock, d.addr, data);
             total_dropped += dr;
@@ -1389,21 +1403,27 @@ fn send_block_linux(
             sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(v4.ip().octets()) },
             sin_zero: [0; 8],
         };
-        let chunk_sz = if use_gso { max_chunk_bytes } else { DGRAM_MAX };
-        for chunk in data.chunks(chunk_sz) {
-            if sc.iovs.len() >= BATCH {
+        let mut off = 0usize;
+        while off < data.len() {
+            if sc.len >= BATCH {
                 let (dr, by) = flush_batch_linux(sock, port, sc);
                 total_dropped += dr;
                 total_bytes += by;
             }
-            let sgs = chunk.len().div_ceil(DGRAM_MAX);
-            sc.addrs.push(sa);
-            sc.iovs.push(libc::iovec { iov_base: chunk.as_ptr() as *mut _, iov_len: chunk.len() });
-            sc.segs.push(sgs);
-            sc.fallback.push((d.addr, chunk.as_ptr(), chunk.len()));
+            // Re-check `gso_ok` on every chunk so mid-delivery fallback never queues > 1400B!
+            let chunk_sz = if sc.gso_ok[pidx] { max_chunk_bytes } else { DGRAM_MAX };
+            let end = (off + chunk_sz).min(data.len());
+            let chunk = &data[off..end];
+            let i = sc.len;
+            sc.addrs[i] = sa;
+            sc.iovs[i] = libc::iovec { iov_base: chunk.as_ptr() as *mut _, iov_len: chunk.len() };
+            sc.segs[i] = chunk.len().div_ceil(DGRAM_MAX);
+            sc.fallback[i] = (d.addr, chunk.as_ptr(), chunk.len());
+            sc.len = i + 1;
+            off = end;
         }
     }
-    if !sc.iovs.is_empty() {
+    if sc.len > 0 {
         let (dr, by) = flush_batch_linux(sock, port, sc);
         total_dropped += dr;
         total_bytes += by;
@@ -1455,14 +1475,27 @@ impl<'a> DirectPacker<'a> {
         }
         self.seg_start = len;
         let (s, a, t, r) = self.hdr;
-        self.nrel_at = put_data_header(self.buf, s, a, t, r, self.segs as u8, 0);
+        let mut hdr = [0u8; DATA_HDR];
+        hdr[0] = K_DATA;
+        hdr[1..5].copy_from_slice(&s.to_le_bytes());
+        hdr[5..9].copy_from_slice(&a.to_le_bytes());
+        hdr[9..13].copy_from_slice(&t.to_le_bytes());
+        hdr[13..17].copy_from_slice(&r.to_le_bytes());
+        hdr[17] = self.segs as u8;
+        hdr[18] = 0;
+        // SAFETY: capacity >= `len + DGRAM_MAX` and `DATA_HDR < DGRAM_MAX`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(hdr.as_ptr(), self.buf.as_mut_ptr().add(len), DATA_HDR);
+            self.buf.set_len(len + DATA_HDR);
+        }
+        self.nrel_at = len + 19;
         self.n = 0;
         self.segs += 1;
     }
 
     #[inline(always)]
     fn room(&self) -> usize {
-        DGRAM_MAX - (self.buf.len() - self.seg_start)
+        DGRAM_MAX.saturating_sub(self.buf.len() - self.seg_start)
     }
 
     #[inline(always)]
@@ -1491,6 +1524,10 @@ impl<'a> DirectPacker<'a> {
     #[inline]
     fn rel(&mut self, seq: u32, body: &[u8]) {
         if self.overflow {
+            return;
+        }
+        if REL_HDR + body.len() > DGRAM_MAX - DATA_HDR {
+            self.overflow = true;
             return;
         }
         if REL_HDR + body.len() > self.room() && self.has_content() {
@@ -1914,5 +1951,17 @@ mod tests {
             deliv_before + 1,
             "must NOT flush block for non-due reliable backlog"
         );
+    }
+
+    #[test]
+    fn direct_packer_rejects_oversized_reliable_without_overflow() {
+        let mut slab = Vec::with_capacity(2 * DGRAM_MAX);
+        slab.extend_from_slice(&[0xAA; 16]);
+        let mut pk = DirectPacker::new(&mut slab, (9, 1, 5, 1));
+        let giant = vec![0x55u8; DGRAM_MAX]; // exceeds DGRAM_MAX - DATA_HDR - REL_HDR
+        pk.rel(1, &giant);
+        pk.tick_end(5, 0, 1.0, 2.0, 0, 0);
+        assert!(pk.finish().is_none(), "oversized reliable chunk must abort cleanly via overflow");
+        assert_eq!(slab.len(), 16, "aborted snapshot must truncate slab cleanly back to snap_start");
     }
 }

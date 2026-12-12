@@ -4,7 +4,7 @@
 # while preserving AWS ENA's default multi-queue `mq` qdisc.
 set -euo pipefail
 
-sysctl -w \
+sysctl -e -w \
   net.core.rmem_max=134217728 \
   net.core.wmem_max=134217728 \
   net.core.rmem_default=16777216 \
@@ -14,5 +14,6 @@ sysctl -w \
   net.core.netdev_budget=600 \
   net.core.netdev_budget_usecs=8000 \
   net.core.dev_weight=128 \
+  net.core.netdev_tstamp_prequeue=0 \
   net.ipv4.udp_mem="524288 1048576 2097152" \
   >/dev/null 2>&1 || true
