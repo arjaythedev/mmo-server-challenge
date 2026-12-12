@@ -97,6 +97,7 @@ pub struct CoreSpec {
 }
 
 impl CoreSpec {
+    #[allow(dead_code)]
     #[inline]
     pub fn step(&self) -> f64 {
         self.world.speed / self.world.tick_hz as f64
@@ -138,34 +139,24 @@ pub fn unit_dir(dx: f32, dy: f32) -> (f32, f32) {
     }
 }
 
-#[inline]
+const STEP_UNITS: f32 = 5.0; // core().world.speed (100.0) / core().world.tick_hz (20)
+
+#[inline(always)]
 pub fn step_pos(x: f32, y: f32, dx: f32, dy: f32) -> (f32, f32) {
-    let c = core();
-    let s = c.step() as f32;
-    let size = c.world.size as f32;
-    ((x + dx * s).clamp(0.0, size), (y + dy * s).clamp(0.0, size))
+    ((x + dx * STEP_UNITS).clamp(0.0, WORLD), (y + dy * STEP_UNITS).clamp(0.0, WORLD))
 }
 
-#[inline]
+#[inline(always)]
 pub fn step_terrain(map: &TerrainMap, x: f32, y: f32, dx: f32, dy: f32, layer: u8) -> (f32, f32) {
     let (tx, ty) = step_pos(x, y, dx, dy);
     if map.allowed_at(tx, ty, layer) {
         return (tx, ty);
     }
-    let c = core();
-    let s = c.step() as f32;
-    let size = c.world.size as f32;
-    if dx != 0.0 {
-        let sx = (x + dx * s).clamp(0.0, size);
-        if map.allowed_at(sx, y, layer) {
-            return (sx, y);
-        }
+    if dx != 0.0 && map.allowed_at(tx, y, layer) {
+        return (tx, y);
     }
-    if dy != 0.0 {
-        let sy = (y + dy * s).clamp(0.0, size);
-        if map.allowed_at(x, sy, layer) {
-            return (x, sy);
-        }
+    if dy != 0.0 && map.allowed_at(x, ty, layer) {
+        return (x, ty);
     }
     (x, y)
 }

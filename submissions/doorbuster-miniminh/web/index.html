@@ -819,10 +819,11 @@
         }
       }
       humanSnakes = nextHumans;
+      const ax = r.f32(), ay = r.f32();
       const no = r.u8();
       const orbs = [];
       for (let i = 0; i < no; i++) {
-        orbs.push({ id: r.u32(), x: r.f32(), y: r.f32(), val: r.u16(), kind: r.u8() });
+        orbs.push({ id: r.u32(), x: ax + r.i16(), y: ay + r.i16(), val: r.u16(), kind: r.u8() });
       }
       serverOrbs = orbs;
       if (r.left() >= 1) {
@@ -837,8 +838,8 @@
           boss.x = r.f32();
           boss.y = r.f32();
           boss.angle = r.f32();
-          boss.tx = r.f32();
-          boss.ty = r.f32();
+          boss.tx = boss.x + r.i16();
+          boss.ty = boss.y + r.i16();
           const bp = r.u8();
           const pts = [];
           for (let k = 0; k < bp; k++) {
@@ -857,13 +858,13 @@
         const nsh = r.left() >= 1 ? r.u8() : 0;
         const shots = [];
         for (let i = 0; i < nsh; i++) {
-          shots.push({ isBoss: r.u8() !== 0, x: r.f32(), y: r.f32() });
+          shots.push({ isBoss: r.u8() !== 0, x: ax + r.i16(), y: ay + r.i16() });
         }
         bossShots = shots;
         const nzn = r.left() >= 1 ? r.u8() : 0;
         const zones = [];
         for (let i = 0; i < nzn; i++) {
-          zones.push({ x: r.f32(), y: r.f32(), r: r.f32(), pct: r.u8() });
+          zones.push({ x: ax + r.i16(), y: ay + r.i16(), r: r.u8(), pct: r.u8() });
         }
         bossZones = zones;
       }

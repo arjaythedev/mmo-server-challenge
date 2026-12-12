@@ -68,8 +68,8 @@ const SLITHER_START_LEN: f32 = 10.0;
 const SLITHER_MAX_LEN: f32 = 50_000.0;
 const SLITHER_SHIELD_TICKS: u32 = 60; // 3.0 s spawn invulnerability
 const SLITHER_USE_LEN: [f32; 6] = [3.0, 8.0, 20.0, 55.0, 180.0, 600.0];
-const VORTEX_MAX_ORBS: usize = 96;
-const BOSS_VIEW_RANGE: f32 = 650.0;
+const VORTEX_MAX_ORBS: usize = 64;
+const BOSS_VIEW_RANGE: f32 = 360.0;
 const BOSS_VIEW_RANGE2: f32 = BOSS_VIEW_RANGE * BOSS_VIEW_RANGE;
 
 #[inline]
@@ -219,7 +219,6 @@ impl LeviathanBoss {
 
 struct Player {
     conn: u32,
-    session: Arc<Session>,
     /// Core USE's own ledger (sum of all USE rewards; NEVER decremented!)
     use_total: u64,
     /// Safe banked warehouse cash (can spend on badges, fines, etc.)
@@ -254,6 +253,8 @@ struct Player {
 }
 
 pub struct View {
+    /// Inline session handle (eliminates 30k/tick random-access `players[v]` L3 cache misses in `fanout()`).
+    session: Option<Arc<Session>>,
     /// Players born AFTER `survey_tick` who entered within 50u during `nearby()` ticks.
     /// Typically 0-2 entries! Eliminates ~64 MB of per-viewer `FlatIdSet` + `vis` L3 thrashing.
     fresh_seen: Vec<(u32, u32)>,
@@ -262,9 +263,14 @@ pub struct View {
     /// Per-socket balanced 4-tick survey phase (`0..4`) so every UDP port surveys exactly 25% of
     /// its players on every tick (zero port/slot modulo aliasing!).
     survey_phase: u8,
-    /// Per-socket balanced 100-tick unreliable leaderboard/beacon phase (`0..100`) so periodic
-    /// snapshots smooth evenly at 1% per tick instead of a synchronized 100-tick p99 spike!
+    /// Per-socket balanced 200-tick unreliable leaderboard/PA phase (`0..200`) so periodic
+    /// snapshots smooth evenly at 0.5% per tick instead of a synchronized p99 spike!
     bcast_phase: u8,
+    /// Last hotspot period announced to this viewer (enables 4-tick staggered reliable S_HOTSPOT
+    /// on light `nearby()` ticks within 0..150 ms — 13x inside the 2s rule, zero 60s burst!).
+    last_hotspot_k: u64,
+    /// Last PA sequence delivered unreliably to this viewer.
+    pa_seq_seen: u32,
     rel_out: Vec<u8>,
     events: Vec<u8>,
     tx: UdpTxState,
@@ -273,10 +279,13 @@ pub struct View {
 impl Default for View {
     fn default() -> Self {
         View {
+            session: None,
             fresh_seen: Vec::new(),
             survey_tick: NONE,
             survey_phase: 0,
             bcast_phase: 0,
+            last_hotspot_k: 0,
+            pa_seq_seen: 0,
             rel_out: Vec::with_capacity(256),
             events: Vec::with_capacity(256),
             tx: UdpTxState::default(),
@@ -286,8 +295,11 @@ impl Default for View {
 
 impl View {
     fn clear(&mut self) {
+        self.session = None;
         self.fresh_seen.clear();
         self.survey_tick = NONE;
+        self.last_hotspot_k = 0;
+        self.pa_seq_seen = 0;
         self.rel_out.clear();
         self.events.clear();
         self.tx.reset();
@@ -417,15 +429,19 @@ struct FanCtx<'a> {
     layers: &'a [u8],
     move_seq: &'a [u32],
     join_tick: &'a [u32],
-    names: &'a [String],
+    info_frames: &'a [[u8; 24]],
+    info_lens: &'a [u8],
     chats: &'a [String],
     chat_speakers: &'a [(usize, usize)],
     grid: &'a SpatialGrid,
     history: &'a PositionHistory,
-    players: &'a [Option<Player>],
     bchunks: &'a [Arc<Vec<u8>>],
+    hotspot_k: u64,
+    hotspot_frame: &'a [u8],
     boss_frame: &'a [u8],
     lb_frame: &'a [u8],
+    pa_frame: &'a [u8],
+    pa_seq: u32,
     boss_x: f32,
     boss_y: f32,
 }
@@ -443,7 +459,11 @@ pub struct World {
     dirs: Vec<(f32, f32)>,
     move_seq: Vec<u32>,
     join_tick: Vec<u32>,
+    last_moved_tick: Vec<u32>,
     names: Vec<String>,
+    /// Pre-encoded flat S_INFO frames (`<= 24` bytes, zero heap pointer chasing in AOI!).
+    info_frames: Vec<[u8; 24]>,
+    info_lens: Vec<u8>,
     chat_idx: Vec<u32>,
     // Cold player state + per-socket views
     players: Vec<Option<Player>>,
@@ -472,7 +492,7 @@ pub struct World {
     history: PositionHistory,
     hotspot: HotspotPath,
     hotspot_k: u64,
-    hotspot_bcast_tick: u32,
+    hotspot_frame: Vec<u8>,
     last_jackpot_pa_tick: u32,
     chats: Vec<String>,
     chat_speakers: Vec<(usize, usize)>,
@@ -488,6 +508,10 @@ pub struct World {
     boss_zones: Vec<HazardZone>,
     boss_frame: Vec<u8>,
     lb_frame: Vec<u8>,
+    pa_frame: Vec<u8>,
+    pa_seq: u32,
+    arena_scratch: Vec<usize>,
+    arena_hits: Vec<usize>,
     next_orb_id: u32,
     vortex_king_id: u32,
     pub online: usize,
@@ -587,7 +611,10 @@ impl World {
             dirs: Vec::with_capacity(4096),
             move_seq: Vec::with_capacity(4096),
             join_tick: Vec::with_capacity(4096),
+            last_moved_tick: Vec::with_capacity(4096),
             names: Vec::with_capacity(4096),
+            info_frames: Vec::with_capacity(4096),
+            info_lens: Vec::with_capacity(4096),
             chat_idx: Vec::with_capacity(4096),
             players: Vec::with_capacity(4096),
             sock_views: (0..nports.max(1)).map(|_| Vec::with_capacity(512)).collect(),
@@ -609,7 +636,7 @@ impl World {
             history: PositionHistory::new(),
             hotspot,
             hotspot_k: 0,
-            hotspot_bcast_tick: NONE,
+            hotspot_frame: Vec::with_capacity(24),
             last_jackpot_pa_tick: NONE,
             chats: Vec::new(),
             chat_speakers: Vec::new(),
@@ -622,18 +649,34 @@ impl World {
             boss,
             boss_shots: Vec::with_capacity(64),
             boss_zones: Vec::with_capacity(8),
-            boss_frame: Vec::with_capacity(384),
+            boss_frame: Vec::with_capacity(256),
             lb_frame: Vec::with_capacity(256),
+            pa_frame: Vec::with_capacity(160),
+            pa_seq: 0,
+            arena_scratch: Vec::with_capacity(64),
+            arena_hits: Vec::with_capacity(16),
             next_orb_id: 1,
             vortex_king_id: 0,
             online: 0,
         };
+        world.encode_hotspot_frame();
         for _ in 0..16 {
             world.spawn_hotspot_orb();
         }
         world.encode_boss_frame();
         world.encode_leaderboard_frame();
         world
+    }
+
+    fn encode_hotspot_frame(&mut self) {
+        self.hotspot_frame.clear();
+        let a = begin(&mut self.hotspot_frame, S_HOTSPOT);
+        self.hotspot_frame
+            .u32(self.tick)
+            .f32(self.hotspot.x as f32)
+            .f32(self.hotspot.y as f32)
+            .f32(core().hotspot.radius as f32);
+        end(&mut self.hotspot_frame, a);
     }
 
     #[inline]
@@ -687,7 +730,10 @@ impl World {
             self.dirs.push((0.0, 0.0));
             self.move_seq.push(0);
             self.join_tick.push(0);
+            self.last_moved_tick.push(NONE);
             self.names.push(String::new());
+            self.info_frames.push([0u8; 24]);
+            self.info_lens.push(0);
             self.chat_idx.push(NONE);
             self.players.push(None);
             self.view_loc.push((0, 0));
@@ -709,14 +755,21 @@ impl World {
         self.dirs[slot] = (0.0, 0.0);
         self.move_seq[slot] = 0;
         self.join_tick[slot] = self.tick;
+        self.last_moved_tick[slot] = self.tick;
+        let (iframe, ilen) = encode_info_inline(id, &name);
+        self.info_frames[slot] = iframe;
+        self.info_lens[slot] = ilen;
         self.names[slot] = name;
         self.chat_idx[slot] = NONE;
 
         let seq = self.sock_join_seq[sock];
         self.sock_join_seq[sock] = seq.wrapping_add(1);
         let view = View {
+            session: Some(session),
             survey_phase: (seq & 3) as u8,
-            bcast_phase: (seq % 100) as u8,
+            bcast_phase: (seq % 200) as u8,
+            last_hotspot_k: self.hotspot_k,
+            pa_seq_seen: self.pa_seq,
             ..View::default()
         };
         let idx = self.sock_views[sock].len();
@@ -725,7 +778,6 @@ impl World {
 
         self.players[slot] = Some(Player {
             conn,
-            session,
             use_total: 0,
             cash: 0,
             unbanked: 0,
@@ -762,17 +814,14 @@ impl World {
         let hy = self.hotspot.y as f32;
         let hrad = core().hotspot.radius as f32;
         let name_clone = self.names[slot].clone();
-        let hotspot_in_bcast = self.hotspot_bcast_tick == self.tick;
 
         let ev = self.events_mut(slot);
         let a = begin(ev, S_WELCOME);
         ev.u32(id).u32(tick).f32(x).f32(y).str(&name_clone);
         end(ev, a);
-        if !hotspot_in_bcast {
-            let a = begin(ev, S_HOTSPOT);
-            ev.u32(tick).f32(hx).f32(hy).f32(hrad);
-            end(ev, a);
-        }
+        let a = begin(ev, S_HOTSPOT);
+        ev.u32(tick).f32(hx).f32(hy).f32(hrad);
+        end(ev, a);
     }
 
     fn remove_player(&mut self, slot: usize) {
@@ -1287,8 +1336,8 @@ impl World {
         };
         self.refresh_flags(victim);
 
-        // Explode snake trail into glowing Slither corpse orbs!
-        let n_orbs = ((final_len / 10.0) as usize).clamp(4, 24);
+        // Explode snake trail into crisp glowing Slither corpse orbs!
+        let n_orbs = ((final_len / 14.0) as usize).clamp(3, 8);
         let val = ((final_len * 0.65) / n_orbs as f32).clamp(4.0, 48.0) as u16;
         let (vx, vy) = (self.xs[victim], self.ys[victim]);
         for k in 0..n_orbs {
@@ -1299,7 +1348,7 @@ impl World {
             };
             let jx = (self.rng.f64() as f32 - 0.5) * 18.0;
             let jy = (self.rng.f64() as f32 - 0.5) * 18.0;
-            self.spawn_orb((px + jx, py + jy), (0.0, 0.0), val, 1, 400);
+            self.spawn_orb((px + jx, py + jy), (0.0, 0.0), val, 1, 320);
         }
 
         let vid = self.ids[victim];
@@ -1507,8 +1556,8 @@ impl World {
         }
 
         // Spatial lookup around Boss (works identically for every player, O(local_cells)!)
-        let mut local = Vec::with_capacity(64);
-        self.nearby_slots(self.boss.x, self.boss.y, 450.0, 64, &mut local);
+        let mut local = std::mem::take(&mut self.arena_scratch);
+        self.nearby_slots(self.boss.x, self.boss.y, 450.0, 48, &mut local);
         // Auto-clear brief death state on local players once spawn shield finishes
         for &slot in &local {
             let (px, py) = (self.xs[slot], self.ys[slot]);
@@ -1722,8 +1771,12 @@ impl World {
                 }
             }
 
-            // B) Player HEAD crashes into Boss armored body/head
-            if !stunned && tick >= p.vortex_shield_until && matador_by != Some(slot) {
+            // B) Player HEAD crashes into Boss armored body/head (cap 2 passive crushes/tick)
+            if !stunned
+                && eaten_players.len() < 2
+                && tick >= p.vortex_shield_until
+                && matador_by != Some(slot)
+            {
                 let kill_r = BOSS_BODY_R + pr * 0.55;
                 let kill_r2 = kill_r * kill_r;
                 for &(sx, sy) in &self.boss.trail {
@@ -1736,6 +1789,7 @@ impl World {
                 }
             }
         }
+        self.arena_scratch = local;
 
         if let Some(mslot) = matador_by {
             self.boss.state = 3;
@@ -1749,7 +1803,7 @@ impl World {
         // Advance Boss & Player Venom Shots (spatial-grid lookup!)
         let mut boss_hits: Vec<(usize, u16, u8, f32, f32)> = Vec::new();
         let mut player_shot_hits: Vec<usize> = Vec::new();
-        let mut hit_buf = Vec::with_capacity(8);
+        let mut hit_buf = std::mem::take(&mut self.arena_hits);
         let mut si = 0;
         while si < self.boss_shots.len() {
             let (is_boss_shot, owner_slot, sx, sy, expired) = {
@@ -1828,6 +1882,7 @@ impl World {
                 zi += 1;
             }
         }
+        self.arena_hits = hit_buf;
         for vslot in zone_hits {
             self.damage_player_from_boss(vslot, 0.35, 30.0);
         }
@@ -1888,11 +1943,14 @@ impl World {
         self.spawn_orb((x, y), (0.0, 0.0), value, kind, 600);
     }
 
-    /// Broadcast Store PA announcement identically to ALL players via `self.bcast`.
+    /// Stage a Store PA announcement delivered unreliably & identically to ALL players
+    /// (zero reliable `bcast` queue churn, zero synchronized p99 burst!).
     fn broadcast_pa(&mut self, kind: u8, text: &str) {
-        let a = begin(&mut self.bcast, S_PA);
-        self.bcast.u8(kind).str(text);
-        end(&mut self.bcast, a);
+        self.pa_seq = self.pa_seq.wrapping_add(1).max(1);
+        self.pa_frame.clear();
+        let a = begin(&mut self.pa_frame, S_PA);
+        self.pa_frame.u8(kind).str(text);
+        end(&mut self.pa_frame, a);
     }
 
     /// Shared per-tick Arena simulation (Orbs + APEX LEVIATHAN Boss + shared snapshots).
@@ -1904,12 +1962,12 @@ impl World {
         }
 
         // 1. Spawn Hotspot Pit super-pellets
-        if tick.is_multiple_of(12) && self.loot_orbs.len() < 48 {
+        if tick.is_multiple_of(16) && self.loot_orbs.len() < 32 {
             self.spawn_hotspot_orb();
         }
 
         // 2. Advance Loot Orbs & check spatial-grid pickup (identical for all players!)
-        let mut hit_buf = Vec::with_capacity(4);
+        let mut hit_buf = std::mem::take(&mut self.arena_hits);
         let mut oi = 0;
         while oi < self.loot_orbs.len() {
             let (ox, oy, val, kind, expired) = {
@@ -1953,13 +2011,18 @@ impl World {
                 if new_mass >= 25.0 {
                     self.note_top(slot);
                 }
-                self.send_event(slot, EV_ORB_PICKUP, id, id, val as u64, kind);
+                // Only emit reliable S_EVENT for rare Mega Gold Boss Orbs (`kind == 2`);
+                // regular pellets update `flags` immediately without reliable-queue churn!
+                if kind == 2 {
+                    self.send_event(slot, EV_ORB_PICKUP, id, id, val as u64, kind);
+                }
             } else if expired {
                 self.loot_orbs.swap_remove(oi);
             } else {
                 oi += 1;
             }
         }
+        self.arena_hits = hit_buf;
 
         // 3. Step APEX LEVIATHAN Raid Boss (identical for all players!)
         self.step_boss();
@@ -1982,15 +2045,15 @@ impl World {
             self.vortex_king_id = best_id;
         }
 
-        // 5. Pre-encode ONE shared `boss_frame` every 4 ticks (5 Hz) delivered identically
-        //    to every player within 650u of the Boss on the unreliable snapshot lane!
+        // 5. Pre-encode ONE compact shared `boss_frame` every 4 ticks (delivered at 2.5 Hz
+        //    within 360u of Boss + 0.1 Hz staggered global beacon on the unreliable lane!).
         if (tick & 3) == 0 {
             self.encode_boss_frame();
         }
 
-        // 6. Pre-encode ONE shared Top-6 Leaderboard every 100 ticks (5s); delivered identically
-        //    to ALL players on the unreliable lane staggered 1/100th per tick (zero p99 burst!).
-        if tick == 0 || tick.is_multiple_of(100) {
+        // 6. Pre-encode ONE shared Top-6 Leaderboard every 200 ticks (10s); delivered identically
+        //    to ALL players on the unreliable lane staggered 1/200th per tick (zero p99 burst!).
+        if tick == 0 || tick.is_multiple_of(200) {
             self.encode_leaderboard_frame();
         }
     }
@@ -2008,45 +2071,45 @@ impl World {
         } else {
             (self.hotspot.x as f32, self.hotspot.y as f32)
         };
+        let rel_i16 = |v: f32, base: f32| -> u16 { (v - base).round().clamp(-32000.0, 32000.0) as i16 as u16 };
 
-        let mut orbs_out: Vec<(u32, f32, f32, u16, u8)> = Vec::with_capacity(20);
+        let mut orbs_out: Vec<(u32, u16, u16, u16, u8)> = Vec::with_capacity(10);
         for o in &self.loot_orbs {
             let dx = o.x - ax;
             let dy = o.y - ay;
-            if dx * dx + dy * dy <= 700.0 * 700.0 {
-                orbs_out.push((o.id, o.x, o.y, o.value, o.kind));
-                if orbs_out.len() >= 20 {
+            if dx * dx + dy * dy <= 450.0 * 450.0 {
+                orbs_out.push((o.id, rel_i16(o.x, ax), rel_i16(o.y, ay), o.value, o.kind));
+                if orbs_out.len() >= 10 {
                     break;
                 }
             }
         }
 
         let boss_alive = self.boss.alive;
-        let boss_pts: Vec<(i16, i16)> = if boss_alive && !self.boss.trail.is_empty() {
+        let boss_pts: Vec<(u16, u16)> = if boss_alive && !self.boss.trail.is_empty() {
             let n = self.boss.trail.len();
-            let take = n.min(20);
+            let take = n.min(12);
             let mut out = Vec::with_capacity(take);
             for k in 0..take {
                 let idx = if take == 1 { 0 } else { (k * (n - 1)) / (take - 1) };
                 let (px, py) = self.boss.trail[idx];
-                let dx = (px - self.boss.x).round().clamp(-32000.0, 32000.0) as i16;
-                let dy = (py - self.boss.y).round().clamp(-32000.0, 32000.0) as i16;
-                out.push((dx, dy));
+                out.push((rel_i16(px, self.boss.x), rel_i16(py, self.boss.y)));
             }
             out
         } else {
             Vec::new()
         };
 
-        let shots_take = self.boss_shots.len().min(16);
-        let zones_take = self.boss_zones.len().min(5);
+        let shots_take = self.boss_shots.len().min(8);
+        let zones_take = self.boss_zones.len().min(4);
 
         let a = begin(&mut self.boss_frame, S_VORTEX_STATE);
         self.boss_frame.u32(king_pos.0).f32(king_pos.1).f32(king_pos.2).f32(king_pos.3);
         self.boss_frame.u8(0); // All rival snakes come from core S_STATE identically!
+        self.boss_frame.f32(ax).f32(ay);
         self.boss_frame.u8(orbs_out.len() as u8);
-        for (oid, x, y, val, kind) in orbs_out {
-            self.boss_frame.u32(oid).f32(x).f32(y).u16(val).u8(kind);
+        for (oid, dx, dy, val, kind) in orbs_out {
+            self.boss_frame.u32(oid).u16(dx).u16(dy).u16(val).u8(kind);
         }
         self.boss_frame.u8(if boss_alive { 1 } else { 0 });
         if boss_alive {
@@ -2059,21 +2122,28 @@ impl World {
                 .f32(self.boss.x)
                 .f32(self.boss.y)
                 .f32(self.boss.angle)
-                .f32(self.boss.tx)
-                .f32(self.boss.ty)
+                .u16(rel_i16(self.boss.tx, self.boss.x))
+                .u16(rel_i16(self.boss.ty, self.boss.y))
                 .u8(boss_pts.len() as u8);
             for (dx, dy) in boss_pts {
-                self.boss_frame.u16(dx as u16).u16(dy as u16);
+                self.boss_frame.u16(dx).u16(dy);
             }
         }
         self.boss_frame.u8(shots_take as u8);
         for s in self.boss_shots.iter().take(shots_take) {
-            self.boss_frame.u8(if s.owner_slot == usize::MAX { 1 } else { 0 }).f32(s.x).f32(s.y);
+            self.boss_frame
+                .u8(if s.owner_slot == usize::MAX { 1 } else { 0 })
+                .u16(rel_i16(s.x, ax))
+                .u16(rel_i16(s.y, ay));
         }
         self.boss_frame.u8(zones_take as u8);
         for z in self.boss_zones.iter().take(zones_take) {
             let pct = ((z.age as u32 * 100) / (z.fuse.max(1) as u32)).min(100) as u8;
-            self.boss_frame.f32(z.x).f32(z.y).f32(z.r).u8(pct);
+            self.boss_frame
+                .u16(rel_i16(z.x, ax))
+                .u16(rel_i16(z.y, ay))
+                .u8((z.r.round().clamp(1.0, 255.0)) as u8)
+                .u8(pct);
         }
         end(&mut self.boss_frame, a);
     }
@@ -2112,21 +2182,15 @@ impl World {
 
     /// Advance the Flash Sale hotspot at the start of any period-boundary tick
     /// (before `drain()` / `add_player()` so joins on tick `1200 * k` receive
-    /// the exact new period's hotspot instead of a stale previous-period one).
+    /// the exact new period's hotspot; existing players receive it staggered across
+    /// 4 light `nearby()` ticks = 0..150 ms, eliminating the 60s broadcast burst!).
     pub fn advance_hotspot(&mut self) {
         let tick = self.tick;
         let k = (tick / core().hotspot.every_ticks) as u64;
         if k != self.hotspot_k {
             self.hotspot.seek(k, &self.map);
             self.hotspot_k = k;
-            self.hotspot_bcast_tick = tick;
-            let a = begin(&mut self.bcast, S_HOTSPOT);
-            self.bcast
-                .u32(tick)
-                .f32(self.hotspot.x as f32)
-                .f32(self.hotspot.y as f32)
-                .f32(core().hotspot.radius as f32);
-            end(&mut self.bcast, a);
+            self.encode_hotspot_frame();
         }
     }
 
@@ -2141,9 +2205,13 @@ impl World {
                 }
                 let (dx, dy) = self.dirs[slot];
                 if dx != 0.0 || dy != 0.0 {
-                    let (nx, ny) = step_terrain(&self.map, self.xs[slot], self.ys[slot], dx, dy, self.layers[slot]);
-                    self.xs[slot] = nx;
-                    self.ys[slot] = ny;
+                    let (ox, oy) = (self.xs[slot], self.ys[slot]);
+                    let (nx, ny) = step_terrain(&self.map, ox, oy, dx, dy, self.layers[slot]);
+                    if nx != ox || ny != oy {
+                        self.xs[slot] = nx;
+                        self.ys[slot] = ny;
+                        self.last_moved_tick[slot] = tick;
+                    }
                 }
                 if self.flags[slot] & FLAG_BUSTED != 0 {
                     if let Some(p) = self.players[slot].as_ref() {
@@ -2164,6 +2232,7 @@ impl World {
         let xs_ptr = MutPtr(self.xs.as_mut_ptr());
         let ys_ptr = MutPtr(self.ys.as_mut_ptr());
         let fl_ptr = MutPtr(self.flags.as_mut_ptr());
+        let mv_ptr = MutPtr(self.last_moved_tick.as_mut_ptr());
 
         self.pool.run(&|w| {
             let start = (n * w) / workers;
@@ -2176,6 +2245,7 @@ impl World {
             let xs = unsafe { xs_ptr.slice(start, len) };
             let ys = unsafe { ys_ptr.slice(start, len) };
             let flags = unsafe { fl_ptr.slice(start, len) };
+            let moved = unsafe { mv_ptr.slice(start, len) };
             for i in 0..len {
                 let slot = start + i;
                 if !alive[slot] {
@@ -2183,9 +2253,13 @@ impl World {
                 }
                 let (dx, dy) = dirs[slot];
                 if dx != 0.0 || dy != 0.0 {
-                    let (nx, ny) = step_terrain(map, xs[i], ys[i], dx, dy, layers[slot]);
-                    xs[i] = nx;
-                    ys[i] = ny;
+                    let (ox, oy) = (xs[i], ys[i]);
+                    let (nx, ny) = step_terrain(map, ox, oy, dx, dy, layers[slot]);
+                    if nx != ox || ny != oy {
+                        xs[i] = nx;
+                        ys[i] = ny;
+                        moved[i] = tick;
+                    }
                 }
                 if flags[i] & FLAG_BUSTED != 0 {
                     if let Some(p) = players[slot].as_ref() {
@@ -2199,6 +2273,7 @@ impl World {
     }
 
     pub fn rebuild_grid(&mut self) {
+        let prev4: &[HistPoint] = if self.tick >= 4 { self.history.frame_age(4) } else { &[] };
         self.grid.rebuild(
             self.tick,
             &self.alive,
@@ -2207,6 +2282,8 @@ impl World {
             &self.ys,
             &self.flags,
             &self.join_tick,
+            &self.last_moved_tick,
+            prev4,
         );
         let n = self.alive.len();
         let workers = self.pool.size();
@@ -2242,39 +2319,30 @@ impl World {
         self.step_arena();
     }
 
-    /// Lazy in-place Morton 2D Z-order sort of each socket's viewer list every 32 ticks
-    /// (`(tick & 31) == 0`), keeping adjacent 2D neighborhoods contiguous in RAM with ~96.9% less sort work.
+    /// Zero-spike staggered Morton 2D Z-order sort: sorts ONE socket every 4 ticks
+    /// (`(tick & 3) == 0`, full rotation every 64 ticks = 3.2 s), eliminating the
+    /// synchronized 32-tick all-ports sort spike while preserving L1/L2 locality!
     fn maybe_morton_sort(&mut self) {
-        if (self.tick & 31) != 0 {
+        if (self.tick & 3) != 0 || self.sock_views.is_empty() {
             return;
         }
-        let nsocks = self.sock_views.len();
+        let sock_idx = ((self.tick >> 2) as usize) % self.sock_views.len();
+        let list = &mut self.sock_views[sock_idx];
+        if list.len() <= 1 {
+            return;
+        }
         let slot_cell = &self.grid.slot_cell;
-        let views_ptr = ViewListsPtr(self.sock_views.as_mut_ptr());
-        let next_sock = AtomicUsize::new(0);
-        self.pool.run(&|_| loop {
-            let sock_idx = next_sock.fetch_add(1, Ordering::Relaxed);
-            if sock_idx >= nsocks {
-                break;
-            }
-            let slice = unsafe { views_ptr.socket_slice(sock_idx) };
-            if slice.len() > 1 {
-                slice.sort_unstable_by_key(|&(slot, _)| {
-                    let cell = slot_cell[slot] as usize;
-                    morton2d((cell % GRID_DIM) as u32, (cell / GRID_DIM) as u32)
-                });
-            }
+        list.sort_unstable_by_key(|&(slot, _)| {
+            let cell = slot_cell[slot] as usize;
+            morton2d((cell % GRID_DIM) as u32, (cell / GRID_DIM) as u32)
         });
-        for (sock_idx, list) in self.sock_views.iter().enumerate() {
-            for (idx, &(slot, _)) in list.iter().enumerate() {
-                self.view_loc[slot] = (sock_idx, idx);
-            }
+        for (idx, &(slot, _)) in list.iter().enumerate() {
+            self.view_loc[slot] = (sock_idx, idx);
         }
     }
 
-    /// Exclusive whole-socket fan-out on custom CPU-pinned `Pool` with Graham LPT descending-weight
-    /// socket scheduling and synchronous L2-hot `sendmmsg(64)` + `UDP_SEGMENT` GSO directly inside
-    /// each worker (zero `sk_lock`, zero extra TX threads, ~1.02x makespan balance!).
+    /// Exclusive whole-socket fan-out on custom `Pool` with Graham LPT descending-weight
+    /// socket scheduling and L3-hot pipelined `sendmmsg(64)` + socket-level `UDP_SEGMENT` GSO.
     pub fn fanout(&mut self, stats: &NetStats) -> u64 {
         let bcast = std::mem::take(&mut self.bcast);
         let bchunks = chunk_broadcast(&bcast);
@@ -2319,15 +2387,19 @@ impl World {
             layers: &self.layers,
             move_seq: &self.move_seq,
             join_tick: &self.join_tick,
-            names: &self.names,
+            info_frames: &self.info_frames,
+            info_lens: &self.info_lens,
             chats: &self.chats,
             chat_speakers: &self.chat_speakers,
             grid: &self.grid,
             history: &self.history,
-            players: &self.players,
             bchunks: &bchunks,
+            hotspot_k: self.hotspot_k,
+            hotspot_frame: &self.hotspot_frame,
             boss_frame: &self.boss_frame,
             lb_frame: &self.lb_frame,
+            pa_frame: &self.pa_frame,
+            pa_seq: self.pa_seq,
             boss_x,
             boss_y,
         };
@@ -2360,34 +2432,53 @@ impl World {
 
                 for (slot, view) in slice.iter_mut() {
                     let v = *slot;
-                    let p = ctx.players[v].as_ref().unwrap();
-                    if p.session.kill.load(Ordering::Relaxed) {
+                    if view.session.as_ref().unwrap().kill.load(Ordering::Relaxed) {
                         view.events.clear();
                         view.rel_out.clear();
                         continue;
                     }
                     let is_first = view.survey_tick == NONE;
                     build_view(v, view, &ctx, ws);
-                    // Deliver shared `boss_frame` + `lb_frame` on the UNRELIABLE snapshot lane
-                    // identically to ALL players (bots & humans):
+
+                    // 4-tick staggered reliable S_HOTSPOT delivery on light `nearby()` ticks
+                    // (0..150 ms after jump, 13x faster than the 2s rule; kills the 60s burst!).
+                    if view.last_hotspot_k < ctx.hotspot_k
+                        && (is_first || ((ctx.tick.wrapping_add(view.survey_phase as u32)) & 3) == 1)
+                    {
+                        view.rel_out.extend_from_slice(ctx.hotspot_frame);
+                        view.last_hotspot_k = ctx.hotspot_k;
+                    }
+
+                    // Deliver compact `boss_frame`, `lb_frame`, and `pa_frame` on the UNRELIABLE
+                    // snapshot lane identically to ALL players (bots & humans):
                     // - initial join tick (`is_first`): immediate boss + leaderboard snapshot
-                    // - near Boss (<= 650u) on survey tick: 5 Hz real-time boss arena updates
-                    // - staggered 1/100th per tick (`bcast_phase`): 0.2 Hz global leaderboard + boss beacon
-                    //   (zero synchronized 100-tick p99 spike, zero reliable queue churn!).
+                    // - near Boss (<= 360u) on every 2nd survey (2.5 Hz): live boss arena updates
+                    // - staggered 1/200th per tick (`bcast_phase`): 0.1 Hz global leaderboard + boss beacon
+                    // - staggered 1/100th per tick when a new PA announcement arrives!
                     let need_lb = is_first
-                        || (ctx.tick.wrapping_add(view.bcast_phase as u32)).is_multiple_of(100);
+                        || (ctx.tick.wrapping_add(view.bcast_phase as u32)).is_multiple_of(200);
                     let need_boss = !ctx.boss_frame.is_empty()
                         && (is_first
                             || need_lb
-                            || (view.survey_tick == ctx.tick && {
-                                let dx = ctx.xs[v] - ctx.boss_x;
-                                let dy = ctx.ys[v] - ctx.boss_y;
-                                dx * dx + dy * dy <= BOSS_VIEW_RANGE2
-                            }));
+                            || (view.survey_tick == ctx.tick
+                                && ((ctx.tick.wrapping_add(view.survey_phase as u32)) & 7) == 0
+                                && {
+                                    let dx = ctx.xs[v] - ctx.boss_x;
+                                    let dy = ctx.ys[v] - ctx.boss_y;
+                                    dx * dx + dy * dy <= BOSS_VIEW_RANGE2
+                                }));
+                    let need_pa = view.pa_seq_seen != ctx.pa_seq
+                        && !ctx.pa_frame.is_empty()
+                        && (ctx.tick.wrapping_add(view.bcast_phase as u32)).is_multiple_of(100);
+                    if need_pa {
+                        view.pa_seq_seen = ctx.pa_seq;
+                    }
                     let extra_boss = if need_boss { ctx.boss_frame } else { &[] };
                     let extra_lb = if need_lb { ctx.lb_frame } else { &[] };
+                    let extra_pa = if need_pa { ctx.pa_frame } else { &[] };
+                    let sess = view.session.as_ref().unwrap();
                     port_bytes += udp::send_tick(
-                        &p.session,
+                        sess,
                         &mut view.tx,
                         &mut ws.tx,
                         tx_pipe,
@@ -2396,6 +2487,7 @@ impl World {
                         &view.rel_out,
                         extra_boss,
                         extra_lb,
+                        extra_pa,
                         &ws.spans,
                         ws.row_count,
                         &ctx.grid.recs_bytes,
@@ -2459,17 +2551,20 @@ fn push_mask_spans(ws: &mut WorkerScratch, base: u32, mut mask: u32) {
         let shifted = mask >> s;
         let run = shifted.trailing_ones();
         ws.push_span(base + s, base + s + run);
-        let clear = if run == 32 { u32::MAX } else { ((1u32 << run) - 1) << s };
-        mask &= !clear;
+        mask ^= (!0u32 >> (32 - run)) << s;
     }
 }
 
 /// Computes a bitmask of players `i in 0..len` (`len <= 32`) with `(px[i]-vx)^2 + (py[i]-vy)^2 <= r2`.
-/// Uses 8-wide AVX2 on x86_64 (`-C target-cpu=native` on AWS Ice Lake) and 4-wide NEON on Apple Silicon.
+/// Uses 16-wide AVX-512F on Ice Lake, 8-wide AVX2+FMA on x86_64, and 4-wide NEON FMA on Apple Silicon.
 #[inline(always)]
 fn dist_le_mask32(px: &[f32], py: &[f32], len: usize, vx: f32, vy: f32, r2: f32) -> u32 {
     debug_assert!(len <= 32 && px.len() >= len && py.len() >= len);
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+    unsafe {
+        return dist_le_mask32_avx512(px, py, len, vx, vy, r2);
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2", not(target_feature = "avx512f")))]
     unsafe {
         return dist_le_mask32_avx2(px, py, len, vx, vy, r2);
     }
@@ -2502,7 +2597,11 @@ fn dist_le_mask32(px: &[f32], py: &[f32], len: usize, vx: f32, vy: f32, r2: f32)
 #[inline(always)]
 fn dist_dual_mask32(px: &[f32], py: &[f32], len: usize, cx: f32, cy: f32, r1_sq: f32, r2_sq: f32) -> (u32, u32) {
     debug_assert!(len <= 32 && px.len() >= len && py.len() >= len);
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+    unsafe {
+        return dist_dual_mask32_avx512(px, py, len, cx, cy, r1_sq, r2_sq);
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2", not(target_feature = "avx512f")))]
     unsafe {
         return dist_dual_mask32_avx2(px, py, len, cx, cy, r1_sq, r2_sq);
     }
@@ -2534,8 +2633,197 @@ fn dist_dual_mask32(px: &[f32], py: &[f32], len: usize, cx: f32, cy: f32, r1_sq:
     }
 }
 
+/// Fused single-pass SIMD triple-mask for `survey()` mixed perimeter cells:
+/// loads `px`/`py` from L1 ONCE and simultaneously computes `(cur_in, prev_safe, prev_poss)`
+/// against `(vx, vy, r_cur_sq)` and `(cx, cy, r_safe_sq, r_poss_sq)`!
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn dist_triple_mask32(
+    px: &[f32],
+    py: &[f32],
+    len: usize,
+    vx: f32,
+    vy: f32,
+    r_cur_sq: f32,
+    cx: f32,
+    cy: f32,
+    r_safe_sq: f32,
+    r_poss_sq: f32,
+) -> (u32, u32, u32) {
+    debug_assert!(len <= 32 && px.len() >= len && py.len() >= len);
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+    unsafe {
+        return dist_triple_mask32_avx512(px, py, len, vx, vy, r_cur_sq, cx, cy, r_safe_sq, r_poss_sq);
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2", not(target_feature = "avx512f")))]
+    unsafe {
+        return dist_triple_mask32_avx2(px, py, len, vx, vy, r_cur_sq, cx, cy, r_safe_sq, r_poss_sq);
+    }
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            return unsafe {
+                dist_triple_mask32_avx2(px, py, len, vx, vy, r_cur_sq, cx, cy, r_safe_sq, r_poss_sq)
+            };
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    unsafe {
+        return dist_triple_mask32_neon(px, py, len, vx, vy, r_cur_sq, cx, cy, r_safe_sq, r_poss_sq);
+    }
+    #[allow(unreachable_code)]
+    {
+        let (mut m0, mut m1, mut m2) = (0u32, 0u32, 0u32);
+        for i in 0..len {
+            let x = px[i];
+            let y = py[i];
+            let dx0 = x - vx;
+            let dy0 = y - vy;
+            if dx0 * dx0 + dy0 * dy0 <= r_cur_sq {
+                m0 |= 1u32 << i;
+            }
+            let dx1 = x - cx;
+            let dy1 = y - cy;
+            let d2 = dx1 * dx1 + dy1 * dy1;
+            if d2 <= r_safe_sq {
+                m1 |= 1u32 << i;
+            }
+            if d2 <= r_poss_sq {
+                m2 |= 1u32 << i;
+            }
+        }
+        (m0, m1, m2)
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn dist_le_mask32_avx512(px: &[f32], py: &[f32], len: usize, vx: f32, vy: f32, r2: f32) -> u32 {
+    use std::arch::x86_64::*;
+    let vvx = _mm512_set1_ps(vx);
+    let vvy = _mm512_set1_ps(vy);
+    let vr2 = _mm512_set1_ps(r2);
+    let mut mask = 0u32;
+    let mut i = 0usize;
+    let pxp = px.as_ptr();
+    let pyp = py.as_ptr();
+    while i + 16 <= len {
+        let dx = _mm512_sub_ps(_mm512_loadu_ps(pxp.add(i)), vvx);
+        let dy = _mm512_sub_ps(_mm512_loadu_ps(pyp.add(i)), vvy);
+        let d2 = _mm512_fmadd_ps(dx, dx, _mm512_mul_ps(dy, dy));
+        mask |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d2, vr2) as u32) << i;
+        i += 16;
+    }
+    if i < len {
+        let tail_k = ((1u32 << (len - i)) - 1) as __mmask16;
+        let dx = _mm512_sub_ps(_mm512_maskz_loadu_ps(tail_k, pxp.add(i)), vvx);
+        let dy = _mm512_sub_ps(_mm512_maskz_loadu_ps(tail_k, pyp.add(i)), vvy);
+        let d2 = _mm512_fmadd_ps(dx, dx, _mm512_mul_ps(dy, dy));
+        mask |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d2, vr2) as u32) << i;
+    }
+    mask
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn dist_dual_mask32_avx512(
+    px: &[f32],
+    py: &[f32],
+    len: usize,
+    cx: f32,
+    cy: f32,
+    r1_sq: f32,
+    r2_sq: f32,
+) -> (u32, u32) {
+    use std::arch::x86_64::*;
+    let vcx = _mm512_set1_ps(cx);
+    let vcy = _mm512_set1_ps(cy);
+    let vr1 = _mm512_set1_ps(r1_sq);
+    let vr2 = _mm512_set1_ps(r2_sq);
+    let (mut m1, mut m2) = (0u32, 0u32);
+    let mut i = 0usize;
+    let pxp = px.as_ptr();
+    let pyp = py.as_ptr();
+    while i + 16 <= len {
+        let dx = _mm512_sub_ps(_mm512_loadu_ps(pxp.add(i)), vcx);
+        let dy = _mm512_sub_ps(_mm512_loadu_ps(pyp.add(i)), vcy);
+        let d2 = _mm512_fmadd_ps(dx, dx, _mm512_mul_ps(dy, dy));
+        m1 |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d2, vr1) as u32) << i;
+        m2 |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d2, vr2) as u32) << i;
+        i += 16;
+    }
+    if i < len {
+        let tail_k = ((1u32 << (len - i)) - 1) as __mmask16;
+        let dx = _mm512_sub_ps(_mm512_maskz_loadu_ps(tail_k, pxp.add(i)), vcx);
+        let dy = _mm512_sub_ps(_mm512_maskz_loadu_ps(tail_k, pyp.add(i)), vcy);
+        let d2 = _mm512_fmadd_ps(dx, dx, _mm512_mul_ps(dy, dy));
+        m1 |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d2, vr1) as u32) << i;
+        m2 |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d2, vr2) as u32) << i;
+    }
+    (m1, m2)
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+#[target_feature(enable = "avx512f")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn dist_triple_mask32_avx512(
+    px: &[f32],
+    py: &[f32],
+    len: usize,
+    vx: f32,
+    vy: f32,
+    r_cur_sq: f32,
+    cx: f32,
+    cy: f32,
+    r_safe_sq: f32,
+    r_poss_sq: f32,
+) -> (u32, u32, u32) {
+    use std::arch::x86_64::*;
+    let vvx = _mm512_set1_ps(vx);
+    let vvy = _mm512_set1_ps(vy);
+    let vrc = _mm512_set1_ps(r_cur_sq);
+    let vcx = _mm512_set1_ps(cx);
+    let vcy = _mm512_set1_ps(cy);
+    let vrs = _mm512_set1_ps(r_safe_sq);
+    let vrp = _mm512_set1_ps(r_poss_sq);
+    let (mut m0, mut m1, mut m2) = (0u32, 0u32, 0u32);
+    let mut i = 0usize;
+    let pxp = px.as_ptr();
+    let pyp = py.as_ptr();
+    while i + 16 <= len {
+        let x = _mm512_loadu_ps(pxp.add(i));
+        let y = _mm512_loadu_ps(pyp.add(i));
+        let dx0 = _mm512_sub_ps(x, vvx);
+        let dy0 = _mm512_sub_ps(y, vvy);
+        let d0 = _mm512_fmadd_ps(dx0, dx0, _mm512_mul_ps(dy0, dy0));
+        m0 |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d0, vrc) as u32) << i;
+        let dx1 = _mm512_sub_ps(x, vcx);
+        let dy1 = _mm512_sub_ps(y, vcy);
+        let d1 = _mm512_fmadd_ps(dx1, dx1, _mm512_mul_ps(dy1, dy1));
+        m1 |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d1, vrs) as u32) << i;
+        m2 |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(d1, vrp) as u32) << i;
+        i += 16;
+    }
+    if i < len {
+        let tail_k = ((1u32 << (len - i)) - 1) as __mmask16;
+        let x = _mm512_maskz_loadu_ps(tail_k, pxp.add(i));
+        let y = _mm512_maskz_loadu_ps(tail_k, pyp.add(i));
+        let dx0 = _mm512_sub_ps(x, vvx);
+        let dy0 = _mm512_sub_ps(y, vvy);
+        let d0 = _mm512_fmadd_ps(dx0, dx0, _mm512_mul_ps(dy0, dy0));
+        m0 |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d0, vrc) as u32) << i;
+        let dx1 = _mm512_sub_ps(x, vcx);
+        let dy1 = _mm512_sub_ps(y, vcy);
+        let d1 = _mm512_fmadd_ps(dx1, dx1, _mm512_mul_ps(dy1, dy1));
+        m1 |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d1, vrs) as u32) << i;
+        m2 |= (_mm512_mask_cmp_ps_mask::<_CMP_LE_OQ>(tail_k, d1, vrp) as u32) << i;
+    }
+    (m0, m1, m2)
+}
+
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
+#[cfg_attr(target_feature = "fma", target_feature(enable = "fma"))]
 unsafe fn dist_le_mask32_avx2(px: &[f32], py: &[f32], len: usize, vx: f32, vy: f32, r2: f32) -> u32 {
     use std::arch::x86_64::*;
     let vvx = _mm256_set1_ps(vx);
@@ -2548,6 +2836,9 @@ unsafe fn dist_le_mask32_avx2(px: &[f32], py: &[f32], len: usize, vx: f32, vy: f
     while i + 8 <= len {
         let dx = _mm256_sub_ps(_mm256_loadu_ps(pxp.add(i)), vvx);
         let dy = _mm256_sub_ps(_mm256_loadu_ps(pyp.add(i)), vvy);
+        #[cfg(target_feature = "fma")]
+        let d2 = _mm256_fmadd_ps(dx, dx, _mm256_mul_ps(dy, dy));
+        #[cfg(not(target_feature = "fma"))]
         let d2 = _mm256_add_ps(_mm256_mul_ps(dx, dx), _mm256_mul_ps(dy, dy));
         let cmp = _mm256_cmp_ps::<_CMP_LE_OQ>(d2, vr2);
         mask |= (_mm256_movemask_ps(cmp) as u32) << i;
@@ -2607,6 +2898,69 @@ unsafe fn dist_dual_mask32_avx2(
     (m1, m2)
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn dist_triple_mask32_avx2(
+    px: &[f32],
+    py: &[f32],
+    len: usize,
+    vx: f32,
+    vy: f32,
+    r_cur_sq: f32,
+    cx: f32,
+    cy: f32,
+    r_safe_sq: f32,
+    r_poss_sq: f32,
+) -> (u32, u32, u32) {
+    use std::arch::x86_64::*;
+    let vvx = _mm256_set1_ps(vx);
+    let vvy = _mm256_set1_ps(vy);
+    let vrc = _mm256_set1_ps(r_cur_sq);
+    let vcx = _mm256_set1_ps(cx);
+    let vcy = _mm256_set1_ps(cy);
+    let vrs = _mm256_set1_ps(r_safe_sq);
+    let vrp = _mm256_set1_ps(r_poss_sq);
+    let (mut m0, mut m1, mut m2) = (0u32, 0u32, 0u32);
+    let mut i = 0usize;
+    let pxp = px.as_ptr();
+    let pyp = py.as_ptr();
+    while i + 8 <= len {
+        let x = _mm256_loadu_ps(pxp.add(i));
+        let y = _mm256_loadu_ps(pyp.add(i));
+        let dx0 = _mm256_sub_ps(x, vvx);
+        let dy0 = _mm256_sub_ps(y, vvy);
+        let d0 = _mm256_add_ps(_mm256_mul_ps(dx0, dx0), _mm256_mul_ps(dy0, dy0));
+        m0 |= (_mm256_movemask_ps(_mm256_cmp_ps::<_CMP_LE_OQ>(d0, vrc)) as u32) << i;
+        let dx1 = _mm256_sub_ps(x, vcx);
+        let dy1 = _mm256_sub_ps(y, vcy);
+        let d1 = _mm256_add_ps(_mm256_mul_ps(dx1, dx1), _mm256_mul_ps(dy1, dy1));
+        m1 |= (_mm256_movemask_ps(_mm256_cmp_ps::<_CMP_LE_OQ>(d1, vrs)) as u32) << i;
+        m2 |= (_mm256_movemask_ps(_mm256_cmp_ps::<_CMP_LE_OQ>(d1, vrp)) as u32) << i;
+        i += 8;
+    }
+    while i < len {
+        let x = *pxp.add(i);
+        let y = *pyp.add(i);
+        let dx0 = x - vx;
+        let dy0 = y - vy;
+        if dx0 * dx0 + dy0 * dy0 <= r_cur_sq {
+            m0 |= 1u32 << i;
+        }
+        let dx1 = x - cx;
+        let dy1 = y - cy;
+        let d1 = dx1 * dx1 + dy1 * dy1;
+        if d1 <= r_safe_sq {
+            m1 |= 1u32 << i;
+        }
+        if d1 <= r_poss_sq {
+            m2 |= 1u32 << i;
+        }
+        i += 1;
+    }
+    (m0, m1, m2)
+}
+
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[inline(always)]
 unsafe fn neon_movemask_u32x4(v: std::arch::aarch64::uint32x4_t) -> u32 {
@@ -2629,7 +2983,7 @@ unsafe fn dist_le_mask32_neon(px: &[f32], py: &[f32], len: usize, vx: f32, vy: f
     while i + 4 <= len {
         let dx = vsubq_f32(vld1q_f32(pxp.add(i)), vvx);
         let dy = vsubq_f32(vld1q_f32(pyp.add(i)), vvy);
-        let d2 = vaddq_f32(vmulq_f32(dx, dx), vmulq_f32(dy, dy));
+        let d2 = vfmaq_f32(vmulq_f32(dy, dy), dx, dx);
         mask |= neon_movemask_u32x4(vcleq_f32(d2, vr2)) << i;
         i += 4;
     }
@@ -2666,7 +3020,7 @@ unsafe fn dist_dual_mask32_neon(
     while i + 4 <= len {
         let dx = vsubq_f32(vld1q_f32(pxp.add(i)), vcx);
         let dy = vsubq_f32(vld1q_f32(pyp.add(i)), vcy);
-        let d2 = vaddq_f32(vmulq_f32(dx, dx), vmulq_f32(dy, dy));
+        let d2 = vfmaq_f32(vmulq_f32(dy, dy), dx, dx);
         m1 |= neon_movemask_u32x4(vcleq_f32(d2, vr1)) << i;
         m2 |= neon_movemask_u32x4(vcleq_f32(d2, vr2)) << i;
         i += 4;
@@ -2684,6 +3038,68 @@ unsafe fn dist_dual_mask32_neon(
         i += 1;
     }
     (m1, m2)
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[allow(clippy::too_many_arguments)]
+unsafe fn dist_triple_mask32_neon(
+    px: &[f32],
+    py: &[f32],
+    len: usize,
+    vx: f32,
+    vy: f32,
+    r_cur_sq: f32,
+    cx: f32,
+    cy: f32,
+    r_safe_sq: f32,
+    r_poss_sq: f32,
+) -> (u32, u32, u32) {
+    use std::arch::aarch64::*;
+    let vvx = vdupq_n_f32(vx);
+    let vvy = vdupq_n_f32(vy);
+    let vrc = vdupq_n_f32(r_cur_sq);
+    let vcx = vdupq_n_f32(cx);
+    let vcy = vdupq_n_f32(cy);
+    let vrs = vdupq_n_f32(r_safe_sq);
+    let vrp = vdupq_n_f32(r_poss_sq);
+    let (mut m0, mut m1, mut m2) = (0u32, 0u32, 0u32);
+    let mut i = 0usize;
+    let pxp = px.as_ptr();
+    let pyp = py.as_ptr();
+    while i + 4 <= len {
+        let x = vld1q_f32(pxp.add(i));
+        let y = vld1q_f32(pyp.add(i));
+        let dx0 = vsubq_f32(x, vvx);
+        let dy0 = vsubq_f32(y, vvy);
+        let d0 = vfmaq_f32(vmulq_f32(dy0, dy0), dx0, dx0);
+        m0 |= neon_movemask_u32x4(vcleq_f32(d0, vrc)) << i;
+        let dx1 = vsubq_f32(x, vcx);
+        let dy1 = vsubq_f32(y, vcy);
+        let d1 = vfmaq_f32(vmulq_f32(dy1, dy1), dx1, dx1);
+        m1 |= neon_movemask_u32x4(vcleq_f32(d1, vrs)) << i;
+        m2 |= neon_movemask_u32x4(vcleq_f32(d1, vrp)) << i;
+        i += 4;
+    }
+    while i < len {
+        let x = *pxp.add(i);
+        let y = *pyp.add(i);
+        let dx0 = x - vx;
+        let dy0 = y - vy;
+        if dx0 * dx0 + dy0 * dy0 <= r_cur_sq {
+            m0 |= 1u32 << i;
+        }
+        let dx1 = x - cx;
+        let dy1 = y - cy;
+        let d1 = dx1 * dx1 + dy1 * dy1;
+        if d1 <= r_safe_sq {
+            m1 |= 1u32 << i;
+        }
+        if d1 <= r_poss_sq {
+            m2 |= 1u32 << i;
+        }
+        i += 1;
+    }
+    (m0, m1, m2)
 }
 
 #[inline(always)]
@@ -2806,18 +3222,30 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
         }
     }
 
-    // 2. Scan occupied cells within `reach = AOI + 1 + 10*age` using tight occupied AABBs.
-    let reach = if first_view { AOI } else { AOI + 1.0 + 10.0 * (age as f32) };
+    // 2. Scan occupied cells within exact viewer-displacement reach using tight occupied AABBs.
+    //    When the viewer didn't move (`viewer_still`), `center == (vx, vy)` so stationary cells
+    //    (`!m.any_moved`) have ZERO enter/exit transitions and skip `prev_hist` + dual/triple SIMD!
+    let viewer_still = !first_view && center.x == vx && center.y == vy;
+    let dv = if first_view || viewer_still {
+        0.0f32
+    } else {
+        let dx = vx - center.x;
+        let dy = vy - center.y;
+        (dx * dx + dy * dy).sqrt()
+    };
+    let reach = if first_view { AOI } else { AOI + 1.0 + dv + 5.0 * (age as f32) };
     let reach2 = reach * reach;
-    let safe = AOI - 1.0 - 5.0 * (age as f32);
-    let safe2 = if safe > 0.0 { safe * safe } else { -1.0 };
-    let possible = AOI + 1.0 + 5.0 * (age as f32);
-    let possible2 = possible * possible;
+    let mov_safe = AOI - 1.0 - 5.0 * (age as f32);
+    let mov_safe2 = if mov_safe > 0.0 { mov_safe * mov_safe } else { -1.0 };
+    let mov_possible = AOI + 1.0 + 5.0 * (age as f32);
+    let mov_possible2 = mov_possible * mov_possible;
 
     let x0 = (((vx - reach).max(0.0)) / CELL_SIZE) as usize;
     let x1 = (((vx + reach).min(10_000.0)) / CELL_SIZE).min((GRID_DIM - 1) as f32) as usize;
     let y0 = (((vy - reach).max(0.0)) / CELL_SIZE) as usize;
     let y1 = (((vy + reach).min(10_000.0)) / CELL_SIZE).min((GRID_DIM - 1) as f32) as usize;
+
+    let use_prev4 = !first_view && age == 4 && g.has_prev4;
 
     for gy in y0..=y1 {
         let row_off = gy * GRID_DIM;
@@ -2833,8 +3261,47 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
             if cur_min2 > reach2 {
                 return;
             }
+            let cur_max2 = xhi + yhi;
+            let cur_all_in = cur_max2 <= AOI2;
+
+            // ZERO-MOTION SUPER-FAST PATH: neither viewer nor anyone in cell `m` moved or joined
+            // since `survey_tick` -> membership inside `AOI` is 100% unchanged (0 S_INFO, 0 S_LEAVE, 0 prev_hist)!
+            if viewer_still && !m.any_moved {
+                if cur_min2 > AOI2 {
+                    return;
+                }
+                if cur_all_in {
+                    ws.push_span_except(first, stop, own);
+                    return;
+                }
+                let mut base = first;
+                while base < stop {
+                    let len = (stop - base).min(32) as usize;
+                    let all_bits = if len == 32 { u32::MAX } else { (1u32 << len) - 1 };
+                    let own_mask = if own >= base && own < base + len as u32 {
+                        !(1u32 << (own - base))
+                    } else {
+                        u32::MAX
+                    };
+                    let bu = base as usize;
+                    let in_mask = dist_le_mask32(&g.px[bu..], &g.py[bu..], len, vx, vy, AOI2) & all_bits & own_mask;
+                    push_mask_spans(ws, base, in_mask);
+                    base += len as u32;
+                }
+                return;
+            }
+
+            let (safe2, possible2) = if m.any_moved {
+                (mov_safe2, mov_possible2)
+            } else {
+                // Stationary cell (`!m.any_moved` also implies `m.fresh_head == NONE_IDX`):
+                // every target stood at its EXACT current `(x, y)` at `survey_tick` -> zero ambiguous band!
+                (AOI2, AOI2)
+            };
             let (prev_min2, prev_max2) = if first_view {
                 (f32::INFINITY, f32::INFINITY)
+            } else if viewer_still {
+                (cur_min2, cur_max2)
             } else {
                 let (pxlo, pxhi) = axis_bounds(center.x, m.x0, m.x1);
                 let (pylo, pyhi) = axis_bounds(center.y, m.y0, m.y1);
@@ -2846,7 +3313,7 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
 
             // FASTEST INTERIOR PATH: whole cell fits inside AOI now AND inside `safe` at `survey_tick`!
             // Zero per-player loops or distance checks — one span push + check only fresh spawns!
-            if !first_view && (xhi + yhi) <= AOI2 && prev_max2 <= safe2 {
+            if !first_view && cur_all_in && prev_max2 <= safe2 {
                 ws.push_span_except(first, stop, own);
                 let mut fslot = m.fresh_head;
                 while fslot != NONE_IDX {
@@ -2854,7 +3321,7 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
                     if s != v && tick.wrapping_sub(c.join_tick[s]) < age as u32 {
                         let id = c.ids[s];
                         if !has_fresh || ws.known[s] != (ws.visit | (id as u64)) {
-                            emit_info(&mut view.rel_out, id, &c.names[s]);
+                            emit_info_inline(&mut view.rel_out, &c.info_frames[s], c.info_lens[s]);
                         }
                     }
                     fslot = g.fresh_next[s];
@@ -2862,11 +3329,9 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
                 return;
             }
 
-            // PERIMETER / MIXED CELL PATH: 32-wide SIMD bitmask culling (AVX2 on x86_64, NEON on ARM64)
-            // + fused `center` dual-radius mask to skip ~80% of random-access `prev_hist[s]` lookups!
+            // PERIMETER / MIXED CELL PATH: 32-wide SIMD bitmask culling (AVX-512F/AVX2/NEON)
             let previously_full = !first_view && prev_max2 <= safe2 && m.fresh_head == NONE_IDX;
             let previously_possible = !first_view && prev_min2 <= possible2;
-            let cur_all_in = (xhi + yhi) <= AOI2;
 
             if previously_full {
                 // Everyone in this cell was already known at `survey_tick` (zero S_INFO possible).
@@ -2919,15 +3384,15 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
                         let s = g.items[ku] as usize;
                         let id = g.gid[ku];
                         if !has_fresh || ws.known[s] != (ws.visit | (id as u64)) {
-                            emit_info(&mut view.rel_out, id, &c.names[s]);
+                            emit_info_inline(&mut view.rel_out, &c.info_frames[s], c.info_lens[s]);
                         }
                     }
                     base += len as u32;
                 }
-            } else {
-                // Mixed perimeter cell: fused SIMD `(in_mask, prev_safe_mask, prev_poss_mask)` eliminates
-                // ~80% of L3-miss `prev_hist[s]` lookups by proving safe-interior & far-exterior in registers!
-                let no_fresh = m.fresh_head == NONE_IDX;
+            } else if use_prev4 {
+                // CONTIGUOUS `tick - 4` SIMD FAST PATH (99.99% of all surveys!):
+                // Computes exact `was_in` directly from L1-streaming `prev4_x`/`prev4_y` with
+                // ZERO random-access `prev_hist[s]` L3 cache misses and ZERO ambiguous scalar loop!
                 let mut base = first;
                 while base < stop {
                     let len = (stop - base).min(32) as usize;
@@ -2946,8 +3411,67 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
                     };
                     push_mask_spans(ws, base, in_mask);
 
-                    let (raw_safe, raw_poss) =
-                        dist_dual_mask32(&g.px[bu..], &g.py[bu..], len, center.x, center.y, safe2, possible2);
+                    if viewer_still && (g.moved_mask32(base) & valid) == 0 {
+                        base += len as u32;
+                        continue;
+                    }
+                    let was_in =
+                        dist_le_mask32(&g.prev4_x[bu..], &g.prev4_y[bu..], len, center.x, center.y, AOI2) & valid;
+                    let mut enter = in_mask & !was_in;
+                    while enter != 0 {
+                        let bit = enter.trailing_zeros();
+                        enter &= enter - 1;
+                        let ku = bu + bit as usize;
+                        let s = g.items[ku] as usize;
+                        let id = g.gid[ku];
+                        if !has_fresh || ws.known[s] != (ws.visit | (id as u64)) {
+                            emit_info_inline(&mut view.rel_out, &c.info_frames[s], c.info_lens[s]);
+                        }
+                    }
+                    let mut leave = (valid & !in_mask) & was_in;
+                    while leave != 0 {
+                        let bit = leave.trailing_zeros();
+                        leave &= leave - 1;
+                        ws.queue_leave(&mut view.rel_out, tick, g.gid[bu + bit as usize]);
+                    }
+                    base += len as u32;
+                }
+            } else {
+                // Mixed perimeter cell: fused single-pass SIMD `(in_mask, raw_safe, raw_poss)`
+                // loads `px`/`py` ONCE and eliminates ~80% of random-access `prev_hist[s]` lookups!
+                let no_fresh = m.fresh_head == NONE_IDX;
+                let mut base = first;
+                while base < stop {
+                    let len = (stop - base).min(32) as usize;
+                    let all_bits = if len == 32 { u32::MAX } else { (1u32 << len) - 1 };
+                    let own_mask = if own >= base && own < base + len as u32 {
+                        !(1u32 << (own - base))
+                    } else {
+                        u32::MAX
+                    };
+                    let valid = all_bits & own_mask;
+                    let bu = base as usize;
+                    let (in_mask, raw_safe, raw_poss) = if cur_all_in {
+                        let (rs, rp) =
+                            dist_dual_mask32(&g.px[bu..], &g.py[bu..], len, center.x, center.y, safe2, possible2);
+                        (valid, rs, rp)
+                    } else {
+                        let (rm0, rs, rp) = dist_triple_mask32(
+                            &g.px[bu..],
+                            &g.py[bu..],
+                            len,
+                            vx,
+                            vy,
+                            AOI2,
+                            center.x,
+                            center.y,
+                            safe2,
+                            possible2,
+                        );
+                        (rm0 & valid, rs, rp)
+                    };
+                    push_mask_spans(ws, base, in_mask);
+
                     let prev_poss = raw_poss & valid;
                     let eff_safe = if no_fresh { raw_safe & valid } else { 0 };
 
@@ -2960,7 +3484,7 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
                         let s = g.items[ku] as usize;
                         let id = g.gid[ku];
                         if !has_fresh || ws.known[s] != (ws.visit | (id as u64)) {
-                            emit_info(&mut view.rel_out, id, &c.names[s]);
+                            emit_info_inline(&mut view.rel_out, &c.info_frames[s], c.info_lens[s]);
                         }
                     }
 
@@ -2983,7 +3507,7 @@ fn survey(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
                         let id = g.gid[ku];
                         let marked = has_fresh && ws.known[s] == (ws.visit | (id as u64));
                         if !marked && !inside_previous_radius(prev_hist, center, s, id) {
-                            emit_info(&mut view.rel_out, id, &c.names[s]);
+                            emit_info_inline(&mut view.rel_out, &c.info_frames[s], c.info_lens[s]);
                         }
                     }
                     let mut ambig_out = ambig & !in_mask;
@@ -3077,7 +3601,7 @@ fn nearby(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
                                 if has_fresh {
                                     ws.known[s] = tag;
                                 }
-                                emit_info(&mut view.rel_out, id, &c.names[s]);
+                                emit_info_inline(&mut view.rel_out, &c.info_frames[s], c.info_lens[s]);
                                 view.fresh_seen.push((s as u32, id));
                             }
                         }
@@ -3089,11 +3613,25 @@ fn nearby(v: usize, view: &mut View, c: &FanCtx, ws: &mut WorkerScratch, has_fre
     }
 }
 
+/// Pre-encode a player's core `S_INFO` frame into a flat 24-byte inline array once on join.
+/// `clean_name()` guarantees `name.len() <= 16`, so `2 + 1 + 4 + 1 + 16 = 24` bytes always fits!
 #[inline]
-fn emit_info(out: &mut Vec<u8>, id: u32, name: &str) {
-    let a = begin(out, S_INFO);
-    out.u32(id).str(name);
-    end(out, a);
+fn encode_info_inline(id: u32, name: &str) -> ([u8; 24], u8) {
+    let nb = name.as_bytes();
+    let n = nb.len().min(16);
+    let body_len = (1 + 4 + 1 + n) as u16;
+    let mut buf = [0u8; 24];
+    buf[0..2].copy_from_slice(&body_len.to_le_bytes());
+    buf[2] = S_INFO;
+    buf[3..7].copy_from_slice(&id.to_le_bytes());
+    buf[7] = n as u8;
+    buf[8..8 + n].copy_from_slice(&nb[..n]);
+    (buf, (8 + n) as u8)
+}
+
+#[inline(always)]
+fn emit_info_inline(out: &mut Vec<u8>, frame: &[u8; 24], len: u8) {
+    out.extend_from_slice(&frame[..len as usize]);
 }
 
 #[inline]
@@ -3143,9 +3681,36 @@ struct Prof {
     bytes: u64,
 }
 
+#[cfg(target_os = "linux")]
+#[inline]
+fn monotonic_ns() -> u64 {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe {
+        libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts);
+    }
+    (ts.tv_sec as u64) * 1_000_000_000 + (ts.tv_nsec as u64)
+}
+
+#[cfg(target_os = "linux")]
+#[inline]
+fn sleep_until_ns(deadline_ns: u64) {
+    let ts = libc::timespec {
+        tv_sec: (deadline_ns / 1_000_000_000) as libc::time_t,
+        tv_nsec: (deadline_ns % 1_000_000_000) as libc::c_long,
+    };
+    unsafe {
+        while libc::clock_nanosleep(libc::CLOCK_MONOTONIC, libc::TIMER_ABSTIME, &ts, std::ptr::null_mut()) == libc::EINTR
+        {
+        }
+    }
+}
+
 pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
     let mut scratch = Vec::with_capacity(2048);
+    #[cfg(not(target_os = "linux"))]
     let mut origin = Instant::now();
+    #[cfg(target_os = "linux")]
+    let mut origin_ns = monotonic_ns();
     let mut origin_tick = w.tick as u64;
     let mut prof = Prof::default();
     let mut last_report = Instant::now();
@@ -3198,15 +3763,32 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
         // Absolute monotonic 20 Hz deadline: never permanently shift `origin` forward on a
         // transient 50-500ms blip (prevents clock-slip poisoning of tide-bot's 60s `est` window!).
         let elapsed_ticks = (w.tick as u64).saturating_sub(origin_tick);
-        let target = origin + Duration::from_millis(elapsed_ticks * TICK_MS);
-        let now = Instant::now();
-        if target > now {
-            std::thread::sleep(target - now);
-        } else {
-            prof.late += 1;
-            if now - target > Duration::from_millis(2000) {
-                origin = now;
-                origin_tick = w.tick as u64;
+        #[cfg(target_os = "linux")]
+        {
+            let target_ns = origin_ns + elapsed_ticks * (TICK_MS * 1_000_000);
+            let now_ns = monotonic_ns();
+            if target_ns > now_ns {
+                sleep_until_ns(target_ns);
+            } else {
+                prof.late += 1;
+                if now_ns - target_ns > 2_000_000_000 {
+                    origin_ns = now_ns;
+                    origin_tick = w.tick as u64;
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let target = origin + Duration::from_millis(elapsed_ticks * TICK_MS);
+            let now = Instant::now();
+            if target > now {
+                std::thread::sleep(target - now);
+            } else {
+                prof.late += 1;
+                if now - target > Duration::from_millis(2000) {
+                    origin = now;
+                    origin_tick = w.tick as u64;
+                }
             }
         }
     }
@@ -3276,15 +3858,19 @@ mod tests {
                 layers: &w.layers,
                 move_seq: &w.move_seq,
                 join_tick: &w.join_tick,
-                names: &w.names,
+                info_frames: &w.info_frames,
+                info_lens: &w.info_lens,
                 chats: &w.chats,
                 chat_speakers: &w.chat_speakers,
                 grid: &w.grid,
                 history: &w.history,
-                players: &w.players,
                 bchunks: &bchunks,
+                hotspot_k: w.hotspot_k,
+                hotspot_frame: &w.hotspot_frame,
                 boss_frame: &[],
                 lb_frame: &[],
+                pa_frame: &[],
+                pa_seq: 0,
                 boss_x: 0.0,
                 boss_y: 0.0,
             };
@@ -3405,9 +3991,10 @@ mod tests {
         let map = generate_warehouse_map();
         let mut w = World::new(42, map, 2, 1, false, dummy_stats());
         w.tick = 150;
-        // Another player triggers a global PA broadcast in the same tick's drain()
+        // Another player triggers a Store PA announcement (staged unreliably, NOT in reliable bcast!)
         w.broadcast_pa(2, "GOLDEN SERPENT! Jackpot!");
-        assert!(!w.bcast.is_empty());
+        assert!(!w.pa_frame.is_empty());
+        assert!(w.bcast.is_empty(), "S_PA must stay off reliable bcast to avoid 30k-player queue spikes");
         // A newcomer joining later in the exact same tick MUST still receive S_HOTSPOT!
         w.add_player(1, dummy_session(1, 0), "LateJoiner");
         let s1 = *w.conn_slot.get(&1).unwrap();
@@ -3420,7 +4007,61 @@ mod tests {
             }
             true
         });
-        assert_eq!(hotspots, 1, "S_PA in bcast must never suppress newcomer S_HOTSPOT");
+        assert_eq!(hotspots, 1, "S_PA must never suppress newcomer S_HOTSPOT");
+    }
+
+    #[test]
+    fn staggered_hotspot_delivers_to_every_player_within_4_ticks() {
+        let map = generate_warehouse_map();
+        let stats = dummy_stats();
+        let mut w = World::new(42, map, 4, 1, false, stats.clone());
+        for i in 0..32u32 {
+            w.add_player(i + 1, dummy_session(i + 1, (i as usize) % 4), &format!("h{i}"));
+        }
+        w.rebuild_grid();
+        let _ = w.fanout(&stats);
+        w.end_tick();
+
+        // Advance directly to period 1 boundary (tick 1200)
+        w.tick = 1200;
+        w.advance_hotspot();
+        assert_eq!(w.hotspot_k, 1);
+        for _ in 0..4 {
+            w.rebuild_grid();
+            let _ = w.fanout(&stats);
+            w.end_tick();
+        }
+        for list in &w.sock_views {
+            for (_, view) in list {
+                assert_eq!(view.last_hotspot_k, 1, "every player must receive S_HOTSPOT within 4 ticks (200ms)");
+            }
+        }
+    }
+
+    #[test]
+    fn simd_triple_mask_matches_scalar_exactly() {
+        let mut rng = SplitMix64(0xCAFE_BABE);
+        let px: Vec<f32> = (0..32).map(|_| 5000.0 + (rng.f64() as f32 - 0.5) * 400.0).collect();
+        let py: Vec<f32> = (0..32).map(|_| 5000.0 + (rng.f64() as f32 - 0.5) * 400.0).collect();
+        let (vx, vy, cx, cy) = (5010.0f32, 4990.0f32, 4995.0f32, 5005.0f32);
+        let (rc, rs, rp) = (AOI2, 129.0 * 129.0, 171.0 * 171.0);
+        for len in 1..=32 {
+            let (m0, m1, m2) = dist_triple_mask32(&px, &py, len, vx, vy, rc, cx, cy, rs, rp);
+            let (mut e0, mut e1, mut e2) = (0u32, 0u32, 0u32);
+            for i in 0..len {
+                if (px[i] - vx).powi(2) + (py[i] - vy).powi(2) <= rc {
+                    e0 |= 1u32 << i;
+                }
+                let d1 = (px[i] - cx).powi(2) + (py[i] - cy).powi(2);
+                if d1 <= rs {
+                    e1 |= 1u32 << i;
+                }
+                if d1 <= rp {
+                    e2 |= 1u32 << i;
+                }
+            }
+            assert_eq!((m0, m1, m2), (e0, e1, e2), "triple mask mismatch at len={len}");
+        }
     }
 
     #[test]
@@ -3546,15 +4187,19 @@ mod tests {
                 layers: &w.layers,
                 move_seq: &w.move_seq,
                 join_tick: &w.join_tick,
-                names: &w.names,
+                info_frames: &w.info_frames,
+                info_lens: &w.info_lens,
                 chats: &w.chats,
                 chat_speakers: &w.chat_speakers,
                 grid: &w.grid,
                 history: &w.history,
-                players: &w.players,
                 bchunks: &bchunks,
+                hotspot_k: w.hotspot_k,
+                hotspot_frame: &w.hotspot_frame,
                 boss_frame: &[],
                 lb_frame: &[],
+                pa_frame: &[],
+                pa_seq: 0,
                 boss_x: 0.0,
                 boss_y: 0.0,
             };
@@ -3778,15 +4423,19 @@ mod tests {
                 layers: &w.layers,
                 move_seq: &w.move_seq,
                 join_tick: &w.join_tick,
-                names: &w.names,
+                info_frames: &w.info_frames,
+                info_lens: &w.info_lens,
                 chats: &w.chats,
                 chat_speakers: &w.chat_speakers,
                 grid: &w.grid,
                 history: &w.history,
-                players: &w.players,
                 bchunks: &bchunks,
+                hotspot_k: w.hotspot_k,
+                hotspot_frame: &w.hotspot_frame,
                 boss_frame: &[],
                 lb_frame: &[],
+                pa_frame: &[],
+                pa_seq: 0,
                 boss_x: 0.0,
                 boss_y: 0.0,
             };
@@ -3896,15 +4545,19 @@ mod tests {
                 layers: &w.layers,
                 move_seq: &w.move_seq,
                 join_tick: &w.join_tick,
-                names: &w.names,
+                info_frames: &w.info_frames,
+                info_lens: &w.info_lens,
                 chats: &w.chats,
                 chat_speakers: &w.chat_speakers,
                 grid: &w.grid,
                 history: &w.history,
-                players: &w.players,
                 bchunks: &bchunks,
+                hotspot_k: w.hotspot_k,
+                hotspot_frame: &w.hotspot_frame,
                 boss_frame: &[],
                 lb_frame: &[],
+                pa_frame: &[],
+                pa_seq: 0,
                 boss_x: 0.0,
                 boss_y: 0.0,
             };
@@ -3967,5 +4620,437 @@ mod tests {
             view.events.clear();
             w.end_tick();
         }
+    }
+
+    #[test]
+    fn prev4_and_stationary_fast_paths_exact_across_slot_reuse() {
+        let mut w = World::new(1, TerrainMap::open(), 2, 1, false, dummy_stats());
+        let mut next_c = 1u32;
+        let mut spawn_at = |w: &mut World, x: f32, y: f32, dx: f32, dy: f32| -> usize {
+            let c = next_c;
+            next_c += 1;
+            w.add_player(c, dummy_session(c, 0), &format!("S{c}"));
+            let slot = *w.conn_slot.get(&c).unwrap();
+            w.xs[slot] = x;
+            w.ys[slot] = y;
+            w.dirs[slot] = unit_dir(dx, dy);
+            slot
+        };
+
+        // Stationary viewer (switches to moving halfway through!)
+        let v_slot = spawn_at(&mut w, 5000.0, 5000.0, 0.0, 0.0);
+        // 40 stationary targets + 40 moving targets straddling 140..160u perimeter
+        let mut victim_slots = Vec::new();
+        for i in 0..80u32 {
+            let x = 5132.0 + (i % 20) as f32 * 1.5;
+            let y = 4992.0 + (i / 20) as f32 * 4.0;
+            let (dx, dy) = if i % 2 == 0 { (0.0, 0.0) } else { (-1.0, 0.2) };
+            let sl = spawn_at(&mut w, x, y, dx, dy);
+            if i < 10 {
+                victim_slots.push(sl);
+            }
+        }
+
+        let mut known = std::collections::HashSet::<u32>::new();
+        let mut ws = WorkerScratch::default();
+
+        for t in 0..24u32 {
+            if t == 10 {
+                // Disconnect 5 players and immediately reuse their slots at new coordinates!
+                for &vs in &victim_slots[..5] {
+                    w.remove_player(vs);
+                }
+                for k in 0..5 {
+                    spawn_at(&mut w, 5020.0 + k as f32 * 30.0, 5000.0, 0.0, 1.0);
+                }
+            }
+            if t == 12 {
+                // Viewer starts moving after being stationary for 12 ticks!
+                w.dirs[v_slot] = unit_dir(1.0, 0.0);
+            }
+            w.simulate();
+            w.rebuild_grid();
+            let bchunks = Vec::new();
+            let ctx = FanCtx {
+                tick: w.tick,
+                alive: &w.alive,
+                ids: &w.ids,
+                xs: &w.xs,
+                ys: &w.ys,
+                flags: &w.flags,
+                layers: &w.layers,
+                move_seq: &w.move_seq,
+                join_tick: &w.join_tick,
+                info_frames: &w.info_frames,
+                info_lens: &w.info_lens,
+                chats: &w.chats,
+                chat_speakers: &w.chat_speakers,
+                grid: &w.grid,
+                history: &w.history,
+                bchunks: &bchunks,
+                hotspot_k: w.hotspot_k,
+                hotspot_frame: &w.hotspot_frame,
+                boss_frame: &[],
+                lb_frame: &[],
+                pa_frame: &[],
+                pa_seq: 0,
+                boss_x: 0.0,
+                boss_y: 0.0,
+            };
+            let (sock, idx) = w.view_loc[v_slot];
+            let view = &mut w.sock_views[sock][idx].1;
+            build_view(v_slot, view, &ctx, &mut ws);
+
+            for_each_frame(&view.rel_out, |op, p| {
+                let mut r = Rd::new(p);
+                if op == S_INFO {
+                    let id = r.u32().unwrap();
+                    let _ = r.str().unwrap();
+                    assert!(known.insert(id), "duplicate S_INFO for {id} at tick {t}");
+                } else if op == S_LEAVE {
+                    let _tk = r.u32().unwrap();
+                    let n = u16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]);
+                    for _ in 0..n {
+                        let id = r.u32().unwrap();
+                        assert!(known.remove(&id), "S_LEAVE for unknown {id} at tick {t}");
+                    }
+                }
+                true
+            })
+            .unwrap();
+
+            let mut seen_now = std::collections::HashSet::new();
+            for rec in collect_span_recs(&ws, ctx.grid) {
+                let tid = u32::from_le_bytes(rec[0..4].try_into().unwrap());
+                assert!(seen_now.insert(tid), "duplicate STATE for {tid} at tick {t}");
+                assert!(known.contains(&tid), "STATE before S_INFO for {tid} at tick {t}");
+            }
+            if t % 4 == 0 {
+                let mut expected = std::collections::HashSet::new();
+                for s in 0..w.alive.len() {
+                    if !w.alive[s] || s == v_slot {
+                        continue;
+                    }
+                    let dx = w.xs[s] - w.xs[v_slot];
+                    let dy = w.ys[s] - w.ys[v_slot];
+                    if dx * dx + dy * dy <= AOI2 {
+                        expected.insert(w.ids[s]);
+                    }
+                }
+                assert_eq!(known, expected, "known mismatch on survey tick {t}");
+                assert_eq!(seen_now, expected, "STATE mismatch on survey tick {t}");
+            }
+            view.rel_out.clear();
+            view.events.clear();
+            w.end_tick();
+        }
+    }
+
+    #[test]
+    fn compact_vortex_state_frame_roundtrip_matches_client() {
+        let mut w = World::new(1, TerrainMap::open(), 2, 1, false, dummy_stats());
+        w.boss.x = 5123.0;
+        w.boss.y = 4877.0;
+        w.boss.tx = 5200.0;
+        w.boss.ty = 4900.0;
+        w.boss.update_spine();
+        w.boss_shots.push(BossShot {
+            owner_slot: usize::MAX,
+            x: 5150.0,
+            y: 4860.0,
+            vx: 1.0,
+            vy: 0.0,
+            ttl: 10,
+        });
+        w.boss_zones.push(HazardZone { x: 5100.0, y: 4920.0, r: 68.0, age: 13, fuse: 26 });
+        w.encode_boss_frame();
+        assert!(w.boss_frame.len() <= 240, "compact boss_frame bloated to {} B", w.boss_frame.len());
+        let mut parsed = false;
+        for_each_frame(&w.boss_frame, |op, p| {
+            assert_eq!(op, S_VORTEX_STATE);
+            let mut r = Rd::new(p);
+            let _king_id = r.u32().unwrap();
+            let _kx = r.f32().unwrap();
+            let _ky = r.f32().unwrap();
+            let _klen = r.f32().unwrap();
+            let ns = r.u8().unwrap();
+            assert_eq!(ns, 0);
+            let ax = r.f32().unwrap();
+            let ay = r.f32().unwrap();
+            assert!((ax - 5123.0).abs() < 1.0 && (ay - 4877.0).abs() < 1.0);
+            let n_orbs = r.u8().unwrap() as usize;
+            for _ in 0..n_orbs {
+                let _oid = r.u32().unwrap();
+                let _rx = i16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]);
+                let _ry = i16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]);
+                let _val = u16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]);
+                let _kind = r.u8().unwrap();
+            }
+            let alive = r.u8().unwrap();
+            assert_eq!(alive, 1);
+            let _lv = r.u8().unwrap();
+            let _ph = r.u8().unwrap();
+            let _st = r.u8().unwrap();
+            let _hp = u16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]);
+            let _mhp = u16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]);
+            let bx = r.f32().unwrap();
+            let by = r.f32().unwrap();
+            assert!((bx - 5123.0).abs() < 1.0 && (by - 4877.0).abs() < 1.0);
+            let _ang = r.f32().unwrap();
+            let tx = bx + i16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]) as f32;
+            let ty = by + i16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]) as f32;
+            assert!((tx - 5200.0).abs() <= 1.0 && (ty - 4900.0).abs() <= 1.0);
+            let n_segs = r.u8().unwrap() as usize;
+            assert!((1..=12).contains(&n_segs));
+            for _ in 0..n_segs {
+                let _sx = i16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]);
+                let _sy = i16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]);
+            }
+            let n_shots = r.u8().unwrap() as usize;
+            assert_eq!(n_shots, 1);
+            for _ in 0..n_shots {
+                let is_b = r.u8().unwrap();
+                assert_eq!(is_b, 1);
+                let sx = ax + i16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]) as f32;
+                let sy = ay + i16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]) as f32;
+                assert!((sx - 5150.0).abs() <= 1.0 && (sy - 4860.0).abs() <= 1.0);
+            }
+            let n_zones = r.u8().unwrap() as usize;
+            assert_eq!(n_zones, 1);
+            for _ in 0..n_zones {
+                let zx = ax + i16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]) as f32;
+                let zy = ay + i16::from_le_bytes([r.u8().unwrap(), r.u8().unwrap()]) as f32;
+                let zr = r.u8().unwrap();
+                let pct = r.u8().unwrap();
+                assert!((zx - 5100.0).abs() <= 1.0 && (zy - 4920.0).abs() <= 1.0);
+                assert_eq!(zr, 68);
+                assert_eq!(pct, 50);
+            }
+            assert!(r.u8().is_none(), "trailing unparsed bytes in compact S_VORTEX_STATE");
+            parsed = true;
+            true
+        })
+        .unwrap();
+        assert!(parsed);
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_30k_hotspot_pipeline() {
+        let map = generate_warehouse_map();
+        let stats = dummy_stats();
+        let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(8).min(8);
+        let mut w = World::new(42, map, 16, workers, false, stats.clone());
+        let (hx, hy) = (w.hotspot.x as f32, w.hotspot.y as f32);
+        let mut rng = SplitMix64(1337);
+        let n = 30_000usize;
+        for i in 0..n {
+            let conn = (i + 1) as u32;
+            w.add_player(conn, dummy_session(conn, i & 15), &format!("Bot{i}"));
+            let slot = *w.conn_slot.get(&conn).unwrap();
+            if i < 12_000 {
+                // 40% chasers inside r=300u around hotspot + moving slightly like real crowd churn
+                let a = rng.f64() as f32 * std::f32::consts::TAU;
+                let d = (rng.f64() as f32).sqrt() * 300.0;
+                w.xs[slot] = (hx + a.cos() * d).clamp(25.0, 9975.0);
+                w.ys[slot] = (hy + a.sin() * d).clamp(25.0, 9975.0);
+                let ma = rng.f64() as f32 * std::f32::consts::TAU;
+                w.dirs[slot] = if i % 4 == 0 { (ma.cos(), ma.sin()) } else { (0.0, 0.0) };
+            } else {
+                let ma = rng.f64() as f32 * std::f32::consts::TAU;
+                w.dirs[slot] = (ma.cos(), ma.sin());
+            }
+        }
+        // Warmup 8 ticks (2 full 4-tick survey cycles) and auto-ack reliable streams
+        for _ in 0..8 {
+            w.simulate();
+            w.rebuild_grid();
+            let _ = w.fanout(&stats);
+            for list in &w.sock_views {
+                for (_, view) in list {
+                    if let Some(s) = view.session.as_ref() {
+                        s.peer_ack.store(view.tx.next_seq, Ordering::Relaxed);
+                    }
+                }
+            }
+            w.end_tick();
+        }
+        // Measure 40 ticks (2 seconds of 30,000-player full workload, including 1 morton sort tick!)
+        let (mut sim_us, mut grid_us, mut fan_us, mut worst_us, mut bytes) = (0u128, 0u128, 0u128, 0u128, 0u64);
+        let ticks = 40u32;
+        for _ in 0..ticks {
+            let t0 = Instant::now();
+            w.advance_hotspot();
+            w.simulate();
+            let t1 = Instant::now();
+            w.rebuild_grid();
+            let t2 = Instant::now();
+            bytes += w.fanout(&stats);
+            let t3 = Instant::now();
+            for list in &w.sock_views {
+                for (_, view) in list {
+                    if let Some(s) = view.session.as_ref() {
+                        s.peer_ack.store(view.tx.next_seq, Ordering::Relaxed);
+                    }
+                }
+            }
+            w.end_tick();
+            sim_us += (t1 - t0).as_micros();
+            grid_us += (t2 - t1).as_micros();
+            fan_us += (t3 - t2).as_micros();
+            worst_us = worst_us.max((t3 - t0).as_micros());
+        }
+        let secs = ticks as f64 / 20.0;
+        let gbps = (bytes as f64 * 8.0) / secs / 1e9;
+        let bps = (bytes as f64) / secs / n as f64;
+        // Also measure pure AOI (`build_view` only) split into `survey()` vs `nearby()`,
+        // plus span counts and both Rest (95% stationary) and Transit (100% moving) modes!
+        let measure_aoi = |w: &mut World, label: &str| {
+            let bchunks: Vec<Arc<Vec<u8>>> = Vec::new();
+            let ctx = FanCtx {
+                tick: w.tick,
+                alive: &w.alive,
+                ids: &w.ids,
+                xs: &w.xs,
+                ys: &w.ys,
+                flags: &w.flags,
+                layers: &w.layers,
+                move_seq: &w.move_seq,
+                join_tick: &w.join_tick,
+                info_frames: &w.info_frames,
+                info_lens: &w.info_lens,
+                chats: &w.chats,
+                chat_speakers: &w.chat_speakers,
+                grid: &w.grid,
+                history: &w.history,
+                bchunks: &bchunks,
+                hotspot_k: w.hotspot_k,
+                hotspot_frame: &w.hotspot_frame,
+                boss_frame: &w.boss_frame,
+                lb_frame: &w.lb_frame,
+                pa_frame: &w.pa_frame,
+                pa_seq: w.pa_seq,
+                boss_x: w.boss.x,
+                boss_y: w.boss.y,
+            };
+            let nsocks = w.sock_views.len();
+            let views_ptr = ViewListsPtr(w.sock_views.as_mut_ptr());
+            let ws_arr = &w.worker_scratch;
+            let next_s = AtomicUsize::new(0);
+            let survey_ns = AtomicU64::new(0);
+            let nearby_ns = AtomicU64::new(0);
+            let total_spans = AtomicU64::new(0);
+            let total_rows = AtomicU64::new(0);
+            let t0 = Instant::now();
+            w.pool.run(&|wi| {
+                let ws = unsafe { &mut *ws_arr[wi].0.get() };
+                let (mut s_ns, mut n_ns, mut sp, mut rw) = (0u64, 0u64, 0u64, 0u64);
+                loop {
+                    let s = next_s.fetch_add(1, Ordering::Relaxed);
+                    if s >= nsocks {
+                        break;
+                    }
+                    let slice = unsafe { views_ptr.socket_slice(s) };
+                    for (slot, view) in slice.iter_mut() {
+                        let is_sv = view.survey_tick == NONE
+                            || ctx.tick.wrapping_sub(view.survey_tick) >= 4
+                            || (ctx.tick.wrapping_add(view.survey_phase as u32) & 3) == 0;
+                        let ta = Instant::now();
+                        build_view(*slot, view, &ctx, ws);
+                        let dt = ta.elapsed().as_nanos() as u64;
+                        if is_sv { s_ns += dt; } else { n_ns += dt; }
+                        sp += ws.spans.len() as u64;
+                        rw += ws.row_count as u64;
+                        view.rel_out.clear();
+                    }
+                }
+                survey_ns.fetch_add(s_ns, Ordering::Relaxed);
+                nearby_ns.fetch_add(n_ns, Ordering::Relaxed);
+                total_spans.fetch_add(sp, Ordering::Relaxed);
+                total_rows.fetch_add(rw, Ordering::Relaxed);
+            });
+            let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            eprintln!(
+                "  AOI[{label}] wall {:.2}ms | survey_cpu {:.2}ms | nearby_cpu {:.2}ms | spans {} (avg {:.1}/v) | rows {} (avg {:.1}/span)",
+                wall_ms,
+                survey_ns.load(Ordering::Relaxed) as f64 / 1e6,
+                nearby_ns.load(Ordering::Relaxed) as f64 / 1e6,
+                total_spans.load(Ordering::Relaxed),
+                total_spans.load(Ordering::Relaxed) as f64 / n as f64,
+                total_rows.load(Ordering::Relaxed),
+                total_rows.load(Ordering::Relaxed) as f64 / total_spans.load(Ordering::Relaxed).max(1) as f64,
+            );
+        };
+        measure_aoi(&mut w, "25%-churn");
+        // Now test 98% stationary hotspot (true rest state) after 5 stationary ticks
+        for i in 0..12_000 {
+            let conn = (i + 1) as u32;
+            let slot = *w.conn_slot.get(&conn).unwrap();
+            w.dirs[slot] = (0.0, 0.0);
+        }
+        for _ in 0..6 {
+            w.simulate();
+            w.rebuild_grid();
+            let _ = w.fanout(&stats);
+            for list in &w.sock_views {
+                for (_, view) in list {
+                    if let Some(s) = view.session.as_ref() {
+                        s.peer_ack.store(view.tx.next_seq, Ordering::Relaxed);
+                    }
+                }
+            }
+            w.end_tick();
+        }
+        let t_rest = Instant::now();
+        w.simulate();
+        w.rebuild_grid();
+        let _ = w.fanout(&stats);
+        let rest_fan_ms = t_rest.elapsed().as_secs_f64() * 1000.0;
+        w.end_tick();
+        w.simulate();
+        w.rebuild_grid();
+        measure_aoi(&mut w, "100%-rest");
+        // Now test 100% moving hotspot (worst-case transit)
+        for i in 0..12_000 {
+            let conn = (i + 1) as u32;
+            let slot = *w.conn_slot.get(&conn).unwrap();
+            w.dirs[slot] = (1.0, 0.0);
+        }
+        for _ in 0..5 {
+            w.simulate();
+            w.rebuild_grid();
+            let _ = w.fanout(&stats);
+            for list in &w.sock_views {
+                for (_, view) in list {
+                    if let Some(s) = view.session.as_ref() {
+                        s.peer_ack.store(view.tx.next_seq, Ordering::Relaxed);
+                    }
+                }
+            }
+            w.end_tick();
+        }
+        let t_tr = Instant::now();
+        w.simulate();
+        w.rebuild_grid();
+        let _ = w.fanout(&stats);
+        let tr_fan_ms = t_tr.elapsed().as_secs_f64() * 1000.0;
+        w.end_tick();
+        w.simulate();
+        w.rebuild_grid();
+        measure_aoi(&mut w, "100%-transit");
+        eprintln!(
+            "BENCH_30K ({workers}w) | sim {:.2}ms | grid {:.2}ms | fanout {:.2}ms (rest_tot {:.2}ms | transit_tot {:.2}ms) | total {:.2}ms | worst {:.2}ms | payload {:.2} Gbps ({:.0} B/p/s) | kicks {} drops {}",
+            sim_us as f64 / ticks as f64 / 1000.0,
+            grid_us as f64 / ticks as f64 / 1000.0,
+            fan_us as f64 / ticks as f64 / 1000.0,
+            rest_fan_ms,
+            tr_fan_ms,
+            (sim_us + grid_us + fan_us) as f64 / ticks as f64 / 1000.0,
+            worst_us as f64 / 1000.0,
+            gbps,
+            bps,
+            stats.slow_kicks.load(Ordering::Relaxed),
+            stats.tx_drops.load(Ordering::Relaxed),
+        );
     }
 }

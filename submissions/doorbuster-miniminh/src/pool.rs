@@ -64,7 +64,7 @@ impl Pool {
                                 return;
                             }
                             spins += 1;
-                            if spins < 1_000 {
+                            if spins < 200 {
                                 std::hint::spin_loop();
                             } else {
                                 thread::park();

@@ -67,6 +67,37 @@ impl Hasher for KeyedFxHasher {
     }
 }
 
+/// Compact IPv4-optimized peer key: hashes IPv4+port as a single `u64` (1 multiply in FxHash)
+/// while keeping full `SocketAddr` fallback for IPv6 peers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PeerKey {
+    V4(u64),
+    V6(SocketAddr),
+}
+
+impl PeerKey {
+    #[inline(always)]
+    fn from_addr(addr: SocketAddr) -> Self {
+        match addr {
+            SocketAddr::V4(v4) => {
+                let ip = u32::from_ne_bytes(v4.ip().octets()) as u64;
+                PeerKey::V4((ip << 16) | (v4.port() as u64))
+            }
+            SocketAddr::V6(_) => PeerKey::V6(addr),
+        }
+    }
+}
+
+impl std::hash::Hash for PeerKey {
+    #[inline(always)]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match *self {
+            PeerKey::V4(k) => state.write_u64(k),
+            PeerKey::V6(a) => a.hash(state),
+        }
+    }
+}
+
 pub const K_HELLO: u8 = 1;
 pub const K_CHALLENGE: u8 = 2;
 pub const K_CONNECT: u8 = 3;
@@ -92,8 +123,8 @@ const NEVER: u32 = u32::MAX;
 const SOCK_BUF: usize = 128 << 20;
 /// `sendmmsg` batch size (64 datagrams/GSO super-packets per syscall).
 const BATCH: usize = 64;
-/// Max clients packed per 392 KiB `TxBlock` before handing off to `TxPipeline` (halves lock traffic).
-const BLOCK_CLIENTS: usize = 128;
+/// Max clients packed per `TxBlock` before handing off to `TxPipeline` (coalesces wanderers).
+const BLOCK_CLIENTS: usize = 512;
 /// Paced RX sweep interval after all sockets in the group are drained empty.
 /// Prevents RX threads from busy-spinning cores away from the 8 pinned fan-out workers
 /// while keeping worst-case RX wake delay <= 2 ms (~1 ms avg) for tight input latency!
@@ -105,13 +136,16 @@ const MAX_SWEEP_PKTS: usize = 4096;
 const MAX_GSO_SEGS: usize = 46;
 /// Max protocol segments per snapshot (`nseg` is u8).
 const MAX_SNAP_SEGS: usize = 255;
-/// Compact L2-hot TX block size (~392 KiB): fits inside each core's L2 while packing,
-/// and 16 ports * 4 blocks = ~25 MiB fits cleanly inside Ice Lake's 36 MiB L3!
-const BLOCK_BYTES: usize = 280 * DGRAM_MAX;
-/// Max in-flight blocks per UDP port (bounded backpressure; ~1.5 MiB max per port).
-const PIPE_DEPTH: usize = 4;
+/// Compact L2/L3-hot TX block size (~716 KiB): halves `TxPipeline` lock handoffs at 25 Gbps!
+const BLOCK_BYTES: usize = 512 * DGRAM_MAX;
+/// Max in-flight blocks per UDP port (LIFO recycle keeps 2 blocks L3-hot in steady state
+/// while absorbing transient ENA/softIRQ bursts without stalling fan-out workers!).
+const PIPE_DEPTH: usize = 6;
 /// Unpinned async UDP sender threads (1 thread per 2 exclusive UDP ports -> zero `sk_lock`).
 const PIPE_SENDERS: usize = 8;
+
+#[cfg(target_os = "linux")]
+static SOCK_GSO_DEFAULT: AtomicBool = AtomicBool::new(false);
 
 static NEXT_CONN: AtomicU32 = AtomicU32::new(1);
 
@@ -256,12 +290,22 @@ pub fn start(
 ) -> std::io::Result<Vec<Arc<IoHandle>>> {
     let nports = ports.len();
     let mut socks = Vec::with_capacity(nports);
+    #[cfg(target_os = "linux")]
+    let mut all_sock_gso = nports > 0;
     for port in ports {
         let s = UdpSocket::bind(format!("{bind}:{port}"))?;
         s.set_nonblocking(true)?;
-        set_buffers(&s);
+        let gso_set = set_buffers(&s);
+        #[cfg(target_os = "linux")]
+        {
+            all_sock_gso &= gso_set;
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = gso_set;
         socks.push(s);
     }
+    #[cfg(target_os = "linux")]
+    SOCK_GSO_DEFAULT.store(all_sock_gso, Ordering::Release);
     let clones: Vec<UdpSocket> = socks.iter().map(|s| s.try_clone()).collect::<Result<_, _>>()?;
     SOCKETS.set(socks).map_err(|_| std::io::Error::other("udp already started"))?;
 
@@ -288,7 +332,7 @@ pub fn start(
     Ok(handles)
 }
 
-fn set_buffers(s: &UdpSocket) {
+fn set_buffers(s: &UdpSocket) -> bool {
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
@@ -301,24 +345,32 @@ fn set_buffers(s: &UdpSocket) {
             {
                 let df: libc::c_int = libc::IP_PMTUDISC_DO;
                 libc::setsockopt(s.as_raw_fd(), libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, &df as *const _ as *const _, sz);
+                // Set socket-level UDP_SEGMENT = DGRAM_MAX once so multi-segment sendmmsg calls
+                // skip per-message cmsg copy_from_user (datagrams <= 1400B are sent unsegmented!).
+                const SOL_UDP: libc::c_int = 17;
+                const UDP_SEGMENT: libc::c_int = 103;
+                let gso: libc::c_int = DGRAM_MAX as libc::c_int;
+                return libc::setsockopt(s.as_raw_fd(), SOL_UDP, UDP_SEGMENT, &gso as *const _ as *const _, sz) == 0;
             }
         }
     }
+    false
 }
 
 // ------------------------------------------------------------ wire helpers
 
-#[inline]
+#[inline(always)]
 pub fn put_data_header(out: &mut Vec<u8>, session: u32, ack: u32, tick: u32, rel_next: u32, seg: u8, nseg: u8) -> usize {
-    out.push(K_DATA);
-    out.extend_from_slice(&session.to_le_bytes());
-    out.extend_from_slice(&ack.to_le_bytes());
-    out.extend_from_slice(&tick.to_le_bytes());
-    out.extend_from_slice(&rel_next.to_le_bytes());
-    out.push(seg);
-    out.push(nseg);
-    let at = out.len();
-    out.extend_from_slice(&0u16.to_le_bytes());
+    let mut hdr = [0u8; DATA_HDR];
+    hdr[0] = K_DATA;
+    hdr[1..5].copy_from_slice(&session.to_le_bytes());
+    hdr[5..9].copy_from_slice(&ack.to_le_bytes());
+    hdr[9..13].copy_from_slice(&tick.to_le_bytes());
+    hdr[13..17].copy_from_slice(&rel_next.to_le_bytes());
+    hdr[17] = seg;
+    hdr[18] = nseg;
+    let at = out.len() + 19;
+    out.extend_from_slice(&hdr);
     at
 }
 
@@ -404,6 +456,7 @@ struct Local {
     tick_gen: u32,
     msgs: u32,
     bytes: usize,
+    last_ack: u32,
     recv_next: u32,
     ooo: BTreeMap<u32, Vec<u8>>,
 }
@@ -413,7 +466,7 @@ struct IoThread {
     sock: UdpSocket,
     stats: Arc<NetStats>,
     secret: RandomState,
-    sessions: HashMap<SocketAddr, Local, KeyedFxBuildHasher>,
+    sessions: HashMap<PeerKey, Local, KeyedFxBuildHasher>,
     inbox: Vec<NetEv>,
     cur_tick_gen: u32,
     t0: Instant,
@@ -520,9 +573,9 @@ impl IoThread {
     fn sweep(&mut self, now: Instant) {
         let dead: Vec<SocketAddr> = self
             .sessions
-            .iter()
-            .filter(|(_, l)| l.s.kill.load(Ordering::Relaxed) || now - l.last_rx > IDLE_TIMEOUT)
-            .map(|(a, _)| *a)
+            .values()
+            .filter(|l| l.s.kill.load(Ordering::Relaxed) || now - l.last_rx > IDLE_TIMEOUT)
+            .map(|l| l.s.addr)
             .collect();
         for a in dead {
             self.close(a, true);
@@ -530,7 +583,7 @@ impl IoThread {
     }
 
     fn close(&mut self, addr: SocketAddr, say_bye: bool) {
-        if let Some(l) = self.sessions.remove(&addr) {
+        if let Some(l) = self.sessions.remove(&PeerKey::from_addr(addr)) {
             if say_bye {
                 let mut d = [0u8; 5];
                 d[0] = K_BYE;
@@ -547,6 +600,7 @@ impl IoThread {
         if d.is_empty() {
             return;
         }
+        let key = PeerKey::from_addr(addr);
         match d[0] {
             K_HELLO if d.len() >= HELLO_MIN => {
                 let nonce = u64::from_le_bytes(d[1..9].try_into().unwrap());
@@ -564,7 +618,7 @@ impl IoThread {
                 if cookie != self.cookie(addr, nonce, e) && cookie != self.cookie(addr, nonce, e.wrapping_sub(1)) {
                     return;
                 }
-                if let Some(l) = self.sessions.get(&addr) {
+                if let Some(l) = self.sessions.get(&key) {
                     if l.nonce == nonce {
                         let mut r = [0u8; 13];
                         r[0] = K_ACCEPT;
@@ -586,7 +640,7 @@ impl IoThread {
                     recv_next: AtomicU32::new(1),
                 });
                 self.sessions.insert(
-                    addr,
+                    key,
                     Local {
                         s: s.clone(),
                         conn,
@@ -595,6 +649,7 @@ impl IoThread {
                         tick_gen: self.cur_tick_gen,
                         msgs: 0,
                         bytes: 0,
+                        last_ack: 1,
                         recv_next: 1,
                         ooo: BTreeMap::new(),
                     },
@@ -609,7 +664,7 @@ impl IoThread {
             }
             K_DATA => {
                 let Some(pd) = parse_data_header(d) else { return };
-                let Some(l) = self.sessions.get_mut(&addr) else { return };
+                let Some(l) = self.sessions.get_mut(&key) else { return };
                 if pd.session != l.s.id {
                     return;
                 }
@@ -620,7 +675,10 @@ impl IoThread {
                     l.bytes = 0;
                 }
                 l.bytes += d.len();
-                l.s.peer_ack.fetch_max(pd.ack, Ordering::Release);
+                if pd.ack > l.last_ack {
+                    l.last_ack = pd.ack;
+                    l.s.peer_ack.store(pd.ack, Ordering::Release);
+                }
 
                 let conn = l.conn;
                 let mut ok = l.bytes <= MAX_BYTES_PER_TICK;
@@ -663,7 +721,7 @@ impl IoThread {
             K_BYE
                 if self
                     .sessions
-                    .get(&addr)
+                    .get(&key)
                     .is_some_and(|l| d.len() >= 5 && u32::from_le_bytes(d[1..5].try_into().unwrap()) == l.s.id) =>
             {
                 self.close(addr, false);
@@ -899,6 +957,7 @@ impl TxBlock {
 struct SenderState {
     pending: VecDeque<TxBlock>,
     free: Vec<Vec<TxBlock>>,
+    waiters: usize,
     shutdown: bool,
 }
 
@@ -909,9 +968,9 @@ struct SenderGroup {
 }
 
 /// Compact L3-resident pipelined UDP TX pool: 8 unpinned sender threads owning
-/// disjoint UDP ports (zero `sk_lock`), recycling 4 x 392 KiB blocks per port (~25 MiB total).
+/// disjoint UDP ports (zero `sk_lock`), recycling LIFO 392 KiB blocks per port.
 /// Overlaps `sendmmsg` GSO kernel TX with fan-out packing and inter-tick sleep while
-/// applying tight bounded backpressure if the NIC ever slows down.
+/// applying bounded backpressure with minimal futex wakeups.
 pub struct TxPipeline {
     nports: usize,
     groups: Vec<Arc<SenderGroup>>,
@@ -935,7 +994,12 @@ impl TxPipeline {
                 }
             }
             groups.push(Arc::new(SenderGroup {
-                st: Mutex::new(SenderState { pending: VecDeque::with_capacity(32), free, shutdown: false }),
+                st: Mutex::new(SenderState {
+                    pending: VecDeque::with_capacity(64),
+                    free,
+                    waiters: 0,
+                    shutdown: false,
+                }),
                 ready: Condvar::new(),
                 returned: Condvar::new(),
             }));
@@ -992,7 +1056,9 @@ impl TxPipeline {
                         blk.deliveries.clear();
                         let mut st = grp.st.lock().unwrap();
                         st.free[port].push(blk);
-                        grp.returned.notify_all();
+                        if st.waiters > 0 {
+                            grp.returned.notify_all();
+                        }
                     }
                 })
                 .expect("spawn tx sender");
@@ -1005,14 +1071,22 @@ impl TxPipeline {
         let p = port.min(self.nports - 1);
         let grp = &self.groups[p % self.groups.len()];
         let mut st = grp.st.lock().unwrap();
+        if let Some(mut b) = st.free[p].pop() {
+            b.port = p;
+            b.payload.clear();
+            b.deliveries.clear();
+            return b;
+        }
+        st.waiters += 1;
         loop {
+            st = grp.returned.wait(st).unwrap();
             if let Some(mut b) = st.free[p].pop() {
+                st.waiters -= 1;
                 b.port = p;
                 b.payload.clear();
                 b.deliveries.clear();
                 return b;
             }
-            st = grp.returned.wait(st).unwrap();
         }
     }
 
@@ -1020,8 +1094,11 @@ impl TxPipeline {
         let p = blk.port.min(self.nports - 1);
         let grp = &self.groups[p % self.groups.len()];
         let mut st = grp.st.lock().unwrap();
+        let was_empty = st.pending.is_empty();
         st.pending.push_back(blk);
-        grp.ready.notify_one();
+        if was_empty {
+            grp.ready.notify_one();
+        }
     }
 
     fn recycle_empty(&self, mut blk: TxBlock) {
@@ -1031,7 +1108,9 @@ impl TxPipeline {
         let grp = &self.groups[p % self.groups.len()];
         let mut st = grp.st.lock().unwrap();
         st.free[p].push(blk);
-        grp.returned.notify_all();
+        if st.waiters > 0 {
+            grp.returned.notify_all();
+        }
     }
 }
 
@@ -1193,13 +1272,15 @@ fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> 
     }
     sc.msgs.clear();
     let use_gso = sc.gso_ok[port & 63];
+    let sock_gso = use_gso && SOCK_GSO_DEFAULT.load(Ordering::Relaxed);
     for i in 0..n {
         let mut h: libc::msghdr = unsafe { std::mem::zeroed() };
         h.msg_name = &mut sc.addrs[i] as *mut _ as *mut _;
         h.msg_namelen = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
         h.msg_iov = unsafe { sc.iovs.as_mut_ptr().add(i) };
         h.msg_iovlen = 1;
-        if use_gso && sc.segs[i] > 1 {
+        // Skip per-message cmsg entirely when socket-level UDP_SEGMENT = 1400 is active!
+        if use_gso && !sock_gso && sc.segs[i] > 1 {
             h.msg_control = sc.cmsgs[i].as_mut_ptr() as *mut _;
             h.msg_controllen = unsafe { libc::CMSG_SPACE(2) } as _;
         }
@@ -1230,9 +1311,14 @@ fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> 
             continue;
         }
         if err.kind() == ErrorKind::WouldBlock || err.raw_os_error() == Some(libc::ENOBUFS) {
-            if eagain_retries < 4 {
+            if eagain_retries < 8 {
                 eagain_retries += 1;
                 std::thread::yield_now();
+                continue;
+            }
+            if eagain_retries < 48 {
+                eagain_retries += 1;
+                std::thread::sleep(Duration::from_micros(50));
                 continue;
             }
             dropped += sc.segs[done..].iter().sum::<usize>();
@@ -1245,6 +1331,15 @@ fn flush_batch_linux(sock: &UdpSocket, port: usize, sc: &mut LinuxTxScratch) -> 
             )
         {
             sc.gso_ok[port & 63] = false;
+            if sock_gso {
+                const SOL_UDP: libc::c_int = 17;
+                const UDP_SEGMENT: libc::c_int = 103;
+                let zero: libc::c_int = 0;
+                let sz = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+                unsafe {
+                    libc::setsockopt(sock.as_raw_fd(), SOL_UDP, UDP_SEGMENT, &zero as *const _ as *const _, sz);
+                }
+            }
             for &(addr, ptr, len) in &sc.fallback[done..] {
                 let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
                 let (dr, by) = send_slice_portable(sock, addr, slice);
@@ -1354,30 +1449,42 @@ impl<'a> DirectPacker<'a> {
             self.overflow = true;
             return;
         }
-        self.seg_start = self.buf.len();
+        let len = self.buf.len();
+        if self.buf.capacity() - len < DGRAM_MAX {
+            self.buf.reserve(DGRAM_MAX);
+        }
+        self.seg_start = len;
         let (s, a, t, r) = self.hdr;
         self.nrel_at = put_data_header(self.buf, s, a, t, r, self.segs as u8, 0);
         self.n = 0;
         self.segs += 1;
     }
 
-    #[inline]
+    #[inline(always)]
     fn room(&self) -> usize {
         DGRAM_MAX - (self.buf.len() - self.seg_start)
     }
 
-    #[inline]
+    #[inline(always)]
     fn has_content(&self) -> bool {
         self.buf.len() - self.seg_start > DATA_HDR
     }
 
-    #[inline]
+    #[inline(always)]
     fn next_seg(&mut self) {
         if self.overflow {
             return;
         }
         set_nrel(self.buf, self.nrel_at, self.n);
-        self.buf.resize(self.seg_start + DGRAM_MAX, 0);
+        let cur = self.buf.len();
+        let target = self.seg_start + DGRAM_MAX;
+        if cur < target {
+            // SAFETY: `open()` guaranteed `self.buf.capacity() >= self.seg_start + DGRAM_MAX`.
+            unsafe {
+                std::ptr::write_bytes(self.buf.as_mut_ptr().add(cur), 0, target - cur);
+                self.buf.set_len(target);
+            }
+        }
         self.open();
     }
 
@@ -1397,7 +1504,7 @@ impl<'a> DirectPacker<'a> {
     }
 
     /// Copy contiguous grid `STATE` spans directly from `grid_recs` into `S_STATE` frames
-    /// across 1,400-byte segment boundaries with ONE single `memcpy` per span chunk!
+    /// across 1,400-byte segment boundaries with unchecked raw-pointer copies!
     #[inline]
     fn pack_spans(&mut self, tick: u32, spans: &[(u32, u32)], total_rows: usize, grid_recs: &[u8]) {
         if total_rows == 0 || self.overflow {
@@ -1408,6 +1515,7 @@ impl<'a> DirectPacker<'a> {
         let mut remaining = total_rows;
         let mut sp_idx = 0usize;
         let mut sp_off = 0usize;
+        let recs_ptr = grid_recs.as_ptr();
 
         while remaining > 0 && !self.overflow {
             let fit = self.room().saturating_sub(STATE_HDR) / STATE_RECORD;
@@ -1418,27 +1526,36 @@ impl<'a> DirectPacker<'a> {
             let count = fit.min(remaining);
             let bytes = count * STATE_RECORD;
             let body_len = (1 + 4 + 2 + bytes) as u16;
-            self.buf.extend_from_slice(&body_len.to_le_bytes());
-            self.buf.push(S_STATE);
-            self.buf.extend_from_slice(&tick_le);
-            self.buf.extend_from_slice(&(count as u16).to_le_bytes());
+            let mut hdr = [0u8; STATE_HDR];
+            hdr[0..2].copy_from_slice(&body_len.to_le_bytes());
+            hdr[2] = S_STATE;
+            hdr[3..7].copy_from_slice(&tick_le);
+            hdr[7..9].copy_from_slice(&(count as u16).to_le_bytes());
 
-            let mut filled = 0usize;
-            while filled < count {
-                let (first, stop) = spans[sp_idx];
-                let cur = first as usize + sp_off;
-                let avail = stop as usize - cur;
-                let take = avail.min(count - filled);
-                let src_off = cur * STATE_RECORD;
-                self.buf
-                    .extend_from_slice(&grid_recs[src_off..src_off + take * STATE_RECORD]);
-                filled += take;
-                if cur + take == stop as usize {
-                    sp_idx += 1;
-                    sp_off = 0;
-                } else {
-                    sp_off += take;
+            let cur_len = self.buf.len();
+            debug_assert!(self.buf.capacity() >= cur_len + STATE_HDR + bytes);
+            unsafe {
+                let mut dst = self.buf.as_mut_ptr().add(cur_len);
+                std::ptr::copy_nonoverlapping(hdr.as_ptr(), dst, STATE_HDR);
+                dst = dst.add(STATE_HDR);
+                let mut filled = 0usize;
+                while filled < count {
+                    let (first, stop) = *spans.get_unchecked(sp_idx);
+                    let cur = first as usize + sp_off;
+                    let avail = stop as usize - cur;
+                    let take = avail.min(count - filled);
+                    let nbytes = take * STATE_RECORD;
+                    std::ptr::copy_nonoverlapping(recs_ptr.add(cur * STATE_RECORD), dst, nbytes);
+                    dst = dst.add(nbytes);
+                    filled += take;
+                    if cur + take == stop as usize {
+                        sp_idx += 1;
+                        sp_off = 0;
+                    } else {
+                        sp_off += take;
+                    }
                 }
+                self.buf.set_len(cur_len + STATE_HDR + bytes);
             }
             remaining -= count;
         }
@@ -1461,8 +1578,8 @@ impl<'a> DirectPacker<'a> {
         }
     }
 
-    /// Append the 21-byte core `S_TICK_END` frame directly.
-    #[inline]
+    /// Append the 21-byte core `S_TICK_END` frame directly in one copy.
+    #[inline(always)]
     fn tick_end(&mut self, tick: u32, move_seq: u32, x: f32, y: f32, flags: u8, layer: u8) {
         if self.overflow {
             return;
@@ -1474,17 +1591,24 @@ impl<'a> DirectPacker<'a> {
                 return;
             }
         }
-        self.buf.extend_from_slice(&19u16.to_le_bytes());
-        self.buf.push(S_TICK_END);
-        self.buf.extend_from_slice(&tick.to_le_bytes());
-        self.buf.extend_from_slice(&move_seq.to_le_bytes());
-        self.buf.extend_from_slice(&x.to_le_bytes());
-        self.buf.extend_from_slice(&y.to_le_bytes());
-        self.buf.push(flags);
-        self.buf.push(layer);
+        let mut frame = [0u8; TICK_END_FRAME_LEN];
+        frame[0..2].copy_from_slice(&19u16.to_le_bytes());
+        frame[2] = S_TICK_END;
+        frame[3..7].copy_from_slice(&tick.to_le_bytes());
+        frame[7..11].copy_from_slice(&move_seq.to_le_bytes());
+        frame[11..15].copy_from_slice(&x.to_le_bytes());
+        frame[15..19].copy_from_slice(&y.to_le_bytes());
+        frame[19] = flags;
+        frame[20] = layer;
+        let cur = self.buf.len();
+        // SAFETY: `open()` guaranteed capacity >= `seg_start + DGRAM_MAX` and `room() >= TICK_END_FRAME_LEN`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(frame.as_ptr(), self.buf.as_mut_ptr().add(cur), TICK_END_FRAME_LEN);
+            self.buf.set_len(cur + TICK_END_FRAME_LEN);
+        }
     }
 
-    #[inline]
+    #[inline(always)]
     fn finish(self) -> Option<(usize, usize, usize)> {
         if self.overflow {
             self.buf.truncate(self.snap_start);
@@ -1492,8 +1616,9 @@ impl<'a> DirectPacker<'a> {
         }
         set_nrel(self.buf, self.nrel_at, self.n);
         let nseg = self.segs as u8;
+        let ptr = self.buf.as_mut_ptr();
         for k in 0..self.segs {
-            self.buf[self.snap_start + k * DGRAM_MAX + NSEG_AT] = nseg;
+            unsafe { *ptr.add(self.snap_start + k * DGRAM_MAX + NSEG_AT) = nseg };
         }
         let len = self.buf.len() - self.snap_start;
         Some((self.snap_start, len, self.segs))
@@ -1513,6 +1638,7 @@ pub fn send_tick(
     rel: &[u8],
     extra_unrel_a: &[u8],
     extra_unrel_b: &[u8],
+    extra_unrel_c: &[u8],
     spans: &[(u32, u32)],
     total_rows: usize,
     grid_recs: &[u8],
@@ -1524,53 +1650,56 @@ pub fn send_tick(
     layer: u8,
     stats: &NetStats,
 ) -> u64 {
-    // 1. Drain acked reliable messages using atomic peer_ack (ZERO mutex, ZERO heap free!)
-    let peer_ack = s.peer_ack.load(Ordering::Acquire);
-    tx_st.ack(peer_ack);
-
-    // 2. Enqueue new reliable frames directly into the compacting byte buffer
-    if !events.is_empty() {
-        split_frames(events, |c| tx_st.push_rel(c));
-    }
-    for b in bcast {
-        tx_st.push_rel(b);
-    }
-    if !rel.is_empty() {
-        split_frames(rel, |c| tx_st.push_rel(c));
-    }
-
-    if tx_st.backlog() > MAX_BACKLOG {
-        stats.slow_kicks.fetch_add(1, Ordering::Relaxed);
-        s.kill.store(true, Ordering::Relaxed);
-        return 0;
+    // 1-2. Fast-skip reliable bookkeeping when queue & inputs are all empty (~90% of ticks!)
+    let mut due_rel_msgs = 0usize;
+    let mut due_rel_bytes = 0usize;
+    if !tx_st.msgs.is_empty() || !events.is_empty() || !bcast.is_empty() || !rel.is_empty() {
+        if !tx_st.msgs.is_empty() {
+            let peer_ack = s.peer_ack.load(Ordering::Acquire);
+            tx_st.ack(peer_ack);
+        }
+        if !events.is_empty() {
+            split_frames(events, |c| tx_st.push_rel(c));
+        }
+        for b in bcast {
+            tx_st.push_rel(b);
+        }
+        if !rel.is_empty() {
+            split_frames(rel, |c| tx_st.push_rel(c));
+        }
+        if tx_st.backlog() > MAX_BACKLOG {
+            stats.slow_kicks.fetch_add(1, Ordering::Relaxed);
+            s.kill.store(true, Ordering::Relaxed);
+            return 0;
+        }
+        for m in tx_st.msgs.iter() {
+            if m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) < RESEND_TICKS {
+                continue;
+            }
+            if due_rel_bytes > 0 && due_rel_bytes + m.len as usize > REL_BUDGET {
+                break;
+            }
+            due_rel_msgs += 1;
+            due_rel_bytes += m.len as usize;
+        }
     }
 
     let recv_next = s.recv_next.load(Ordering::Acquire);
     let hdr = (s.id, recv_next, tick, tx_st.next_seq);
-
-    let mut due_rel_msgs = 0usize;
-    let mut due_rel_bytes = 0usize;
-    for m in tx_st.msgs.iter() {
-        if m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) < RESEND_TICKS {
-            continue;
-        }
-        if due_rel_bytes > 0 && due_rel_bytes + m.len as usize > REL_BUDGET {
-            break;
-        }
-        due_rel_msgs += 1;
-        due_rel_bytes += m.len as usize;
-    }
     let est_state_segs = if total_rows == 0 { 0 } else { total_rows.div_ceil(105) + 1 };
     let est_rel_segs = if due_rel_msgs == 0 {
         0
     } else {
         due_rel_msgs.min(due_rel_bytes.div_ceil(680) + 1)
     };
-    let est_extra = usize::from(!extra_unrel_a.is_empty()) + usize::from(!extra_unrel_b.is_empty());
+    let est_extra = usize::from(!extra_unrel_a.is_empty())
+        + usize::from(!extra_unrel_b.is_empty())
+        + usize::from(!extra_unrel_c.is_empty());
     let est_bytes = ((est_state_segs + est_rel_segs + est_extra + 1).min(MAX_SNAP_SEGS)) * DGRAM_MAX;
     wtx.ensure_room(est_bytes, pipe, stats);
 
     let blk = wtx.active_mut();
+    blk.payload.reserve(est_bytes);
     let mut pk = DirectPacker::new(&mut blk.payload, hdr);
     if due_rel_msgs > 0 {
         let mut sent_rel = 0usize;
@@ -1591,6 +1720,7 @@ pub fn send_tick(
     pk.pack_spans(tick, spans, total_rows, grid_recs);
     pk.unrel_frame(extra_unrel_a);
     pk.unrel_frame(extra_unrel_b);
+    pk.unrel_frame(extra_unrel_c);
     pk.tick_end(tick, move_seq, x, y, flags, layer);
 
     match pk.finish() {
@@ -1724,7 +1854,8 @@ mod tests {
         assert_eq!(io.inbox.len(), 3, "seq 1 + buffered seq 2 must deliver in order");
         assert!(matches!(io.inbox[1], NetEv::Msg { msg: CMsg::Hello { .. }, .. }));
         assert!(matches!(io.inbox[2], NetEv::Msg { msg: CMsg::Sync, .. }));
-        assert_eq!(io.sessions[&peer_addr].s.recv_next.load(Ordering::Acquire), 3);
+        let peer_key = PeerKey::from_addr(peer_addr);
+        assert_eq!(io.sessions[&peer_key].s.recv_next.load(Ordering::Acquire), 3);
 
         // 4. Malformed core opcode (< 0xA0) closes session and emits K_BYE
         let bad_frame = [1u8, 0, 0x55];
@@ -1733,7 +1864,7 @@ mod tests {
         set_nrel(&mut dbad, atb, 1);
         put_rel(&mut dbad, 3, &bad_frame);
         io.on_datagram(&dbad, peer_addr, now);
-        assert!(!io.sessions.contains_key(&peer_addr), "malformed core frame must close session");
+        assert!(!io.sessions.contains_key(&peer_key), "malformed core frame must close session");
         assert!(matches!(io.inbox.last(), Some(NetEv::Close { .. })));
         let (n, _) = peer.recv_from(&mut rbuf).expect("BYE reply");
         assert_eq!(n, 5);
@@ -1764,7 +1895,8 @@ mod tests {
             crate::proto::end(&mut rel, a);
         }
         let b0 = send_tick(
-            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &rel, &[], &[], &[], 0, &[], 10, 0, 0.0, 0.0, 0, 0, &stats,
+            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &rel, &[], &[], &[], &[], 0, &[], 10, 0, 0.0, 0.0, 0, 0,
+            &stats,
         );
         assert!(b0 > 400);
         // Simulate filling the block nearly full (leave only 2 * DGRAM_MAX room)
@@ -1773,7 +1905,8 @@ mod tests {
         // On tick 11 (< RESEND_TICKS), unacked messages are NOT due, so est_rel_segs == 0
         // and send_tick must pack into the existing block WITHOUT prematurely flushing!
         let b1 = send_tick(
-            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &[], &[], &[], &[], 0, &[], 11, 0, 0.0, 0.0, 0, 0, &stats,
+            &sess, &mut tx_st, &mut wtx, &pipe, &[], &[], &[], &[], &[], &[], &[], 0, &[], 11, 0, 0.0, 0.0, 0, 0,
+            &stats,
         );
         assert_eq!(b1, (DATA_HDR + 21) as u64, "tick 11 must send only header + TICK_END");
         assert_eq!(
