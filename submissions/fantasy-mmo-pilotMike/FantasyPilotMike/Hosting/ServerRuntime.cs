@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Akka.Actor;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Simulation;
@@ -52,6 +53,8 @@ public sealed class ServerRuntime
         _clockThread?.Join(TimeSpan.FromSeconds(2));
     }
 
+    private int _tickQosApplied;
+
     private void ClockLoop()
     {
         var token = _clockStop.Token;
@@ -60,6 +63,14 @@ public sealed class ServerRuntime
 
         while (!token.IsCancellationRequested)
         {
+            if (OperatingSystem.IsMacOS() && _tickQosApplied == 0)
+            {
+                // A background process coalesces Sleep(50) past a tick, so the clock
+                // misses the 50 ms grid. Retry until the call is allowed.
+                if (pthread_set_qos_class_self_np(QosClassUserInteractive, 0) == 0)
+                    _tickQosApplied = 1;
+            }
+
             var deadline = TickSchedule.StartTimestamp(origin, tick);
             var now = Stopwatch.GetTimestamp();
             if (now < deadline)
@@ -124,4 +135,9 @@ public sealed class ServerRuntime
             tick = TickSchedule.NextIndex(tick);
         }
     }
+
+    private const int QosClassUserInteractive = 0x21;
+
+    [DllImport("/usr/lib/libSystem.dylib", EntryPoint = "pthread_set_qos_class_self_np")]
+    private static extern int pthread_set_qos_class_self_np(int qosClass, int relativePriority);
 }

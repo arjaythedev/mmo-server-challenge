@@ -17,7 +17,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 - Actors own sockets and the stateless UDP cookie. Session rows, visible sets, balances, and reliable cursors live in `World`.
 - Nothing is sent between ticks. A resend rides a later snapshot, at least 5 ticks after it was first sent. Stamping a resend with the tick `Step` is still building makes clients drop that tick.
 - UDP `HELLO` / `CHALLENGE` / `CONNECT` is not game `HELLO` (`0x01`). The first allocates no world row. The second creates the player.
-- Visibility uses a 50-unit grid and a 9×9 window (`SpatialGrid.CellRing` is 4). Each session owns its visible-id list. A far-tier skip omits a `STATE` record and does not emit `LEAVE`.
+- Visibility uses a 50-unit grid. Every tick walks the 3×3 near window (`SpatialGrid.NearCellRing` is 1) and publishes ids inside 50. The 9×9 window (`CellRing` is 4) runs on the viewer's stripe, `(tick & 3) == (playerId & 3)`, and that is when far `STATE` and far enter go out. A far id already visible stays in the set on other ticks, with no `STATE` and no `LEAVE`, unless the session is closing or the distance is past 155. A held batch does not change that schedule.
 - Per-port `PortBatchPool`: three preallocated batches, LIFO, grow only while every batch for that port is still in flight. The clock `HandOff`s before `Tell`; egress `Release`s after send. The next `Step` clears a batch only after that release. Fixtures that never hand off reuse the previous batch.
 - Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` (Q7).
 - Terrain is a separate 25-unit map in `terrain.txt` (M6). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 on cells `[160, 240)`, north edge `3`, everywhere else locked layer 1 (`2`). No map file means the open world.
@@ -64,9 +64,11 @@ dotnet run --project tools/GenProtocolJs
 
 ## Current work
 
-M6.3 is done. `LEAVE` is split at 322 ids, a tick is capped at 255 datagrams, and STATE is omitted while a handed-off batch is still unreleased. One batch per tick. Egress stays a sender. F-LeaveSplit, F-NsegCap, and F-SnapshotOmit are green, and `tide-bot --mode check` is CONFORMANT. The Release ramp scores 3000; 4000 and the 3500 half-step fail on visibility, and the process does not abort (`Plan.md` §9, `results/m6.3-ramp.json`). Next is M6.4. Do not start M7 `install.sh`, `build.sh`, or `run.sh` until that ramp has been measured.
+M6.4 keeps near and far on fixed schedules. The near walk runs every tick. The 155 walk and far `STATE` run only on the viewer's stripe, including while a batch is still unreleased. A held batch no longer drops `STATE`. The 255 cap drops far records before near records. F-SnapshotOmit covers that. The two sheds on `m6.4-interest-shed` scored 1500 and 2000 (`docs/m6.4-shed-review.md`). This attempt's Release ramp scored **3000** (visibility 100% at 1000, 2000, and 3000). 4000 collapsed on a ~40 s mailbox backlog, and the 3500 half-step received no ticks (`results/m6.4-always-tier-ramp.json`). Do not start M7 `install.sh`, `build.sh`, or `run.sh` until a ramp clears 3000.
 
-M6.2 is the parent. `PortBatchPool` replaces the depth-2 A/B flip. The clock `HandOff`s a batch before `Tell`; egress `Release`s it after send. F-BatchHold is green. `Parallel.For` still leaves about 5 KB/step; an unpublished `Acquire` does not.
+M6.3 is the parent. `LEAVE` is split at 322 ids and a tick is capped at 255 datagrams. One batch per tick. Egress stays a sender. The Release ramp scores 3000; 4000 and the 3500 half-step fail on visibility, and the process does not abort (`Plan.md` §9, `results/m6.3-ramp.json`).
+
+M6.2 replaced the depth-2 A/B flip with `PortBatchPool`. The clock `HandOff`s a batch before `Tell`; egress `Release`s it after send. F-BatchHold is green. `Parallel.For` still leaves about 5 KB/step; an unpublished `Acquire` does not.
 
 Release ramp, 2026-12-10, `PORT=7200`, seed 1, `terrain.txt`, same bot command as M6.1 (`docs/egress-timeline-findings.md`): **1000 PASS** (tick p99 11 ms), **2000 PASS** (tick p99 16 ms), **3000 PASS** (tick p99 32 ms, 0 drops, 0 missed ticks). Score 3000. Settled mailbox p99 about 3 / 8 / 14 ms and send p99 about 4 / 10 / 17 ms. No `Collection was modified`. `udp_fail` stayed 0. Send cost did not fall versus M6.1.
 

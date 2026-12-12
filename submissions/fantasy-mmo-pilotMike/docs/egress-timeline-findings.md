@@ -169,8 +169,8 @@ Tracked under **Plan.md §9 M6.1–M6.4** (egress flow). Summary:
 
 1. **M6.1** — Done. Mailbox p99 stayed under one tick through 3k; STATE is ~72% of datagrams and ~97% of bytes. The depth-2 `Clear` race fired at 3k (see the M6.1 section above).
 2. **M6.2** — Done. Checkout replaces A/B. The same ramp scores 3000 with no `Collection was modified` and `udp_fail` 0. Send cost is unchanged. The process still aborts: one `LEAVE` of 445 ids is a single frame, and `PackData` throws `DATA datagram 1816 exceeds 1400`.
-3. **M6.3** — Done. `LEAVE` splits at 322 ids, a tick caps at 255 datagrams, and STATE is omitted while a batch is in flight. Check is CONFORMANT. The same ramp, tick logs off, still scores 3000 (tick p99 8 / 15 / 18 ms). 4000 and 3500 fail on visibility. The process does not abort. Mailbox, send, and `snapshot_omit` were not sampled. Report: `results/m6.3-ramp.json`.
-4. **M6.4** — M6.3 still builds interest. Skip that work when mailbox lag is high, then re-measure the cliff.
+3. **M6.3** — Done. `LEAVE` splits at 322 ids, a tick caps at 255 datagrams, and STATE is omitted while a batch is in flight. Check is CONFORMANT. The same ramp, tick logs off, still scores 3000 (tick p99 8 / 15 / 18 ms). 4000 and 3500 fail on visibility. The process does not abort. Mailbox, send, and `snapshot_omit` were not sampled. Report: `results/m6.3-ramp.json`. M6.4 removes the in-flight STATE omit.
+4. **M6.4** — Near every tick, far only on the viewer's stripe, including while a batch is held. The 255 cap drops far records before near records. Release ramp scored **3000** (visibility 100% through 3000). 4000 collapsed with mailbox p99 about 40 s and `snapshot_omit` 0; the 3500 half-step received no ticks. Report: `results/m6.4-always-tier-ramp.json`. The sheds that skipped the far stripe are in `docs/m6.4-shed-review.md`.
 
 ## Reproduce (profile)
 

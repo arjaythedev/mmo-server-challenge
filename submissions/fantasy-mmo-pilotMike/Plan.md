@@ -222,7 +222,9 @@ So at 2,000–5,000 the conformance risk is a gen-2 pause, a drifting clock, or 
    redraw a miss up to 1,000 times, then snap (ADR-010). Queue HOTSPOT
    to every welcomed player on that tick, and to a player on the tick they
    are welcomed.
-6. Snapshot. 9×9 window, hysteresis, stripe, INFO, LEAVE, STATE bytes.
+6. Snapshot. Near 3×3 every tick. Full 9×9 on that viewer's stripe
+   (`(tick & 3) == (playerId & 3)`). Hysteresis, INFO, LEAVE, STATE bytes.
+   Near records are packed ahead of far records.
 7. Pack one snapshot per welcomed session: reliable frames (WELCOME, HOTSPOT,
    INFO, LEAVE, RESULT, REJECT, resends that are at least 5 ticks old),
    then STATE if any records, then TICK_END.
@@ -256,7 +258,9 @@ for (int i = 0; i < _live; i++)
 
 Each session owns two `List<uint>` buffers, `Visible` and `VisibleScratch`, and swaps those two with itself at the end of its scan. A single scratch list handed from a small observer to a crowded one reallocates every tick (the 5k probe was ~400 KB/step, almost all of it in interest). `_stamp`, the distance list, and the touched list are per port, indexed by player id, and cleared from that port's touched list before the next observer on the same port. The generation increases by 2; if it would pass `int.MaxValue - 2`, zero that port's stamp and start again at 2.
 
-The 9×9 window is still the maximum. Each row is clipped to the keep-radius circle (one extra cell of slack) before the inner scan. The grid stores x, y, and id in cell order so that scan reads them sequentially. Pair counts on the settled disc did not change.
+The 9×9 window is the stripe scan. Each row is clipped to the keep-radius circle (one extra cell of slack) before the inner scan. The grid stores x, y, and id in cell order so that scan reads them sequentially. Pair counts on the settled disc did not change.
+
+A non-stripe tick does not walk 9×9. It walks the 3×3 near window (`SpatialGrid.NearCellRing` is 1) and publishes only ids inside 50. An id already visible and absent from that walk stays in the set with no `STATE` and no `LEAVE` while it is still inside 155 and the session is live. Closing, a missing slot, or a distance past 155 emits `LEAVE` on that tick. The stripe tick is the full walk: far enter, far `STATE`, and any leave the near walk has not already emitted. A handed-off batch does not change which walk runs.
 
 ```csharp
 const float EnterR2 = 150f * 150f;
@@ -427,16 +431,30 @@ One `PortBatch` per port per tick. One `Tell`. `PortBatchPool` and egress stay a
 3. **In-flight omission.** `Acquire` already runs serially before `Parallel.For`. After it drains releases, in-flight is `allocated - free - 1` (the batch just acquired). Store that per port and read it in `PackSession`. When a handed-off batch is still unreleased, or STATE would push the tick past 255, pack reliable + `TICK_END` only. Interest still runs, so visible lists, `INFO`, and `LEAVE` stay correct. `StateRecordsThisTick` stays the interest count. `StateDatagramsThisTick` is what was packed. Fixtures that never `HandOff` have nothing in flight, so they still pack `STATE`.
 4. **Counter.** `snapshot_omit`, one per port per tick when STATE is omitted. This counts the pack-time event. The earlier name `egress_snapshot_dropped` described an egress discard, which this milestone does not do.
 
-Settled 3k send p99 was about 17 ms, so omission is the backlog case (the teardown minute), not the steady ramp. M6.4 is where interest work is skipped under lag. This milestone still builds interest.
+Settled 3k send p99 was about 17 ms, so omission is the backlog case (the teardown minute), not the steady ramp. This milestone still builds the full interest scan. M6.4 removes the in-flight STATE omit and walks the far ring only on the stripe.
 
 **Gate:** The existing fixtures stay green, including F-FarSkip, F-Info, F-Leave, F-Resend, and F-BatchHold. F-LeaveSplit, F-NsegCap, and F-SnapshotOmit are green. A held batch's next step carries `REJECT` and `TICK_END` and no `STATE`, `snapshot_omit` increments, and the step after `Release` packs `STATE` again. `rej_hand` still moves because those `REJECT` datagrams are in the batch egress sends. No new actor test.
 
 **Result (macOS Release, 2026-12-10):** gate met. `tide-bot --mode check` on `PORT=7100`, seed 1, `terrain.txt`, 200 bots, 120 s: **CONFORMANT** (visibility 0 missed of 886,052, jitter p99 2 ms). Ramp with tick logs off, `PORT=7200`, seed 1, `terrain.txt`, `--start 1000 --step 1000 --step-secs 60 --max 10000`: **1000 PASS** (tick p99 8 ms), **2000 PASS** (tick p99 15 ms), **3000 PASS** (tick p99 18 ms, 0 drops, 0 missed ticks). Score **3000**, tie-break 25,727 bytes/player/s. **4000 FAIL** (tick p99 47 ms, input p95 125 ms, visibility 99.490%, 271 late `USE` replies). **3500 FAIL** (tick p99 27 ms, visibility 99.763%). The process stayed up; no `DATA datagram exceeds 1400`. Tick logs were off, so mailbox, send, and `snapshot_omit` were not sampled. The score not moving is the M6.4 case: interest still runs, and the next step misses visibility. Report: `results/m6.3-ramp.json`.
 
-#### M6.4 — Adaptive shed under lag
-M6.3 still builds interest and omits only the STATE bytes while a batch is in flight or the 255 cap leaves no room. When per-port mailbox lag exceeds about one tick, skip that interest work too. Still emit due reliable and `TICK_END`. Re-run the M6.1 ramp; the cliff should move. Capture a short Timeline at the new cliff. Further STATE packing waits until this shed has been measured.
+#### M6.4 — Always-on near and far tiers
+M6.3 walked 155 for every session every tick and, while a batch was in flight, dropped the whole `STATE` set. Two sheds measured on `m6.4-interest-shed` (review: `docs/m6.4-shed-review.md`) scored 1500 and 2000. Skipping the far stripe for one in-flight tick made the next publish about eight ticks later. The bot allows four. `InFlight == 1` is one unreleased batch, and those overlaps were shorter than a tick.
 
-**Non-goals for this track:** superseding sequenced `REJECT` / RESULT / INFO; region actors or splitting `World.Step`; treating macOS `sendto` vs Linux `sendmmsg` as the primary fix (measure both; Linux remains the scoring path).
+This attempt, from `2efc56a`, does not shed interest on `InFlight`. Near and far stay on the contract schedule the Rust reference uses:
+
+1. **Near, every tick.** 3×3 walk. New ids inside 50 get `INFO` and `STATE`. Not gated on a held batch.
+2. **Held far ids, every tick, without the 155 walk.** Closing, a missing slot, or `d2 > 155²` emits `LEAVE` the same tick. Otherwise the id stays visible with no `STATE` and no `LEAVE`.
+3. **Far, only on that viewer's stripe.** Full 155 walk, far enter, far `STATE`. This includes ticks where a batch is still unreleased. There is no forced publish of every far id on a lagging tick.
+4. **No in-flight `STATE` omit.** A held batch still packs near `STATE`, and far `STATE` when this tick is the stripe. Reliable frames and `TICK_END` are unchanged.
+5. **255 cap.** Near records are a prefix of the state array. If due chunks plus `STATE` segments would pass 255, drop the far tail and replan. Drop the remaining `STATE` only when the near prefix itself does not fit. `snapshot_omit` counts that port. It does not count a held batch.
+
+`InFlight >= 2` is not an interest gate. The stripe is still due. Ingress, movement, the grid, the near walk, the stripe far walk, and reliable frames are not skipped. On macOS the tick thread requests interactive scheduling so a background `Sleep(50)` stays on the 50 ms grid.
+
+**Gate:** F-FarSkip, F-Info, F-Leave, F-Resend, F-BatchHold, F-LeaveSplit, and F-NsegCap stay green. F-SnapshotOmit: a held batch's next step carries `REJECT`, `TICK_END`, and near `STATE`, and `snapshot_omit` stays 0. A stripe tick while that batch is held packs the far `STATE`. A non-stripe tick, held or not, keeps a far id visible with no `STATE` and no `LEAVE`. Moving past 155, or closing that session, still emits `LEAVE` on a non-stripe tick. The 255 cap drops far records before near records. No new actor test.
+
+**Result (macOS Release, 2026-12-12):** same bot command as M6.3, tick logs on, `PORT=7200`, seed 1, `terrain.txt`. **1000 PASS** (tick p99 47 ms, visibility 100%), **2000 PASS** (tick p99 32 ms, visibility 100%), **3000 PASS** (tick p99 30 ms, visibility 100%, 0 drops). Score **3000**, tie-break 19,612 bytes/player/s. **4000 FAIL** (tick p99 2001 ms, visibility 99.913% on 56,608 checks, missed ticks 66.98%, login timeouts 93.09%, 0 of 4000 connected). **3500 FAIL** (no ticks, login timeouts 100%). The process stayed up. At the 4000 collapse the mailbox p99 was about 40 s, `snapshot_omit` stayed 0, and interest p99 stayed about 16 ms while aged resends ran away. The half-step never got a tick because that backlog was still draining. Report: `results/m6.4-always-tier-ramp.json`. Server log: `results/m6.4-always-tier-ramp-server.log`.
+
+**Non-goals:** superseding sequenced `REJECT` / RESULT / INFO; region actors or splitting `World.Step`; treating macOS `sendto` vs Linux `sendmmsg` as the primary fix.
 
 ### M7 — Submission packaging
 `install.sh`, `build.sh` (10 minutes, network), `run.sh` (`PORT`, `HOTSPOT_SEED`), `web/` committed, README with this architecture in a few paragraphs. Rehearse `build.sh` on a clean Ubuntu 24.04. That rehearsal is the point at which a container is worth having. Until then, debug on the host.
@@ -484,7 +502,7 @@ submissions/fantasy-mmo-pilotMike/
 |---|---|
 | `build.sh` has 10 minutes and no preinstalled SDK | `dotnet-install.sh` channel 11.0, then a self-contained publish. Rehearse at M7, not the night before |
 | Send path allocates or stalls | Egress actor calls `sendmmsg` / `sendto` on the retained slots. `send_ms` and `alloc_B` are the readout. The actor stays |
-| Egress mailbox backs up at ~3k; a handed-off batch must not be cleared | M6.2 `PortBatchPool` releases only after send. M6.3 splits `LEAVE`, caps `nseg` at 255, and omits STATE while a batch is in flight. The 3000 abort did not recur; the score stays 3000 and 3500 fails on visibility (`results/m6.3-ramp.json`) |
+| Egress mailbox backs up at ~3k; a handed-off batch must not be cleared | M6.2 `PortBatchPool` releases only after send. M6.3 splits `LEAVE` and caps `nseg` at 255. M6.4 keeps near and far on their schedules while a batch is in flight. The always-tier ramp scored 3000; at 4000 the mailbox p99 was about 40 s and the 3500 half-step got no ticks (`results/m6.4-always-tier-ramp.json`) |
 | GC pauses on the first ramp | Server GC is on. No allocations in `Step`. Warm up before M5. Pool the send path |
 | Snapshot cost at the hotspot | Track visible pairs. The disc in section 6 is the bench. Do not "fix" it by skipping records |
 | An actor creeps into `Step` | Review rule: `Step` calls methods and returns batches. It does not `Tell` |
@@ -520,7 +538,7 @@ Each one fails if the named rule regresses. F-Window and F-Tick are already in t
 | F-BatchHold | A handed-off batch is unchanged across the next three `Step`s. After `Release`, unpublished steps reuse that batch and its MTU slot. An unpublished `Acquire` allocates 0 B. Exhausting the three preallocated batches allocates another without clearing the one still held | M6 |
 | F-LeaveSplit | A `LEAVE` of more than 322 ids is several `LEAVE` frames. Each datagram is ≤ 1,400 bytes, every id is present, and pack does not throw. A server frame that still exceeds 1,300 bytes fails this fixture | M6.3 |
 | F-NsegCap | More than 255 due reliable chunks: this snapshot sends at most 255 datagrams, the header `nseg` equals that count, and the tail stays queued with `FirstSentTick` unchanged so it is still due next tick. The oldest chunks go first | M6.3 |
-| F-SnapshotOmit | After `HandOff` and before `Release`, the next `Step` packs `REJECT` and `TICK_END` and no `STATE`, and `snapshot_omit` increments by one for that port. The step after `Release` includes `STATE`. A step that never hands off still packs `STATE` | M6.3 |
+| F-SnapshotOmit | After `HandOff` and before `Release`, the next `Step` packs `REJECT`, `TICK_END`, and near `STATE`, and `snapshot_omit` stays 0. A stripe tick while that batch is held packs far `STATE`. A non-stripe tick, held or not, keeps a far id visible with no `STATE` and no `LEAVE`. Past 155, or a closing session, still emits `LEAVE` on a non-stripe tick. The 255 cap drops far records before near records | M6.4 |
 
 ---
 
