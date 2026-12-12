@@ -13,7 +13,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 ## Decisions already made
 
 - .NET 11 (`net11.0`), Akka.NET 1.5.76, Akka.Hosting. One process. No Cluster, no Sharding, no Akka.Streams, no NativeAOT.
-- The dedicated tick thread calls `World.Step` and publishes one batch per port into a slot. It tells egress to flush only when a flush is not already pending. It does not `Ask` and it does not wait. There is no `WorldActor`. Hotspot, USE, and movement are methods on `World`, not actors.
+- The dedicated tick thread calls `World.Step` and publishes one batch per port into a slot. It tells egress to flush only when a flush is not already pending. It does not `Ask` and it does not wait. There is no `WorldActor`. Hotspot, USE, and movement are methods on `World`, not actors. On macOS the thread takes a preemptible time constraint so a background `Sleep(50)` stays on the 50 ms grid.
 - Actors own sockets and the stateless UDP cookie. Session rows, visible sets, balances, and reliable cursors live in `World`.
 - Nothing is sent between ticks. A resend rides a later snapshot, at least 5 ticks after the batch that carried it was claimed. Stamping a resend with the tick `Step` is still building makes clients drop that tick.
 - UDP `HELLO` / `CHALLENGE` / `CONNECT` is not game `HELLO` (`0x01`). The first allocates no world row. The second creates the player.

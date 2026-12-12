@@ -462,7 +462,7 @@ This attempt, from `2efc56a`, does not shed interest on `InFlight`. Near and far
 #### M6.5 — One unsent snapshot per port
 M6.4 kept the schedules and still `Tell`ed every tick's batch into an unbounded mailbox. At 4000 that mailbox was about 40 seconds deep, `aged_sent` copied reliable bytes into each queued batch, and the 3500 half-step received no ticks.
 
-Each port has one slot. The tick thread publishes the sealed snapshot (`nseg` already written). A newer tick replaces an unsent batch and releases its buffer. Egress takes the slot when the previous send returns and finishes every datagram of the batch it took. A flush tell wakes an idle actor, and a second flush is not queued while one is pending.
+Each port has one slot. The tick thread publishes the sealed snapshot (`nseg` already written). A newer tick replaces an unsent batch and releases its buffer. Egress takes the slot when the previous send returns and finishes every datagram of the batch it took. A flush tell wakes an idle actor, and a second flush is not queued while one is pending. On macOS the tick thread takes a preemptible time constraint so a background `Sleep(50)` stays on the 50 ms grid. Interactive QoS alone still coalesces that sleep to about 125 ms, and the catch-up publish then drops the snapshot egress has not taken.
 
 `FirstSentTick` is written when that generation is claimed, not when the chunk is copied. Until then the chunk stays due, so an unsent replace recopies it into the one live batch and does not count as `aged_sent`. The 255 tail is not stamped. The 512 KB cap still closes that session. `HOTSPOT` still coalesces in `Outbound`.
 
