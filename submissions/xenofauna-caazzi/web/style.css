@@ -876,92 +876,187 @@ kbd {
   display: grid;
   place-content: center;
   padding: 1.2rem;
-  background:
-    radial-gradient(ellipse at 50% 40%, rgba(10, 16, 44, 0.9), rgba(2, 1, 10, 0.96) 72%);
+  background: rgba(3, 2, 2, 0.94);
 }
 
 .codex[hidden] { display: none; }
 
-.codex-shell {
+/* Cut wrapper carries the chamfer and the frame; only the shell scrolls. */
+.codex-cut {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   width: min(56rem, calc(100vw - 2.4rem));
-  max-height: calc(100vh - 2.4rem);
+  max-height: min(42rem, calc(100vh - 2rem));
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--black);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px),
+    calc(100% - 12px) 100%, 0 100%);
+}
+
+.codex-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
   overflow: auto;
   padding: 1.2rem 1.3rem 0.9rem;
-  border-color: rgba(50, 245, 208, 0.24);
-  background: linear-gradient(160deg, rgba(10, 18, 46, 0.96), rgba(4, 5, 18, 0.94));
+  border: 0;
+  box-shadow: none;
+  background: var(--panel);
   pointer-events: auto;
 }
 
+.codex-head {
+  position: relative;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Static 3 px scanline, header only. */
+.codex-head::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.05;
+  background: repeating-linear-gradient(0deg,
+    var(--ink) 0 1px, transparent 1px 3px);
+}
+
+.codex-kicker {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
 .codex-head h2 {
-  margin: 0.18rem 0 0;
-  font-size: clamp(1.4rem, 3vw, 2rem);
-  letter-spacing: 0.06em;
-  color: #f4f7ff;
-  text-shadow: 0 0 26px rgba(50, 245, 208, 0.28);
+  margin: 0.25rem 0 0;
+  font-size: clamp(2.125rem, 3.4vw, 3rem);
+  line-height: 1.05;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink);
 }
 
 .codex-sub {
-  margin: 0.3rem 0 0.9rem;
-  font-size: 0.74rem;
+  margin: 0.35rem 0 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: var(--muted);
 }
 
 .codex-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.6rem;
+  gap: 1px;
+  margin-top: 0.9rem;
+  border: 1px solid var(--line);
+  background: var(--line);
 }
 
 .codex-cell {
-  border: 1px solid rgba(120, 180, 255, 0.16);
-  border-radius: 10px;
-  padding: 0.55rem 0.55rem 0.5rem;
-  background: rgba(6, 9, 28, 0.66);
-  text-align: center;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  position: relative;
+  border: 1px solid transparent;
+  padding: 0.85rem 0.55rem 0.5rem;
+  background: var(--void);
+  text-align: left;
+  transition: border-color 0.16s ease, opacity 0.16s ease;
 }
 
-.codex-cell.is-scanned { border-color: rgba(50, 245, 208, 0.38); }
-.codex-cell.is-studied {
-  border-color: rgba(255, 200, 87, 0.55);
-  box-shadow: inset 0 0 18px rgba(255, 200, 87, 0.08), 0 0 20px rgba(255, 200, 87, 0.08);
+.codex-cell.is-unknown .codex-frame,
+.codex-cell.is-unknown .codex-name,
+.codex-cell.is-unknown .codex-meta { opacity: 0.5; }
+.codex-cell.is-unknown .codex-index { color: var(--muted); opacity: 0.6; }
+
+.codex-cell.is-scanned { border-color: var(--amber-dim); }
+.codex-cell.is-scanned .codex-index { color: var(--amber); }
+.codex-cell.is-scanned .codex-status { color: var(--amber); }
+
+.codex-cell.is-studied { border-color: var(--line-strong); }
+.codex-cell.is-studied .codex-index { color: var(--mint); }
+.codex-cell.is-studied .codex-status { color: var(--mint); }
+
+/* Mint corner tick marks a studied entry; the STUDIED label carries it too. */
+.codex-cell.is-studied::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-top: 2px solid var(--mint);
+  border-right: 2px solid var(--mint);
+  pointer-events: none;
 }
-.codex-cell.is-unknown { opacity: 0.72; }
+
+.codex-index {
+  position: absolute;
+  top: 0.42rem;
+  left: 0.5rem;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
 
 .codex-frame {
   position: relative;
   height: 6.4rem;
   display: grid;
   place-items: center;
-  border-radius: 7px;
   background:
-    radial-gradient(ellipse at 50% 60%, rgba(50, 245, 208, 0.07), transparent 66%);
+    radial-gradient(ellipse at 50% 60%, rgba(240, 135, 36, 0.05), transparent 66%);
   overflow: hidden;
 }
 
 .codex-art { width: 96px; height: 96px; display: block; }
 
 .codex-name {
-  margin-top: 0.28rem;
-  font-size: 0.74rem;
+  margin-top: 0.3rem;
+  font-size: 0.625rem;
   font-weight: 700;
-  letter-spacing: 0.05em;
-  color: #e7f0ff;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.codex-status {
+  margin-top: 0.18rem;
+  font-family: var(--mono);
+  font-size: 8px;
+  line-height: 1.2;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 .codex-meta {
-  margin-top: 0.12rem;
-  font-size: 0.6rem;
+  margin-top: 0.2rem;
+  font-size: 0.56rem;
   line-height: 1.4;
   color: var(--muted);
   min-height: 1.7em;
 }
 
+/* Sticky so CLOSE stays reachable when the grid outgrows the shell. */
 .codex-hint {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   margin: 0.9rem 0 0;
+  padding: 0.55rem 0 0.2rem;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
   text-align: center;
-  font-size: 0.66rem;
-  letter-spacing: 0.08em;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: var(--muted);
 }
 
@@ -1059,8 +1154,9 @@ body.contacted .callsign { color: var(--amber); }
   .scan-card { right: 0.6rem; bottom: 4.2rem; width: 13.5rem; }
   .scan-ready { bottom: 4.2rem; }
   .link-banner { top: 9.5rem; }
-  .codex-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; }
+  .codex-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; }
   .codex-shell { padding: 0.8rem; }
+  .codex-cell { padding: 0.7rem 0.4rem 0.45rem; }
   .codex-frame { height: 4.6rem; }
   .codex-art { width: 72px; height: 72px; }
 }

@@ -1967,6 +1967,10 @@
       const cell = document.createElement('div');
       cell.className = 'codex-cell';
 
+      const index = document.createElement('div');
+      index.className = 'codex-index';
+      index.textContent = String(i + 1).padStart(2, '0');
+
       const frame = document.createElement('div');
       frame.className = 'codex-frame';
       const cv = document.createElement('canvas');
@@ -1977,14 +1981,18 @@
 
       const name = document.createElement('div');
       name.className = 'codex-name';
+      const status = document.createElement('div');
+      status.className = 'codex-status';
       const meta = document.createElement('div');
       meta.className = 'codex-meta';
 
+      cell.appendChild(index);
       cell.appendChild(frame);
       cell.appendChild(name);
+      cell.appendChild(status);
       cell.appendChild(meta);
       ui.codexGrid.appendChild(cell);
-      cells.push({ cell: cell, canvas: cv, name: name, meta: meta, kind: kind, variant: variant });
+      cells.push({ cell: cell, canvas: cv, name: name, status: status, meta: meta, kind: kind, variant: variant });
     }
   }
 
@@ -2010,6 +2018,7 @@
       uiCell.cell.className = 'codex-cell' +
         (scanned ? ' is-scanned' : ' is-unknown') +
         (studied ? ' is-studied' : '');
+      uiCell.status.textContent = !scanned ? 'NO SIGNAL' : studied ? 'STUDIED' : 'LOGGED';
       uiCell.name.textContent = scanned
         ? SPECIES[uiCell.kind].name + ' ' + VARIANTS[uiCell.variant]
         : 'unrecorded';
