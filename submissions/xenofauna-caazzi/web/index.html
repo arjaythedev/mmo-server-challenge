@@ -14,13 +14,16 @@
 
   <header class="hud hud-top">
     <section class="panel identity" aria-live="polite">
-      <div class="eyebrow">surveyor</div>
+      <div class="eyebrow" data-code="01">surveyor</div>
       <div id="callsign" class="callsign">linking</div>
       <div class="conn">
         <span id="conn-dot" class="dot warn" aria-hidden="true"></span>
         <span id="conn-text">linking to basin...</span>
       </div>
-      <div id="objective" class="objective" hidden>scan a lifeform</div>
+      <div id="objective" class="objective" hidden>
+        <span class="objective-kicker">directive</span>
+        <span class="objective-body">scan a lifeform</span>
+      </div>
       <div class="balance">
         <span class="label">research</span>
         <strong id="balance">0</strong>
@@ -29,7 +32,7 @@
 
     <div class="top-right">
       <section class="panel beacon" id="beacon-panel">
-        <div class="eyebrow">beacon</div>
+        <div class="eyebrow" data-code="02">beacon</div>
         <div class="beacon-row">
           <span id="beacon-pct" class="beacon-pct">0%</span>
           <span id="beacon-stage" class="beacon-stage">charging</span>
@@ -40,10 +43,10 @@
       </section>
 
       <section class="panel hotspot">
-        <div class="eyebrow">aurora hotspot</div>
+        <div class="eyebrow" data-code="03">aurora hotspot</div>
         <div class="hotspot-row">
           <span id="hotspot-dist" class="hotspot-dist">--</span>
-          <span id="hotspot-arrow" class="hotspot-arrow" aria-hidden="true">&#9650;</span>
+          <span class="hotspot-arrow-frame" aria-hidden="true"><span id="hotspot-arrow" class="hotspot-arrow">&#9650;</span></span>
         </div>
       </section>
 
@@ -129,12 +132,15 @@
 
   <footer class="hud hud-bottom">
     <div class="panel controls">
-      <span><kbd>WASD</kbd> / <kbd>arrows</kbd> move</span>
-      <span><kbd>space</kbd> use / scan</span>
-      <span><kbd>C</kbd> codex</span>
-      <span><kbd>`</kbd> debug</span>
+      <span class="control"><b>move</b><kbd>WASD</kbd><kbd>arrows</kbd></span>
+      <span class="control"><b>scan</b><kbd>space</kbd></span>
+      <span class="control"><b>codex</b><kbd>C</kbd></span>
+      <span class="control"><b>debug</b><kbd>`</kbd></span>
     </div>
-    <div class="panel sector">singing basin <span class="sep">/</span> 10,000 x 10,000 units</div>
+    <div class="panel sector">
+      <span class="sector-line">sector <span class="sep">//</span> aurora basin</span>
+      <span class="sector-line sector-grid">grid 10k</span>
+    </div>
   </footer>
 
   <div id="touch-controls" class="touch-controls">
