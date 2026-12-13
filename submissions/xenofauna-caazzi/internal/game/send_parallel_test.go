@@ -36,7 +36,7 @@ func TestSendAllParallel(t *testing.T) {
 		v := &viewer{
 			session:     uint32(i),
 			playerID:    id,
-			seen:        make(map[uint32]uint32),
+			game:        true,
 			fresh:       true,
 			needHotspot: true,
 			codexDirty:  true,
@@ -55,7 +55,7 @@ func TestSendAllParallel(t *testing.T) {
 		if v.needHotspot || v.fresh || v.codexDirty || v.needBeacon {
 			t.Fatalf("viewer %d not fully built: %+v", i, v)
 		}
-		if len(v.seen) == 0 {
+		if v.seen.live == 0 {
 			t.Fatalf("viewer %d saw no neighbours", i)
 		}
 	}

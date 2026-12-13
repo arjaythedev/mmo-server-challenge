@@ -40,6 +40,13 @@ var counterNames = [NumCounters]string{
 	"send_drops",
 	"handshake_rejects",
 	"malformed_frames",
+	"input_drops",
+	"game_hellos",
+	"scans",
+	"scan_cards",
+	"game_acks",
+	"beacon_frames",
+	"codex_frames",
 }
 
 // gaugeNames is indexed by Gauge.
@@ -51,4 +58,6 @@ var gaugeNames = [NumGauges]string{
 	"send_queue_high_water",
 	"send_lock_wait_microseconds",
 	"send_pack_microseconds",
+	"input_queue_high_water",
+	"game_sessions",
 }

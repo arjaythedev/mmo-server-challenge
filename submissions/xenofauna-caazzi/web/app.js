@@ -17,6 +17,7 @@
   'use strict';
 
   const proto = window.XenoProto;
+  const ext = window.XenoExt || null;
   const byId = (id) => document.getElementById(id);
 
   if (!proto) {
@@ -54,6 +55,9 @@
   const CREATURE_FADE_MS = 450;    // fade completes here, then the body is dropped
   const SCAN_CARD_MS = 3000;
   const SCAN_RANGE = 80;
+  const SCAN_COOLDOWN_MS = 1050;      // local gate: server accepts one scan per 20 ticks
+  const GAME_HELLO_RETRY_MS = 2000;
+  const GAME_HELLO_MAX_RETRIES = 3;
   const NAMETAG_RANGE = 120;
   const CONTACT_BANNER_MS = 4200;
 
@@ -370,9 +374,12 @@
   // ---- extension state ----------------------------------------------------
 
   const creatures = new Map(); // id -> { id, kind, variant, state, face, samples: [{tick,x,y}], seen }
-  const sentUses = new Map();  // USE seq -> send time, gates 0xA2 cards
-  const SCAN_HINT_MS = 900;
-  const useHints = new Map();  // USE seq -> hint timeout id, cancelled by a card
+  let scanSeq = 0;             // client scan sequence, never 0
+  let latestScanSeq = 0;       // newest outstanding SCAN, gates 0xA2 cards
+  let scanReadyAt = 0;         // local scan cooldown deadline (ms)
+  let gameActive = false;      // GAME_ACK flags bit0
+  let gameHelloTimer = 0;
+  let gameHelloRetries = 0;
   const codex = [];
   for (let k = 0; k < 3; k++) {
     for (let v = 0; v < 3; v++) {
@@ -455,7 +462,7 @@
 
   const OUTCOMES = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
   const REJECT_REASONS = {
-    15: 'scan cooling down',
+    15: 'salvage cooling down',
     16: 'layer not permitted here',
     17: 'layer locked',
   };
@@ -507,8 +514,8 @@
         ui.overlayHint.innerHTML = 'Bridge not answering yet. Retrying with capped backoff.';
       } else if (!welcomed) {
         ui.overlayHint.innerHTML = touch
-          ? 'Linking. Use the pad to move within 80 units, then tap scan.'
-          : 'Linking. <kbd>WASD</kbd> or arrows to move; walk within 80 units, then <kbd>space</kbd> to scan a lifeform.';
+          ? 'Linking. Use the pad to move within 80 units, then tap scan. Salvage is on <kbd>E</kbd>.'
+          : 'Linking. <kbd>WASD</kbd> or arrows to move; walk within 80 units, then <kbd>space</kbd> to scan a lifeform. <kbd>E</kbd> salvages.';
       }
     }
   }
@@ -596,8 +603,9 @@
       netLeftover = null;
       remote.clear();
       creatures.clear();
-      sentUses.clear();
-      clearUseHints();
+      latestScanSeq = 0;
+      scanReadyAt = 0;
+      resetGameHello();
       releaseAll();
       updateConnUI();
       scheduleReconnect();
@@ -656,11 +664,12 @@
       // Game extension frames are decoded defensively; malformed frames are
       // ignored and never disturb core state.
       switch (op) {
+        case 0xa0: onGameAck(payload); break;
         case 0xa1: onSpecies(payload, now); break;
         case 0xa2: onScanCard(payload, now); break;
         case 0xa4: onCodex(payload); break;
         case 0xa5: onBeacon(payload, now); break;
-        default: break; // 0xA3 / 0xA6 are reserved
+        default: break; // 0xA6 is reserved
       }
       return;
     }
@@ -683,6 +692,57 @@
   }
 
   // ---- extension handlers -------------------------------------------------
+
+  function clearGameHelloTimer() {
+    if (!gameHelloTimer) return;
+    window.clearTimeout(gameHelloTimer);
+    gameHelloTimer = 0;
+  }
+
+  function resetGameHello() {
+    clearGameHelloTimer();
+    gameHelloRetries = 0;
+    gameActive = false;
+  }
+
+  function sendGameHello() {
+    if (!ext || !welcomed) return false;
+    if (!ws || ws.readyState !== 1) return false;
+    try {
+      ws.send(ext.encodeGameHello());
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function scheduleGameHello() {
+    if (!ext || gameHelloTimer || gameHelloRetries >= GAME_HELLO_MAX_RETRIES) return;
+    gameHelloTimer = window.setTimeout(function () {
+      gameHelloTimer = 0;
+      if (gameActive) return;
+      gameHelloRetries++;
+      sendGameHello();
+      scheduleGameHello();
+    }, GAME_HELLO_RETRY_MS);
+  }
+
+  // The browser always opts in after WELCOME. The ACK is reliable, so a couple
+  // of retries only cover a HELLO lost or sent before the session was ready.
+  function startGameHello() {
+    resetGameHello();
+    sendGameHello();
+    scheduleGameHello();
+  }
+
+  function onGameAck(payload) {
+    if (!ext) return;
+    const ack = ext.decodeGameAck(payload);
+    if (!ack) return;
+    gameActive = (ack.flags & 1) !== 0;
+    clearGameHelloTimer();
+    gameHelloRetries = 0;
+  }
 
   function payloadView(payload) {
     return new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
@@ -785,29 +845,14 @@
     beacon.charge = clamp(msg.beacon | 0, 0, 1000);
   }
 
-  function clearUseHint(seq) {
-    const id = useHints.get(seq);
-    if (id !== undefined) {
-      window.clearTimeout(id);
-      useHints.delete(seq);
-    }
-  }
-
-  function clearUseHints() {
-    useHints.forEach(function (id) {
-      window.clearTimeout(id);
-    });
-    useHints.clear();
-  }
-
   function onScanCard(payload, now) {
     if (!payload || payload.length < 11) return;
     const dv = payloadView(payload);
     const seq = dv.getUint32(0, true);
-    // Ignore cards for USE sequences this client never sent (or already saw).
-    if (!sentUses.has(seq)) return;
-    clearUseHint(seq);
-    sentUses.delete(seq);
+    // Accept only the newest outstanding SCAN. Older cards are superseded, and
+    // duplicates cannot re-flash the card.
+    if (!seq || seq !== latestScanSeq) return;
+    latestScanSeq = 0;
 
     const msg = {
       seq: seq,
@@ -818,6 +863,12 @@
       beacon: dv.getUint16(9, true),
     };
     if (msg.kind > 2) return;
+    beacon.charge = clamp(msg.beacon | 0, 0, 1000);
+    if (msg.entity === 0) {
+      // Nothing within range: the server still answers, so hint instead of card.
+      toast('no lifeform in range, move closer', 'warn');
+      return;
+    }
     showScanCard(msg, now);
   }
 
@@ -932,8 +983,7 @@
     remote.clear();
     names.clear();
     creatures.clear();
-    sentUses.clear();
-    clearUseHints();
+    latestScanSeq = 0;
     scanCard.until = 0;
     if (ui.scanCard) ui.scanCard.hidden = true;
     nearestCreature = null;
@@ -960,6 +1010,9 @@
     if (ui.callsign) ui.callsign.textContent = me.name;
     updateConnUI();
     toast('linked as ' + me.name, 'good');
+
+    // The browser always opts into the game layer; bots never do.
+    startGameHello();
   }
 
   function onState(m, now) {
@@ -1002,6 +1055,7 @@
     names.set(m.id, m.name);
   }
 
+  // Core USE is the salvage action: it pays a balance outcome and never scans.
   function onResult(m) {
     balance = Number(m.balance);
     const outcome = OUTCOMES[m.outcome] || ('outcome ' + m.outcome);
@@ -1009,18 +1063,7 @@
       const high = m.outcome >= 2;
       burst(me.predX + me.offsetX, me.predY + me.offsetY, high ? 2 : 0);
     }
-    toast('environmental scan: ' + outcome, m.outcome >= 2 ? 'warn' : 'good');
-    if (sentUses.has(m.seq)) {
-      clearUseHint(m.seq);
-      const seq = m.seq;
-      useHints.set(seq, window.setTimeout(function () {
-        useHints.delete(seq);
-        if (!sentUses.has(seq)) return;
-        // Keep the sequence pending: a reliable scan card that arrives after
-        // this hint must still be accepted instead of being dropped.
-        toast('no lifeform in range, move closer', 'warn');
-      }, SCAN_HINT_MS));
-    }
+    toast('salvage: ' + outcome, m.outcome >= 2 ? 'warn' : 'good');
   }
 
   function onHotspot(m) {
@@ -1110,7 +1153,6 @@
   const pressed = new Set();
   const touchDirs = new Set();   // direction names held by touch pointers
   const touchPointers = new Map(); // pointerId -> direction name
-  let useReadyAt = 0;            // touch scan cooldown deadline (ms)
 
   function readDir() {
     let dx = 0;
@@ -1175,6 +1217,7 @@
     sendMove(0, 0);
   }
 
+  // Core USE stays on E: it is the salvage action and never scans.
   function sendUse() {
     if (!canSend() || codexOpen) return false;
     if (ws.bufferedAmount > 65536) return false;
@@ -1185,11 +1228,25 @@
     } catch (err) {
       return false;
     }
-    sentUses.set(useSeq, nowMs());
-    if (sentUses.size > 32) {
-      const first = sentUses.keys().next();
-      if (!first.done) sentUses.delete(first.value);
+    return true;
+  }
+
+  // Space scans. The server accepts one SCAN per 20 ticks, so keep a slightly
+  // longer local cooldown to avoid silently ignored frames.
+  function sendScan() {
+    if (!ext || !canSend() || codexOpen) return false;
+    if (ws.bufferedAmount > 65536) return false;
+    const at = nowMs();
+    if (at < scanReadyAt) return false;
+    scanSeq = (scanSeq + 1) >>> 0;
+    if (scanSeq === 0) scanSeq = 1;
+    try {
+      ws.send(ext.encodeScan(scanSeq));
+    } catch (err) {
+      return false;
     }
+    scanReadyAt = at + SCAN_COOLDOWN_MS;
+    latestScanSeq = scanSeq;
     spawnScanPulse();
     return true;
   }
@@ -1279,8 +1336,7 @@
       const btn = useButtons[i];
       btn.addEventListener('pointerdown', function (e) {
         e.preventDefault();
-        if (nowMs() < useReadyAt) return;
-        if (sendUse()) useReadyAt = nowMs() + 1000;
+        sendScan();
       });
     }
   }
@@ -1316,6 +1372,11 @@
     }
     if (codexOpen) return;
     if (e.code === 'Space') {
+      e.preventDefault();
+      if (!e.repeat) sendScan();
+      return;
+    }
+    if (e.code === 'KeyE') {
       e.preventDefault();
       if (!e.repeat) sendUse();
       return;
@@ -2641,6 +2702,7 @@
       'remotes   ' + remote.size + '   labels ' + labelCount,
       'creatures ' + creatures.size + ' (' + creatureKinds[0] + '/' + creatureKinds[1] + '/' + creatureKinds[2] + ') drawn ' + creatureDrawn + '   nearest ' + (nearestCreature ? Math.round(nearestDistance) : '-'),
       'codex     ' + codexCount + '/9   beacon ' + Math.round(beacon.charge / 10) + '% stage ' + beacon.stage + '   contact events ' + contactEvents,
+      'game      ' + (gameActive ? 'active' : 'off') + '   scan seq ' + scanSeq + '   outstanding ' + latestScanSeq + '   hello retries ' + gameHelloRetries,
       'camera    ' + Math.round(cam.x) + ', ' + Math.round(cam.y) + '   zoom ' + view.zoom.toFixed(2),
       'frame p50 ' + frameP50.toFixed(1) + ' p95 ' + frameP95.toFixed(1) + ' p99 ' + frameP99.toFixed(1) + ' ms, long ' + longFrames + '/' + frameFilled,
       'draw players ' + playersDrawn + ' creatures ' + creatureDrawn + ' labels ' + labelCount,
@@ -2684,7 +2746,9 @@
       const show = !!nearestScannable && !codexOpen;
       ui.scanReady.hidden = !show;
       if (show && ui.scanReadyLabel) {
-        ui.scanReadyLabel.textContent = SPECIES[nearestScannable.kind].name + ' in range';
+        ui.scanReadyLabel.textContent = now < scanReadyAt
+          ? 'scan cooling'
+          : SPECIES[nearestScannable.kind].name + ' in range';
       }
     }
 

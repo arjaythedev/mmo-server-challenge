@@ -61,6 +61,13 @@ const (
 	CounterSendDrops
 	CounterHandshakeRejects
 	CounterMalformedFrames
+	CounterInputDrops
+	CounterGameHellos
+	CounterScans
+	CounterScanCards
+	CounterGameAcks
+	CounterBeaconFrames
+	CounterCodexFrames
 	NumCounters
 )
 
@@ -75,6 +82,8 @@ const (
 	GaugeSendQueueHighWater
 	GaugeSendLockWaitMicros
 	GaugeSendPackMicros
+	GaugeInputQueueHighWater
+	GaugeGameSessions
 	NumGauges
 )
 

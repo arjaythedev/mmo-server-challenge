@@ -10,17 +10,27 @@ import (
 )
 
 const (
+	extHello   = 0xA0 // GAME_HELLO (client) / GAME_ACK (server), reliable
 	extSpecies = 0xA1 // creature snapshots, unreliable
 	extScan    = 0xA2 // scan card, reliable
+	extScanReq = 0xA3 // SCAN request, client -> server
 	extCodex   = 0xA4 // codex snapshot, reliable
 	extBeacon  = 0xA5 // shared beacon, reliable
 )
 
 const (
+	extVersion      = 2
 	speciesRecord   = 14
 	speciesPerFrame = 64
 	codexEntry      = 5
 )
+
+// appendGameAck encodes 0xA0 GAME_ACK: version and flags, bit0 game active.
+func appendGameAck(dst []byte, flags uint8) []byte {
+	dst, at := proto.AppendFrame(dst, extHello)
+	dst = append(dst, extVersion, flags)
+	return proto.EndFrame(dst, at)
+}
 
 // appendSpeciesFrame wraps up to speciesPerFrame 14-byte creature records.
 func appendSpeciesFrame(dst []byte, tick uint32, recs []byte) []byte {

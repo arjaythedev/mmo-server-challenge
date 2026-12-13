@@ -47,6 +47,8 @@ func TestHandlerMetrics(t *testing.T) {
 		"xenofauna_bytes_in_total",
 		"xenofauna_ticks_total",
 		"xenofauna_reliable_backlog_bytes",
+		"xenofauna_input_queue_high_water",
+		"xenofauna_game_sessions",
 		"xenofauna_tick_p50_microseconds",
 		"xenofauna_tick_p95_microseconds",
 		"xenofauna_tick_p99_microseconds",

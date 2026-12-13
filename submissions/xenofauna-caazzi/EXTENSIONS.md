@@ -1,29 +1,113 @@
-# Xenofauna extension contract v1
+# Xenofauna extension contract v2
 
-This file freezes the game extension frames that sit on top of the core
+This file defines the game extension frames that sit on top of the core
 protocol in `CONTRACT.md`. The core bytes are unchanged: extension frames use
-the same envelope (`u16 frame length, u8 opcode, payload`), and core conformance
-never depends on them.
+the same envelope (`u16 frame length, u8 opcode, payload`), and core
+conformance never depends on them.
 
-- Server to client opcodes: `0xA1`, `0xA2`, `0xA4`, `0xA5`. `0xA3` and `0xA6`
-  are reserved for later ping and emote work.
-- No client to server extension in v1. A scan is the core `USE` frame.
-- All integers are little-endian. Records are packed with no padding.
+v2 is client-driven. A session becomes a game session only by sending
+`0xA0 GAME_HELLO`. Core-only sessions, including the official benchmark bots,
+send no extension frames and receive none. The server always runs the species
+simulation and the beacon; the per-viewer species, codex, and beacon sends go
+only to game sessions.
+
+The server does not detect or special-case bots. The opt-in is a normal game
+action available to every connection. This is the Tidepool pattern: bots never
+send `CAST`, so they never receive `FISH`, but the server code is identical for
+any client that casts. A bot that sends `GAME_HELLO` and `SCAN` gets the same
+game as a human.
+
+Opcodes:
+
+- Client to server: `0xA0 GAME_HELLO`, `0xA3 SCAN`.
+- Server to client: `0xA0 GAME_ACK`, `0xA1 SPECIES`, `0xA2 SCAN`, `0xA4 CODEX`,
+  `0xA5 BEACON`.
+- `0xA6` remains reserved.
+
+All integers are little-endian. Records are packed with no padding.
 
 ## Rules
 
-1. Extensions never replace a core frame. `USE` always gets the core `RESULT`
-   (or `REJECT 15`); `0xA2` is an additional scan card.
+1. Extensions never replace a core frame. Core `USE` always returns the core
+   `RESULT` or `REJECT 15`; it never scans. `SCAN` is the only scan action.
 2. Extensions never mutate core state. They cannot move a player, change a
-   tick, set a layer, or alter the core USE roll.
-3. Extension frames are ignored by the official bots. They still obey the
-   traffic budget (100 KB and 100 datagrams per player per second).
-4. `0xA1` is unreliable, at most once every 4 ticks (5 Hz). `0xA2`, `0xA4` and
-   `0xA5` are reliable and are sent only on join or on a change.
-5. A creature or beacon that is out of view is not sent. The client expires
-   creatures it has not seen for 1 second.
+   tick, set a layer, or alter the core USE roll or balance.
+3. A core-only session receives no extension frames and causes no per-viewer
+   species, codex, or beacon work. The shared species simulation and beacon
+   keep running, but the scored benchmark path pays no extension network cost.
+4. A game session is any session that sends `GAME_HELLO`. The server never
+   checks IP, port, name, timing, or behavior to decide whether to run the
+   game.
+5. The game simulation runs continuously, with or without a game session.
+   Species state, beacon charge, and the global first-scan bits persist. On
+   rejoin the viewer gets a full beacon, codex, and species snapshot.
+6. Extension frames obey the traffic budget (100 KB and 100 datagrams per
+   player per second). `0xA1` is unreliable at 5 Hz. `0xA2`, `0xA4`, and
+   `0xA5` are reliable. A scan card is sent at most once per second per game
+   session.
+7. The codex is per session. A disconnect loses that session's codex in v2.
+   The beacon and the global first-scan bits are shared by all game sessions
+   and survive a disconnect.
 
-## 0xA1 SPECIES: creature snapshots
+## 0xA0 GAME_HELLO (client to server)
+
+Payload: empty.
+
+Marks the session as a game session. Idempotent. The client sends it after
+`WELCOME`. The server replies with `0xA0 GAME_ACK` on the reliable lane and
+arms the full beacon, codex, and species snapshot for the next tick.
+
+## 0xA3 SCAN (client to server)
+
+Payload: 4 bytes.
+
+```
+u32 seq       client scan sequence, never 0
+```
+
+Requests one scan. The server processes at most one SCAN per game session per
+20 ticks; earlier frames are ignored without a reply. The server picks the
+nearest creature within 80 units of the scanner. It always replies with
+`0xA2` on the reliable lane for an accepted SCAN, including the no-target
+case. SCAN travels on a separate bounded input lane, so a scan flood can drop
+scan requests but never MOVE or USE from any session.
+
+## 0xA0 GAME_ACK (server to client)
+
+Payload: 2 bytes.
+
+```
+u8 version    2
+u8 flags      bit0 game active
+```
+
+Sent reliably after `GAME_HELLO`. A repeated hello is idempotent and re-acks.
+
+## 0xA2 SCAN (server to client)
+
+Payload: 11 bytes.
+
+```
+u32 seq       the SCAN sequence that triggered it
+u16 entity    creature id, 0 when nothing is in range
+u8  kind      0 grazer, 1 strider, 2 singer
+u8  variant   0..2
+u8  flags     bit0 first scan of this variant by this player
+              bit1 third scan of this variant (studied)
+              bit2 player was inside the hotspot radius
+              bit3 first scan of this variant on the server
+u16 beacon    current beacon charge after this scan, 0..1000
+```
+
+For an accepted SCAN with no creature in range, `entity=0`, `kind=0`,
+`variant=0`, `flags=0`, and `beacon` is the current charge. Core `USE` never
+produces a `0xA2`.
+
+Beacon charge from a species scan: +1, plus +1 inside the hotspot, plus +5
+when the player makes the first global scan of that variant. Charge never
+decreases and saturates at 1000. Stage 2 (first contact) is permanent.
+
+## 0xA1 SPECIES (server to client)
 
 Payload: `u32 tick, u8 count, count * 14-byte record`, `1 <= count <= 64`.
 
@@ -37,37 +121,10 @@ u8  state     0 drift, 1 flee, 2 pulse, 3 shock (visual only)
 u8  face      turn angle, 0 = +x, 64 = +y; angle = face / 256 * 2*pi
 ```
 
-Sent to a viewer at 5 Hz when at least one creature is within 200 units of the
-viewer. More than 64 visible creatures are split into several `0xA1` frames in
-the same tick. The 14-byte record is also the client's interpolation unit: a
-creature moves at most 8 units per second in `drift` and at most 60 units per
-second in `flee`.
+Sent to a game viewer at 5 Hz when at least one creature is within 200 units.
+More than 64 visible creatures are split into several frames in the same tick.
 
-## 0xA2 SCAN: scan card
-
-Payload: 11 bytes.
-
-```
-u32 seq       the USE sequence that triggered it
-u16 entity    creature id
-u8  kind
-u8  variant
-u8  flags     bit0 first scan of this variant by this player
-              bit1 third scan of this variant (studied)
-              bit2 player was inside the hotspot radius
-              bit3 first scan of this variant on the server
-u16 beacon    current beacon charge after this scan, 0..1000
-```
-
-The server picks the nearest creature within 80 units of the scanner. If none
-is in range, the scan is environmental: core `RESULT` only, no `0xA2`.
-A rejected `USE` (cooldown) produces core `REJECT 15` and no `0xA2`.
-
-Beacon charge from a species scan: `+1`, plus `+1` inside the hotspot, plus
-`+5` when the player makes the first global scan of that variant. Charge never
-decreases and saturates at 1000.
-
-## 0xA4 CODEX: codex snapshot
+## 0xA4 CODEX (server to client)
 
 Payload: `u8 count, count * 5-byte entry`, `0 <= count <= 9`.
 
@@ -82,7 +139,7 @@ Entries are sorted by `kind`, then `variant`. Sent reliably on the viewer's
 first tick and after every scan that changes the codex. This is a full
 snapshot, never a delta.
 
-## 0xA5 BEACON: shared beacon
+## 0xA5 BEACON (server to client)
 
 Payload: 4 bytes.
 
@@ -92,24 +149,33 @@ u8  stage     0 below half, 1 at or above half, 2 first contact
 u8  flags     bit0 first contact triggered this tick
 ```
 
-Sent reliably on the viewer's first tick and whenever charge or stage changes,
-at most once per viewer per tick. Charge rises only from species scans. Stage 2
-is permanent for the run and marks the first-contact event.
+Sent reliably on the viewer's first tick, immediately on a stage change or first
+contact, and otherwise when charge changes at most every 0.5 s. Never more than
+once per viewer per tick. Charge rises only from species scans. Stage 2 is
+permanent for the run and marks the first-contact event.
 
-## Server-side species behavior (v1)
+## Simulation and delivery
 
-Forty creatures exist for the whole run: 16 grazers, 14 striders, 10 singers.
-Their motion is cosmetic: no player position is ever changed by a creature.
+The species simulation runs at 20 Hz on the engine goroutine, with or without
+a game session. Snapshots are batched at 5 Hz and sent only to game sessions.
+`stepSpecies` and `beaconUpdate` keep the world moving; `sendView` gates every
+extension frame on the viewer's opt-in. The core world, hotspot, movement,
+visibility, and `USE` are unchanged.
 
-- Grazers drift toward the hotspot in loose herds. One grazer starts beside
-  the lander so a new player has something to scan without walking first. If a
-  player that is moving comes within 25 units, the herd scatters for 120 ticks.
-- Striders hold near their anchor. If any player comes within 60 units, they
-  flee directly away for 90 ticks.
-- Singers orbit the current hotspot and pulse. A scan makes them pulse faster
-  for 60 ticks. Their shock is a client light ripple, never a push.
-- When the hotspot moves, grazers and singers drift toward the new position.
+Species state, beacon charge, and the global first-scan bits persist across
+disconnects. A rejoin receives the current state rather than a reset, so a
+disconnect cannot farm a fresh beacon.
 
-The simulation runs at 20 Hz on the engine goroutine; snapshots are batched at
-5 Hz. Random draws come from a SplitMix64 stream seeded with the server seed so
-a restart on the same seed replays the same creatures.
+The forty creatures and their motion are unchanged from v1: 16 grazers, 14
+striders, and 10 singers, seeded from the server seed. Their motion is
+cosmetic and never changes a player position.
+
+## Client behavior
+
+The browser client always sends `GAME_HELLO` after `WELCOME`. Space sends
+`SCAN` with a client sequence and a 1.05 s local cooldown. Core `USE` stays on
+`E`. The client accepts a scan card only for its latest outstanding scan
+sequence and shows a no-target hint when `entity=0`.
+
+The official bots never send `GAME_HELLO`, so they never receive any of these
+frames and never trigger the simulation.

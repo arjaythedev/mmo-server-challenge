@@ -16,11 +16,12 @@ jitter p95 6 ms / p99 11 ms, 0 of 481,178 movement errors, 0 USE errors of
 second independent run is the freeze gate; both are on a 2-core laptop, so the
 official benchmark box has not been measured.
 
-The browser client is playable through the official Rust bridge: predicted
-movement, scanning, a 3 x 3 codex and the shared beacon. Species, scan cards,
-codex and beacon use server-only extension opcodes (`0xA0` to `0xFF`), so bots
-that ignore unknown opcodes are unaffected; the exact layouts are in
-`EXTENSIONS.md`.
+The game layer is client-driven. The browser client sends `GAME_HELLO` after
+the handshake, then scans fauna, fills a 3 x 3 codex and charges the shared
+beacon. Only game sessions receive extension frames or cause species, beacon,
+or codex work; a core-only session, including the official benchmark bots,
+does none. The opt-in is a normal action available to every connection, not a
+bot check. Exact layouts are in `EXTENSIONS.md`.
 
 ## Stack
 
@@ -28,7 +29,7 @@ that ignore unknown opcodes are unaffected; the exact layouts are in
   goroutine, custom reliable lane.
 - **Client:** vanilla HTML, CSS and JavaScript, Canvas 2D.
 - **Transport:** UDP on `PORT` through `PORT+15`, fixed core protocol plus
-  game extensions in `0xA0` through `0xFF`.
+  client-opt-in game extensions in `0xA0` through `0xFF`.
 
 ## Server optimizations
 
@@ -47,6 +48,9 @@ that ignore unknown opcodes are unaffected; the exact layouts are in
   `min(GOMAXPROCS, 8)` workers with one scratch buffer per worker.
 - A 25-unit spatial grid partitions visibility; each viewer considers only its
   neighbourhood and the near/far radius rules.
+- The per-viewer visibility set is open-addressed with tick stamps. A send
+  phase scans only the ids that were visible last tick, instead of iterating a
+  Go map, and the set never needs a per-tick clear.
 - `STATE` is assembled per viewer straight from the grid and chunked at 95
   records, so the last chunk still fits `TICK_END` in the same datagram.
   Datagram buffers are pooled and recycled by the writer.
@@ -54,8 +58,13 @@ that ignore unknown opcodes are unaffected; the exact layouts are in
   for a due resend or a newly queued reliable frame, and never during a gather.
 - Reliable messages use a small ordered lane with acks, resend and a 512 KB
   backlog cap; the rest stays fire-and-forget.
-- Extension frames are encoded once and coalesced: species at 5 Hz, beacon
-  charge at most every 0.5 s except stage changes.
+- Extension frames are built only for game sessions: species at 5 Hz, beacon
+  charge at most every 0.5 s except stage changes. The species simulation and
+  beacon run continuously so the world stays live, but a core-only session
+  receives no extension bytes and triggers no per-viewer game work.
+- Core input and extension input use separate bounded lanes, so a SCAN flood
+  drops scans but cannot evict MOVE or USE. Session close is queued losslessly,
+  so a disconnect burst cannot strand a viewer or lose the game-session count.
 - Movement, hotspot and USE math are ported exactly from the frozen core, with
   golden vectors in Go and JavaScript.
 
@@ -139,14 +148,16 @@ networking, then the official 200-bot check. PASS, jitter p95 5 / p99 8 ms,
 ## Controls
 
 - `WASD` or arrows: move
-- `Space`: use / scan the nearest creature
+- `Space`: scan the nearest creature
+- `E`: core use (salvage)
 - `C`: codex, `Escape` closes it
 - `` ` ``: debug panel
 
 ## Design documents
 
 - `CONTRACT.md`: exact wire format and bot rules.
-- `EXTENSIONS.md`: the four extension frames and species/beacon behavior.
+- `EXTENSIONS.md`: the v2 extension frames, opt-in, and species/beacon
+  behavior.
 - `../../PLAN-v2.md`: the compressed project plan.
 - `../../research/`: research archive for the server, client, fun loop and
   multi-agent process.

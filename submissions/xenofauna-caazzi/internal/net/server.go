@@ -57,8 +57,13 @@ type Handler interface {
 	// session is the transport-level session id, so the engine can associate
 	// the returned player with the connection that must receive its input.
 	Join(session uint32, name string) (id uint32, tick uint32, x, y float32)
-	// Input is called for every valid MOVE, USE, LAYER and extension frame.
+	// Input is called for every valid core MOVE, USE and LAYER frame.
 	Input(session uint32, msg proto.Client)
+	// ExtInput is called for every frame with opcode >= proto.ExtFirst. The
+	// payload is the raw frame body and aliases the read buffer, so the handler
+	// must copy anything it keeps. Unknown extension opcodes are ignored by
+	// the handler; they are never a malformed core frame.
+	ExtInput(session uint32, op uint8, payload []byte)
 	// Left is called once when a session closes or times out.
 	Left(id uint32)
 }
@@ -1029,6 +1034,17 @@ func (s *Server) dispatch(sess *session, body []byte) {
 		op := body[p+2]
 		payload := body[p+3 : end]
 		p = end
+
+		// Extension opcodes are routed before the core parser so a game frame
+		// can never be mistaken for an unknown core opcode. Known and unknown
+		// extensions are both passed through; the engine ignores the ones it
+		// does not implement.
+		if op >= proto.ExtFirst {
+			if h := s.getHandler(); h != nil {
+				h.ExtInput(sess.id, op, payload)
+			}
+			continue
+		}
 
 		msg, err := proto.ParseClient(op, payload)
 		if err != nil {

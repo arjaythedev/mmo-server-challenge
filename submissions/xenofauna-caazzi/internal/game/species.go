@@ -6,6 +6,7 @@ package game
 import (
 	"math"
 
+	"xenofauna/internal/obs"
 	"xenofauna/internal/sim"
 )
 
@@ -24,6 +25,9 @@ const (
 	speciesViewRange = float32(200)
 	speciesScanRange = float32(80)
 	speciesSnapEvery = 4
+
+	// scanCooldownTicks is the minimum gap between accepted SCANs per session.
+	scanCooldownTicks = 20
 
 	// striderFleeSpeed is below player speed so a chasing player can close the
 	// last few units instead of the strider matching them exactly.
@@ -273,14 +277,14 @@ func clampCreature(v float32) float32 {
 	return v
 }
 
-// scanSpecies resolves the extension half of a successful USE. It finds the
-// nearest creature within 80 units, updates the viewer codex and the shared
-// beacon, and queues an 0xA2 card on the reliable lane. It is a no-op when
-// nothing is in range, which is the common bot case.
-func (e *Engine) scanSpecies(v *viewer, seq uint32) {
+// scanSpecies resolves one accepted 0xA3 SCAN. It finds the nearest creature
+// within 80 units, updates the viewer codex and the shared beacon, and returns
+// the 0xA2 card for the reliable lane. A scan with nothing in range still
+// returns a no-target card with entity, kind, variant and flags all zero.
+func (e *Engine) scanSpecies(v *viewer, seq uint32) []byte {
 	p, ok := e.world.Player(v.playerID)
 	if !ok {
-		return
+		return nil
 	}
 	idx := -1
 	best := speciesScanRange * speciesScanRange
@@ -295,7 +299,8 @@ func (e *Engine) scanSpecies(v *viewer, seq uint32) {
 		}
 	}
 	if idx < 0 {
-		return
+		e.obs.Add(obs.CounterScanCards, 1)
+		return appendScanCard(e.extBuf[:0], seq, 0, 0, 0, 0, e.beacon)
 	}
 	c := &e.creatures[idx]
 
@@ -336,8 +341,8 @@ func (e *Engine) scanSpecies(v *viewer, seq uint32) {
 		c.until = e.tickNow.Load() + 60
 	}
 	v.codexDirty = true
-	e.extBuf = appendScanCard(e.extBuf[:0], seq, c.id, c.kind, c.variant, flags, e.beacon)
-	e.srv.SendReliableTo(v.sess, e.extBuf)
+	e.obs.Add(obs.CounterScanCards, 1)
+	return appendScanCard(e.extBuf[:0], seq, c.id, c.kind, c.variant, flags, e.beacon)
 }
 
 // addBeacon raises the shared meter and updates the stage. Contact is sticky:

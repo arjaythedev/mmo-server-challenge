@@ -529,3 +529,200 @@ Pushing them and updating PR #12 waits for the official `2e93969` score. The
 species changes (`starter` grazer anchor and strider flee speed) remain behind
 the decision gate from the plan: if the first official score is below 10,000,
 hold them and ship the client-only fixes.
+
+## 2026-12-13: Xenofauna v2, opt-in game layer
+
+Branch `xenofauna-v2`, based on `c8116e9`. `CONTRACT.md`, `internal/proto`,
+`internal/sim`, `data/core.json`, `web/proto.js` and `web/proto.test.js` are
+unchanged. A session opts into the game with `GAME_HELLO`; only that session
+receives `GAME_ACK`, species, SCAN cards, codex and beacon. The species
+simulation and beacon run every tick, so the shared world stays live without a
+game viewer, but a core-only session receives no extension bytes and triggers
+no per-viewer game work. There is no bot branch: `GAME_HELLO` and `SCAN` are
+ordinary client frames available to any session.
+
+### Send-path changes
+
+- Per-viewer visibility is an open-addressed set with tick stamps. v1 iterated
+  a Go map every tick to find departures; the set scans only the ids that were
+  visible last tick and never needs a per-tick clear.
+- One probe now serves both the presence check and the tick stamp, removing a
+  second hash walk per in-range candidate at crowd density.
+- Core input is a 65,536-slot lane. `GAME_HELLO` and `SCAN` use a separate
+  4,096-slot lane, so a scan flood can drop scans but never MOVE or USE.
+  A SCAN payload is a fixed 4-byte inline value, so scans do not allocate.
+- Session close queues the removal losslessly behind a mutex instead of a
+  fixed channel, so a disconnect burst cannot strand a viewer or lose the
+  game-session count.
+
+### Gates
+
+Command: `make check` in `submissions/xenofauna-caazzi/`.
+
+Result: gofmt, build, vet, unit tests, race tests and 11 JavaScript tests PASS.
+
+Command: `BOT=<challenge>/target/release/tide-bot ./scripts/bench.sh
+--count 200 --secs 120 --threads 2 --port 7620`.
+
+Result: `CONFORMANT`, all 25 rows PASS, run
+`bench-results/20261213T202522Z_c8116e9`. 200 of 200 players, jitter p50 3 /
+p95 10 / p99 21 ms, input p95 52 / p99 57 ms, visibility 100% of 743,138
+checks, 0 movement, ack, layer, terrain, USE or protocol errors, 0 drops and
+0 resends. No game counter is present in `metrics-after.txt`.
+
+Command: `BOT=<challenge>/target/release/tide-bot ./scripts/bench.sh
+--count 1000 --secs 60 --threads 2 --port 7630`.
+
+Result: 999 of 1000 players, 100% visibility, zero game counters
+(`game_hellos`, `scans`, `game_acks`, `species_*`, `beacon_*`, `codex_*` all
+0), but the bot's own load generator overloaded on two vCPUs and reported
+tick p95 1181 / p99 1289 ms. Run
+`bench-results/20261213T202751Z_c8116e9`. The matched `c8116e9` run at the
+same count is explicitly VOID with "the load generator itself fell behind"
+(run `20261213T203410Z_c8116e9`), so this is a host limit, not a v2 path.
+
+Command: `/tmp/opencode/hold-ab.sh` and `/tmp/opencode/hold-1t.sh`: 1,000-bot
+hold, 40 s judged, seed 42, ABBA against `c8116e9`. Raw runs archived under
+`bench-results/20261213T211853Z_hold-ab/`.
+
+Result: local 1k is bimodal on two vCPUs. The clean v2 run passed at bot p50 8
+/ p95 27 / p99 93 ms, server send p50 2 / p99 50 ms, 2 missed ticks, 27.4
+process CPU-seconds and 42 MB heap. Its matched `c8116e9` run failed p95 at
+p50 17 / p95 75 / p99 98 ms, send p50 5 / p99 50 ms, 30.9 CPU-seconds and
+34 MB heap. In the one-thread series, v2 produced a zero-missed-tick server
+run (send p50 2 / p99 20 / max 21 ms, bot p95 39 / p99 53 ms) that was VOID
+only because the bot itself missed its 1% slow-loop cutoff at 1.7%; both
+`c8116e9` one-thread runs were at p95 560-810 ms. The official 8-vCPU box is
+the first clean high-count measurement.
+
+Command: `bash /tmp/opencode/mixed-v2.sh`: 200 official bots through
+`scripts/bench.sh` on port 7620 plus one game session through `tide-bridge`
+on port 8092, `scripts/bridge-smoke.js` in the same window. Run
+`bench-results/20261213T211844Z_c8116e9` keeps `bot.txt`, `smoke.log`,
+`bridge.log` and both metric snapshots.
+
+Result: `CONFORMANT`, all 25 rows PASS, 200 of 200 players, jitter p50 3 /
+p95 30 / p99 38 ms, input p95 52 / p99 56 ms, visibility 100% of 491,552
+checks, 0 drops and 0 resends. The game session received `GAME_ACK` v2,
+`SCAN` card `entity=1 kind=0 variant=0 flags=0x9`, core `USE` result, codex 1
+and beacon 6; the smoke also confirms no extension frame reached its
+core-only second socket. Extension counters stay on the single game session:
+2 hellos, 1 ACK, 1 scan, 1 card, 5 species frames, 2 beacon frames, 2 codex
+frames, and `game_sessions` is back to 0 at shutdown. Core input stayed clean
+under the same load: 0 input drops, 0 send drops, 0 write errors and 0
+reliable resends.
+
+Command: `BOTS=0 /tmp/opencode/xf-preview-v2/start.sh`, then `node
+/tmp/opencode/xf-preview-v2/probe.js http://127.0.0.1:8091` in headless Chrome
+(1600x900, software raster) through `tide-bridge`. Run
+`bench-results/20261213T212845Z_browser-v2` keeps the probe, its pass log, the
+screenshots and the server metrics.
+
+Result: PASS, zero console messages and zero errors. `GAME_ACK` reports `game
+active` with no hello retries left. The client showed `Grazer in range`, the
+first scan rendered a card with the `discovery` badge and moved codex to 1/9,
+the immediate repeat hid the card for the cooldown, and the scan after the
+cooldown showed `studied` and beacon 2%. Core `USE` on E paid balance 1 and
+never touched the scan counter. Codex opened and closed, movement acked, and
+the probe took four screenshots. A separate run with 60 bots exercised the
+`entity=0` path: `SCAN` showed "no lifeform in range, move closer" while the
+core world kept running.
+
+Command: `bash /tmp/opencode/soak-500.sh`: 500 bots in hold mode for 30
+minutes, seed 42, one bot thread so the server keeps a full core. Run
+`bench-results/20261213T220054Z_soak500-v2`.
+
+Result: the bot exited cleanly, visibility was 100% of 21,860,857 checks, USE
+odds passed, there were 0 input drops and 0 send drops, `game_hellos` stayed
+0, and `game_sessions` stayed 0. The server ran 36,582 ticks with 38 missed
+(0.10%), 0.27 process cores, 3.35 GB out (3.7 KB/player/s), send p50 2 /
+p99 20 / max 104 ms, snapshot max 66 ms, heap 31 MB and 28 GC cycles. The bot
+judged tick p95 120 / p99 209 ms and failed, while the server's own p99 tick
+work was 50 ms and lateness p99 was 10 ms, so the gap sits after the tick
+work. The identical 30-minute run on `c8116e9` (`bash
+/tmp/opencode/soak-500-base.sh`, run `bench-results/20261213T223541Z_soak500-base`)
+also failed its absolute jitter threshold and did so harder: p95 140 / p99
+1,093 ms, 128 missed ticks, 601 CPU-seconds, send p99 50 / max 196 ms,
+snapshot max 106 ms and movement max 59 ms. v2 is better on every measured
+server metric, so the local absolute jitter limit is a host-scheduling limit,
+not a v2 regression; the 30-minute stability part of the gate passed on both
+trees with 100% visibility, 0 drops and flat heap.
+
+Command: `bash /tmp/opencode/hold-2k.sh`: 2,000 bots in hold mode, 40 s
+judged, seed 42, ABBA against `c8116e9`. Run
+`bench-results/20261213T224621Z_hold-2k`.
+
+Result: no usable 2k comparison on this host. Three runs show the bot's own
+2,001 ms stall pattern at p50 2,001 ms, and the fourth (`c8116e9`) is VOID
+with 241% dropped connections and only 1,319 of 2,000 players connected. The
+server-side numbers are host noise: 34-39 ms CPU per tick and 395-416 KB per
+tick on v2 against 33-37 ms and 410 KB on `c8116e9`, all with send p99 at the
+host's 100-250 ms preemption floor. The official 8-vCPU box is the first
+measurement that can separate this count.
+
+### Revision: always-on simulation (scenario B)
+
+After the first v2 pass, the game was changed to keep the species simulation
+and beacon running with no game session, while every extension send and all
+per-viewer game work stay on opted-in sessions. This removes the "paused game"
+perception without putting extension traffic on the scored path.
+
+Command: `BOT=<challenge>/target/release/tide-bot ./scripts/bench.sh --count
+200 --secs 120 --threads 2 --port 7620`. Run
+`bench-results/20261213T230520Z_1a355c5`.
+
+Result: `CONFORMANT`, all 25 rows PASS, 200 of 200 players, jitter p50 4 /
+p95 39 / p99 44 ms, input p95 52 / p99 58 ms, visibility 100% of 550,207
+checks, 0 drops, 0 missed ticks, 0 resends and no game counters. The species
+phase was p99 100 us / max 3.5 ms, and total process CPU was 19.2 s over 2,716
+ticks, below the 22.0 s of the earlier v2 pass on the same host.
+
+Command: `go test ./internal/game -run '^$' -bench BenchmarkStepSpecies
+-benchtime=2s`.
+
+Result: 10.2 us/tick at 2,000 players and 384 us/tick at 13,000, zero
+allocations per tick, so the always-on simulation costs 0.02% and 0.77% of one
+core at 20 Hz respectively.
+
+Command: `THREADS=1 bash /tmp/opencode/mixed-v2.sh`: 200 official bots through
+`scripts/bench.sh` on port 7620 plus one game session through `tide-bridge` on
+port 8092, `scripts/bridge-smoke.js` in the same window. Run
+`bench-results/20261213T232325Z_1a355c5`.
+
+Result: `CONFORMANT`, all 25 rows PASS, jitter p50 4 / p95 40 / p99 50 ms,
+input p95 52 / p99 58 ms, visibility 100% of 486,108 checks, 0 drops and 0
+resends. The game session received `GAME_ACK` v2, `SCAN` card `entity=1 kind=0
+variant=0 flags=0x9`, core `USE` result, codex 1 and beacon 6; the smoke also
+confirms no extension frame reached its core-only socket. Two earlier
+two-thread mixed attempts hit the host's p95 limit at 50-51 ms while the
+server's species phase stayed at p99 50 us; the one-thread run leaves a core
+for the bridge and the bot's own timing loop on this 2-vCPU host.
+
+Command: `bash /tmp/opencode/browser-smoke-b.sh` starts the B server and the
+official bridge with no bots, then drives the reskinned client in headless
+Chrome (1600x900, software raster) through `tide-bridge`. Run
+`bench-results/20261213T232715Z_browser-b` keeps the probe, its log, four
+screenshots and both server/bridge logs.
+
+Result: PASS, zero console messages and zero errors. `GAME_ACK` reported the
+game active with no hello retries, the scan card rendered, core `USE` on E paid
+balance 5 and never touched the scan counter, the codex opened with `Grazer I`
+studied, movement acked, and the probe took four screenshots. The headless
+renderer ran at 10 FPS on this host, so the probe's second Space arrived before
+the first card painted; the run captured `logged` then `studied` badges instead
+of `discovery`. The mixed gate's bridge smoke records the same first-scan path
+with `flags=0x9`, and the Go and JS tests freeze the discovery bit.
+
+Command: `bash /tmp/opencode/soak-500-b.sh`: 500 bots in hold mode for 30
+minutes, seed 42, one bot thread. Run
+`bench-results/20261213T235904Z_soak500-b`.
+
+Result: VOID on the load generator. The host load average rose from 1.38 to
+2.88 on two vCPUs, the bot hit its 1% slow-loop cutoff, and it saw p95 1,782 /
+p99 2,001 ms with 5.6% dropped connections. The server kept 100% visibility of
+17,435,765 checks, 0 input drops, 0 send drops, 0 game counters, 33 MB heap
+and 26 GC cycles; its 440 missed ticks (1.2%) are concentrated in a host stall
+at the end. The A-tree soak on the same host ended at load 0.36 and used 483
+CPU-s against 663 here. The always-on species step is 10.2 us/tick at 2,000
+players, so the extra CPU and reconnects track the host load, not the game
+path. The official 8-vCPU box is the clean stability measurement.

@@ -62,6 +62,14 @@ func TestDumpJSON(t *testing.T) {
 	if counters["moves"] != 7 || counters["late_ticks"] != 1 || counters["ticks"] != 1 {
 		t.Errorf("counters = %v", counters)
 	}
+	for _, key := range []string{
+		"input_drops", "game_hellos", "scans",
+		"scan_cards", "game_acks", "beacon_frames", "codex_frames",
+	} {
+		if _, ok := counters[key]; !ok {
+			t.Errorf("counters missing %q", key)
+		}
+	}
 
 	var runtimeView struct {
 		Goroutines int `json:"goroutines"`

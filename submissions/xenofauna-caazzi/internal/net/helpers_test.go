@@ -30,10 +30,16 @@ func newTestServer(h Handler) *Server {
 	return s
 }
 
+type extFrame struct {
+	op      uint8
+	payload []byte
+}
+
 type recHandler struct {
 	mu       sync.Mutex
 	joins    []string
 	inputs   []proto.Client
+	exts     []extFrame
 	left     []uint32
 	joinID   uint32
 	joinTick uint32
@@ -50,6 +56,12 @@ func (h *recHandler) Input(session uint32, msg proto.Client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.inputs = append(h.inputs, msg)
+}
+
+func (h *recHandler) ExtInput(session uint32, op uint8, payload []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.exts = append(h.exts, extFrame{op: op, payload: append([]byte(nil), payload...)})
 }
 
 func (h *recHandler) Left(id uint32) {

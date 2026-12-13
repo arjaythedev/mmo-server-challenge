@@ -43,6 +43,17 @@ type Config struct {
 	Obs   *obs.Recorder // optional telemetry recorder
 }
 
+// transport is the outbound surface the engine needs from the network server.
+// *net.Server implements it; tests substitute a frame recorder.
+type transport interface {
+	Session(id uint32) *net.Session
+	SendReliableTo(sess *net.Session, frames []byte)
+	SendUnreliableTo(sess *net.Session, frames []byte)
+	BeginTick(tick uint32)
+	EndTick()
+	Run(ctx context.Context) error
+}
+
 // Engine implements net.Handler. World and viewer state are owned by the tick
 // goroutine; the send phase hands disjoint viewer shards to short-lived workers
 // that only read the snapshot. Join runs on a socket reader and only appends to
@@ -50,7 +61,7 @@ type Config struct {
 type Engine struct {
 	cfg   Config
 	world *sim.World
-	srv   *net.Server
+	srv   transport
 	obs   *obs.Recorder
 
 	nextID  atomic.Uint32
@@ -60,7 +71,14 @@ type Engine struct {
 	joins  []joinReq
 
 	inputs chan inputReq
-	lefts  chan uint32
+	// exts is a separate bounded lane for GAME_HELLO and SCAN. Extension frames
+	// cannot evict core MOVE/USE from inputs, so a scan flood only drops scans.
+	exts chan inputReq
+
+	// leftMu guards a slice instead of a channel: a dropped leave would strand a
+	// viewer and keep the game simulation running after its last session.
+	leftMu sync.Mutex
+	lefts  []uint32
 
 	viewers  map[uint32]*viewer
 	byPlayer map[uint32]*viewer
@@ -80,6 +98,11 @@ type Engine struct {
 	beaconLastAt    uint32
 	beaconSentStage uint8
 	contact         bool
+	// gameSessions counts viewers that sent GAME_HELLO. The species
+	// simulation and beacon always run; gameSessions only tracks who receives
+	// extension frames, so a core-only benchmark never pays for the game's
+	// network cost while the world keeps moving.
+	gameSessions int
 
 	// Snapshot scratch, reused every tick.
 	ids    []uint32
@@ -123,6 +146,9 @@ type viewScratch struct {
 	stateFrames    uint64
 	speciesRecords uint64
 	speciesFrames  uint64
+	gameAcks       uint64
+	beaconFrames   uint64
+	codexFrames    uint64
 }
 
 type joinReq struct {
@@ -135,6 +161,13 @@ type joinReq struct {
 type inputReq struct {
 	session uint32
 	msg     proto.Client
+	// Extension input from net.Handler.ExtInput. ext marks op >= 0xA0. A SCAN
+	// payload is exactly the 4-byte sequence, so inlining it avoids a pointer
+	// field and an allocation per scan.
+	ext     bool
+	op      uint8
+	n       uint8
+	payload [4]byte
 }
 
 // viewer is one joined session's engine state.
@@ -144,17 +177,19 @@ type viewer struct {
 	playerID uint32
 	name     string
 	slot     int // index in Engine.viewerList; -1 once removed
-	// seen maps player id -> tick it was last within aoiKeep. The value is
-	// compared with tick-1 to detect a new entry and with tick at cleanup to
-	// detect a departure.
-	seen        map[uint32]uint32
+	// seen holds the ids within aoiKeep stamped with the tick they were last
+	// seen. The compact set avoids a map iteration on every send.
+	seen        seenSet
 	needHotspot bool
 	fresh       bool
 
 	// Extension state for this viewer.
-	scan       [speciesKinds][speciesVariants]uint16
-	codexDirty bool
-	needBeacon bool
+	game          bool
+	needGameAck   bool
+	scanReadyTick uint32 // first tick a SCAN is accepted on
+	scan          [speciesKinds][speciesVariants]uint16
+	codexDirty    bool
+	needBeacon    bool
 }
 
 // New creates the transport and engine. Sockets are bound here; call Run to
@@ -176,7 +211,7 @@ func New(cfg Config) (*Engine, error) {
 		srv:        srv,
 		obs:        cfg.Obs,
 		inputs:     make(chan inputReq, 1<<16),
-		lefts:      make(chan uint32, 1<<12),
+		exts:       make(chan inputReq, 1<<12),
 		viewers:    make(map[uint32]*viewer),
 		byPlayer:   make(map[uint32]*viewer),
 		cellStart:  make([]int32, gridCells+1),
@@ -265,21 +300,46 @@ func (e *Engine) Input(session uint32, msg proto.Client) {
 	select {
 	case e.inputs <- inputReq{session: session, msg: msg}:
 	default:
+		e.obs.Add(obs.CounterInputDrops, 1)
 	}
 }
 
-// Left queues a player removal for the next tick.
-func (e *Engine) Left(id uint32) {
-	select {
-	case e.lefts <- id:
-	default:
+// ExtInput queues one extension frame on the extension lane. Only GAME_HELLO
+// and SCAN are game actions; every other extension opcode is ignored. A SCAN
+// must carry exactly four payload bytes.
+func (e *Engine) ExtInput(session uint32, op uint8, payload []byte) {
+	if op != extHello && op != extScanReq {
+		return
 	}
+	in := inputReq{session: session, ext: true, op: op}
+	if op == extScanReq {
+		if len(payload) != 4 {
+			return
+		}
+		in.n = 4
+		copy(in.payload[:], payload)
+	}
+	select {
+	case e.exts <- in:
+	default:
+		e.obs.Add(obs.CounterInputDrops, 1)
+	}
+}
+
+// Left queues a player removal for the next tick. Session close runs on a
+// socket reader, so the slice swap keeps this non-blocking while making the
+// removal lossless.
+func (e *Engine) Left(id uint32) {
+	e.leftMu.Lock()
+	e.lefts = append(e.lefts, id)
+	e.leftMu.Unlock()
 }
 
 // ---------------------------------------------------------------------- tick
 
 func (e *Engine) tick() {
 	e.obs.BeginTick(time.Now())
+	e.obs.SetGauge(obs.GaugeInputQueueHighWater, int64(len(e.inputs)+len(e.exts)))
 	e.drainJoins()
 	e.drainInputs()
 	e.drainLefts()
@@ -293,11 +353,13 @@ func (e *Engine) tick() {
 
 	e.obs.Mark(obs.PhaseHotspot)
 	hx, hy, _ := e.world.Hotspot()
+	moved := e.world.HotspotMoved()
 
+	// The species simulation and the beacon always run, so the world keeps
+	// moving with no game session. Extension frames still go only to game
+	// viewers; a session that opts in later receives the current state.
 	e.obs.Mark(obs.PhaseSpecies)
 	e.stepSpecies(tick, hx, hy)
-
-	moved := e.world.HotspotMoved()
 	sendBeacon, beaconFlags := e.beaconUpdate(tick)
 
 	e.obs.Mark(obs.PhaseSend)
@@ -306,8 +368,12 @@ func (e *Engine) tick() {
 	e.obs.Mark(obs.PhaseSendPack)
 	e.srv.EndTick()
 	e.obs.SetGauge(obs.GaugePlayers, int64(len(e.viewers)))
+	e.obs.SetGauge(obs.GaugeGameSessions, int64(e.gameSessions))
 	e.obs.EndTick()
-	if beaconFlags&1 != 0 {
+	// Contact is a transient alert. Drop it after a delivered contact event, or
+	// when no game viewer is connected, so a session that joins later does not
+	// receive an alert for something it never saw. The stage stays permanent.
+	if beaconFlags&1 != 0 || e.gameSessions == 0 {
 		e.contact = false
 	}
 }
@@ -331,11 +397,8 @@ func (e *Engine) drainJoins() {
 			playerID:    j.id,
 			name:        j.name,
 			slot:        len(e.viewerList),
-			seen:        make(map[uint32]uint32),
 			needHotspot: true,
 			fresh:       true,
-			codexDirty:  true,
-			needBeacon:  true,
 		}
 		e.viewers[j.session] = v
 		e.byPlayer[j.id] = v
@@ -349,6 +412,20 @@ func (e *Engine) drainInputs() {
 		case in := <-e.inputs:
 			e.applyInput(in)
 		default:
+			e.drainExtInputs()
+			return
+		}
+	}
+}
+
+// drainExtInputs handles the extension lane after core input, so MOVE and USE
+// are applied first even when a client floods SCAN.
+func (e *Engine) drainExtInputs() {
+	for {
+		select {
+		case in := <-e.exts:
+			e.applyInput(in)
+		default:
 			return
 		}
 	}
@@ -359,11 +436,17 @@ func (e *Engine) applyInput(in inputReq) {
 	if v == nil {
 		return
 	}
+	if in.ext {
+		e.applyExt(v, in)
+		return
+	}
 	switch in.msg.Kind {
 	case proto.KindMove:
 		e.world.Move(v.playerID, in.msg.Seq, in.msg.DX, in.msg.DY)
 		e.obs.Add(obs.CounterMoves, 1)
 	case proto.KindUse:
+		// Core USE is unchanged: it rolls the core outcome and answers with
+		// RESULT or REJECT 15. It never scans and never touches the game.
 		outcome, balance, ok := e.world.Use(v.playerID, in.msg.Seq)
 		if !ok {
 			e.obs.Add(obs.CounterUsesRejected, 1)
@@ -372,45 +455,101 @@ func (e *Engine) applyInput(in inputReq) {
 		}
 		e.obs.Add(obs.CounterUses, 1)
 		e.sendReliable(v.sess, proto.AppendResult(nil, in.msg.Seq, uint16(outcome), balance))
-		e.scanSpecies(v, in.msg.Seq)
 	case proto.KindLayer:
 		reason, ok := e.world.SetLayer(v.playerID, in.msg.Seq, in.msg.Layer)
 		if !ok {
 			e.sendReliable(v.sess, proto.AppendReject(nil, proto.CLayer, reason))
 		}
-	case proto.KindExt:
-		// Extensions are ignored by the core engine.
+	}
+}
+
+// applyExt applies one extension action on the tick goroutine.
+func (e *Engine) applyExt(v *viewer, in inputReq) {
+	switch in.op {
+	case extHello:
+		e.gameHello(v)
+	case extScanReq:
+		e.applyScan(v, in.payload[:in.n])
+	}
+}
+
+// gameHello marks v as a game session. It is idempotent: a repeated hello
+// counts once toward gameSessions and re-arms the full state for the next send.
+func (e *Engine) gameHello(v *viewer) {
+	e.obs.Add(obs.CounterGameHellos, 1)
+	if !v.game {
+		v.game = true
+		e.gameSessions++
+		e.obs.SetGauge(obs.GaugeGameSessions, int64(e.gameSessions))
+	}
+	v.needGameAck = true
+	v.needBeacon = true
+	v.codexDirty = true
+	v.fresh = true
+}
+
+// applyScan handles one 0xA3 SCAN. Only game sessions scan, at most once per
+// 20 ticks. An accepted scan always produces a reliable 0xA2 card, including
+// the no-target case.
+func (e *Engine) applyScan(v *viewer, payload []byte) {
+	if !v.game || len(payload) != 4 {
+		return
+	}
+	seq := binary.LittleEndian.Uint32(payload)
+	if seq == 0 {
+		return
+	}
+	e.obs.Add(obs.CounterScans, 1)
+	now := e.tickNow.Load()
+	if now < v.scanReadyTick {
+		return
+	}
+	v.scanReadyTick = now + scanCooldownTicks
+	if card := e.scanSpecies(v, seq); len(card) > 0 {
+		e.sendReliable(v.sess, card)
 	}
 }
 
 func (e *Engine) drainLefts() {
-	for {
-		select {
-		case id := <-e.lefts:
-			v := e.byPlayer[id]
-			if v == nil {
+	e.leftMu.Lock()
+	lefts := e.lefts
+	e.lefts = nil
+	e.leftMu.Unlock()
+
+	for _, id := range lefts {
+		v := e.byPlayer[id]
+		if v == nil {
+			continue
+		}
+		if v.game && e.gameSessions > 0 {
+			e.gameSessions--
+			e.obs.SetGauge(obs.GaugeGameSessions, int64(e.gameSessions))
+		}
+		delete(e.byPlayer, id)
+		delete(e.viewers, v.session)
+		e.dropViewer(v)
+		e.world.Leave(id)
+
+		// drainLefts runs before Step, so the tick being built is
+		// world.Tick()+1. Only viewers that actually saw the leaver get a
+		// LEAVE, and each frame sent counts once.
+		e.relBuf = proto.AppendLeave(e.relBuf[:0], e.world.Tick()+1, []uint32{id})
+		sent := uint64(0)
+		for _, other := range e.viewerList {
+			if other == nil {
 				continue
 			}
-			delete(e.byPlayer, id)
-			delete(e.viewers, v.session)
-			e.dropViewer(v)
-			e.world.Leave(id)
-
-			e.relBuf = e.relBuf[:0]
-			e.relBuf = proto.AppendLeave(e.relBuf, e.world.Tick(), []uint32{id})
-			e.obs.Add(obs.CounterLeaveFrames, 1)
-			for _, other := range e.viewerList {
-				if other == nil {
-					continue
-				}
-				delete(other.seen, id)
-				e.sendReliable(other.sess, e.relBuf)
+			if !other.seen.remove(id) {
+				continue
 			}
-		default:
-			e.maybeCompactViewers()
-			return
+			e.sendReliable(other.sess, e.relBuf)
+			sent++
+		}
+		if sent > 0 {
+			e.obs.Add(obs.CounterLeaveFrames, sent)
 		}
 	}
+	e.maybeCompactViewers()
 }
 
 // dropViewer tombstones v's slot. Iteration order of the survivors is
@@ -566,6 +705,18 @@ func (e *Engine) flushScratchCounters(sc *viewScratch) {
 		e.obs.Add(obs.CounterSpeciesFrames, sc.speciesFrames)
 		sc.speciesFrames = 0
 	}
+	if sc.gameAcks > 0 {
+		e.obs.Add(obs.CounterGameAcks, sc.gameAcks)
+		sc.gameAcks = 0
+	}
+	if sc.beaconFrames > 0 {
+		e.obs.Add(obs.CounterBeaconFrames, sc.beaconFrames)
+		sc.beaconFrames = 0
+	}
+	if sc.codexFrames > 0 {
+		e.obs.Add(obs.CounterCodexFrames, sc.codexFrames)
+		sc.codexFrames = 0
+	}
 }
 
 // sendView builds one viewer's frames for tick. Reliable frames (INFO, LEAVE,
@@ -583,22 +734,32 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	sc.chunk = sc.chunk[:0]
 	sc.leaveIDs = sc.leaveIDs[:0]
 
+	if v.game && v.needGameAck {
+		sc.relBuf = appendGameAck(sc.relBuf, 1)
+		v.needGameAck = false
+		sc.gameAcks++
+	}
 	if v.needHotspot || hotspotMoved {
 		sc.relBuf = proto.AppendHotspot(sc.relBuf, tick, hx, hy, sim.HotspotRadius)
 		v.needHotspot = false
 	}
 
 	// Extension state travels on the reliable lane, before any INFO/LEAVE for
-	// this tick. The first view always carries the beacon and codex.
-	if sendBeacon || v.needBeacon {
-		sc.extBuf = appendBeacon(sc.extBuf[:0], e.beacon, e.stage, beaconFlags)
-		sc.relBuf = append(sc.relBuf, sc.extBuf...)
-		v.needBeacon = false
-	}
-	if v.codexDirty {
-		sc.extBuf = appendCodex(sc.extBuf[:0], &v.scan)
-		sc.relBuf = append(sc.relBuf, sc.extBuf...)
-		v.codexDirty = false
+	// this tick, and only to game viewers. The first game send always carries
+	// the beacon and codex.
+	if v.game {
+		if sendBeacon || v.needBeacon {
+			sc.extBuf = appendBeacon(sc.extBuf[:0], e.beacon, e.stage, beaconFlags)
+			sc.relBuf = append(sc.relBuf, sc.extBuf...)
+			v.needBeacon = false
+			sc.beaconFrames++
+		}
+		if v.codexDirty {
+			sc.extBuf = appendCodex(sc.extBuf[:0], &v.scan)
+			sc.relBuf = append(sc.relBuf, sc.extBuf...)
+			v.codexDirty = false
+			sc.codexFrames++
+		}
 	}
 
 	vx, vy := p.X, p.Y
@@ -634,12 +795,20 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			if d2 > aoiKeep*aoiKeep {
 				continue
 			}
-			was := v.seen[id] == tick-1
+			// One probe serves both the presence check and the insert. A
+			// second hash walk per candidate was measurable at crowd density.
+			val, slot, free := v.seen.probe(id)
+			was := slot >= 0 && val == tick-1
 			if !was && d2 > aoi*aoi {
 				continue
 			}
-			v.seen[id] = tick
+			if slot < 0 && (v.seen.live+1)*2 > len(v.seen.keys) {
+				v.seen.grow()
+				_, slot, free = v.seen.probe(id)
+			}
+			v.seen.stamp(id, tick, slot, free)
 			if !was {
+				v.seen.markNew(id)
 				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
 				sc.infoFrames++
 				e.appendRecord(sc, tick, id, e.xs[q], e.ys[q])
@@ -652,12 +821,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	}
 	e.flushChunk(sc, tick)
 
-	for id, seenTick := range v.seen {
-		if seenTick != tick {
-			sc.leaveIDs = append(sc.leaveIDs, id)
-			delete(v.seen, id)
-		}
-	}
+	sc.leaveIDs = v.seen.advance(tick, sc.leaveIDs)
 	for len(sc.leaveIDs) > 0 {
 		n := min(len(sc.leaveIDs), leavePerMsg)
 		sc.relBuf = proto.AppendLeave(sc.relBuf, tick, sc.leaveIDs[:n])
@@ -665,10 +829,10 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		sc.leaveIDs = sc.leaveIDs[n:]
 	}
 
-	if v.fresh || (tick+v.playerID)%speciesSnapEvery == 0 {
+	if v.game && (v.fresh || (tick+v.playerID)%speciesSnapEvery == 0) {
 		e.appendSpecies(v, sc, tick)
-		v.fresh = false
 	}
+	v.fresh = false
 
 	sc.unrelBuf = proto.AppendTickEnd(sc.unrelBuf, tick, p.MoveSeq, p.X, p.Y, p.Flags, p.Layer)
 
