@@ -1,4 +1,4 @@
-﻿﻿﻿using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net;
 using System.Threading.Channels;
 using FantasyPilotMike.Contracts;
@@ -35,12 +35,13 @@ public sealed class World
     internal readonly HotspotPath _hotspot;
     private SplitMix64 _spawnRng;
     private SplitMix64 _useRng;
-    private readonly Dictionary<uint, int> _bySession = new();
+    internal readonly Dictionary<uint, int> _bySession = new();
     internal readonly List<SessionRow> _sessions = new();
-    private readonly SnapshotPacker _packer = new();
+    internal readonly SnapshotPacker _packer = new();
+    private readonly ReliablePipe _reliable = new();
     internal PortBatchPool Pool => _packer.Pool;
     private uint _nextPlayerId = 1;
-    private GameMetrics.TickCounts _stepMetrics;
+    internal GameMetrics.TickCounts _stepMetrics;
 
     // Hot SoA — index matches _sessions[i]. Struct bag: no container null check.
     internal HotSoA _soa = HotSoA.Create(InitialCapacity);
@@ -237,7 +238,7 @@ public sealed class World
 
             var reliable = _reliableLanes[port];
             while (reliable.Reader.TryRead(out var input))
-                ApplyReliableSignal(port, tick, input);
+                _reliable.ApplyReliableSignal(this, port, tick, input);
         }
     }
 
@@ -258,257 +259,6 @@ public sealed class World
         _soa.ParkedMoveSeq[slot] = move.Seq;
         _soa.ParkedDx[slot] = move.Dx;
         _soa.ParkedDy[slot] = move.Dy;
-    }
-
-    private void ApplyReliableSignal(int port, uint tick, in ReliableInput input)
-    {
-        switch (input.Kind)
-        {
-            case ReliableKind.Connect:
-                if (input.Endpoint is null)
-                    return;
-                if (_bySession.ContainsKey(input.SessionId))
-                    return;
-                _soa.EnsureCapacity(_sessions.Count + 1);
-                var slot = _sessions.Count;
-                var connected = new SessionRow
-                {
-                    SessionId = input.SessionId,
-                    PlayerId = 0,
-                    PortIndex = port,
-                    Endpoint = input.Endpoint,
-                    Phase = SessionPhase.Connected,
-                    Name = "",
-                    LastActivityTick = tick,
-                    ConnectedTick = tick,
-                    RecvNext = 1,
-                    SendNext = 1,
-                };
-                _soa.Clear(slot);
-                _sessions.Add(connected);
-                _bySession[input.SessionId] = slot;
-                break;
-
-            case ReliableKind.Ack:
-                if (_bySession.TryGetValue(input.SessionId, out var ackSlot))
-                {
-                    var ackRow = _sessions[ackSlot];
-                    ackRow.LastActivityTick = tick;
-                    ackRow.PeerAck = Math.Max(ackRow.PeerAck, input.Ack);
-                    TrimAcked(ackRow, tick);
-                }
-                break;
-
-            case ReliableKind.Bye:
-            case ReliableKind.Malformed:
-                if (_bySession.TryGetValue(input.SessionId, out var deadSlot))
-                {
-                    var dead = _sessions[deadSlot];
-                    dead.LastActivityTick = tick;
-                    dead.Closing = true;
-                }
-                break;
-
-            case ReliableKind.GameHello:
-            case ReliableKind.RecvAdvance:
-            case ReliableKind.Use:
-            case ReliableKind.Layer:
-            case ReliableKind.ChunkCommit:
-                ApplySequencedReliable(tick, input);
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Plan §8: one reliable sequence is one body. Every frame in the body is applied
-    /// once; <see cref="ReliableKind.ChunkCommit"/> then advances RecvNext by one.
-    /// Duplicates are ignored. Gaps wait in a small ooo buffer (Tidepool caps at 64).
-    /// </summary>
-    private void ApplySequencedReliable(uint tick, in ReliableInput input)
-    {
-        if (!_bySession.TryGetValue(input.SessionId, out var slot))
-            return;
-
-        var row = _sessions[slot];
-        row.LastActivityTick = tick;
-        var recvBefore = row.RecvNext;
-        AcceptInOrder(row, input);
-        if (row.RecvNext != recvBefore)
-            DrainOoo(row);
-    }
-
-    private void AcceptInOrder(SessionRow row, in ReliableInput input)
-    {
-        if (input.Seq < row.RecvNext)
-        {
-            if (input.Kind == ReliableKind.Layer)
-                _stepMetrics.LayerDuplicate++;
-            return;
-        }
-
-        if (input.Seq > row.RecvNext)
-        {
-            ParkOoo(row, input);
-            return;
-        }
-
-        if (input.Kind == ReliableKind.ChunkCommit)
-        {
-            row.RecvNext++;
-            return;
-        }
-
-        ApplySequencedExact(row, input);
-    }
-
-    private void DrainOoo(SessionRow row)
-    {
-        while (row.Ooo.Remove(row.RecvNext, out var pending))
-        {
-            foreach (var frame in pending.Frames)
-                AcceptInOrder(row, frame);
-        }
-    }
-
-    private void ParkOoo(SessionRow row, in ReliableInput input)
-    {
-        if (row.Ooo.TryGetValue(input.Seq, out var existing))
-        {
-            if (existing.Closed)
-                return;
-            existing.Frames.Add(input);
-            if (input.Kind == ReliableKind.ChunkCommit)
-                existing.Closed = true;
-            if (input.Kind == ReliableKind.Layer)
-            {
-                _stepMetrics.LayerOooBuffered++;
-                GameMetrics.NoteOooDepth(row.Ooo.Count);
-            }
-
-            return;
-        }
-
-        if (row.Ooo.Count >= MaxOooBuffered
-            && input.Kind is ReliableKind.Layer or ReliableKind.Use)
-        {
-            // Prefer probe-sensitive messages over MOVE-only bodies when full.
-            uint? evict = null;
-            foreach (var (k, body) in row.Ooo)
-            {
-                if (!IsMoveOnly(body))
-                    continue;
-                evict = k;
-                break;
-            }
-
-            if (evict is { } key)
-            {
-                row.Ooo.Remove(key);
-                _stepMetrics.OooEvictRecvAdvance++;
-            }
-        }
-
-        if (row.Ooo.Count >= MaxOooBuffered)
-        {
-            if (input.Kind == ReliableKind.Layer)
-                _stepMetrics.LayerOooDropped++;
-            return;
-        }
-
-        var pending = new PendingBody();
-        pending.Frames.Add(input);
-        if (input.Kind == ReliableKind.ChunkCommit)
-            pending.Closed = true;
-        row.Ooo.Add(input.Seq, pending);
-        if (input.Kind == ReliableKind.Layer)
-        {
-            _stepMetrics.LayerOooBuffered++;
-            GameMetrics.NoteOooDepth(row.Ooo.Count);
-        }
-    }
-
-    private static bool IsMoveOnly(PendingBody body)
-    {
-        if (body.Frames.Count == 0)
-            return false;
-        foreach (var frame in body.Frames)
-        {
-            if (frame.Kind is not (ReliableKind.RecvAdvance or ReliableKind.ChunkCommit))
-                return false;
-        }
-
-        return true;
-    }
-
-    private void ApplySequencedExact(SessionRow row, in ReliableInput input)
-    {
-        switch (input.Kind)
-        {
-            case ReliableKind.GameHello:
-                row.ParkedHelloName = input.Name ?? "";
-                row.ParkedHello = true;
-                break;
-            case ReliableKind.RecvAdvance:
-                break;
-            case ReliableKind.Use:
-                row.ParkedUses.Add(input.PayloadSeq);
-                break;
-            case ReliableKind.Layer:
-                row.ParkedLayers.Add(input.Layer);
-                _stepMetrics.LayerParked++;
-                break;
-        }
-    }
-
-    private void TrimAcked(SessionRow row, uint tick)
-    {
-        while (row.OutboundHead < row.Outbound.Count
-               && row.Outbound[row.OutboundHead].Seq < row.PeerAck)
-        {
-            var index = row.OutboundHead;
-            var head = row.Outbound[index];
-            row.Outbound[index] = default;
-            row.OutboundHead = index + 1;
-            if (row.HotspotOutboundIndex == index)
-                row.HotspotOutboundIndex = -1;
-            if (head.LayerRejectFrames > 0)
-            {
-                GameMetrics.NoteRejectAcked(head.LayerRejectFrames, head.CreatedTick, tick);
-                if (!head.SlowNoted)
-                {
-                    GameMetrics.NoteLayerRejectProbe(new GameMetrics.LayerRejectProbe(
-                        row.PlayerId,
-                        head.Seq,
-                        head.CreatedTick,
-                        head.ChunksAhead,
-                        tick,
-                        Trimmed: true));
-                }
-            }
-
-            if (head.Pooled && head.Body is not null)
-                _packer.ReturnReliableBody(row, head.Body);
-        }
-
-        CompactOutbound(row);
-    }
-
-    /// <summary>
-    /// Drop the acked prefix in one shift once it is long enough to matter.
-    /// A single ack does not slide the live tail.
-    /// </summary>
-    private static void CompactOutbound(SessionRow row)
-    {
-        var head = row.OutboundHead;
-        if (head == 0)
-            return;
-        if (head < 64 && head * 2 < row.Outbound.Count)
-            return;
-
-        row.Outbound.RemoveRange(0, head);
-        if (row.HotspotOutboundIndex >= 0)
-            row.HotspotOutboundIndex -= head;
-        row.OutboundHead = 0;
     }
 
     private void CloseExpiredSessions(uint tick)
@@ -1139,7 +889,7 @@ public sealed class World
         foreach (var row in _sessions)
         {
             row.PeerAck = row.SendNext;
-            TrimAcked(row, tick);
+            _reliable.TrimAcked(this, row, tick);
         }
     }
 
@@ -1156,8 +906,6 @@ public sealed class World
                 row.NeedsHotspot = true;
         }
     }
-
-    private const int MaxOooBuffered = 256;
 }
 
 public enum SessionPhase : byte
