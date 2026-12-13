@@ -424,10 +424,7 @@ internal sealed class SnapshotPacker
             scratch.Counts.TickEndBytes += length;
         }
         if (layerRejectFrames > 0)
-        {
-            batch.LayerRejectDatagrams++;
             batch.LayerRejectFrames += layerRejectFrames;
-        }
     }
 
     internal void EmitSnapshotDatagrams(
