@@ -5,6 +5,7 @@ Plot and content ideas live here. Server contracts do not.
 | File | Use |
 |---|---|
 | [GameIdeas.md](GameIdeas.md) | Christmas arc: bosses, items, cheats. Flavor, not the wire spec |
+| [Plan.md](Plan.md) | Prompt for reviewing game-lane work. The server spec is still [`../Plan.md`](../Plan.md) |
 | [content.md](content.md) | Boss, cast, and item rows. Only the current hotspot identity is real |
 | [`../Plan.md`](../Plan.md) | Server spec. If these notes disagree with it, the plan wins |
 | [`../docs/phase-2.md`](../docs/phase-2.md) | Dated tasks through 2026-12-26 |
