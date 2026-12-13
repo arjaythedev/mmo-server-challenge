@@ -75,6 +75,8 @@ Laptop ratio: FantasyPilotMike ramp score is **~55%** of Tidepool on this machin
 
 Transcripts/JSON: `fantasy-pilotmike-ramp-bot.txt`, `tidepool-ramp-bot.txt`, `*-ramp.json`. Re-run helper: `run-ramp.sh fantasy|tidepool`.
 
+Timeline follow-up (interest base + pack/egress tip at the cliff): [../linux-scale-cliff-findings.md](../linux-scale-cliff-findings.md). Profile helper: `run-ramp-profile.sh`.
+
 ## Branch changes with this run
 
 - `install.sh`: fall back to the distro’s `libicuN` when `libicu74` is absent (Ubuntu 26.04).
