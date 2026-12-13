@@ -1,6 +1,7 @@
 # Build
 bin/
 obj/
+publish/
 
 # IDE
 .idea/

@@ -475,12 +475,22 @@ Far `STATE` packed on a stripe stays owed until a batch that contains it is clai
 ### M7 — Submission packaging
 `install.sh`, `build.sh` (10 minutes, network), `run.sh` (`PORT`, `HOTSPOT_SEED`), `web/` committed, README with this architecture in a few paragraphs. Rehearse `build.sh` on a clean Ubuntu 24.04. That rehearsal is the point at which a container is worth having. Until then, debug on the host.
 
+**Done:** `install.sh` puts channel 11.0 at `/usr/share/dotnet` and a `DOTNET_ROOT` wrapper on `/usr/local/bin/dotnet`. `build.sh` publishes self-contained `linux-x64` into `publish/` (R2R from the csproj, on the scoring CPU). `run.sh` execs that binary with `PORT` / `HOTSPOT_SEED`. `web/` stays committed. `docker/rehearse-ci.sh` is the clean Ubuntu 24.04 path; `docker/Dockerfile` stays the prebuilt sendmmsg smoke image.
+
+**Gate:** the four required files exist; `web/index.html` is present without a scoring-box JS toolchain; `build.sh` finishes inside 10 minutes on Ubuntu 24.04.
+
+**Result (Ubuntu 24.04 `linux/amd64` container, 2026-12-13):** `docker/rehearse-ci.sh` installed SDK 11.0.101, `build.sh` published in **93 s**, `run.sh` logged `UDP 7000-7015` seed 42 and loaded `publish/terrain.txt`. Host fixtures: 97 passed.
+
 ---
 
 ## 10. Repo layout and local run
 
 ```
 submissions/fantasy-mmo-pilotMike/
+  install.sh                  root: .NET 11 SDK via dotnet-install.sh
+  build.sh                    non-root: self-contained linux-x64 publish
+  run.sh                      non-root: publish/FantasyPilotMike, PORT / HOTSPOT_SEED
+  README.md
   global.json                 SDK 11.0.100, roll forward within 11.0
   Plan.md
   data/core.json              copied contract
@@ -500,13 +510,15 @@ submissions/fantasy-mmo-pilotMike/
   FantasyPilotMikeBenchmarks/
   tools/GenProtocolJs/        emits web/protocol.js (dev-time)
   web/                        index.html, app.js, wire.js, protocol.js, style.css
+  docker/Dockerfile           prebuilt linux-x64 smoke (not scoring)
+  docker/rehearse-ci.sh       clean Ubuntu 24.04 install + build + boot
 ```
 
-`web/` arrived at M4. `install.sh`, `build.sh`, and `run.sh` arrive at M7. There is no `Actors/` project folder on purpose: adding `WorldActor` back would undo ADR-005.
+`web/` arrived at M4. `install.sh`, `build.sh`, `run.sh`, and `README.md` arrived at M7. There is no `Actors/` project folder on purpose: adding `WorldActor` back would undo ADR-005.
 
 **Bridge play (M4).** From the repo root, with the server on `PORT=7000`: `TIDE_SERVER=127.0.0.1:7000 tide-bridge --listen 127.0.0.1:8090 --web submissions/fantasy-mmo-pilotMike/web --data submissions/fantasy-mmo-pilotMike/data`, then open `http://127.0.0.1:8090`.
 
-**Local run.** The debugger is the loop. The launch profile `FantasyPilotMike` sets `PORT=7000` and `HOTSPOT_SEED=1`. No Dockerfile: a container is a worse debugger, and it does not exercise `tide-bot` any better than the host does. Add one at M7 if that is the cleanest way to rehearse Ubuntu.
+**Local run.** The debugger is the loop. The launch profile `FantasyPilotMike` sets `PORT=7000` and `HOTSPOT_SEED=1`. Host debug does not use the scoring scripts. `docker/rehearse-ci.sh` is the Ubuntu packaging rehearsal; `docker/Dockerfile` is only the prebuilt sendmmsg smoke image.
 
 **SDK.** This folder pins .NET 11. On this machine the 11 SDK is the user install at `~/.dotnet` (11.0.100). `/usr/local/share/dotnet` is .NET 10 and cannot build `net11.0`. Point Rider at the 11 SDK, or put `~/.dotnet` first on `PATH`, before `dotnet build`.
 
