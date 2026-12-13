@@ -37,7 +37,7 @@ public sealed class World
     internal readonly SpatialIndex _spatial = new();
     private readonly InterestView _interest = new();
     internal PortBatchPool Pool => _packer.Pool;
-    internal GameMetrics.TickCounts _stepMetrics;
+    internal readonly StepStats _stats = new();
 
     // Hot SoA — index matches session slots. Struct bag: no container null check.
     internal HotSoA _soa = HotSoA.Create(InitialCapacity);
@@ -67,44 +67,8 @@ public sealed class World
 
     public int SessionCount => _sessions.Count;
 
-    /// <summary>Sum of visible-set sizes across welcomed observers after the last <see cref="Step"/>.</summary>
-    public int VisiblePairsThisTick { get; private set; }
-
-    /// <summary>Sum of STATE records written this tick (after far-tier stripe skips).</summary>
-    public int StateRecordsThisTick { get; private set; }
-
-    /// <summary>Packed datagrams this tick whose body is a due reliable chunk. TICK_END may ride the last one.</summary>
-    public int ReliableDatagramsThisTick { get; private set; }
-
-    /// <summary>Packed datagrams this tick that carry STATE. TICK_END rides the last one.</summary>
-    public int StateDatagramsThisTick { get; private set; }
-
-    /// <summary>Packed datagrams this tick that are TICK_END with no reliable body and no STATE.</summary>
-    public int TickEndDatagramsThisTick { get; private set; }
-
-    /// <summary>Bytes in <see cref="ReliableDatagramsThisTick"/>.</summary>
-    public int ReliableBytesThisTick { get; private set; }
-
-    /// <summary>Bytes in <see cref="StateDatagramsThisTick"/>.</summary>
-    public int StateBytesThisTick { get; private set; }
-
-    /// <summary>Bytes in <see cref="TickEndDatagramsThisTick"/>.</summary>
-    public int TickEndBytesThisTick { get; private set; }
-
-    /// <summary>Stopwatch ticks inside the last <see cref="Step"/>, split by phase.</summary>
-    public long LastDrainTicks { get; private set; }
-    public long LastGridTicks { get; private set; }
-    public long LastInterestTicks { get; private set; }
-    public long LastPackTicks { get; private set; }
-
-    /// <summary>Largest <c>nseg</c> among welcomed sessions this tick.</summary>
-    public int MaxNsegThisTick { get; private set; }
-
-    /// <summary>Largest reliable-group chunk count among welcomed sessions this tick.</summary>
-    public int MaxReliableChunksThisTick { get; private set; }
-
-    /// <summary>Ports that dropped STATE records to stay within 255 datagrams. One per port, not per session.</summary>
-    public int SnapshotOmitThisTick { get; private set; }
+    /// <summary>Observations from the last <see cref="Step"/>.</summary>
+    public StepStats LastStep => _stats;
 
     public int WelcomedCount
     {
@@ -198,8 +162,7 @@ public sealed class World
 
     public PortBatch[] Step(uint tick)
     {
-        _stepMetrics = default;
-        MaxNsegThisTick = 0;
+        _stats.Reset();
         var drainStart = Stopwatch.GetTimestamp();
         try
         {
@@ -214,8 +177,8 @@ public sealed class World
         }
         finally
         {
-            _stepMetrics.MaxNseg = MaxNsegThisTick;
-            GameMetrics.FlushTick(_stepMetrics);
+            _stats.TickCounts.MaxNseg = _stats.MaxNseg;
+            GameMetrics.FlushTick(_stats.TickCounts);
         }
     }
 
@@ -291,7 +254,7 @@ public sealed class World
             var row = _sessions[i];
             if (row.Phase == SessionPhase.Closing)
             {
-                _stepMetrics.LayerDroppedClosing += row.ParkedLayers.Count;
+                _stats.TickCounts.LayerDroppedClosing += row.ParkedLayers.Count;
                 row.ParkedLayers.Clear();
                 row.ParkedUses.Clear();
                 continue;
@@ -354,7 +317,7 @@ public sealed class World
         {
             if (layer == _soa.Layer[slot])
             {
-                _stepMetrics.LayerApplied++;
+                _stats.TickCounts.LayerApplied++;
                 continue;
             }
 
@@ -363,19 +326,19 @@ public sealed class World
             if (layer >= TerrainMap.LayerCount || !CellAllows(slot, layer))
             {
                 Wire.AppendReject(row.PendingReply, Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed);
-                _stepMetrics.RejectQueued++;
+                _stats.TickCounts.RejectQueued++;
                 continue;
             }
 
             if ((row.Unlocked & (1 << layer)) == 0)
             {
                 Wire.AppendReject(row.PendingReply, Opcodes.Layer, ProtocolConstants.RejectLayerLocked);
-                _stepMetrics.RejectQueued++;
+                _stats.TickCounts.RejectQueued++;
                 continue;
             }
 
             _soa.Layer[slot] = layer;
-            _stepMetrics.LayerApplied++;
+            _stats.TickCounts.LayerApplied++;
         }
 
         row.ParkedLayers.Clear();
@@ -461,17 +424,6 @@ public sealed class World
 
         _packer.ApplyClaims(this);
 
-        VisiblePairsThisTick = 0;
-        StateRecordsThisTick = 0;
-        ReliableDatagramsThisTick = 0;
-        StateDatagramsThisTick = 0;
-        TickEndDatagramsThisTick = 0;
-        ReliableBytesThisTick = 0;
-        StateBytesThisTick = 0;
-        TickEndBytesThisTick = 0;
-        SnapshotOmitThisTick = 0;
-        MaxNsegThisTick = 0;
-        MaxReliableChunksThisTick = 0;
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
             _packer.PortSlots[port].Clear();
         for (var i = 0; i < _sessions.Count; i++)
@@ -489,14 +441,13 @@ public sealed class World
             scratch.Pairs = 0;
             scratch.Records = 0;
             var slots = _packer.PortSlots[port];
-            for (var n = 0; n < slots.Count; n++)
+            foreach (var slot in slots)
             {
-                var i = slots[n];
-                var session = _sessions[i];
+                var session = _sessions[slot];
                 if ((tick & 3) == (session.PlayerId & 3))
-                    _interest.BuildInterest(this, i, session, scratch);
+                    _interest.BuildInterest(this, slot, session, scratch);
                 else
-                    _interest.BuildNearInterest(this, i, session, scratch);
+                    _interest.BuildNearInterest(this, slot, session, scratch);
                 scratch.Records += session.StateCount;
             }
         });
@@ -509,10 +460,11 @@ public sealed class World
             records += _packer.Scratch[port].Records;
         }
 
-        VisiblePairsThisTick = pairs;
-        StateRecordsThisTick = records;
+        _stats.VisiblePairs = pairs;
+        _stats.StateRecords = records;
 
         var packStart = Stopwatch.GetTimestamp();
+        
         Parallel.For(0, ProtocolConstants.PortCount, port =>
         {
             var scratch = _packer.Scratch[port];
@@ -521,38 +473,37 @@ public sealed class World
             scratch.MaxReliable = 0;
             var batch = _packer.Packed[port];
             var slots = _packer.PortSlots[port];
-            for (var n = 0; n < slots.Count; n++)
+            foreach (var slot in slots)
             {
-                var i = slots[n];
-                _packer.PackSession(this, batch, i, _sessions[i], tick, scratch);
+                _packer.PackSession(this, batch, slot, _sessions[slot], tick, scratch);
             }
         });
 
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
         {
             var scratch = _packer.Scratch[port];
-            SnapshotPacker.AddPackCounts(ref _stepMetrics, scratch.Counts);
-            if (scratch.MaxNseg > MaxNsegThisTick)
-                MaxNsegThisTick = scratch.MaxNseg;
-            if (scratch.MaxReliable > MaxReliableChunksThisTick)
-                MaxReliableChunksThisTick = scratch.MaxReliable;
+            SnapshotPacker.AddPackCounts(ref _stats.TickCounts, scratch.Counts);
+            if (scratch.MaxNseg > _stats.MaxNseg)
+                _stats.MaxNseg = scratch.MaxNseg;
+            if (scratch.MaxReliable > _stats.MaxReliableChunks)
+                _stats.MaxReliableChunks = scratch.MaxReliable;
         }
 
-        ReliableDatagramsThisTick = _stepMetrics.ReliableDatagrams;
-        StateDatagramsThisTick = _stepMetrics.StateDatagrams;
-        TickEndDatagramsThisTick = _stepMetrics.TickEndDatagrams;
-        ReliableBytesThisTick = _stepMetrics.ReliableBytes;
-        StateBytesThisTick = _stepMetrics.StateBytes;
-        TickEndBytesThisTick = _stepMetrics.TickEndBytes;
-        SnapshotOmitThisTick = _stepMetrics.SnapshotOmit;
+        _stats.ReliableDatagrams = _stats.TickCounts.ReliableDatagrams;
+        _stats.StateDatagrams = _stats.TickCounts.StateDatagrams;
+        _stats.TickEndDatagrams = _stats.TickCounts.TickEndDatagrams;
+        _stats.ReliableBytes = _stats.TickCounts.ReliableBytes;
+        _stats.StateBytes = _stats.TickCounts.StateBytes;
+        _stats.TickEndBytes = _stats.TickCounts.TickEndBytes;
+        _stats.SnapshotOmit = _stats.TickCounts.SnapshotOmit;
 
         // Free closed slots after the leave snapshot has been packed for observers.
         _sessions.RemoveClosing(_soa, _packer.ReturnOutbound);
 
-        LastDrainTicks = drainTicks;
-        LastGridTicks = gridTicks;
-        LastInterestTicks = packStart - interestStart;
-        LastPackTicks = Stopwatch.GetTimestamp() - packStart;
+        _stats.DrainTicks = drainTicks;
+        _stats.GridTicks = gridTicks;
+        _stats.InterestTicks = packStart - interestStart;
+        _stats.PackTicks = Stopwatch.GetTimestamp() - packStart;
         return _packer.Packed;
     }
 

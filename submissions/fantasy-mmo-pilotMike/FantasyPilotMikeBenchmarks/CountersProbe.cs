@@ -54,7 +54,7 @@ internal static class CountersProbe
             world.TouchAll(tick);
             world.Step(tick++);
             steps++;
-            records += world.StateRecordsThisTick;
+            records += world.LastStep.StateRecords;
         }
 
         var allocAfter = GC.GetTotalAllocatedBytes(precise: true);
@@ -77,7 +77,7 @@ internal static class CountersProbe
         Console.WriteLine(
             $"steps={steps} elapsedMs={sw.ElapsedMilliseconds} " +
             $"avgStateRecords={records / Math.Max(1, steps)} " +
-            $"visiblePairs={world.VisiblePairsThisTick} maxNseg={world.MaxNsegThisTick} " +
+            $"visiblePairs={world.LastStep.VisiblePairs} maxNseg={world.LastStep.MaxNseg} " +
             $"processAllocBytes={allocDelta} (~{allocDelta / Math.Max(1, steps)} B/step process-wide)");
         Console.WriteLine(
             "Note: process-wide alloc includes counters IPC/console; prefer thread AllocProbe for Step-only.");

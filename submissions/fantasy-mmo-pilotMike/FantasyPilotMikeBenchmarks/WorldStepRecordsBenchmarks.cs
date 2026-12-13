@@ -40,10 +40,10 @@ public class WorldStepRecordsBenchmarks
         _tick = 10_000;
         _world.TouchAll(_tick);
         _world.Step(_tick++);
-        RecordsPerTick = _world.StateRecordsThisTick;
+        RecordsPerTick = _world.LastStep.StateRecords;
         Console.WriteLine(
             $"WorldStepRecords setup swarmers={Swarmers} " +
-            $"stateRecords={RecordsPerTick} visiblePairs={_world.VisiblePairsThisTick} " +
+            $"stateRecords={RecordsPerTick} visiblePairs={_world.LastStep.VisiblePairs} " +
             $"(ns/record ≈ Mean/{RecordsPerTick})");
     }
 
@@ -52,6 +52,6 @@ public class WorldStepRecordsBenchmarks
     {
         _world.TouchAll(_tick);
         _world.Step(_tick++);
-        return _world.StateRecordsThisTick;
+        return _world.LastStep.StateRecords;
     }
 }

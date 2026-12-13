@@ -116,12 +116,12 @@ public sealed class ServerRuntime
             _telemetry.NoteStep(
                 stepEnd - stepStart,
                 lateness,
-                World.LastDrainTicks,
-                World.LastGridTicks,
-                World.LastInterestTicks,
-                World.LastPackTicks,
-                World.VisiblePairsThisTick,
-                World.StateRecordsThisTick,
+                World.LastStep.DrainTicks,
+                World.LastStep.GridTicks,
+                World.LastStep.InterestTicks,
+                World.LastStep.PackTicks,
+                World.LastStep.VisiblePairs,
+                World.LastStep.StateRecords,
                 datagrams,
                 bytes);
             var pauses = _laneStats.ExchangeReliablePauseCount();

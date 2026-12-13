@@ -25,8 +25,8 @@ public sealed class SnapshotOmitTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(StateIds(FramesFor(published, 1)), Does.Contain(nearId));
-            Assert.That(ctx.World.SnapshotOmitThisTick, Is.Zero);
-            Assert.That(ctx.World.StateDatagramsThisTick, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.SnapshotOmit, Is.Zero);
+            Assert.That(ctx.World.LastStep.StateDatagrams, Is.GreaterThan(0));
         }
 
         var held = published[0];
@@ -41,9 +41,9 @@ public sealed class SnapshotOmitTests
             Assert.That(keptOps, Does.Contain(Opcodes.TickEnd));
             Assert.That(StateIds(FramesFor(kept, 1)), Does.Contain(nearId));
             Assert.That(StateIds(FramesFor(kept, 2)), Does.Contain(PlayerId(ctx, 1)));
-            Assert.That(ctx.World.SnapshotOmitThisTick, Is.Zero);
-            Assert.That(ctx.World.StateDatagramsThisTick, Is.GreaterThan(0));
-            Assert.That(ctx.World.StateRecordsThisTick, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.SnapshotOmit, Is.Zero);
+            Assert.That(ctx.World.LastStep.StateDatagrams, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.StateRecords, Is.GreaterThan(0));
         }
 
         held.Release();
@@ -51,8 +51,8 @@ public sealed class SnapshotOmitTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(StateIds(FramesFor(restored, 1)), Does.Contain(nearId));
-            Assert.That(ctx.World.SnapshotOmitThisTick, Is.Zero);
-            Assert.That(ctx.World.StateDatagramsThisTick, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.SnapshotOmit, Is.Zero);
+            Assert.That(ctx.World.LastStep.StateDatagrams, Is.GreaterThan(0));
         }
     }
 
@@ -78,8 +78,8 @@ public sealed class SnapshotOmitTests
             Assert.That(StateIds(FramesFor(stripe, 1)), Does.Contain(farId));
             Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
             Assert.That(visible, Does.Contain(farId));
-            Assert.That(ctx.World.SnapshotOmitThisTick, Is.Zero);
-            Assert.That(ctx.World.StateDatagramsThisTick, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.SnapshotOmit, Is.Zero);
+            Assert.That(ctx.World.LastStep.StateDatagrams, Is.GreaterThan(0));
         }
     }
 
@@ -98,7 +98,7 @@ public sealed class SnapshotOmitTests
             Assert.That(FramesFor(skip, 1).Any(f => f.Opcode == Opcodes.Leave), Is.False);
             Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
             Assert.That(visible, Does.Contain(farId));
-            Assert.That(ctx.World.SnapshotOmitThisTick, Is.Zero);
+            Assert.That(ctx.World.LastStep.SnapshotOmit, Is.Zero);
         }
     }
 
@@ -122,7 +122,7 @@ public sealed class SnapshotOmitTests
             Assert.That(FramesFor(skip, 1).Any(f => f.Opcode == Opcodes.Leave), Is.False);
             Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
             Assert.That(visible, Does.Contain(farId));
-            Assert.That(ctx.World.SnapshotOmitThisTick, Is.Zero);
+            Assert.That(ctx.World.LastStep.SnapshotOmit, Is.Zero);
         }
     }
 
@@ -221,7 +221,7 @@ public sealed class SnapshotOmitTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(ctx.World.SnapshotOmitThisTick, Is.EqualTo(1));
+            Assert.That(ctx.World.LastStep.SnapshotOmit, Is.EqualTo(1));
             Assert.That(stateIds, Does.Contain(nearId));
             Assert.That(packedFar, Is.LessThan(farCount));
             Assert.That(packedFar, Is.GreaterThan(0));

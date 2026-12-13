@@ -57,7 +57,7 @@ internal sealed class ReliablePipe
                 break;
             case ReliableKind.Layer:
                 row.ParkedLayers.Add(input.Layer);
-                world._stepMetrics.LayerParked++;
+                world._stats.TickCounts.LayerParked++;
                 break;
         }
     }
@@ -73,7 +73,7 @@ internal sealed class ReliablePipe
                 existing.Closed = true;
             if (input.Kind == ReliableKind.Layer)
             {
-                world._stepMetrics.LayerOooBuffered++;
+                world._stats.TickCounts.LayerOooBuffered++;
                 GameMetrics.NoteOooDepth(row.Ooo.Count);
             }
 
@@ -96,14 +96,14 @@ internal sealed class ReliablePipe
             if (evict is { } key)
             {
                 row.Ooo.Remove(key);
-                world._stepMetrics.OooEvictRecvAdvance++;
+                world._stats.TickCounts.OooEvictRecvAdvance++;
             }
         }
 
         if (row.Ooo.Count >= MaxOooBuffered)
         {
             if (input.Kind == ReliableKind.Layer)
-                world._stepMetrics.LayerOooDropped++;
+                world._stats.TickCounts.LayerOooDropped++;
             return;
         }
 
@@ -114,7 +114,7 @@ internal sealed class ReliablePipe
         row.Ooo.Add(input.Seq, pending);
         if (input.Kind == ReliableKind.Layer)
         {
-            world._stepMetrics.LayerOooBuffered++;
+            world._stats.TickCounts.LayerOooBuffered++;
             GameMetrics.NoteOooDepth(row.Ooo.Count);
         }
     }
@@ -124,7 +124,7 @@ internal sealed class ReliablePipe
         if (input.Seq < row.RecvNext)
         {
             if (input.Kind == ReliableKind.Layer)
-                world._stepMetrics.LayerDuplicate++;
+                world._stats.TickCounts.LayerDuplicate++;
             return;
         }
 

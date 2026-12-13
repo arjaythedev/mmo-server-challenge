@@ -38,16 +38,16 @@ public class SnapshotSegmentationBenchmarks
         _tick = 10_000;
         _world.TouchAll(_tick);
         _world.Step(_tick++);
-        if (_world.MaxNsegThisTick < 2)
+        if (_world.LastStep.MaxNseg < 2)
         {
             throw new InvalidOperationException(
-                $"Expected MaxNseg>=2 after near-crowd settle; got {_world.MaxNsegThisTick} " +
-                $"(stateRecords={_world.StateRecordsThisTick}).");
+                $"Expected MaxNseg>=2 after near-crowd settle; got {_world.LastStep.MaxNseg} " +
+                $"(stateRecords={_world.LastStep.StateRecords}).");
         }
 
         Console.WriteLine(
-            $"SnapshotSegmentation setup near={NearCount} maxNseg={_world.MaxNsegThisTick} " +
-            $"stateRecords={_world.StateRecordsThisTick}");
+            $"SnapshotSegmentation setup near={NearCount} maxNseg={_world.LastStep.MaxNseg} " +
+            $"stateRecords={_world.LastStep.StateRecords}");
     }
 
     [Benchmark]
@@ -55,6 +55,6 @@ public class SnapshotSegmentationBenchmarks
     {
         _world.TouchAll(_tick);
         _world.Step(_tick++);
-        return _world.MaxNsegThisTick;
+        return _world.LastStep.MaxNseg;
     }
 }

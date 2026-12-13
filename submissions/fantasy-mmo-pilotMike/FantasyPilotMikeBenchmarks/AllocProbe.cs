@@ -43,7 +43,7 @@ internal static class AllocProbe
                 var after = GC.GetAllocatedBytesForCurrentThread();
                 var delta = after - before;
                 sum += delta;
-                records += world.StateRecordsThisTick;
+                records += world.LastStep.StateRecords;
                 if (delta > max)
                     max = delta;
                 if (delta > 0)
@@ -56,7 +56,7 @@ internal static class AllocProbe
                             dCount += b.Datagrams.Count;
                         Console.WriteLine(
                             $"  alloc tick={tick - 1} delta={delta} datagrams={dCount} " +
-                            $"pairs={world.VisiblePairsThisTick} stateRecords={world.StateRecordsThisTick}");
+                            $"pairs={world.LastStep.VisiblePairs} stateRecords={world.LastStep.StateRecords}");
                     }
                 }
 
@@ -71,9 +71,9 @@ internal static class AllocProbe
                 : 0;
             Console.WriteLine(
                 $"swarmers={n} avgAlloc={sum / iters} maxAlloc={max} nonzero={nonzero}/{iters} " +
-                $"avgDatagrams={datagrams / iters} visiblePairs={world.VisiblePairsThisTick} " +
+                $"avgDatagrams={datagrams / iters} visiblePairs={world.LastStep.VisiblePairs} " +
                 $"avgStateRecords={avgRecords} nsPerRecord≈{nsPerRecord:F1} " +
-                $"maxNseg={world.MaxNsegThisTick}");
+                $"maxNseg={world.LastStep.MaxNseg}");
         }
 
         // Segmentation + reliable-chunk smoke (must stay 0-alloc after warm paths).
@@ -85,8 +85,8 @@ internal static class AllocProbe
             near.Step(tick);
             var after = GC.GetAllocatedBytesForCurrentThread();
             Console.WriteLine(
-                $"nearCrowd120 alloc={after - before} maxNseg={near.MaxNsegThisTick} " +
-                $"stateRecords={near.StateRecordsThisTick}");
+                $"nearCrowd120 alloc={after - before} maxNseg={near.LastStep.MaxNseg} " +
+                $"stateRecords={near.LastStep.StateRecords}");
         }
 
         {
@@ -98,7 +98,7 @@ internal static class AllocProbe
             burst.Step(tick);
             var after = GC.GetAllocatedBytesForCurrentThread();
             Console.WriteLine(
-                $"infoBurst160 alloc={after - before} maxReliableChunks={burst.MaxReliableChunksThisTick}");
+                $"infoBurst160 alloc={after - before} maxReliableChunks={burst.LastStep.MaxReliableChunks}");
         }
 
         foreach (var n in new[] { 100, 1_000, 4_000 })

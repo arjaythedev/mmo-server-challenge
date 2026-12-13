@@ -24,9 +24,7 @@ internal sealed class SessionTable : IEnumerable<SessionRow>
     }
 
     internal void Add(SessionRow row) => Rows.Add(row);
-
-    internal void RemoveAt(int index) => Rows.RemoveAt(index);
-
+    
     public List<SessionRow>.Enumerator GetEnumerator() => Rows.GetEnumerator();
 
     IEnumerator<SessionRow> IEnumerable<SessionRow>.GetEnumerator() => Rows.GetEnumerator();

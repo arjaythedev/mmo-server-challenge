@@ -5,6 +5,7 @@ using FantasyPilotMikeBenchmarks;
 // WorldStepRecords — STATE records/tick (ns/record ≈ Mean/records).
 // SnapshotSegmentation — multi-nseg STATE path.
 // ReliableChunk — REL_MAX INFO splits.
+// ClosingList — full-scan RemoveClosing vs closing-id list.
 // --alloc-probe — GC.GetAllocatedBytes + records/ns smoke.
 // --counters-probe — settled Step under dotnet-counters (M2 gate wording).
 if (args is ["--alloc-probe", ..])
