@@ -159,10 +159,10 @@ public sealed class InterestTests
         ctx.Step(tick++);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(ctx.World.ReliableDatagramsThisTick, Is.Zero);
-            Assert.That(ctx.World.StateDatagramsThisTick, Is.Zero, "TICK_END-only is not STATE");
-            Assert.That(ctx.World.TickEndDatagramsThisTick, Is.EqualTo(2));
-            Assert.That(ctx.World.TickEndBytesThisTick, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.ReliableDatagrams, Is.Zero);
+            Assert.That(ctx.World.LastStep.StateDatagrams, Is.Zero, "TICK_END-only is not STATE");
+            Assert.That(ctx.World.LastStep.TickEndDatagrams, Is.EqualTo(2));
+            Assert.That(ctx.World.LastStep.TickEndBytes, Is.GreaterThan(0));
 
             // Within near radius, so STATE is not waiting on a stripe tick. INFO is the due reliable chunk.
             Assert.That(ctx.World.TrySetPosition(target, 120f, 100f), Is.True);
@@ -171,11 +171,11 @@ public sealed class InterestTests
         ctx.Step(tick);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(ctx.World.ReliableDatagramsThisTick, Is.GreaterThan(0));
-            Assert.That(ctx.World.StateDatagramsThisTick, Is.GreaterThan(0));
-            Assert.That(ctx.World.ReliableBytesThisTick, Is.GreaterThan(0));
-            Assert.That(ctx.World.StateBytesThisTick, Is.GreaterThan(0));
-            Assert.That(ctx.World.TickEndDatagramsThisTick, Is.Zero, "TICK_END rides the last STATE datagram");
+            Assert.That(ctx.World.LastStep.ReliableDatagrams, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.StateDatagrams, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.ReliableBytes, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.StateBytes, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.TickEndDatagrams, Is.Zero, "TICK_END rides the last STATE datagram");
         }
 
     }

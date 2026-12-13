@@ -43,6 +43,6 @@ public class WorldStepBenchmarks
     {
         _world.TouchAll(_tick);
         _world.Step(_tick++);
-        return _world.VisiblePairsThisTick;
+        return _world.LastStep.VisiblePairs;
     }
 }

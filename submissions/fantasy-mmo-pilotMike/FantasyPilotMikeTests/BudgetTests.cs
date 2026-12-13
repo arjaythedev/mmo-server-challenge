@@ -86,7 +86,7 @@ public sealed class BudgetTests
         Assert.That(
             avgPerTick,
             Is.LessThanOrEqualTo(MaxBytesPerTick),
-            $"avg {avgPerTick:F0} B/tick exceeds {MaxBytesPerTick}; visiblePairs={ctx.World.VisiblePairsThisTick}");
+            $"avg {avgPerTick:F0} B/tick exceeds {MaxBytesPerTick}; visiblePairs={ctx.World.LastStep.VisiblePairs}");
     }
 
     private static long BytesForSession(PortBatch[] batches, uint sessionId)

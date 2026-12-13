@@ -3,6 +3,8 @@ using Akka.Actor;
 using Akka.Hosting;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Hosting;
+using FantasyPilotMike.Hosting.OsTickSchedule;
+using FantasyPilotMike.Hosting.TickSchedule;
 using FantasyPilotMike.Simulation;
 using FantasyPilotMike.Terrain;
 using FantasyPilotMike.Transport;
@@ -91,7 +93,11 @@ builder.Services.AddAkka("FantasyPilotMike", (akka, _) =>
                 $"ingress-{i}");
         }
 
-        runtime = new ServerRuntime(world, ingress, egress, telemetry, laneStats);
+        var tickSchedule = OperatingSystem.IsMacOS() ? new MacOsTickSchedule() : null; // may need one for linux during later stages of testing.
+        if (OperatingSystem.IsLinux())
+            Console.WriteLine("tick scheduling os=linux applied=false");
+
+        runtime = new ServerRuntime(world, ingress, egress, telemetry, laneStats, tickSchedule);
         runtime.StartClock();
     });
 });

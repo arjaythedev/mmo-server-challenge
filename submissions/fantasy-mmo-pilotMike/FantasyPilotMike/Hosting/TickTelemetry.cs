@@ -20,8 +20,8 @@ public sealed class TickTelemetry : IDisposable
     private readonly long[] _packTicks = new long[Window];
     private readonly long[] _mailboxTicks = new long[Window];
     private readonly long[] _sendTicks = new long[Window];
-    private readonly object _stepLock = new();
-    private readonly object _egressLock = new();
+    private readonly Lock _stepLock = new();
+    private readonly Lock _egressLock = new();
     private readonly Timer? _timer;
 
     private int _stepWrite;

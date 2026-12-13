@@ -40,12 +40,12 @@ internal static class PhaseProbe
             {
                 world.TouchAll(tick);
                 world.Step(tick++);
-                drain += world.LastDrainTicks;
-                grid += world.LastGridTicks;
-                interest += world.LastInterestTicks;
-                pack += world.LastPackTicks;
-                pairs += world.VisiblePairsThisTick;
-                records += world.StateRecordsThisTick;
+                drain += world.LastStep.DrainTicks;
+                grid += world.LastStep.GridTicks;
+                interest += world.LastStep.InterestTicks;
+                pack += world.LastStep.PackTicks;
+                pairs += world.LastStep.VisiblePairs;
+                records += world.LastStep.StateRecords;
             }
 
             var wall = Stopwatch.GetTimestamp() - wallStart;

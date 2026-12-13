@@ -45,7 +45,7 @@ public class ReliableChunkBenchmarks
             throw new InvalidOperationException("observer missing");
         _world.TouchAll(_tick);
         _world.Step(_tick++);
-        var chunks = _world.MaxReliableChunksThisTick;
+        var chunks = _world.LastStep.MaxReliableChunks;
         if (chunks < 2 || chunks > 16)
         {
             throw new InvalidOperationException(
@@ -53,7 +53,7 @@ public class ReliableChunkBenchmarks
         }
 
         Console.WriteLine(
-            $"ReliableChunk setup burst={BurstCount} maxReliableChunks={_world.MaxReliableChunksThisTick}");
+            $"ReliableChunk setup burst={BurstCount} maxReliableChunks={_world.LastStep.MaxReliableChunks}");
     }
 
     [Benchmark]
@@ -63,6 +63,6 @@ public class ReliableChunkBenchmarks
         _world.TryClearVisible(Observer);
         _world.TouchAll(_tick);
         _world.Step(_tick++);
-        return _world.MaxReliableChunksThisTick;
+        return _world.LastStep.MaxReliableChunks;
     }
 }

@@ -213,10 +213,10 @@ public class SendPathTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(ctx.World.LastInterestTicks, Is.GreaterThan(0));
-            Assert.That(ctx.World.LastPackTicks, Is.GreaterThan(0));
-            Assert.That(ctx.World.LastDrainTicks, Is.GreaterThanOrEqualTo(0));
-            Assert.That(ctx.World.LastGridTicks, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.InterestTicks, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.PackTicks, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.DrainTicks, Is.GreaterThanOrEqualTo(0));
+            Assert.That(ctx.World.LastStep.GridTicks, Is.GreaterThan(0));
         }
 
     }
