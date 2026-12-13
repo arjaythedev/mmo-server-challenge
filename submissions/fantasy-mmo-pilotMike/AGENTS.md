@@ -1,12 +1,12 @@
 # FantasyPilotMike
 
-This folder is one entry in the MMO Server Challenge. It is an Akka.NET server for a single 8-vCPU box. The goal is a correct core loop, then a game on top of it. Game ideas are out of scope until `tide-bot --mode check` passes.
+This folder is one entry in the MMO Server Challenge. It is an Akka.NET server for a single 8-vCPU box. The core loop is conformant. The next game work is `docs/phase-2.md`: measure the hotspot first, then one boss at that hotspot.
 
 `Plan.md` in this folder is the spec. Read it before changing architecture, the tick, visibility, or the wire format. If this file and the plan disagree, the plan wins. Update the plan in the same change when a decision changes. Do not start a second design document.
 
 ## Read first
 
-1. `Plan.md` sections 3, 7, 8, and 9 (architecture, the tick, sessions, the current milestone).
+1. `Plan.md` sections 3, 7, 8, and 9 (architecture, the tick, sessions, the current milestone), plus ADR-011. `docs/phase-2.md` is the task list through 2026-12-26. It is not a second spec.
 2. The challenge contract, from the repo root: `docs/CORE.md` and `docs/PROTOCOL.md`.
 3. `data/core.json` in this folder. It is a copy. Do not read or write `data/` or `crates/` outside this submission. The entry has to build and run without them.
 
@@ -20,7 +20,8 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 - Visibility uses a 50-unit grid. Every tick walks the 3×3 near window (`SpatialGrid.NearCellRing` is 1) and publishes ids inside 50. The 9×9 window (`CellRing` is 4) runs on the viewer's stripe, `(tick & 3) == (playerId & 3)`, and that is when far `STATE` and far enter go out. A far id already visible stays in the set on other ticks, with no `STATE` and no `LEAVE`, unless the session is closing, the distance is past 155, or that stripe's far `STATE` is still unclaimed. An unclaimed stripe is repaid from the visible set. A held batch does not change which walk runs.
 - Per-port `PortBatchPool`: three preallocated batches, LIFO, and one slot. The clock `Publish`es. A newer publish releases the previous unsent batch without claiming it. Egress takes the slot, claims that generation, sends the batch to completion, and `Release`s. `HandOff` is the fixture take. A batch nobody publishes or hands off is claimed when the next `Acquire` reclaims it. The pool grows only when takes are not released.
 - Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` (Q7).
-- Terrain is a separate 25-unit map in `terrain.txt` (M6). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 on cells `[160, 240)`, north edge `3`, everywhere else locked layer 1 (`2`). No map file means the open world.
+- Terrain is a separate 25-unit map in `terrain.txt` (M6). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 on cells `[160, 240)`, north edge `3`, everywhere else locked layer 1 (`2`). No map file means the open world. Layers are not a visibility split.
+- ADR-011: one boss, position = hotspot, engagement 150, unreliable boss frame for observers within 150, ≤1 KB/tick extra on the worst observer only after histograms. No other NPCs, no WebGL, spawn stays uniform. No boss bytes before `docs/phase-2.md` says the histograms exist.
 
 ## Where the code is
 
@@ -37,6 +38,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 | `FantasyPilotMike/Transport/PortBatchPool.cs` | Per-port batch checkout and one publish slot. `Publish` from the clock, `Release` after send |
 | `FantasyPilotMike/Contracts/ProtocolConstants.cs` | Frozen numbers |
 | `FantasyPilotMikeTests/` | Fixtures from `Plan.md` section 12 |
+| `docs/phase-2.md` | Task list through 2026-12-26. ADR-011 in `Plan.md` is the decision |
 | `web/` | Browser client (bridge serves it). `protocol.js` generated |
 | `tools/GenProtocolJs/` | Regen `web/protocol.js` from server constants |
 
@@ -63,6 +65,8 @@ dotnet run --project tools/GenProtocolJs
 ```
 
 ## Current work
+
+**Phase 2** (`docs/phase-2.md`, ADR-011 in `Plan.md`). Through 2026-12-16: per-observer byte and visible-set histograms, and a read of the M6.5 send cliff. No boss bytes and no `GCHeapCount` change in that window. Feature freeze 2026-12-24. Submission deadline 2026-12-26. The M6.4 note below that says not to start M7 is historical; packaging has landed.
 
 **Deferred, not M7:** `Plan.md` §14 is a to-do list for a later session. It covers the 11 write-only members the sweep reports, one authoritative metrics flow (three paths exist, and `move_drop` / `pauses` are counted twice), and a metrics best-practice pass. Each item is a decision to record, not work to start. `dotnet run --project tools/WriteOnlyFieldSweep` produces the findings; FPM0001 is not wired into the build.
 

@@ -34,4 +34,8 @@
         <InternalsVisibleTo Include="FantasyPilotMikeBenchmarks" />
     </ItemGroup>
 
+    <ItemGroup>
+      <ProjectReference Include="..\ChristmasGame\ChristmasGame.csproj" />
+    </ItemGroup>
+
 </Project>

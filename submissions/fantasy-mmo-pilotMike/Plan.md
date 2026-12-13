@@ -157,6 +157,14 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 - **USE.** Accept when `tick >= nextUseTick`; otherwise `REJECT(0x03, 15)`. On accept, `nextUseTick = tick + 20`, roll one weighted outcome from the copied `data/core.json` (any RNG), add that reward and nothing else to the balance, and queue `RESULT` in the same tick. Same-tick is the target because the latency gate is p95 < 100 ms and two ticks is already 100 ms.
 - **Hotspot.** `f64` for the whole path, cast to `f32` only when writing the frame. Period `k = tick / 1200`. Period 0 draws `u` then `v`: `x = 500 + 9000u`, same for `y`. Later periods draw one `u`, `angle = 2πu`, step 3000, and reflect into `[500, 9500]` with the formula in CORE.md (`rem_euclid` into `[0, 18000]`, fold above 9000). Advance the generator one period at a time so the draw count stays aligned with the seed. On a terrain map, a draw whose cell (f64 `floor(x / 25)`, clamped) allows no hotspot layer is drawn again, up to 1,000 tries, then snapped to the centre of the nearest hotspot cell (ties: lower `r * 400 + c`). The open map accepts the first draw. Queue `HOTSPOT` to every welcomed player on the tick the period changes, and to a player on the tick they are welcomed. Radius 200.
 
+### ADR-011 — One hotspot boss, engagement 150
+**Status:** accepted. No boss bytes until the Phase 2 histograms exist.
+**Decision:** one boss entity. Its position is the hotspot position. A new identity on each period boundary (`tick / 1200`). No other NPCs until a score is locked. Engagement range is 150 (the enter radius). An id kept visible out to 155 cannot hit. Casts are a direction; the server checks range. At most one cast per 10 ticks.
+**Wire:** the per-tick boss frame is an extension on the unreliable tail of that tick's snapshot (after `STATE`, before `TICK_END`), only for observers within 150, same path for bots. Target ≤25 bytes per such observer per tick. If it does not fit the current datagram it is another datagram in the **same** snapshot, with the same `nseg`. Nothing is sent between ticks. A personal outcome is reliable and goes only to the attacker, like `RESULT`.
+**Budget:** ≤1 KB/tick of extra bytes on the worst observer, and only after per-observer histograms exist. That is a ceiling. Steady state is the boss frame plus rare personal events. Eight `flags` bits are free for the client; bots discard them. The bit layout is Q11, not code before that ADR.
+**Not this decision:** layer-based fan-out (visibility stays x/y), a melee ring, scattered NPCs, WebGL (ADR-002 stands), town spawns (Q7 stands), or a second USE balance. Core `USE` may be the diegetic loot roll; the balance is still the sum of USE rewards only.
+**Consequences:** boss identity, cast checks, and the frame are methods on `World` inside `Step`, after the hotspot point is known and before pack. Tasks and the rejected Kagi items are `docs/phase-2.md`.
+
 ---
 
 ## 5. Open questions
@@ -169,10 +177,11 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 | Q4 | Reliable lane: port Rust or reimplement? | Reimplement from PROTOCOL.md, golden frames beside it | M3 |
 | Q5 | SoA or AoS? | **Closed.** SoA for x, y, dx, dy, layer, flags, sequences. AoS for the cold row (name, endpoint) | — |
 | Q6 | Terrain map? | **Closed at M6.** `terrain.txt`: `free 1`, `hotspot 1`, layer 0 on cells `[160, 240)`, row 239 is `3`, every other cell is `2`. The validator runs before that file is trusted. No file is the open map | — |
-| Q7 | Spawn policy | **Keep uniform spawn.** Disc microbench + live pairs track §6; wanderer thinning is not the local ceiling | — |
-| Q8 | Web rendering | **Closed at M4.** Canvas, `requestAnimationFrame`, interpolate, camera on the player | — |
+| Q7 | Spawn policy | **Keep uniform spawn.** Disc microbench + live pairs track §6; wanderer thinning is not the local ceiling. Towns are scenery after a score is locked (ADR-011) | after a score is locked |
+| Q8 | Web rendering | **Closed at M4.** Canvas, `requestAnimationFrame`, interpolate, camera on the player. Phase 2 does not replace this with WebGL | — |
 | Q9 | Cluster.Sharding as a learning exercise? | No | after the entry is submitted |
 | Q10 | Persistence | None. The USE balance lives in the row for the run | never in v1 |
+| Q11 | `STATE` / `TICK_END` flag bits, and `0xA0–0xAF` opcodes | **Open.** Eight bits and the opcode table are an ADR on Dec 17, after the Phase 2 histograms. No flag or opcode code before that | Dec 17 |
 
 ---
 
@@ -481,6 +490,15 @@ Far `STATE` packed on a stripe stays owed until a batch that contains it is clai
 
 **Result (Ubuntu 24.04 `linux/amd64` container, 2026-12-13):** `docker/rehearse-ci.sh` installed SDK 11.0.101, `build.sh` published in **93 s**, `run.sh` logged `UDP 7000-7015` seed 42 and loaded `publish/terrain.txt`. Host fixtures: 97 passed.
 
+### Phase 2 — Measure, then one boss
+Window 2026-12-13 through 2026-12-26. Feature freeze 2026-12-24. ADR-011 is the game. `docs/phase-2.md` is the task list.
+
+Through Dec 16 the work is measurement: per-observer packed bytes (p50/p95/p99/max and the tick of the max), visible-set size (p99/max, hotspot vs not, near vs far), and Linux evidence that `late_ms` is or is not the clock thread competing. No `GCHeapCount` change, and no boss bytes, in that window. Read `docs/egress-timeline-findings.md` and the M6.5 ramp before any send-path code. An official benchmark is a human step once those histograms exist. Packaging is not reopened unless that box disagrees with the 93 s rehearsal.
+
+Dec 17–23, only if the gate below is met: flag-bit and opcode ADR (Q11), then the boss frame and one aimed cast on the existing canvas. The local score of 3500 must still pass.
+
+**Gate:** the histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed.
+
 ---
 
 ## 10. Repo layout and local run
@@ -512,6 +530,13 @@ submissions/fantasy-mmo-pilotMike/
   web/                        index.html, app.js, wire.js, protocol.js, style.css
   docker/Dockerfile           prebuilt linux-x64 smoke (not scoring)
   docker/rehearse-ci.sh       clean Ubuntu 24.04 install + build + boot
+  docs/phase-2.md             task list through 2026-12-26 (ADR-011)
+  docs/server-overview.md     process shape
+  docs/world-tick-flow.md     one tick
+  docs/game-layer-constraints.md
+  docs/client.md              canvas lane (stub)
+  ChristmasGame/content.md    boss / cast / item rows (stub)
+  ChristmasGame/GameIdeas.md  plot only
 ```
 
 `web/` arrived at M4. `install.sh`, `build.sh`, `run.sh`, and `README.md` arrived at M7. There is no `Actors/` project folder on purpose: adding `WorldActor` back would undo ADR-005.

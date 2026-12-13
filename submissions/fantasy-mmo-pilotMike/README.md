@@ -23,3 +23,50 @@ Open `http://127.0.0.1:8090`. WASD moves; E or Space uses the hotspot. The clien
 `install.sh` (root) installs the .NET 11 SDK with `dotnet-install.sh`. `build.sh` publishes a self-contained `linux-x64` binary into `publish/` (ReadyToRun runs on that box). `run.sh` starts that binary in the foreground with `PORT` (default 7000) and `HOTSPOT_SEED`. Rehearse the CI container path with `docker/rehearse-ci.sh`. `docker/Dockerfile` is a separate prebuilt Linux smoke image, not the scoring path.
 
 On macOS, debug with the `FantasyPilotMike` launch profile or `dotnet run` against the SDK in `global.json`. Do not expect `run.sh`'s linux-x64 publish to execute on the Mac host.
+
+## Linux laptop rehearsal
+
+This is the CI check on a real Linux machine. It is not the official score. Plug the laptop in and leave it out of low-power mode. A coalesced 50 ms sleep looks like missed ticks.
+
+From a fresh clone of this repo:
+
+```bash
+# repo root — the bot is Rust, whatever language the server is
+cargo build --release -p tide-bot
+
+# this folder — same scripts CI runs
+sudo ./install.sh
+./build.sh
+PORT=7000 HOTSPOT_SEED=42 ./run.sh
+```
+
+Leave `run.sh` in the foreground. In another shell, from the repo root:
+
+```bash
+./target/release/tide-bot --port 7000 --seed 42 --transport udp --mode check \
+  --terrain submissions/fantasy-mmo-pilotMike/terrain.txt
+```
+
+Stop when it prints `CONFORMANT` or `NOT CONFORMANT`. Port 7000 is correct on Linux. macOS AirPlay owns that port, so Mac runs use 7100 instead.
+
+Do not start a ramp until this check passes. To compare with the Rust server, stop `run.sh` first, then from the repo root run one server at a time with the same seed and the same terrain file:
+
+```bash
+cargo build --release -p tide-server
+HOTSPOT_SEED=42 ./target/release/tide-server --port 7000 --transport udp
+```
+
+```bash
+./target/release/tide-bot --port 7000 --seed 42 --transport udp --mode check \
+  --terrain submissions/fantasy-mmo-pilotMike/terrain.txt
+```
+
+A ramp on this laptop is a relative comparison only. It does not predict the `c6in.2xlarge` score.
+
+## Work lanes
+
+| Lane | Doc | Starts when |
+|---|---|---|
+| Server: measure, then one boss | [docs/phase-2.md](docs/phase-2.md) | Now. ADR-011 in [Plan.md](Plan.md) |
+| Game catalog | [ChristmasGame/content.md](ChristmasGame/content.md) | Paper now. No extra NPCs until a score is locked |
+| Canvas client | [docs/client.md](docs/client.md) | Paper now. Drawing the boss waits on the boss frame |

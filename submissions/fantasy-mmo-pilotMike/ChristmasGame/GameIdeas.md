@@ -1,0 +1,93 @@
+# Game Ideas
+It's Christmas season coming up, so this fantasy mmo will have a Christmas thing, but it needs an over-arching plot.
+So! In additional to the various monsters and such, there will be some number of big boss fights (say, 3). At the end
+of each fight, a wizard appears and collects something from the fallen monsters to summon Santa! Santa can have 2 or 3
+stages and will turn into Krampus for his final stage, marking the end of the game.
+
+As for the project, there will be two planning components: the ideas for the gameplay itself and how to structure the
+code within the Actor pattern.
+
+## Game components or areas
+## World
+What sort of terrain types should there be? Should it be always snowy since it's christmas themed? Towns could have Christmas
+decorations and creatures, including enemies, could have little christmas hats. This would reduce the amount of terrain additions a bit,
+and snowy ground could be mixtures of partial snow and full snow coverage, with grass appearing underneath, and towns can have
+their roads be nice stone cobble that's not covered in snow.
+
+### Towns
+There will be NPCs and places where players can buy items or rest to restore their health.
+Perhaps Santa in one of his stages will fly on his reindeer to a town dropping gifts, which could be items or bombs.
+
+There could also be an arch where there are a couple of nearby goblin camps causing problems, but when they are defeated
+the Goblin king spawns with a small army for revenge.
+
+Decorations? Lanterns, fences around houses, stalls for shops and shop keepers. They can get free hot-cocoa.
+What about a christmas market? Perhaps Santa in stage 2 could fly off and start his attacks near the christmas market?
+
+## Terrain
+I'll need to investigate how layers work and such in the game, but terrain can be normal, like grassland or high grass,
+shallow and deep water, hills and mountains that are difficult terrain and reduce walking speed, and flying.
+
+## Bosses
+Bosses could be at different levels, such as town/small area boss, mid tier or region boss, and level/high tier boss, which is Santa.
+Bosses will also be bigger in size based on their type.
+
+## Game plots
+### Goblin King
+Near a few towns are some goblin camps that are cleared out. When they are removed, a goblin king will spawn in the area
+with a small army or various goblin types and strenghts that will need to be cleared. Perhaps the fall of the goblin king, as
+a mid-level boss, could be an additional component for the "wizard" to appear, capture, and disappear.
+
+### The Arakokra
+There is a mid tier boss up in the mountains. It can fly, avoiding melee attacks, and when on the ground it can grab and throw boulders
+for AoE attacks. I need to think of other things that it can do.
+
+### Medussa/Leviathan Hybrid
+This is a water based battle, which would require flight, magical items that allow walking on water, or a boat to reach.
+She can do attacks like summoning ocean creatures like piranhas and sharks, or maybe drop snakes out of her hair that will attack players.
+She could also cause a tidal wave in certain directions that would affect players. For air assaults, she could maybe do things like
+cause a weather storm that would be difficult terrain for players but not her creatures, causing lightning area damage, and perhaps hail
+for AoE.
+
+### Perhaps one more boss idea, like a swamp creature??
+
+### Santa/krampus
+The final summon. Santa can:
+- throw gifts from has big bag that could be helpful items, harmful items, or bombs.
+- do a line attack where he summons his reindeer and sled, then launches forward in a line, then hops off as they disappear
+- can summon elves and other winter themed creatures, can create a "winter wonderland" of bad weather
+
+As Krampus:
+- I need to find what sort of things would fit the idea of Krampus
+- he could summon woodland creatures, attach with vines out of the ground
+
+## Items and Equipment
+Players will have access to various fantasy weapons and armor, spells, and items like potions, as well as some status inducing AoE's,
+perhaps such as poison, or something that can create a difficult terrain temporarily.
+
+Players will have a hotbar of actions they can perform and items that they can use, with the ability to use the number pad to invoke them.
+Left and right click can be primary and secondary actions as well. Clicking will repeat the last action until they change it. This can
+change when they have the option to use something instead of say, attacking it. Or using something can be a key, like E or something.
+
+Items and abilities can have a cooldown before next use. Perhaps enemies will use their abilities either in scripted fashions, or arrange from most to least powerfull.
+
+## Cheats
+This game will allow a ` press to open a terminal row that can take commands to help with a demo.
+- /santa will teleport them to the next boss. If the boss is over water, they get a boat they can ride on.
+- /kill will kill the boss that's nearby
+- /potion N will give them that many potions
+- /heal will heal them
+
+## Animations
+I wonder if it's feasible for boss enemies, at least, to have 3 components to their avatars/characters that can be on top of each other
+and "animate" up and down instead of being static, like in older video games. When the big bosses die, the parts fly apart and the
+wizard comes and collections one, such as the wings from the Arakokra, the head of medussa, and the arms of the goblin king, who is giant and tall.
+
+## Technicals
+I need to determine how things like single target attack and AoE attacks work within the Actor model, and how those sorts of things are checked. Does the client send when they are hit? How to they get their messages out with the other payloads, such as the world tick?
+
+How would interactions work, like buying items, how do the messages get in and out of the server?
+
+How are things like shop inventories, items, creature details and specs, etc, best handled? Read from json files,
+create them in code, sqlite is likely unnecessary for this challenge since it doesn't specify persistence.
+

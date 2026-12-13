@@ -1,0 +1,16 @@
+# Christmas game
+
+Plot and content ideas live here. Server contracts do not.
+
+| File | Use |
+|---|---|
+| [GameIdeas.md](GameIdeas.md) | Christmas arc: bosses, items, cheats. Flavor, not the wire spec |
+| [content.md](content.md) | Boss, cast, and item rows. Only the current hotspot identity is real |
+| [`../Plan.md`](../Plan.md) | Server spec. If these notes disagree with it, the plan wins |
+| [`../docs/phase-2.md`](../docs/phase-2.md) | Dated tasks through 2026-12-26 |
+| [`../docs/server-overview.md`](../docs/server-overview.md) | Process shape: 16 ports, actors at the sockets, `World` on the clock thread |
+| [`../docs/world-tick-flow.md`](../docs/world-tick-flow.md) | One 50 ms tick: drain → sim → grid → snapshot → pack → egress |
+| [`../docs/game-layer-constraints.md`](../docs/game-layer-constraints.md) | Where the boss demo may live without breaking the core loop |
+| [`../docs/kagi-search-brief.md`](../docs/kagi-search-brief.md) | The search prompt. Not the spec |
+
+The accepted game shape is one boss at the hotspot, engagement range 150. See `docs/phase-2.md`.
