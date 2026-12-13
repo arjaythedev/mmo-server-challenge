@@ -1,51 +1,47 @@
-# DOORBUSTER
+# DOORBUSTER — Slither × APEX LEVIATHAN Raid Boss MMO
 
-**Black Friday Warehouse Heist & Reverse Turing Test MMO** built on the frozen v1 core contract of `mmo-server-challenge`.
+High-density **Slither.io × 3-Phase Raid Boss Arena MMO** built on the frozen v1 core contract (`docs/CORE.md`, `docs/PROTOCOL.md`) of `mmo-server-challenge`.
 
 ## Game Overview
 
-Welcome to **DOORBUSTER MEGA-MART**, a 10,000 × 10,000 Black Friday liquidation warehouse packed with shoppers chasing the 60-second **Flash Sale** (the core hotspot) and spamming **Grab Deal (`USE`)** for drops from `data/core.json` (from `$1` Discount Socks up to the `0.1%` `$10,000` **MYTHIC GPU**).
+Drop into a **10,000 × 10,000** Grand Concourse arena swarming with rival snakes racing toward the 60-second **Frenzy Pit** (core hotspot) where the **APEX LEVIATHAN** — a 32-segment, 3-phase co-op/PvP Raid Boss — patrols and escalates through enraged lunge, venom fan, and hazard-ring phases:
 
-Every player—human or bot—runs through the exact same core code path:
-- **Cart Glow (`STATE.flags` bits 0–2)**: Whenever any shopper rolls `USE`, their unbanked haul tier lights up directly in the core `u8 flags` byte (Epic purple, Legendary gold halo, Mythic rainbow beacon). Zero extra broadcast frames.
-- **Snatch (`0xA1`)**: Walk within `35u` of any glowing cart and press `E` (or Left-Click) to siphon 50% of their unbanked haul. Doing so tags you with **Contraband** (`STATE.flags` bit 3) until you launder it at a green **Checkout Plaza**.
-- **Security Whistle / Reverse Turing Test (`0xA2`)**: Spot someone acting suspiciously in the crowd and press `Q` (or Right-Click) within `120u`. Busting a thief carrying Contraband confiscates their entire stolen stash plus a `$50` bounty; blowing the whistle on an innocent shopper costs a `$25` false-alarm fine.
-- **Checkout (`0xA3`)**: Stand inside any of the 16 green Checkout Plazas (`85u` radius) and press `C` to safely bank your unbanked cart & launder stolen loot into spendable `cash` (kept strictly separate from core `USE` running balance).
-- **4 Warehouse Terrain Layers (`0xA4` + core `LAYER 0x04`, `free 3`, `hotspot 2`, `0.00%` blocked)**:
-  - **Layer 0 (Free)**: Wide-open **Grand Concourse** Main Sales Floor (`96.94%` of the 10,000 × 10,000 warehouse) connecting 16 open Checkout Plazas and 9 unobstructed **Grand Flash Sale Atriums**.
-  - **Layer 1 (Free)**: *Flash Sale Atrium Cores* (`3`, `5×5`-cell / `125u × 125u` pads) placed on a `3 × 3` grid spaced exactly `3,000u` apart — Flash Sales rotate cleanly along unobstructed axis-aligned concourses with zero dead-ends, zero corner bottlenecks, and `0/90,000` snap failures.
-  - **Layer 2 ($250 Badge)**: *Perimeter Catwalk* rings (`D`) wrapping every Courtyard VIP Roof Pavilion edge.
-  - **Layer 3 ($1,000 Badge)**: 4 octagonal *Courtyard VIP Roof Pavilions* (`8`) sitting cleanly inside the 4 inner diagonal courtyards (`[126, 246]^2`), accessible via their perimeter elevator rings (`D`).
+- **100% Bot-Identical Code Path (`No special-casing bots`)**: Every player — bot or browser client — spawns identically, runs through the exact same spatial-grid simulation (`step_arena`, `step_boss`, loot orbs, leaderboard), and receives the exact same unreliable `S_VORTEX_STATE` (`0xA4`) and staggered `S_LEADERBOARD` (`0xA6`) / `S_PA` (`0xA5`) snapshots from `fanout()`. No auto-subscribe on `WELCOME`; `S_PROFILE` (`0xA1`) is sent strictly as an action-reply.
+- **Cut-Off PvP & Corpse Orbs**: Steer across rival snakes' paths to cut them off and burst their length into glowing server-tracked corpse orbs. Every player's visual tier (`cart_tier`) and boost state ride directly inside the core `S_STATE` `u8 flags` byte.
+- **3-Phase APEX LEVIATHAN Raid Boss**:
+  - Spit **Venom Strike** (`RMB` / `E` / `Q`) to chip Boss HP.
+  - Bait the Boss's telegraphed lunge into your glowing body coil to trigger a **Matador Stun** (`2.6 s` stun, `2×` Venom damage, bonus orb shower).
+  - Slay the Boss to scatter mythic loot orbs and awaken a higher-level Leviathan at the next Frenzy Pit.
+- **Core `USE` & 4-Layer Grand Concourse Terrain (`free 3`, `hotspot 2`, `0.00%` blocked)**:
+  - `USE` rolls `data/core.json` rewards (also scaling snake length & triggering rare `S_PA` jackpot banners) while keeping core `USE` running balance strictly separate from spendable warehouse cash.
+  - **Layer 0 (Free)**: Unobstructed Grand Concourse main floor (`0.00%` blocked).
+  - **Layer 1 (Free)**: 9 precision `5×5`-cell (`125u × 125u`) **Flash Sale / Frenzy Pit Atrium cores** (`3`) on a `3 × 3` grid spaced exactly `3,000u` apart (`[66, 186, 306]`), aligning jumps cleanly along unobstructed axis-aligned corridors with `100%` chaser arrival.
+  - **Layer 2 ($250 Badge)** & **Layer 3 ($1,000 Badge)**: 4 octagonal Courtyard VIP Roof Pavilions (`8`) wrapped by perimeter Catwalk elevator rings (`D`) in the inner courtyards (`[126, 246]^2`).
 
-## Controls (Browser Client)
+## Controls (Browser Client — `web/index.html`)
 
-- `WASD` / Arrow Keys: Move
-- `Space`: Grab Deal (`USE`)
-- `E` / Left-Click: Snatch nearby glowing cart (`35u`)
-- `Q` / Right-Click: Call Security / Whistle (`120u`)
-- `C`: Checkout at any green Checkout Plaza
-- `0` / `1` / `2` / `3`: Switch layer (or buy Badge `1–3` if locked)
-- `Enter`: Local proximity chat (`150u`)
-- Mouse Wheel: Zoom
+- **Mouse** (or `WASD` / Arrow Keys): 360° smooth steering
+- **Hold Left-Click / `Space`**: Boost & orb vacuum
+- **Right-Click / `E` / `Q`**: Spit Venom Strike (damage Boss & rivals)
+- **`0` / `1` / `2` / `3`**: Switch terrain layer (`LAYER 0x04`)
+- **`M`**: Toggle procedural WebAudio SFX
+- **Skin Picker** (top-right / title screen): Cycle 12 neon snake skins
 
-## Stack & Server Optimizations
+## Stack & Server Architecture (`v7.3`)
 
-Self-contained Rust (`edition = "2021"`, minimal dependencies: `libc`, `serde`, `serde_json`), built with `-C target-cpu=native` + fat LTO:
+Self-contained Rust (`edition = "2021"`, minimal deps: `libc`, `serde`, `serde_json`), compiled with `-C target-cpu=native` + fat LTO:
 
-1. **O(N) Dirty-Cell Counting Sort + Per-Cell Occupied AABBs (`src/grid.rs`)**:
-   - Clears only previously occupied cells, computes tight occupied bounding boxes `(x0..x1, y0..y1)` per 25×25 cell, links fresh spawns (`< 4` ticks) into an intrusive per-cell list, and packs contiguous 13-byte `STATE` records into `recs_bytes`.
-   - 22.4 KB L1-resident `row_mask` bitmask skips empty cells in ~1 CPU cycle via `trailing_zeros()`.
-2. **Zero-Set 5-Tick Temporal Coherence AOI (`src/game.rs`, `src/grid.rs`)**:
-   - Eliminates per-viewer `visible` hash sets (~64 MB L3 thrash) completely by storing a compact 5-tick global position history ring (`PositionHistory`, ~1.2 MB) and retired-session spatial index.
-   - On 1 of 4 ticks (`survey`), any cell whose occupied AABB fits inside `150.0u` now and `149 - 5*age` at `survey_tick` is mathematically proven previously visible: zero hash lookups, zero per-player distance checks, single contiguous `Span` push. Exact `150.0u` exit cuts ~6.4% far bandwidth cleanly.
-   - On 3 of 4 ticks (`nearby`), viewers scan only the `50u` (`5×5`) ring using occupied AABBs; only players born after `survey_tick` need `S_INFO` checks.
-3. **Lazy In-Place Morton 2D Z-Order + Graham LPT Socket Scheduling + Synchronous L2-Hot `sendmmsg(64)` GSO (`src/game.rs`, `src/udp.rs`)**:
-   - Sorts each socket's viewers in-place by 2D Morton Z-order every 16 ticks (eliminating 93.75% of per-tick sort overhead while keeping adjacent 2D neighborhoods contiguous in L1/L2 cache), and parallelizes `simulate()` + `PositionHistory` across all `P` cores.
-   - Dispatches the 16 UDP ports in descending order of same-phase (`tick & 3`) TX bytes (**4-phase Graham LPT scheduling**) so heaviest survey cohorts start first and pair with lightest ports across all 8 cores (`~1.02×` makespan balance, zero `sk_lock` contention, zero extra TX threads).
-   - Packs coalesced `grid.recs_bytes` spans straight into a single ~1.03 MiB L2-resident slab (fits inside Ice Lake's 1.25 MiB L2 cache) with exact due-reliable byte estimates, flushing full 64-client batches via `sendmmsg(64)` + static-`cmsg` `UDP_SEGMENT` GSO.
-4. **Paced `recvmmsg(512)` RX + Random-Seeded `FxHash` + `O(1)` Rate-Limit Gen + ENA `mq` Tuning (`src/udp.rs`, `setup.sh`)**:
-   - 2 paced RX threads sweep 8 ports each with `recvmmsg(512)` (`KeyedFxHasher` session table, `O(1)` generation-counter rate-limit resets, single batched inbox lock per sweep) and sleep 2 ms once sockets drain empty — zero RX busy-spinning while keeping RX wake latency `<= 2 ms`.
-   - `setup.sh` preserves AWS ENA's lockless multi-queue `mq` qdisc while raising socket buffers to 128 MiB, `netdev_max_backlog = 250000`, `NOTRACK` conntrack bypass on ports `7000..7015`, and 4096-entry NIC rings.
-5. **Custom Spin-Then-Park Pinned `Pool` & `R2-Omega` Courtyard Spawns (`src/pool.rs`, `src/game.rs`)**:
-   - Low-jitter spin-then-park `Pool` pinned 1-to-1 to CPUs on Linux (`sched_setaffinity`) with a compacting zero-alloc `UdpTxState` reliable queue (`RESEND_TICKS = 6`, `REL_BUDGET = 24 KB`).
-   - Kronecker $R_2$ low-discrepancy spawns distribute shoppers evenly across open Main Sales Floor courtyards (`> 375u` outside Flash Sale Atriums), cutting Poisson clustering variance ~6× with zero bot special-casing.
+1. **Parallel Dirty-Cell Spatial Grid + Exact `prev4_aabb` (`src/grid.rs`)**:
+   - `O(N)` dirty-cell counting sort with parallel scatter across all worker cores, 22.4 KB L1-resident `row_mask` bitmask (`trailing_zeros()`), tight occupied cell AABBs (`CellMeta`, 32 B), intrusive fresh-spawn lists (`< 4` ticks), contiguous grid-order `prev4` coordinates + `moved_bits`, and separate 16 B/cell `prev4_aabb` bounds for exact `tick - 4` culling without bloating `CellMeta`.
+2. **Zero-Set 5-Tick Temporal Coherence AOI + Bit-Identical SIMD (`src/game.rs`)**:
+   - Eliminates per-viewer `visible` hash sets (~64 MB L3 thrashing) via a compact 5-tick `PositionHistory` ring and retired-session spatial index.
+   - `survey()` (1 in 4 ticks, **per-socket balanced `survey_phase`** so every UDP port surveys exactly 25% of its clients each tick) uses exact `prev4_aabb` cell culling plus bit-identical IEEE-754 non-FMA (`mul + add`) SIMD kernels (**AVX-512F** masked tails on Ice Lake, **AVX2** fallback, **NEON** on ARM64) matching scalar tails and `tide-bot` to the exact ULP.
+   - `nearby()` (3 in 4 ticks) scans only the `50u` (`5×5`) neighborhood and checks fresh spawns (`join_tick > survey_tick`).
+3. **Socket-Level `UDP_SEGMENT` GSO + Single-Lock `TxPipeline` (`src/udp.rs`, `src/game.rs`)**:
+   - Packs reliable frames, contiguous `grid.recs_bytes` `S_STATE` spans (single `memcpy` per span), compact relative-`i16` unreliable extension frames, and `S_TICK_END` directly into L2/L3-hot `358.4 KiB` `TxBlock`s (`BLOCK_CLIENTS = 256`, `PIPE_DEPTH = 12`/port).
+   - Once `online >= 512`, sticky async `TxPipeline` hands blocks via single-lock `swap_block()` to 8 unpinned sender threads owning disjoint UDP sockets (`0` `sk_lock`), dispatched in **Wave-0 / Wave-1 group-disjoint LPT order** so all 8 sender threads activate immediately.
+   - Linux TX uses socket-level `UDP_SEGMENT = 1400` (`MAX_GSO_SEGS = 46`, dynamic per-port `SOCK_GSO` fallback) + pre-wired `LinuxTxScratch` + `sendmmsg(128)`.
+   - 2 paced `recvmmsg(512)` RX threads (`KeyedFxHasher`, `O(1)` generation-counter rate-limit resets, 2 ms idle pace) + 4-tick staggered reliable `S_HOTSPOT` (stamped with exact send `ctx.tick` per `docs/PROTOCOL.md`, 0–150 ms) + absolute monotonic 20 Hz clock (`clock_nanosleep(TIMER_ABSTIME)` on Linux, preventing clock-slip jitter).
+4. **Pure-`sysctl` Tuning & `R2-Omega` Courtyard Spawns (`setup.sh`, `src/game.rs`)**:
+   - `setup.sh` applies pure `sysctl -e -w` socket buffer / backlog / NAPI tuning while preserving AWS ENA's multi-queue `mq` qdisc (no `iptables`, no `ethtool`).
+   - Kronecker $R_2$ low-discrepancy spawns distribute players evenly outside a `525u` Euclidean buffer around each Atrium.
