@@ -31,21 +31,20 @@ public sealed class World
     internal readonly HotspotPath _hotspot;
     private SplitMix64 _spawnRng;
     private SplitMix64 _useRng;
-    internal readonly Dictionary<uint, int> _bySession = new();
-    internal readonly List<SessionRow> _sessions = new();
+    internal readonly SessionTable _sessions = new();
     internal readonly SnapshotPacker _packer = new();
     private readonly ReliablePipe _reliable = new();
     internal readonly SpatialIndex _spatial = new();
     private readonly InterestView _interest = new();
     internal PortBatchPool Pool => _packer.Pool;
-    private uint _nextPlayerId = 1;
     internal GameMetrics.TickCounts _stepMetrics;
 
-    // Hot SoA — index matches _sessions[i]. Struct bag: no container null check.
+    // Hot SoA — index matches session slots. Struct bag: no container null check.
     internal HotSoA _soa = HotSoA.Create(InitialCapacity);
 
-    // Player-id indexed (grow with _nextPlayerId). Interest stamps live on each port scratch.
-    internal int[] _slotOf = new int[InitialCapacity];
+    // Compat accessors for collaborators that still use the old field names.
+    internal Dictionary<uint, int> _bySession => _sessions.BySession;
+    internal int[] _slotOf => _sessions.SlotOf;
 
     public World(
         ulong hotspotSeed,
@@ -64,7 +63,6 @@ public sealed class World
         _hotspot = new HotspotPath(hotspotSeed, terrain);
         _spawnRng = new SplitMix64(hotspotSeed ^ SpawnSeedXor);
         _useRng = new SplitMix64(hotspotSeed ^ UseSeedXor);
-        Array.Fill(_slotOf, -1);
     }
 
     public int SessionCount => _sessions.Count;
@@ -206,7 +204,7 @@ public sealed class World
         try
         {
             DrainIngress(tick);
-            CloseExpiredSessions(tick);
+            _sessions.CloseExpired(tick, TimeoutTicks);
             ApplyInputsThenMove(tick);
             var gridStart = Stopwatch.GetTimestamp();
             RebuildGrid();
@@ -254,27 +252,6 @@ public sealed class World
         _soa.ParkedDy[slot] = move.Dy;
     }
 
-    private void CloseExpiredSessions(uint tick)
-    {
-        foreach (var row in _sessions)
-        {
-            if (row.Phase == SessionPhase.Closing)
-                continue;
-
-            var silent = tick - row.LastActivityTick >= (uint)TimeoutTicks;
-            var noHello = row.Phase == SessionPhase.Connected
-                          && tick - row.ConnectedTick >= (uint)TimeoutTicks;
-            if (row.Closing || silent || noHello)
-            {
-                row.Closing = true;
-                row.Phase = SessionPhase.Closing;
-            }
-        }
-        // Disconnect LEAVE is emitted by interest: Closing slots are off-grid.
-        // The stripe walk misses them and queues LEAVE. A non-stripe tick checks
-        // the held id and queues LEAVE without walking the far ring.
-    }
-
     private void ApplyInputsThenMove(uint tick)
     {
         // 1. Game HELLO → welcome + uniform spawn.
@@ -290,8 +267,8 @@ public sealed class World
             if (row.Phase != SessionPhase.Connected)
                 continue;
 
-            EnsurePlayerIdCapacity(_nextPlayerId);
-            row.PlayerId = _nextPlayerId++;
+            _sessions.EnsurePlayerIdCapacity(_sessions.NextPlayerId);
+            row.PlayerId = _sessions.NextPlayerId++;
             row.Name = PlayerNames.Sanitize(row.ParkedHelloName, row.PlayerId);
             DrawUniformSpawn(i);
             _soa.Dx[i] = 0f;
@@ -570,28 +547,7 @@ public sealed class World
         SnapshotOmitThisTick = _stepMetrics.SnapshotOmit;
 
         // Free closed slots after the leave snapshot has been packed for observers.
-        // Swap-remove keeps hot arrays dense with the cold list.
-        for (var i = _sessions.Count - 1; i >= 0; i--)
-        {
-            var row = _sessions[i];
-            if (row.Phase != SessionPhase.Closing)
-                continue;
-            _bySession.Remove(row.SessionId);
-            if (row.PlayerId != 0 && row.PlayerId < _slotOf.Length)
-                _slotOf[row.PlayerId] = -1;
-            _packer.ReturnOutbound(row);
-            var last = _sessions.Count - 1;
-            if (i != last)
-            {
-                _soa.Swap(i, last);
-                _sessions[i] = _sessions[last];
-                _bySession[_sessions[i].SessionId] = i;
-                if (_sessions[i].PlayerId != 0)
-                    _slotOf[_sessions[i].PlayerId] = i;
-            }
-
-            _sessions.RemoveAt(last);
-        }
+        _sessions.RemoveClosing(_soa, _packer.ReturnOutbound);
 
         LastDrainTicks = drainTicks;
         LastGridTicks = gridTicks;
@@ -600,21 +556,6 @@ public sealed class World
         return _packer.Packed;
     }
 
-
-    private void EnsurePlayerIdCapacity(uint id)
-    {
-        var needed = (int)id + 1;
-        if (needed <= _slotOf.Length)
-            return;
-
-        var cap = _slotOf.Length;
-        while (cap < needed)
-            cap *= 2;
-
-        var oldSlot = _slotOf.Length;
-        Array.Resize(ref _slotOf, cap);
-        Array.Fill(_slotOf, -1, oldSlot, cap - oldSlot);
-    }
 
     /// <summary>
     /// Bench seam: ack every unacked reliable chunk so the next step starts from an empty queue.
@@ -642,23 +583,3 @@ public sealed class World
         }
     }
 }
-
-public enum SessionPhase : byte
-{
-    Connected = 0,
-    Welcomed = 1,
-    Closing = 2,
-}
-
-public readonly record struct SessionSnapshot(
-    uint SessionId,
-    uint PlayerId,
-    SessionPhase Phase,
-    float X,
-    float Y,
-    string Name,
-    float Dx = 0f,
-    float Dy = 0f,
-    uint LastMoveSeq = 0,
-    byte Layer = 0,
-    ulong Balance = 0);
