@@ -94,6 +94,8 @@ builder.Services.AddAkka("FantasyPilotMike", (akka, _) =>
         }
 
         var tickSchedule = OperatingSystem.IsMacOS() ? new MacOsTickSchedule() : null; // may need one for linux during later stages of testing.
+        if (OperatingSystem.IsLinux())
+            Console.WriteLine("tick scheduling os=linux applied=false");
 
         runtime = new ServerRuntime(world, ingress, egress, telemetry, laneStats, tickSchedule);
         runtime.StartClock();
