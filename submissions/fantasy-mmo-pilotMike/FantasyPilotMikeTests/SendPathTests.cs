@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Net;
@@ -195,6 +196,47 @@ public class SendPathTests
                 Assert.That(id.Port, Is.EqualTo(((IPEndPoint)source.LocalEndPoint!).Port));
             }
 
+        }
+    }
+
+    [Test]
+    public void PortBatch_TakeSlot_ReturnsAddressOfItsOwnBuffer()
+    {
+        var batch = new PortBatch(0);
+        var (first, firstAddress) = batch.TakeSlot();
+        var (second, secondAddress) = batch.TakeSlot();
+        first[0] = 0xA5;
+        second[0] = 0x5A;
+
+        var probe = new byte[1];
+        Marshal.Copy(firstAddress, probe, 0, 1);
+        var firstByte = probe[0];
+        Marshal.Copy(secondAddress, probe, 0, 1);
+        var secondByte = probe[0];
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(firstAddress, Is.Not.EqualTo(IntPtr.Zero));
+            Assert.That(secondAddress, Is.Not.EqualTo(IntPtr.Zero));
+            Assert.That(secondAddress, Is.Not.EqualTo(firstAddress));
+            Assert.That(firstByte, Is.EqualTo(0xA5));
+            Assert.That(secondByte, Is.EqualTo(0x5A));
+        }
+    }
+
+    [Test]
+    public void PortBatch_Clear_ReusesSlotsAtTheSameAddress()
+    {
+        var batch = new PortBatch(0);
+        var (first, firstAddress) = batch.TakeSlot();
+
+        batch.Clear();
+        var (reused, reusedAddress) = batch.TakeSlot();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(reused, Is.SameAs(first));
+            Assert.That(reusedAddress, Is.EqualTo(firstAddress));
         }
     }
 

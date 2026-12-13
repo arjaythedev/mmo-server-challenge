@@ -407,7 +407,7 @@ internal sealed class SnapshotPacker
             reliableSeq,
             reliableBody,
             CollectionsMarshal.AsSpan(scratch.Unreliable));
-        batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, slot, length, pooled: false, pinned: pinned));
+        batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, slot, length, pinned));
         if (reliableBody.Length > 0)
         {
             scratch.Counts.ReliableDatagrams++;
