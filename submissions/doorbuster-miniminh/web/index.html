@@ -1,0 +1,2162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>DOORBUSTER.IO — Slither × APEX LEVIATHAN MMO</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23121822'/%3E%3Ccircle cx='18' cy='40' r='9' fill='%2315a858'/%3E%3Ccircle cx='28' cy='34' r='10.5' fill='%2337e37c'/%3E%3Ccircle cx='40' cy='28' r='12' fill='%235ef594'/%3E%3Ccircle cx='44' cy='24' r='3.5' fill='%23fff'/%3E%3Ccircle cx='45.5' cy='24' r='1.7' fill='%23111'/%3E%3Ccircle cx='44' cy='32' r='3.5' fill='%23fff'/%3E%3Ccircle cx='45.5' cy='32' r='1.7' fill='%23111'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #161c22;
+    --panel: rgba(12, 16, 22, 0.64);
+    --line: rgba(255, 255, 255, 0.12);
+    --mint: #4ef28a;
+    --gold: #ffd447;
+    --cyan: #3ee4ff;
+    --red: #ff4757;
+    --text: #f3f7ff;
+    --muted: #98a8bd;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  canvas#game { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+
+  /* --- Top-Right Authentic Slither.io Leaderboard --- */
+  #lb-panel {
+    position: fixed; top: 12px; right: 14px; width: 224px; z-index: 10;
+    background: rgba(14, 19, 26, 0.56); border-radius: 10px; padding: 10px 12px;
+    pointer-events: none; backdrop-filter: blur(4px);
+    display: none;
+  }
+  #lb-title {
+    font-size: 16px; font-weight: 800; text-align: center; color: #e2ecf8;
+    letter-spacing: 0.4px; margin-bottom: 6px; text-shadow: 0 1px 4px rgba(0,0,0,0.6);
+  }
+  .lb-row {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12.5px; line-height: 1.55; color: rgba(226, 236, 248, 0.78);
+    font-variant-numeric: tabular-nums;
+  }
+  .lb-row .lb-rk { width: 24px; color: rgba(180, 196, 218, 0.62); font-weight: 700; }
+  .lb-row .lb-nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 8px; font-weight: 600; }
+  .lb-row .lb-ln { font-weight: 800; }
+  .lb-row.me { color: #ffffff; font-weight: 900; text-shadow: 0 0 8px rgba(78, 242, 138, 0.5); }
+  .lb-row.me .lb-rk, .lb-row.me .lb-ln { color: var(--mint); }
+  .lb-row.top1 .lb-nm { color: var(--gold); }
+
+  /* --- Bottom-Left Authentic Slither.io Length & Rank --- */
+  #stats-hud {
+    position: fixed; bottom: 16px; left: 16px; z-index: 10;
+    pointer-events: none; display: none;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+  }
+  #stats-hud .st-len {
+    font-size: 14px; color: rgba(230, 240, 255, 0.76); font-weight: 600;
+    line-height: 1.45; font-variant-numeric: tabular-nums;
+  }
+  #stats-hud .st-len b { color: #fff; font-size: 18px; font-weight: 900; margin-left: 4px; }
+  #stats-hud .st-sub {
+    font-size: 12.5px; color: rgba(200, 215, 235, 0.72); font-weight: 600;
+    line-height: 1.45; font-variant-numeric: tabular-nums;
+  }
+  #stats-hud .st-sub b { color: #e2ecf8; font-weight: 800; }
+  #boost-pill {
+    display: inline-flex; align-items: center; gap: 6px; margin-top: 6px;
+    padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 800;
+    background: rgba(14, 19, 26, 0.62); border: 1px solid rgba(255,255,255,0.14);
+    color: var(--muted); transition: all 0.12s;
+  }
+  #boost-pill.on {
+    background: rgba(78, 242, 138, 0.22); border-color: var(--mint);
+    color: #fff; box-shadow: 0 0 14px rgba(78, 242, 138, 0.45);
+  }
+
+  /* --- Top-Left Compact Utility Bar --- */
+  #util-bar {
+    position: fixed; top: 12px; left: 14px; z-index: 10;
+    display: none; align-items: center; gap: 6px;
+  }
+  .util-btn {
+    background: rgba(14, 19, 26, 0.6); border: 1px solid rgba(255,255,255,0.14);
+    color: #dbe6f5; border-radius: 99px; padding: 5px 10px;
+    font-size: 11px; font-weight: 800; cursor: pointer; backdrop-filter: blur(4px);
+    transition: all 0.12s;
+  }
+  .util-btn:hover { background: rgba(255,255,255,0.16); border-color: rgba(255,255,255,0.34); }
+  #live-dot {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--mint); margin-right: 5px; box-shadow: 0 0 8px var(--mint);
+  }
+
+  /* --- Bottom-Right Authentic Circular Slither.io Minimap --- */
+  #radar-wrap {
+    position: fixed; bottom: 16px; right: 16px; z-index: 10;
+    display: none; flex-direction: column; align-items: center; gap: 5px;
+    pointer-events: none;
+  }
+  canvas#radar {
+    width: 132px; height: 132px; border-radius: 50%;
+    background: rgba(10, 14, 20, 0.62);
+    border: 2px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+  }
+  #radar-meta {
+    font-size: 10.5px; font-weight: 800; color: rgba(255, 212, 71, 0.9);
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); letter-spacing: 0.3px;
+  }
+
+  /* --- Top-Center Kill / Frenzy Toast --- */
+  #toast {
+    position: fixed; top: 18px; left: 50%; transform: translateX(-50%) translateY(-16px);
+    z-index: 14; pointer-events: none; opacity: 0; transition: all 0.22s ease;
+    background: rgba(12, 16, 24, 0.82); border: 1.5px solid rgba(78, 242, 138, 0.55);
+    border-radius: 99px; padding: 7px 18px; font-size: 13px; font-weight: 900;
+    color: #fff; white-space: nowrap; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #toast.under-boss { top: 94px; }
+
+  /* --- Authentic Slither.io Title & Game Over Overlay --- */
+  #overlay {
+    position: fixed; inset: 0; z-index: 25;
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 50% 44%, rgba(22, 28, 34, 0.45) 0%, rgba(10, 14, 20, 0.84) 72%, rgba(8, 11, 16, 0.94) 100%);
+    transition: opacity 0.25s ease;
+  }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+  .menu-card {
+    width: 440px; max-width: 92vw; text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: 14px;
+  }
+  .logo {
+    font-size: 62px; font-weight: 900; letter-spacing: -2px; line-height: 1;
+    background: linear-gradient(180deg, #7cffb2 0%, #37e37c 48%, #15a858 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 6px 24px rgba(55, 227, 124, 0.36));
+  }
+  .logo span {
+    background: linear-gradient(180deg, #b68cff 0%, #7f4cff 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .tagline {
+    font-size: 13px; color: #a7b8cc; font-weight: 600; margin-top: -6px;
+  }
+
+  /* Game Over Recap Banner (hidden on first launch) */
+  #death-recap {
+    display: none; width: 100%; padding: 14px 18px; border-radius: 16px;
+    background: rgba(20, 26, 36, 0.84); border: 1.5px solid rgba(255, 71, 87, 0.48);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  }
+  #death-recap.show { display: block; }
+  #death-recap .dr-title { font-size: 15px; font-weight: 800; color: #ff6b81; margin-bottom: 4px; }
+  #death-recap .dr-len { font-size: 14px; color: #dbe6f5; }
+  #death-recap .dr-len b { font-size: 26px; font-weight: 950; color: var(--mint); margin: 0 4px; }
+  #death-recap .dr-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  /* Live Skin Previewer */
+  .skin-box {
+    width: 100%; display: flex; align-items: center; justify-content: center; gap: 12px;
+    background: rgba(14, 19, 26, 0.72); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 18px; padding: 10px 14px;
+  }
+  .skin-arrow {
+    width: 36px; height: 36px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.18);
+    background: rgba(255,255,255,0.07); color: #fff; font-size: 18px; font-weight: 900;
+    cursor: pointer; transition: all 0.12s; flex-shrink: 0;
+  }
+  .skin-arrow:hover { background: rgba(78, 242, 138, 0.22); border-color: var(--mint); transform: scale(1.06); }
+  .skin-mid { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: 1; }
+  canvas#skin-preview { width: 270px; height: 64px; display: block; }
+  #skin-name { font-size: 11.5px; font-weight: 800; color: #c7d5e6; letter-spacing: 0.4px; text-transform: uppercase; }
+
+  /* Nickname + Play Button */
+  #nick-in {
+    width: 300px; max-width: 86vw; padding: 13px 20px; border-radius: 99px;
+    border: 2px solid rgba(114, 137, 218, 0.45); background: rgba(18, 22, 34, 0.9);
+    color: #fff; font-size: 16px; font-weight: 700; text-align: center; outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  #nick-in:focus { border-color: var(--mint); box-shadow: 0 0 18px rgba(78, 242, 138, 0.25); }
+  #play-btn {
+    width: 220px; padding: 14px 28px; border-radius: 99px; border: none; cursor: pointer;
+    background: linear-gradient(180deg, #5ef594 0%, #28c968 100%);
+    color: #062111; font-size: 18px; font-weight: 950; letter-spacing: 0.8px;
+    box-shadow: 0 8px 28px rgba(46, 213, 115, 0.42), inset 0 2px 0 rgba(255,255,255,0.45);
+    transition: transform 0.1s, box-shadow 0.15s;
+  }
+  #play-btn:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 12px 34px rgba(46, 213, 115, 0.56); }
+  #play-btn:active { transform: translateY(1px) scale(0.99); }
+
+  .hint-row {
+    font-size: 12px; color: #8c9eb4; line-height: 1.5; max-width: 380px;
+  }
+  .hint-row kbd {
+    display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 11px; font-weight: 800;
+    background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.16); color: #e2ecf8;
+    margin: 0 2px;
+  }
+
+  /* --- Top-Center Raid Boss HP Bar --- */
+  #boss-hud {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    width: 472px; max-width: 86vw; z-index: 12; pointer-events: none;
+    display: none; flex-direction: column; gap: 4px;
+    background: rgba(12, 14, 22, 0.78); border: 1.5px solid rgba(255, 71, 87, 0.55);
+    border-radius: 14px; padding: 8px 14px; backdrop-filter: blur(8px);
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.6);
+  }
+  #boss-hud.stunned {
+    border-color: #ffd447; box-shadow: 0 0 24px rgba(255, 212, 71, 0.45);
+  }
+  .bh-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 900; }
+  #bh-name { color: #ff6b81; letter-spacing: 0.5px; }
+  #bh-phase {
+    font-size: 10.5px; padding: 2px 7px; border-radius: 99px;
+    background: rgba(255, 71, 87, 0.22); color: #ffd447; font-weight: 900;
+  }
+  #boss-hud.stunned #bh-phase { background: #ffd447; color: #111; }
+  .bh-track {
+    position: relative; width: 100%; height: 12px; border-radius: 99px;
+    background: rgba(255,255,255,0.1); overflow: hidden;
+  }
+  #bh-fill {
+    height: 100%; width: 100%; border-radius: 99px;
+    background: linear-gradient(90deg, #ff2e44 0%, #ff7b29 55%, #ffd447 100%);
+    transition: width 0.12s linear;
+  }
+  .bh-notch { position: absolute; top: 0; bottom: 0; width: 2px; background: rgba(0,0,0,0.65); }
+  .bh-tip { font-size: 10.5px; color: #b7c6da; text-align: center; font-weight: 600; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="boss-hud">
+  <div class="bh-top">
+    <span id="bh-name">🐉 APEX LEVIATHAN LV.1</span>
+    <span id="bh-phase">PHASE 1 · STALKER</span>
+  </div>
+  <div class="bh-track">
+    <div id="bh-fill"></div>
+    <div class="bh-notch" style="left: 30%"></div>
+    <div class="bh-notch" style="left: 65%"></div>
+  </div>
+  <div class="bh-tip" id="bh-tip">Bait red Lunge into body = STUN (-220) · RMB / E tail = 2× CRIT</div>
+</div>
+
+<div id="util-bar">
+  <div class="util-btn" id="online-pill"><span id="live-dot"></span><span id="online-cnt">Connecting...</span></div>
+  <button class="util-btn" id="mute-btn" onclick="toggleMute()">🔊 SFX</button>
+  <button class="util-btn" onclick="cycleSkin(1)">🎨 Skin</button>
+</div>
+
+<div id="lb-panel">
+  <div id="lb-title">Leaderboard</div>
+  <div id="lb-list"></div>
+</div>
+
+<div id="stats-hud">
+  <div class="st-len">Your length: <b id="hud-len">10</b></div>
+  <div class="st-sub">Your rank: <b id="hud-rank">1</b> of <b id="hud-total">1</b> · Kills: <b id="hud-kills">0</b></div>
+  <div id="boost-pill">⚡ HOLD CLICK / SPACE TO BOOST</div>
+</div>
+
+<div id="radar-wrap">
+  <canvas id="radar" width="264" height="264"></canvas>
+  <div id="radar-meta">★ FRENZY PIT</div>
+</div>
+
+<div id="toast"></div>
+
+<div id="overlay">
+  <div class="menu-card">
+    <div class="logo">slither<span>.doorbuster</span></div>
+    <div class="tagline">Slither × APEX LEVIATHAN Raid Boss · Rust UDP Engine</div>
+
+    <div id="death-recap">
+      <div class="dr-title" id="dr-cause">YOU CRASHED!</div>
+      <div class="dr-len">Your final length was <b id="dr-len">10</b></div>
+      <div class="dr-sub" id="dr-sub">Snakes cut off: 0</div>
+    </div>
+
+    <div class="skin-box">
+      <button class="skin-arrow" onclick="cycleSkin(-1)" title="Previous Skin">‹</button>
+      <div class="skin-mid">
+        <canvas id="skin-preview" width="540" height="128"></canvas>
+        <div id="skin-name">Neon Cyan</div>
+      </div>
+      <button class="skin-arrow" onclick="cycleSkin(1)" title="Next Skin">›</button>
+    </div>
+
+    <input id="nick-in" maxlength="16" placeholder="Nickname" value="SlitherKing" autocomplete="off">
+    <button id="play-btn" onclick="playNow()">Play</button>
+
+    <div class="hint-row">
+      Steer with <kbd>Mouse</kbd> (or <kbd>WASD</kbd>). Hold <kbd>LMB</kbd> / <kbd>Space</kbd> to <b>Boost &amp; Vacuum</b>. Press <kbd>RMB</kbd> / <kbd>E</kbd> to spit <b>Venom Strike</b>. Cut off rival snakes &amp; bait the <b>APEX LEVIATHAN BOSS</b> into your body for a massive Matador Stun!
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // --- Core & Extension Opcodes (100% docs/CORE.md compliant) ---
+  const C_HELLO = 0x01, C_MOVE = 0x02, C_USE = 0x03, C_LAYER = 0x04;
+  const S_WELCOME = 0x81, S_STATE = 0x82, S_LEAVE = 0x83, S_INFO = 0x84;
+  const S_RESULT = 0x85, S_HOTSPOT = 0x86, S_TICK_END = 0x87, S_REJECT = 0x88;
+  const C_SYNC = 0xA6, C_EAT_PROP = 0xA7, C_FIRE_BOMB = 0xA8, C_PULSE = 0xA9, C_UPGRADE = 0xAA, C_BUILD = 0xAB, C_MINE_HIT = 0xAD;
+  const S_PROFILE = 0xA1, S_EVENT = 0xA2, S_CHAT = 0xA3;
+  const S_VORTEX_STATE = 0xA4, S_PA = 0xA5, S_LEADERBOARD = 0xA6;
+  const EV_DEVOUR_WIN = 8, EV_DEVOURED = 9, EV_ORB_PICKUP = 12, EV_BOSS_HIT = 14, EV_BOSS_KILL = 15;
+
+  const WORLD = 10000, CELL = 25, GRID = 400;
+  const ATRIUM_CENTERS = [66, 186, 306];
+  const COURTYARD_CENTERS = [126, 246];
+
+  // --- Exact bit-for-bit Grand Concourse terrain grid matching terrain.txt (160,000 / 160,000 cells) ---
+  const TERRAIN = (() => {
+    const g = new Uint8Array(GRID * GRID);
+    g.fill(1);
+    const PAV_HALF = 18, PAV_CHAMFER = 28, HOT_R = 2;
+    for (const pr of COURTYARD_CENTERS) {
+      for (const pc of COURTYARD_CENTERS) {
+        for (let dr = -PAV_HALF; dr <= PAV_HALF; dr++) {
+          const rr = pr + dr;
+          if (rr < 0 || rr >= GRID) continue;
+          for (let dc = -PAV_HALF; dc <= PAV_HALF; dc++) {
+            const cc = pc + dc;
+            if (cc < 0 || cc >= GRID) continue;
+            if (Math.abs(dr) + Math.abs(dc) <= PAV_CHAMFER) g[rr * GRID + cc] = 8;
+          }
+        }
+      }
+    }
+    for (const cr of ATRIUM_CENTERS) {
+      for (const cc of ATRIUM_CENTERS) {
+        for (let dr = -HOT_R; dr <= HOT_R; dr++) {
+          const rr = cr + dr;
+          if (rr < 0 || rr >= GRID) continue;
+          for (let dc = -HOT_R; dc <= HOT_R; dc++) {
+            const cc2 = cc + dc;
+            if (cc2 < 0 || cc2 >= GRID) continue;
+            g[rr * GRID + cc2] = 3;
+          }
+        }
+      }
+    }
+    const snap = g.slice();
+    for (let r = 0; r < GRID; r++) {
+      for (let c = 0; c < GRID; c++) {
+        const idx = r * GRID + c;
+        if ((snap[idx] & 1) === 0) continue;
+        const touchesRoof =
+          (r > 0 && snap[idx - GRID] === 8) ||
+          (r + 1 < GRID && snap[idx + GRID] === 8) ||
+          (c > 0 && snap[idx - 1] === 8) ||
+          (c + 1 < GRID && snap[idx + 1] === 8);
+        if (touchesRoof) g[idx] |= 0xC;
+      }
+    }
+    return g;
+  })();
+
+  function cellMask(c, r) {
+    if (c < 0 || c >= GRID || r < 0 || r >= GRID) return 0;
+    return TERRAIN[r * GRID + c];
+  }
+
+  // --- 12 Iconic Slither.io Skins ---
+  const SKINS = [
+    { name: 'Neon Cyan',       glow: '#35e8ff', cols: ['#22c9f0', '#2bd8ff', '#45e5ff', '#2bd8ff', '#1fb5e0', '#199ec9'] },
+    { name: 'Crimson Viper',   glow: '#ff4d6a', cols: ['#e82a45', '#ff3b57', '#ff5972', '#ff3b57', '#d11f39', '#b81830'] },
+    { name: 'Rainbow Prism',   glow: '#ffe055', cols: ['#ff4757', '#ff7f50', '#ffd43b', '#4ef28a', '#25ccf7', '#7f5af0', '#ff6bcb'] },
+    { name: 'Mint Venom',      glow: '#4ef28a', cols: ['#22c55e', '#34d870', '#58f08f', '#34d870', '#1aa84e', '#158f42'] },
+    { name: 'Royal Gold',      glow: '#ffd447', cols: ['#f59e0b', '#fbbf24', '#fde047', '#fbbf24', '#d97706', '#b45309'] },
+    { name: 'Galaxy Purple',   glow: '#b47cff', cols: ['#8b5cf6', '#a78bfa', '#c084fc', '#a78bfa', '#7c3aed', '#6d28d9'] },
+    { name: 'Coral Candy',     glow: '#ff7eb6', cols: ['#ff5ca8', '#ff7eb6', '#ffd1e8', '#ff7eb6', '#e63e8c', '#ff5ca8'] },
+    { name: 'Bumblebee',       glow: '#ffe033', cols: ['#facc15', '#fde047', '#facc15', '#1f2937', '#374151', '#1f2937'] },
+    { name: 'Electric Indigo', glow: '#639bff', cols: ['#3b82f6', '#60a5fa', '#93c5fd', '#60a5fa', '#2563eb', '#1d4ed8'] },
+    { name: 'Lava Magma',      glow: '#ff7b29', cols: ['#ea580c', '#f97316', '#fb923c', '#facc15', '#f97316', '#dc2626'] },
+    { name: 'Arctic Frost',    glow: '#a5f3fc', cols: ['#e0f2fe', '#bae6fd', '#7dd3fc', '#38bdf8', '#7dd3fc', '#bae6fd'] },
+    { name: 'Cyber Neon',      glow: '#ff4fd8', cols: ['#ff3ec8', '#ff3ec8', '#25ccf7', '#25ccf7', '#ffd447', '#ffd447'] }
+  ];
+
+  // --- DOM & Canvases ---
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const radar = document.getElementById('radar');
+  const rctx = radar.getContext('2d');
+  const previewCanvas = document.getElementById('skin-preview');
+  const pctx = previewCanvas.getContext('2d');
+  const overlayEl = document.getElementById('overlay');
+  const toastEl = document.getElementById('toast');
+
+  // --- Pre-render Iconic Slither.io Dark Hexagonal Floor Pattern ---
+  const hexPattern = (() => {
+    const r = 34;
+    const w = r * 3;
+    const h = Math.round(Math.sqrt(3) * r);
+    const off = document.createElement('canvas');
+    off.width = w;
+    off.height = h;
+    const g = off.getContext('2d');
+    g.fillStyle = '#151b22';
+    g.fillRect(0, 0, w, h);
+
+    const drawHex = (cx, cy) => {
+      g.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i;
+        const px = cx + (r - 2.2) * Math.cos(a);
+        const py = cy + (r - 2.2) * Math.sin(a);
+        if (i === 0) g.moveTo(px, py);
+        else g.lineTo(px, py);
+      }
+      g.closePath();
+      const grad = g.createLinearGradient(cx, cy - r, cx, cy + r);
+      grad.addColorStop(0, '#1e2731');
+      grad.addColorStop(1, '#171e26');
+      g.fillStyle = grad;
+      g.fill();
+      g.lineWidth = 1.4;
+      g.strokeStyle = '#10151b';
+      g.stroke();
+    };
+    drawHex(0, 0);
+    drawHex(w, 0);
+    drawHex(0, h);
+    drawHex(w, h);
+    drawHex(w * 0.5, h * 0.5);
+    return ctx.createPattern(off, 'repeat');
+  })();
+
+  // --- Procedural WebAudio SFX (clean Slither bloops & explosions) ---
+  let audioCtx = null, muted = false;
+  function initAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  }
+  function tone(f1, f2, dur, type = 'sine', vol = 0.08) {
+    if (muted || !audioCtx) return;
+    const t = audioCtx.currentTime;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f1, t);
+    if (f2 !== f1) o.frequency.exponentialRampToValueAtTime(Math.max(25, f2), t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(t); o.stop(t + dur);
+  }
+  const NOTES = [330, 370, 415, 494, 554, 659, 740, 831];
+  let noteStep = 0, lastBloopAt = 0;
+  function sfxPellet(big) {
+    const t = performance.now();
+    if (t - lastBloopAt < 45) return;
+    lastBloopAt = t;
+    const base = NOTES[noteStep++ % NOTES.length];
+    tone(base * (big ? 0.9 : 1.05), base * (big ? 1.55 : 1.35), big ? 0.12 : 0.07, 'sine', big ? 0.09 : 0.055);
+  }
+  function sfxKill() {
+    tone(260, 520, 0.14, 'triangle', 0.13);
+    setTimeout(() => tone(520, 880, 0.18, 'sine', 0.12), 70);
+  }
+  function sfxDie() {
+    tone(240, 48, 0.42, 'sawtooth', 0.16);
+    tone(140, 36, 0.45, 'triangle', 0.14);
+  }
+  function sfxVenom() {
+    tone(620, 210, 0.12, 'sawtooth', 0.08);
+  }
+  function sfxBossWarn() {
+    tone(190, 420, 0.22, 'sawtooth', 0.11);
+  }
+  function sfxMatador() {
+    tone(140, 65, 0.28, 'sawtooth', 0.18);
+    [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, f * 1.08, 0.14, 'triangle', 0.12), i * 50));
+  }
+  function sfxBossKill() {
+    tone(120, 40, 0.5, 'sawtooth', 0.2);
+    [392, 523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, f * 1.05, 0.24, 'triangle', 0.14), i * 80));
+  }
+  function sfxHurt() {
+    tone(280, 90, 0.2, 'square', 0.13);
+  }
+  window.toggleMute = () => {
+    muted = !muted;
+    document.getElementById('mute-btn').textContent = muted ? '🔇 Muted' : '🔊 SFX';
+  };
+
+  // --- Binary Frame Codec ---
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  function pack(op, fn) {
+    const b = new ArrayBuffer(256), dv = new DataView(b), u8 = new Uint8Array(b);
+    let o = 3;
+    const w = {
+      u8: v => { u8[o++] = v; return w; },
+      u16: v => { dv.setUint16(o, v, true); o += 2; return w; },
+      u32: v => { dv.setUint32(o, v, true); o += 4; return w; },
+      f32: v => { dv.setFloat32(o, v, true); o += 4; return w; },
+      str: s => { const d = enc.encode(s).slice(0, 255); u8[o++] = d.length; u8.set(d, o); o += d.length; return w; }
+    };
+    if (fn) fn(w);
+    dv.setUint16(0, o - 2, true);
+    u8[2] = op;
+    return u8.slice(0, o);
+  }
+  function reader(buf) {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const u8 = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    let o = 0;
+    return {
+      left: () => u8.length - o,
+      u8: () => u8[o++],
+      u16: () => { const v = dv.getUint16(o, true); o += 2; return v; },
+      i16: () => { const v = dv.getInt16(o, true); o += 2; return v; },
+      u32: () => { const v = dv.getUint32(o, true); o += 4; return v; },
+      u64: () => { const lo = dv.getUint32(o, true), hi = dv.getUint32(o + 4, true); o += 8; return lo + hi * 4294967296; },
+      f32: () => { const v = dv.getFloat32(o, true); o += 4; return v; },
+      str: () => { const n = u8[o++]; const s = dec.decode(u8.subarray(o, o + n)); o += n; return s; }
+    };
+  }
+
+  // --- Slither Math Helpers (exact match with server src/game.rs!) ---
+  function bodyRadius(len) {
+    return Math.min(34, 10.5 + 0.58 * Math.pow(Math.max(0, len - 10), 0.44));
+  }
+  function targetSegCount(len) {
+    return Math.min(260, Math.floor(14 + Math.max(0, len - 10) * 0.45));
+  }
+  function hash32(x) {
+    x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+    x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+    return (x ^ (x >>> 16)) >>> 0;
+  }
+
+  // --- Game State ---
+  let ws = null, connected = false, inGame = false, dead = false;
+  let mySkin = 0, myKills = 0, myPeakLen = 10, myLastLen = 10;
+  let my = {
+    id: 0, name: 'SlitherKing', x: 5000, y: 5000, rx: 5000, ry: 5000,
+    layer: 0, len: 10, dispLen: 10, angle: 0,
+    shield: false, boosting: false, king: false, trail: []
+  };
+  let onlineCount = 1, myRank = 1;
+  let hotspot = { x: 5000, y: 5000, r: 200 };
+  let kingPos = { id: 0, x: 0, y: 0, len: 0 };
+  let leaderboard = [];
+  let humanSnakes = new Map(); // id -> { id, x, y, len, skin, kills, bits, trail: [{x,y}] }
+  let botSnakes = new Map();   // id -> { id, name, x, y, tx, ty, angle, skin, len, trail: [{x,y}], deadUntil }
+  let namesMap = new Map();
+  let serverOrbs = [];         // [{ id, x, y, val, kind }]
+  let boss = { alive: false, level: 1, phase: 1, state: 0, hp: 0, maxHp: 1000, x: 5000, y: 5000, angle: 0, tx: 0, ty: 0, pts: [] };
+  let prevBossState = 0;
+  let bossShots = [];          // [{ isBoss, x, y }]
+  let bossZones = [];          // [{ x, y, r, pct }]
+  let screenShake = 0, lastVenomAt = 0;
+  let localOrbs = [];          // Client corpse orbs from killed bot snakes [{ id, x, y, r, color, tier, born }]
+  let suckingOrbs = [];        // Visual orbs flying smoothly into mouth [{ x, y, r, color, born }]
+  let particles = [];          // Explosion & boost trail sparkles
+  let floats = [];             // Subtle "+180" / "CUT OFF!" floating popups
+  const eatenAmbient = new Map(); // key -> respawnTimeMs
+  let localOrbSeq = 1;
+  let lastFrameNow = performance.now();
+  let cam = { x: 5000, y: 5000, zoom: 1.55 };
+  let toastTimer = null;
+  let moveSeq = 0, useSeq = 0, lastUseAt = 0, lastMoveSentAt = 0;
+  let boostHeld = false, boostServerState = false;
+  let lastMineHitAt = 0;
+
+  // Steering input
+  let mouseDx = 1, mouseDy = 0, mouseActive = true;
+  const keys = new Set();
+
+  function showToast(msg, borderColor = 'rgba(78, 242, 138, 0.65)') {
+    toastEl.textContent = msg;
+    toastEl.style.borderColor = borderColor;
+    toastEl.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
+  }
+
+  function addFloat(x, y, text, color = '#4ef28a', big = false) {
+    floats.push({ x, y, text, color, big, born: lastFrameNow });
+    if (floats.length > 24) floats.shift();
+  }
+
+  function burstParticles(x, y, color, count = 18) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 25 + Math.random() * 145;
+      particles.push({
+        x, y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd,
+        r: 2.5 + Math.random() * 4.5, color,
+        born: lastFrameNow, dur: 450 + Math.random() * 350
+      });
+    }
+    if (particles.length > 220) particles.splice(0, particles.length - 220);
+  }
+
+  function send(buf) {
+    if (ws && ws.readyState === 1) ws.send(buf);
+  }
+
+  // --- Skin Switcher ---
+  window.cycleSkin = (dir) => {
+    mySkin = (mySkin + dir + SKINS.length) % SKINS.length;
+    document.getElementById('skin-name').textContent = SKINS[mySkin].name;
+    if (connected) send(pack(C_UPGRADE, w => w.u8(mySkin)));
+  };
+
+  // --- Play / Respawn ---
+  window.playNow = () => {
+    initAudio();
+    const nick = (document.getElementById('nick-in').value || 'SlitherKing').trim().slice(0, 16) || 'SlitherKing';
+    my.name = nick;
+    if (!connected) {
+      connectServer(nick);
+    } else if (dead) {
+      dead = false;
+      inGame = true;
+      myKills = 0;
+      my.len = 10;
+      my.dispLen = 10;
+      my.trail = [];
+      my.shield = true;
+      localOrbs = [];
+      overlayEl.classList.add('hidden');
+      document.getElementById('death-recap').classList.remove('show');
+      setHudVisible(true);
+      send(pack(C_UPGRADE, w => w.u8(mySkin)));
+      send(pack(C_BUILD));
+    } else {
+      inGame = true;
+      overlayEl.classList.add('hidden');
+      setHudVisible(true);
+    }
+  };
+
+  function setHudVisible(vis) {
+    const d = vis ? 'block' : 'none';
+    document.getElementById('lb-panel').style.display = d;
+    document.getElementById('stats-hud').style.display = d;
+    document.getElementById('radar-wrap').style.display = vis ? 'flex' : 'none';
+    document.getElementById('util-bar').style.display = vis ? 'flex' : 'none';
+  }
+
+  function showDeathOverlay(cause, finalLen) {
+    dead = true;
+    inGame = false;
+    boostHeld = false;
+    setBoostState(false);
+    sfxDie();
+    const skin = SKINS[mySkin % SKINS.length];
+    for (let i = 0; i < my.trail.length; i += Math.max(1, Math.floor(my.trail.length / 18))) {
+      const pt = my.trail[i];
+      burstParticles(pt.x, pt.y, skin.cols[i % skin.cols.length], 5);
+    }
+    my.trail = [];
+    document.getElementById('dr-cause').textContent = cause;
+    document.getElementById('dr-len').textContent = Math.floor(finalLen);
+    document.getElementById('dr-sub').textContent = `Snakes eliminated: ${myKills} · Peak length: ${Math.floor(Math.max(myPeakLen, finalLen))}`;
+    document.getElementById('death-recap').classList.add('show');
+    document.getElementById('play-btn').textContent = 'Play Again';
+    setTimeout(() => {
+      if (dead) overlayEl.classList.remove('hidden');
+    }, 650);
+  }
+
+  function connectServer(name) {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => {
+      connected = true;
+      send(pack(C_HELLO, w => w.str(name)));
+    };
+    ws.onmessage = (e) => {
+      const u8 = new Uint8Array(e.data);
+      let off = 0;
+      while (off + 3 <= u8.length) {
+        const len = u8[off] | (u8[off + 1] << 8);
+        if (off + 2 + len > u8.length) break;
+        const op = u8[off + 2];
+        const body = u8.subarray(off + 3, off + 2 + len);
+        onMsg(op, body);
+        off += 2 + len;
+      }
+    };
+    ws.onclose = () => {
+      connected = false;
+      inGame = false;
+      document.getElementById('online-cnt').textContent = 'Reconnecting...';
+      overlayEl.classList.remove('hidden');
+      setHudVisible(false);
+    };
+  }
+
+  function onMsg(op, body) {
+    const r = reader(body);
+    if (op === S_WELCOME) {
+      my.id = r.u32();
+      r.u32(); // tick
+      my.x = my.rx = cam.x = r.f32();
+      my.y = my.ry = cam.y = r.f32();
+      my.name = r.str();
+      my.len = my.dispLen = 10;
+      my.trail = [];
+      myKills = 0;
+      myPeakLen = 10;
+      dead = false;
+      inGame = true;
+      overlayEl.classList.add('hidden');
+      document.getElementById('death-recap').classList.remove('show');
+      setHudVisible(true);
+      if (mySkin !== 0) send(pack(C_UPGRADE, w => w.u8(mySkin)));
+      showToast('SLITHER LIVE! Cut off rival snakes & feast on their orbs!');
+    } else if (op === S_HOTSPOT) {
+      r.u32();
+      hotspot.x = r.f32();
+      hotspot.y = r.f32();
+      hotspot.r = r.f32();
+    } else if (op === S_INFO) {
+      const id = r.u32();
+      namesMap.set(id, r.str());
+    } else if (op === S_STATE) {
+      r.u32();
+      const n = r.u16();
+      const tierMinLen = [18, 36, 96, 260, 720, 2100];
+      for (let i = 0; i < n; i++) {
+        const id = r.u32(), x = r.f32(), y = r.f32(), fl = r.u8();
+        if (id === my.id) continue;
+        const tier = fl & 7;
+        const isBoosting = (fl & 8) !== 0;
+        const minLen = tierMinLen[Math.min(5, tier)] || 18;
+        let b = botSnakes.get(id);
+        if (!b) {
+          const h = hash32(id * 2654435761);
+          const botLen = Math.max(minLen, 18 + (h % 65));
+          b = {
+            id, name: namesMap.get(id) || `Snake #${id}`,
+            x, y, tx: x, ty: y, angle: (h % 628) / 100,
+            skin: h % SKINS.length, len: botLen, layer: (fl >> 6) & 3,
+            boosting: isBoosting,
+            trail: [{ x, y }], deadUntil: 0, seenAt: lastFrameNow
+          };
+          botSnakes.set(id, b);
+        } else {
+          const dx = x - b.tx, dy = y - b.ty;
+          if (dx * dx + dy * dy > 1.5) b.angle = Math.atan2(dy, dx);
+          if (Math.hypot(x - b.x, y - b.y) > 120) {
+            b.x = x; b.y = y; b.trail = [{ x, y }];
+          }
+          b.tx = x; b.ty = y; b.layer = (fl >> 6) & 3;
+          b.boosting = isBoosting;
+          if (minLen > b.len) b.len = minLen;
+          b.seenAt = lastFrameNow;
+          if (!b.name || b.name.startsWith('Snake #')) {
+            const nm = namesMap.get(id);
+            if (nm) b.name = nm;
+          }
+        }
+      }
+    } else if (op === S_LEAVE) {
+      r.u32();
+      const n = r.u16();
+      for (let i = 0; i < n; i++) {
+        const id = r.u32();
+        botSnakes.delete(id);
+      }
+    } else if (op === S_TICK_END) {
+      r.u32(); r.u32();
+      my.x = r.f32();
+      my.y = r.f32();
+      r.u8(); // flags
+      my.layer = r.u8();
+    } else if (op === S_RESULT) {
+      r.u32();
+      const outcome = r.u16();
+      r.u64();
+      const bonuses = [3, 8, 20, 55, 180, 600];
+      const gain = bonuses[Math.min(5, outcome)] || 3;
+      my.len = Math.min(50000, my.len + gain);
+      myPeakLen = Math.max(myPeakLen, my.len);
+      if (outcome >= 2) {
+        addFloat(my.rx, my.ry - 26, `+${gain} JACKPOT ORB!`, '#ffd447', outcome >= 4);
+        sfxPellet(true);
+      }
+    } else if (op === S_VORTEX_STATE) {
+      kingPos.id = r.u32(); kingPos.x = r.f32(); kingPos.y = r.f32(); kingPos.len = r.f32();
+      const ns = r.u8();
+      const nextHumans = new Map();
+      for (let i = 0; i < ns; i++) {
+        const id = r.u32(), x = r.f32(), y = r.f32(), len = r.f32();
+        const skin = r.u16(), kills = r.u16(), bits = r.u8(), npts = r.u8();
+        const pts = [];
+        for (let k = 0; k < npts; k++) {
+          const dx = r.i16(), dy = r.i16();
+          pts.push({ x: x + dx, y: y + dy });
+        }
+        if (id === my.id) {
+          my.len = len;
+          myPeakLen = Math.max(myPeakLen, len);
+          my.shield = (bits & 1) !== 0;
+          my.boosting = (bits & 2) !== 0;
+          my.king = (bits & 4) !== 0;
+          const srvDead = (bits & 8) !== 0;
+          if (srvDead && !dead && inGame) {
+            showDeathOverlay('YOU WERE CUT OFF!', Math.max(myLastLen, len));
+          }
+          if (!srvDead) myLastLen = len;
+        } else {
+          nextHumans.set(id, { id, name: namesMap.get(id) || `Player #${id}`, x, y, len, skin, kills, bits, pts });
+        }
+      }
+      humanSnakes = nextHumans;
+      const ax = r.f32(), ay = r.f32();
+      const no = r.u8();
+      const orbs = [];
+      for (let i = 0; i < no; i++) {
+        orbs.push({ id: r.u32(), x: ax + r.i16(), y: ay + r.i16(), val: r.u16(), kind: r.u8() });
+      }
+      serverOrbs = orbs;
+      if (r.left() >= 1) {
+        const bAlive = r.u8() !== 0;
+        boss.alive = bAlive;
+        if (bAlive) {
+          boss.level = r.u8();
+          boss.phase = r.u8();
+          boss.state = r.u8();
+          boss.hp = r.u16();
+          boss.maxHp = r.u16();
+          boss.x = r.f32();
+          boss.y = r.f32();
+          boss.angle = r.f32();
+          boss.tx = boss.x + r.i16();
+          boss.ty = boss.y + r.i16();
+          const bp = r.u8();
+          const pts = [];
+          for (let k = 0; k < bp; k++) {
+            const dx = r.i16(), dy = r.i16();
+            pts.push({ x: boss.x + dx, y: boss.y + dy });
+          }
+          boss.pts = pts;
+          if (boss.state === 1 && prevBossState !== 1 && Math.hypot(boss.x - my.rx, boss.y - my.ry) < 950) {
+            sfxBossWarn();
+          }
+          prevBossState = boss.state;
+        } else {
+          boss.pts = [];
+          prevBossState = 0;
+        }
+        const nsh = r.left() >= 1 ? r.u8() : 0;
+        const shots = [];
+        for (let i = 0; i < nsh; i++) {
+          shots.push({ isBoss: r.u8() !== 0, x: ax + r.i16(), y: ay + r.i16() });
+        }
+        bossShots = shots;
+        const nzn = r.left() >= 1 ? r.u8() : 0;
+        const zones = [];
+        for (let i = 0; i < nzn; i++) {
+          zones.push({ x: ax + r.i16(), y: ay + r.i16(), r: r.u8(), pct: r.u8() });
+        }
+        bossZones = zones;
+      }
+    } else if (op === S_LEADERBOARD) {
+      onlineCount = r.u32();
+      const n = r.u8();
+      const rows = [];
+      for (let i = 0; i < n; i++) {
+        rows.push({ id: r.u32(), len: r.u32(), kills: r.u16(), skin: r.u16(), name: r.str() });
+      }
+      leaderboard = rows;
+      updateLeaderboardUI();
+    } else if (op === S_EVENT) {
+      const kind = r.u8(), actor = r.u32(), target = r.u32(), amt = r.u64();
+      const extra = r.u8();
+      if (kind === EV_ORB_PICKUP) {
+        const gain = Number(amt) || 0;
+        my.len = Math.min(50000, my.len + gain);
+        myPeakLen = Math.max(myPeakLen, my.len);
+        sfxPellet(gain >= 8);
+        if (gain >= 8) addFloat(my.rx, my.ry - 22, `+${gain}`, '#ffd447', gain >= 20);
+      } else if (kind === EV_DEVOUR_WIN) {
+        myKills++;
+        sfxKill();
+        showToast(`🔥 CUT OFF ${namesMap.get(target) || '#' + target}! Feast on their orbs!`, '#ffd447');
+      } else if (kind === EV_DEVOURED) {
+        if (!dead) {
+          const killer = actor ? (namesMap.get(actor) || `Snake #${actor}`) : null;
+          showDeathOverlay(killer ? `CUT OFF BY ${killer.toUpperCase()}!` : 'YOU WERE CRUSHED!', amt || myLastLen);
+        }
+      } else if (kind === EV_BOSS_HIT) {
+        if (extra === 2) {
+          screenShake = Math.max(screenShake, 16);
+          sfxMatador();
+          burstParticles(boss.x, boss.y, '#ffd447', 34);
+          addFloat(boss.x, boss.y - 34, `⚡ MATADOR STUN! -${amt} HP`, '#ffd447', true);
+          showToast(`⚡ MATADOR STUN! Boss stunned for 2.6s — 2× VENOM DAMAGE!`, '#ffd447');
+        } else if (extra === 1) {
+          screenShake = Math.max(screenShake, 7);
+          sfxPellet(true);
+          burstParticles(boss.x, boss.y, '#35e8ff', 14);
+          addFloat(boss.x, boss.y - 24, `CRIT -${amt}!`, '#35e8ff', true);
+        } else if (extra === 0) {
+          sfxPellet(false);
+          addFloat(boss.x, boss.y - 20, `-${amt}`, '#ff9f43', false);
+        } else if (extra === 3) {
+          screenShake = Math.max(screenShake, 12);
+          sfxHurt();
+          burstParticles(my.rx, my.ry, '#ff4757', 16);
+          addFloat(my.rx, my.ry - 24, `VENOM HIT -${amt}%!`, '#ff4757', true);
+        }
+      } else if (kind === EV_BOSS_KILL) {
+        myKills += 3;
+        screenShake = 24;
+        sfxBossKill();
+        burstParticles(boss.x, boss.y, '#ffd447', 50);
+        showToast(`🐉 APEX LEVIATHAN LV.${amt} SLAIN! FEAST ON THE MYTHIC ORBS!`, '#ffd447');
+      }
+    } else if (op === S_PA) {
+      r.u8();
+      const txt = r.str();
+      showToast(txt, '#ffd447');
+    } else if (op === S_PROFILE) {
+      r.u64(); r.u64(); r.u64(); // cash, unbanked, stolen
+      r.u8(); r.u16(); r.u16();  // unlocked_layers, snatches, busts
+      if (r.left() >= 7) {
+        const len = r.f32();
+        const kills = r.u16();
+        const bits = r.u8();
+        my.len = len;
+        myPeakLen = Math.max(myPeakLen, len);
+        myKills = Math.max(myKills, kills);
+        my.shield = (bits & 1) !== 0;
+        my.boosting = (bits & 2) !== 0;
+        my.king = (bits & 4) !== 0;
+        const srvDead = (bits & 8) !== 0;
+        if (srvDead && !dead && inGame) {
+          showDeathOverlay('YOU WERE CUT OFF!', Math.max(myLastLen, len));
+        }
+        if (!srvDead) myLastLen = len;
+      }
+    } else if (op === S_CHAT || op === S_REJECT) {
+      // acknowledged cleanly
+    }
+  }
+
+  function updateLeaderboardUI() {
+    document.getElementById('online-cnt').textContent = `${onlineCount.toLocaleString()} live`;
+    // Merge human leaderboard with top visible live bots so the Top 10 always feels alive like real Slither.io
+    const merged = [];
+    const seen = new Set();
+    const myShownLen = Math.floor(my.dispLen);
+    for (const row of leaderboard) {
+      seen.add(row.id);
+      merged.push(row.id === my.id ? { ...row, len: myShownLen } : row);
+    }
+    for (const [, b] of botSnakes) {
+      if (seen.has(b.id) || lastFrameNow < b.deadUntil) continue;
+      merged.push({ id: b.id, len: Math.floor(b.len), kills: 0, skin: b.skin, name: b.name });
+    }
+    if (inGame && !dead && !seen.has(my.id)) {
+      merged.push({ id: my.id, len: myShownLen, kills: myKills, skin: mySkin, name: my.name });
+    }
+    merged.sort((a, b) => b.len - a.len);
+    const myIdx = merged.findIndex(r => r.id === my.id);
+    myRank = myIdx >= 0 ? myIdx + 1 : Math.min(onlineCount, 12);
+
+    const top10 = merged.slice(0, 10);
+    const html = top10.map((r, i) => {
+      const cls = `lb-row${r.id === my.id ? ' me' : ''}${i === 0 ? ' top1' : ''}`;
+      return `<div class="${cls}"><span class="lb-rk">#${i + 1}</span><span class="lb-nm">${esc(r.name)}</span><span class="lb-ln">${r.len}</span></div>`;
+    }).join('');
+    document.getElementById('lb-list').innerHTML = html;
+    document.getElementById('hud-rank').textContent = myRank;
+    document.getElementById('hud-total').textContent = Math.max(onlineCount, merged.length);
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  // --- Controls: Authentic 360° Slither.io Mouse Steering + Optional WASD + Hold Boost ---
+  function setBoostState(on) {
+    const canBoost = on && inGame && !dead && my.len > 15;
+    if (canBoost !== boostServerState) {
+      boostServerState = canBoost;
+      send(pack(C_PULSE, w => w.u8(canBoost ? 1 : 0)));
+    }
+    const pill = document.getElementById('boost-pill');
+    if (canBoost) {
+      pill.classList.add('on');
+      pill.textContent = '⚡ BOOSTING — VACUUM & SHARP TURN!';
+    } else {
+      pill.classList.remove('on');
+      pill.textContent = my.len <= 15 ? 'RMB / E VENOM STRIKE · EAT TO BOOST (15+)' : '⚡ LMB/SPACE BOOST · RMB/E VENOM STRIKE';
+    }
+  }
+
+  function fireVenom() {
+    if (!inGame || dead) return;
+    const now = performance.now();
+    if (now - lastVenomAt < 800) return;
+    lastVenomAt = now;
+    initAudio();
+    const dx = mouseActive && Math.hypot(mouseDx, mouseDy) > 8 ? mouseDx : Math.cos(my.angle);
+    const dy = mouseActive && Math.hypot(mouseDx, mouseDy) > 8 ? mouseDy : Math.sin(my.angle);
+    send(pack(C_FIRE_BOMB, w => w.f32(dx).f32(dy)));
+    sfxVenom();
+  }
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mouseDx = e.clientX - rect.width * 0.5;
+    mouseDy = e.clientY - rect.height * 0.5;
+    mouseActive = true;
+  });
+  canvas.addEventListener('mousedown', (e) => {
+    if (!inGame || dead) return;
+    initAudio();
+    if (e.button === 0) boostHeld = true;
+    else if (e.button === 2) fireVenom();
+  });
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) boostHeld = false;
+  });
+  canvas.addEventListener('touchstart', (e) => {
+    if (!inGame || dead) return;
+    initAudio();
+    const t = e.touches[0];
+    if (t) {
+      mouseDx = t.clientX - innerWidth * 0.5;
+      mouseDy = t.clientY - innerHeight * 0.5;
+      mouseActive = true;
+    }
+    if (e.touches.length >= 2) boostHeld = true;
+  }, { passive: true });
+  canvas.addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    if (t) {
+      mouseDx = t.clientX - innerWidth * 0.5;
+      mouseDy = t.clientY - innerHeight * 0.5;
+      mouseActive = true;
+    }
+  }, { passive: true });
+  window.addEventListener('touchend', () => { boostHeld = false; });
+
+  window.addEventListener('keydown', (e) => {
+    if (document.activeElement && document.activeElement.tagName === 'INPUT') {
+      if (e.key === 'Enter') playNow();
+      return;
+    }
+    const k = e.key.toLowerCase();
+    if (k === ' ') {
+      e.preventDefault();
+      if (!inGame || dead) { playNow(); return; }
+      boostHeld = true;
+    } else if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+      keys.add(k);
+      mouseActive = false;
+    } else if (k === 'e' || k === 'q') {
+      fireVenom();
+    } else if (k === 'm') {
+      toggleMute();
+    } else if (k >= '0' && k <= '3' && inGame) {
+      send(pack(C_LAYER, w => w.u32(++moveSeq).u8(Number(k))));
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    const k = e.key.toLowerCase();
+    if (k === ' ') boostHeld = false;
+    keys.delete(k);
+  });
+
+  // --- Deterministic Ambient Slither Firefly Pellets (Chunk-based, zero lag!) ---
+  const PELLET_CHUNK = 180;
+  const PELLET_COLORS = ['#ff5e7e', '#ffd447', '#4ef28a', '#35e8ff', '#b47cff', '#ff9f43', '#54a0ff', '#ff7eb6'];
+  function getChunkPellets(cx, cy) {
+    const base = hash32(cx * 73856093 ^ cy * 19349663 ^ 0x5117EA);
+    const count = 4 + (base % 4); // 4..7 glowing firefly pellets per 180x180 chunk
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const h = hash32(base ^ Math.imul(i + 1, 0x9e3779b1));
+      const px = cx * PELLET_CHUNK + 14 + (h % (PELLET_CHUNK - 28));
+      const py = cy * PELLET_CHUNK + 14 + ((h >>> 8) % (PELLET_CHUNK - 28));
+      if (px < 45 || px > WORLD - 45 || py < 45 || py > WORLD - 45) continue;
+      // Don't spawn inside VIP solid blocks
+      const m = cellMask(Math.floor(px / CELL), Math.floor(py / CELL));
+      if ((m & 1) === 0) continue;
+      const big = ((h >>> 16) % 9) === 0;
+      out.push({
+        key: `${cx},${cy},${i}`,
+        x: px, y: py,
+        r: big ? 6.2 : 3.6 + ((h >>> 20) % 18) * 0.08,
+        big,
+        color: PELLET_COLORS[(h >>> 24) % PELLET_COLORS.length],
+        phase: (h & 1023) * 0.01
+      });
+    }
+    return out;
+  }
+
+  // --- Simulation Step (60 FPS smooth spline + bot snake trails + cut-off collision!) ---
+  function stepClient(now, dt) {
+    lastFrameNow = now;
+
+    // Update animated skin preview on menu
+    if (!overlayEl.classList.contains('hidden')) {
+      renderSkinPreview(now);
+    }
+
+    if (!inGame || dead) {
+      // Gentle idle camera drift on menu
+      cam.x = 5000 + Math.cos(now * 0.00018) * 600;
+      cam.y = 5000 + Math.sin(now * 0.00014) * 600;
+      cam.zoom = 1.45;
+      return;
+    }
+
+    // 1. Smoothly interpolate head to authoritative server position
+    const lerp = Math.min(1, dt * 16);
+    my.rx += (my.x - my.rx) * lerp;
+    my.ry += (my.y - my.ry) * lerp;
+    my.dispLen += (my.len - my.dispLen) * Math.min(1, dt * 8);
+
+    // 2. Smooth 360° Slither angular steering
+    let desiredAngle = my.angle;
+    let hasInput = false;
+    let kx = 0, ky = 0;
+    if (keys.has('w') || keys.has('arrowup')) ky -= 1;
+    if (keys.has('s') || keys.has('arrowdown')) ky += 1;
+    if (keys.has('a') || keys.has('arrowleft')) kx -= 1;
+    if (keys.has('d') || keys.has('arrowright')) kx += 1;
+    if (kx !== 0 || ky !== 0) {
+      desiredAngle = Math.atan2(ky, kx);
+      hasInput = true;
+    } else if (mouseActive && Math.hypot(mouseDx, mouseDy) > 10) {
+      desiredAngle = Math.atan2(mouseDy, mouseDx);
+      hasInput = true;
+    }
+    if (hasInput) {
+      let diff = desiredAngle - my.angle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const maxTurn = (boostServerState ? 5.8 : 4.2) * dt;
+      if (Math.abs(diff) <= maxTurn) my.angle = desiredAngle;
+      else my.angle += Math.sign(diff) * maxTurn;
+    }
+
+    // Send C_MOVE at 20 Hz + boost state + auto C_USE while boosting!
+    setBoostState(boostHeld);
+    if (now - lastMoveSentAt >= 48) {
+      lastMoveSentAt = now;
+      send(pack(C_MOVE, w => w.u32(++moveSeq).f32(Math.cos(my.angle)).f32(Math.sin(my.angle))));
+    }
+    if (boostServerState && now - lastUseAt >= 1050) {
+      lastUseAt = now;
+      send(pack(C_USE, w => w.u32(++useSeq)));
+    }
+
+    // 3. Maintain buttery-smooth high-resolution local spline for MY snake
+    const segStep = Math.max(4.0, bodyRadius(my.dispLen) * 0.44);
+    const wantSegs = targetSegCount(my.dispLen);
+    if (my.trail.length === 0) {
+      for (let i = 0; i < wantSegs; i++) {
+        my.trail.push({
+          x: my.rx - Math.cos(my.angle) * i * segStep,
+          y: my.ry - Math.sin(my.angle) * i * segStep
+        });
+      }
+    } else {
+      my.trail[0].x = my.rx;
+      my.trail[0].y = my.ry;
+      for (let i = 1; i < my.trail.length; i++) {
+        const prev = my.trail[i - 1];
+        const cur = my.trail[i];
+        const dx = cur.x - prev.x, dy = cur.y - prev.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.001) {
+          cur.x = prev.x + (dx / d) * segStep;
+          cur.y = prev.y + (dy / d) * segStep;
+        }
+      }
+      while (my.trail.length < wantSegs) {
+        const tail = my.trail[my.trail.length - 1];
+        const prev = my.trail.length >= 2 ? my.trail[my.trail.length - 2] : null;
+        let tx = -Math.cos(my.angle), ty = -Math.sin(my.angle);
+        if (prev) {
+          const dx = tail.x - prev.x, dy = tail.y - prev.y, d = Math.hypot(dx, dy);
+          if (d > 0.01) { tx = dx / d; ty = dy / d; }
+        }
+        my.trail.push({ x: tail.x + tx * segStep, y: tail.y + ty * segStep });
+      }
+      while (my.trail.length > wantSegs) my.trail.pop();
+    }
+
+    // Boost trail sparkles
+    if (boostServerState && my.trail.length > 2 && Math.random() < 0.45) {
+      const tail = my.trail[my.trail.length - 1];
+      const sk = SKINS[mySkin % SKINS.length];
+      particles.push({
+        x: tail.x + (Math.random() - 0.5) * 10,
+        y: tail.y + (Math.random() - 0.5) * 10,
+        vx: (Math.random() - 0.5) * 20, vy: (Math.random() - 0.5) * 20,
+        r: 2.5 + Math.random() * 2.5, color: sk.glow, born: now, dur: 380
+      });
+    }
+
+    // 4. Advance all visible live Bot Snakes & build their smooth Slither bodies!
+    const myR = bodyRadius(my.dispLen);
+    for (const [id, b] of botSnakes) {
+      if (now - b.seenAt > 6000) {
+        botSnakes.delete(id);
+        continue;
+      }
+      b.x += (b.tx - b.x) * Math.min(1, dt * 12);
+      b.y += (b.ty - b.y) * Math.min(1, dt * 12);
+      if (now < b.deadUntil) continue;
+      const bR = bodyRadius(b.len);
+      const bStep = Math.max(4.4, bR * 0.46);
+      const bSegs = Math.min(54, targetSegCount(b.len));
+      if (b.trail.length < 2) {
+        b.trail = [];
+        for (let i = 0; i < bSegs; i++) {
+          b.trail.push({
+            x: b.x - Math.cos(b.angle) * i * bStep,
+            y: b.y - Math.sin(b.angle) * i * bStep
+          });
+        }
+      } else {
+        b.trail[0].x = b.x;
+        b.trail[0].y = b.y;
+        for (let i = 1; i < b.trail.length; i++) {
+          const prev = b.trail[i - 1], cur = b.trail[i];
+          const dx = cur.x - prev.x, dy = cur.y - prev.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 0.001) {
+            cur.x = prev.x + (dx / d) * bStep;
+            cur.y = prev.y + (dy / d) * bStep;
+          }
+        }
+        while (b.trail.length < bSegs) {
+          const tail = b.trail[b.trail.length - 1];
+          const prev = b.trail.length >= 2 ? b.trail[b.trail.length - 2] : null;
+          let tx = -Math.cos(b.angle), ty = -Math.sin(b.angle);
+          if (prev) {
+            const dx = tail.x - prev.x, dy = tail.y - prev.y, d = Math.hypot(dx, dy);
+            if (d > 0.01) { tx = dx / d; ty = dy / d; }
+          }
+          b.trail.push({ x: tail.x + tx * bStep, y: tail.y + ty * bStep });
+        }
+      }
+
+      // Skip bot collision if on different layer or bot is actually a synced human snake
+      if (b.layer !== my.layer || humanSnakes.has(id)) continue;
+
+      // A) Did BOT's head run into MY body segments (index >= 3)? -> BOT DIES & EXPLODES INTO CORPSES!
+      let botKilled = false;
+      const cutHitR = myR + bR * 0.55;
+      const cutHitR2 = cutHitR * cutHitR;
+      for (let i = 3; i < my.trail.length; i++) {
+        const pt = my.trail[i];
+        const dx = b.x - pt.x, dy = b.y - pt.y;
+        if (dx * dx + dy * dy <= cutHitR2) {
+          botKilled = true;
+          break;
+        }
+      }
+      if (botKilled) {
+        b.deadUntil = now + 4500;
+        myKills++;
+        sfxKill();
+        const sk = SKINS[b.skin % SKINS.length];
+        const dropCount = Math.min(24, Math.max(8, Math.floor(b.trail.length * 0.55)));
+        for (let k = 0; k < dropCount; k++) {
+          const idx = Math.floor((k * b.trail.length) / dropCount);
+          const pt = b.trail[Math.min(idx, b.trail.length - 1)];
+          localOrbs.push({
+            id: localOrbSeq++,
+            x: pt.x + (Math.random() - 0.5) * 14,
+            y: pt.y + (Math.random() - 0.5) * 14,
+            r: 7.5 + Math.random() * 2.5,
+            color: sk.cols[k % sk.cols.length],
+            tier: b.len > 55 ? 2 : 1,
+            born: now
+          });
+        }
+        if (localOrbs.length > 180) localOrbs.splice(0, localOrbs.length - 180);
+        burstParticles(b.x, b.y, sk.glow, 22);
+        addFloat(b.x, b.y - 18, `CUT OFF ${b.name}!`, '#ffd447', true);
+        b.trail = [];
+        continue;
+      }
+
+      // B) Did MY head crash into BOT's body segments (while unshielded)? -> I DIE!
+      if (!my.shield && now - lastMineHitAt > 1200) {
+        const myHitR = bR + myR * 0.45;
+        const myHitR2 = myHitR * myHitR;
+        for (let i = 2; i < b.trail.length; i++) {
+          const pt = b.trail[i];
+          const dx = my.rx - pt.x, dy = my.ry - pt.y;
+          if (dx * dx + dy * dy <= myHitR2) {
+            lastMineHitAt = now;
+            send(pack(C_MINE_HIT));
+            showDeathOverlay(`YOU CRASHED INTO ${b.name.toUpperCase()}!`, my.len);
+            return;
+          }
+        }
+      }
+    }
+
+    // 5. World Red Boundary Wall Death (exact Slither.io edge death!)
+    if (!my.shield && now - lastMineHitAt > 1200) {
+      if (my.rx <= 22 || my.rx >= WORLD - 22 || my.ry <= 22 || my.ry >= WORLD - 22) {
+        lastMineHitAt = now;
+        send(pack(C_MINE_HIT));
+        showDeathOverlay('YOU HIT THE ARENA WALL!', my.len);
+        return;
+      }
+    }
+
+    // 6. Eat Ambient Firefly Pellets + Local Bot Corpse Orbs with Smooth Magnetic Suction!
+    const pullR = myR + (boostServerState ? 78 : 38);
+    const eatR = myR + 15;
+    const minCx = Math.max(0, Math.floor((my.rx - pullR - 40) / PELLET_CHUNK));
+    const maxCx = Math.min(Math.floor(WORLD / PELLET_CHUNK), Math.floor((my.rx + pullR + 40) / PELLET_CHUNK));
+    const minCy = Math.max(0, Math.floor((my.ry - pullR - 40) / PELLET_CHUNK));
+    const maxCy = Math.min(Math.floor(WORLD / PELLET_CHUNK), Math.floor((my.ry + pullR + 40) / PELLET_CHUNK));
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        for (const p of getChunkPellets(cx, cy)) {
+          const resp = eatenAmbient.get(p.key);
+          if (resp && now < resp) continue;
+          const d = Math.hypot(my.rx - p.x, my.ry - p.y);
+          if (d <= pullR) {
+            eatenAmbient.set(p.key, now + 18000);
+            suckingOrbs.push({ x: p.x, y: p.y, r: p.r, color: p.color, born: now });
+            send(pack(C_EAT_PROP, w => w.u8(0)));
+            sfxPellet(p.big);
+          }
+        }
+      }
+    }
+
+    // Local Bot Corpse Orbs (glowing trail from snakes you cut off!)
+    for (let i = localOrbs.length - 1; i >= 0; i--) {
+      const o = localOrbs[i];
+      if (now - o.born > 28000) { localOrbs.splice(i, 1); continue; }
+      const dx = my.rx - o.x, dy = my.ry - o.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= eatR) {
+        localOrbs.splice(i, 1);
+        send(pack(C_EAT_PROP, w => w.u8(o.tier)));
+        sfxPellet(true);
+      } else if (d <= pullR + 16 && d > 1) {
+        const spd = (boostServerState ? 380 : 210) * dt;
+        o.x += (dx / d) * spd;
+        o.y += (dy / d) * spd;
+      }
+    }
+
+    // Update sucking visual orbs flying into snake mouth
+    for (let i = suckingOrbs.length - 1; i >= 0; i--) {
+      const s = suckingOrbs[i];
+      const t = Math.max(0, (now - s.born) / 160);
+      if (t >= 1) { suckingOrbs.splice(i, 1); continue; }
+      s.x += (my.rx - s.x) * Math.min(1, dt * 22);
+      s.y += (my.ry - s.y) * Math.min(1, dt * 22);
+    }
+
+    // Update particles & floating texts
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      if (now - p.born >= p.dur) { particles.splice(i, 1); continue; }
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.vx *= 0.92; p.vy *= 0.92;
+    }
+    for (let i = floats.length - 1; i >= 0; i--) {
+      if (now - floats[i].born > 1100) floats.splice(i, 1);
+    }
+
+    // 7. Smooth Dynamic Slither.io Camera Zoom (tight when small, gracefully pulls back as you grow huge!)
+    const targetZoom = Math.max(0.78, Math.min(1.62, 1.62 - Math.log10(Math.max(10, my.dispLen) / 10) * 0.34)) * (boostServerState ? 0.95 : 1.0);
+    cam.x += (my.rx - cam.x) * Math.min(1, dt * 10);
+    cam.y += (my.ry - cam.y) * Math.min(1, dt * 10);
+    cam.zoom += (targetZoom - cam.zoom) * Math.min(1, dt * 4);
+
+    // Update minimal bottom-left HUD & keep leaderboard frame-locked with displayed length
+    const shownLen = Math.floor(my.dispLen);
+    document.getElementById('hud-len').textContent = shownLen;
+    document.getElementById('hud-kills').textContent = myKills;
+    if (shownLen !== lastShownLen || now - lastLbRefreshAt >= 400) {
+      lastShownLen = shownLen;
+      lastLbRefreshAt = now;
+      updateLeaderboardUI();
+    }
+  }
+  let lastLbRefreshAt = 0, lastShownLen = -1;
+
+  // --- Snake Renderer (100% Authentic Glossy Slither.io Overlapping Scales + Googly Eyes!) ---
+  function drawSnake(pts, radius, skinIdx, angle, name, boosting, shielded, isKing, now) {
+    if (!pts || pts.length === 0) return;
+    const sk = SKINS[skinIdx % SKINS.length];
+    const n = pts.length;
+
+    ctx.save();
+    if (shielded) {
+      ctx.globalAlpha = 0.65 + 0.3 * Math.sin(now * 0.018);
+    }
+
+    // 1. Soft drop shadow underneath the snake
+    ctx.beginPath();
+    for (let i = n - 1; i >= 0; i--) {
+      const p = pts[i];
+      if (i === n - 1) ctx.moveTo(p.x, p.y + radius * 0.38);
+      else ctx.lineTo(p.x, p.y + radius * 0.38);
+    }
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = radius * 2.02;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.stroke();
+
+    // 2. Boost Outer Neon Halo (when holding boost!)
+    if (boosting) {
+      ctx.beginPath();
+      for (let i = n - 1; i >= 0; i--) {
+        const p = pts[i];
+        if (i === n - 1) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      ctx.lineWidth = radius * 2.75;
+      ctx.strokeStyle = sk.glow;
+      ctx.globalAlpha = shielded ? 0.16 : 0.24;
+      ctx.stroke();
+      ctx.globalAlpha = shielded ? (0.65 + 0.3 * Math.sin(now * 0.018)) : 1;
+    }
+
+    // 3. Draw overlapping glossy circular scales TAIL-TO-HEAD (head sits on top!)
+    for (let i = n - 1; i >= 0; i--) {
+      const p = pts[i];
+      // Smooth organic quadratic tail taper over final 6 segments (zero pinched nub)
+      const tailIdx = i - (n - 6);
+      const tailT = tailIdx > 0 ? tailIdx / 6 : 0;
+      const tailScale = 1 - 0.42 * tailT * tailT;
+      const segR = radius * tailScale;
+      const baseCol = sk.cols[i % sk.cols.length];
+
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, segR, 0, Math.PI * 2);
+      ctx.fillStyle = baseCol;
+      ctx.fill();
+
+      // Subtle glossy highlight + depth bevel (exact Slither.io plush look!)
+      const hl = ctx.createRadialGradient(
+        p.x - segR * 0.28, p.y - segR * 0.28, segR * 0.08,
+        p.x, p.y, segR
+      );
+      if (boosting) {
+        const wave = 0.5 + 0.5 * Math.sin(i * 0.55 - now * 0.022);
+        hl.addColorStop(0, `rgba(255, 255, 255, ${(0.35 + wave * 0.42).toFixed(2)})`);
+        hl.addColorStop(0.55, `rgba(255, 255, 255, ${(wave * 0.14).toFixed(2)})`);
+        hl.addColorStop(1, 'rgba(0, 0, 0, 0.24)');
+      } else {
+        hl.addColorStop(0, 'rgba(255, 255, 255, 0.34)');
+        hl.addColorStop(0.55, 'rgba(255, 255, 255, 0.03)');
+        hl.addColorStop(1, 'rgba(0, 0, 0, 0.28)');
+      }
+      ctx.fillStyle = hl;
+      ctx.fill();
+    }
+
+    // 4. Cute Slither.io Googly Eyes on the Head tracking steering angle!
+    const head = pts[0];
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const eyeFwd = radius * 0.36;
+    const eyeSide = radius * 0.48;
+    const eyeR = Math.max(3.6, radius * 0.34);
+    const pupilR = eyeR * 0.55;
+    const pupilShift = eyeR * 0.34;
+
+    for (const side of [-1, 1]) {
+      const ex = head.x + cos * eyeFwd - sin * (eyeSide * side);
+      const ey = head.y + sin * eyeFwd + cos * (eyeSide * side);
+      ctx.beginPath();
+      ctx.arc(ex, ey, eyeR, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = 'rgba(0,0,0,0.32)';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(ex + cos * pupilShift, ey + sin * pupilShift, pupilR, 0, Math.PI * 2);
+      ctx.fillStyle = '#11161d';
+      ctx.fill();
+
+      // Tiny specular eye twinkle
+      ctx.beginPath();
+      ctx.arc(ex + cos * (pupilShift * 0.5) - eyeR * 0.16, ey + sin * (pupilShift * 0.5) - eyeR * 0.16, pupilR * 0.3, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fill();
+    }
+
+    // 5. #1 Slither King Crown
+    if (isKing) {
+      ctx.save();
+      ctx.translate(head.x, head.y - radius - 10);
+      ctx.fillStyle = '#ffd447';
+      ctx.strokeStyle = '#7c4d00';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-9, 5); ctx.lineTo(-10, -5); ctx.lineTo(-4, 0);
+      ctx.lineTo(0, -8); ctx.lineTo(4, 0); ctx.lineTo(10, -5); ctx.lineTo(9, 5);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+
+    // 6. Clean floating nickname
+    if (name) {
+      ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+      ctx.fillText(name, head.x + 1, head.y - radius - (isKing ? 22 : 9));
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.fillText(name, head.x, head.y - radius - (isKing ? 23 : 10));
+    }
+
+    ctx.restore();
+  }
+
+  // --- Animated Title Screen Skin Preview (2x Retina crisp) ---
+  function renderSkinPreview(now) {
+    const w = 270, h = 64;
+    pctx.setTransform(2, 0, 0, 2, 0, 0);
+    pctx.clearRect(0, 0, w, h);
+    const sk = SKINS[mySkin % SKINS.length];
+    const segs = 22, r = 13;
+    const pts = [];
+    for (let i = 0; i < segs; i++) {
+      const x = 232 - i * 9.5;
+      const y = h * 0.5 + Math.sin(now * 0.005 - i * 0.36) * 11;
+      pts.push({ x, y });
+    }
+    for (let i = segs - 1; i >= 0; i--) {
+      const p = pts[i];
+      const tailIdx = i - (segs - 6);
+      const tailT = tailIdx > 0 ? tailIdx / 6 : 0;
+      const sr = r * (1 - 0.42 * tailT * tailT);
+      pctx.beginPath();
+      pctx.arc(p.x, p.y, sr, 0, Math.PI * 2);
+      pctx.fillStyle = sk.cols[i % sk.cols.length];
+      pctx.fill();
+      const grad = pctx.createRadialGradient(p.x - sr * 0.3, p.y - sr * 0.3, 1, p.x, p.y, sr);
+      grad.addColorStop(0, 'rgba(255,255,255,0.36)');
+      grad.addColorStop(1, 'rgba(0,0,0,0.26)');
+      pctx.fillStyle = grad;
+      pctx.fill();
+    }
+    // Preview googly eyes
+    const hd = pts[0];
+    for (const s of [-1, 1]) {
+      pctx.beginPath();
+      pctx.arc(hd.x + 5, hd.y + s * 6, 4.4, 0, Math.PI * 2);
+      pctx.fillStyle = '#fff'; pctx.fill();
+      pctx.beginPath();
+      pctx.arc(hd.x + 6.6, hd.y + s * 6, 2.3, 0, Math.PI * 2);
+      pctx.fillStyle = '#111'; pctx.fill();
+    }
+  }
+
+  // --- Glowing Pellet Renderer ---
+  function drawOrb(x, y, r, color, pulse = 1) {
+    const pr = Math.max(1.5, r * pulse);
+    const gr = pr * 2.5;
+    const g = ctx.createRadialGradient(x, y, pr * 0.15, x, y, gr);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.28, color);
+    g.addColorStop(0.6, color + '55');
+    g.addColorStop(1, color + '00');
+    ctx.beginPath();
+    ctx.arc(x, y, gr, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  // --- Colossal 3-Phase APEX LEVIATHAN Boss Renderer ---
+  function drawBoss(now) {
+    if (!boss.alive || !boss.pts || boss.pts.length === 0) return;
+    const pts = boss.pts;
+    const n = pts.length;
+    const R = 23;
+    const stunned = boss.state === 3;
+    const telegraph = boss.state === 1;
+    const lunging = boss.state === 2;
+
+    ctx.save();
+
+    // 1. CRIMSON LASER LUNGE TELEGRAPH (gives player crisp 1.1s window to dodge & matador-stun!)
+    if (telegraph) {
+      const flash = 0.55 + 0.45 * Math.sin(now * 0.035);
+      const lx = boss.x + Math.cos(boss.angle) * 440;
+      const ly = boss.y + Math.sin(boss.angle) * 440;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(boss.x, boss.y);
+      ctx.lineTo(lx, ly);
+      ctx.lineWidth = 18;
+      ctx.strokeStyle = `rgba(255, 36, 56, ${(0.22 * flash).toFixed(2)})`;
+      ctx.stroke();
+      ctx.setLineDash([16, 10]);
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = `rgba(255, 90, 100, ${(0.9 * flash).toFixed(2)})`;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Lock-on reticle at end
+      ctx.beginPath();
+      ctx.arc(boss.tx, boss.ty, 24 + 6 * flash, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 60, 80, ${(0.85 * flash).toFixed(2)})`;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Boss Drop Shadow & Phase Aura
+    ctx.beginPath();
+    for (let i = n - 1; i >= 0; i--) {
+      if (i === n - 1) ctx.moveTo(pts[i].x, pts[i].y + 10);
+      else ctx.lineTo(pts[i].x, pts[i].y + 10);
+    }
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = R * 2.25;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.stroke();
+
+    if (lunging || boss.phase >= 2) {
+      ctx.beginPath();
+      for (let i = n - 1; i >= 0; i--) {
+        if (i === n - 1) ctx.moveTo(pts[i].x, pts[i].y);
+        else ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.lineWidth = R * (lunging ? 3.2 : 2.65);
+      ctx.strokeStyle = stunned
+        ? 'rgba(255, 212, 71, 0.28)'
+        : (boss.phase === 3 ? 'rgba(255, 30, 86, 0.28)' : 'rgba(255, 115, 24, 0.22)');
+      ctx.stroke();
+    }
+
+    // 3. Draw Armored Obsidian/Molten/Void Spine Segments (Tail-to-Head!)
+    const pal = stunned
+      ? ['#ffd447', '#fff2a6', '#f59e0b']
+      : (boss.phase === 3
+        ? ['#4c0519', '#be123c', '#ff2e63', '#881337']
+        : (boss.phase === 2
+          ? ['#431407', '#ea580c', '#fb923c', '#9a3412']
+          : ['#181c28', '#2d3548', '#d97706', '#222838']));
+
+    for (let i = n - 1; i >= 0; i--) {
+      const p = pts[i];
+      const isTailCore = i >= n - 4;
+      const taper = i > n - 5 ? Math.max(0.58, (n - i) / 5) : 1;
+      const sr = (i === 0 ? R * 1.2 : R) * taper;
+
+      // Glowing Cyan-Gold WEAK POINT TAIL CORE (2× CRIT target!)
+      if (isTailCore) {
+        const tg = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, sr * 2.1);
+        tg.addColorStop(0, 'rgba(53, 232, 255, 0.65)');
+        tg.addColorStop(1, 'rgba(53, 232, 255, 0)');
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, sr * 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = tg;
+        ctx.fill();
+      }
+
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, sr, 0, Math.PI * 2);
+      ctx.fillStyle = isTailCore ? '#22d3ee' : pal[i % pal.length];
+      ctx.fill();
+
+      // Metallic Armor Plate Ridge
+      const grad = ctx.createRadialGradient(p.x - sr * 0.3, p.y - sr * 0.3, 2, p.x, p.y, sr);
+      grad.addColorStop(0, isTailCore ? 'rgba(255,255,255,0.7)' : 'rgba(255,220,160,0.34)');
+      grad.addColorStop(1, 'rgba(0,0,0,0.45)');
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = stunned ? '#fff7cc' : (isTailCore ? '#a5f3fc' : 'rgba(255, 190, 46, 0.45)');
+      ctx.stroke();
+    }
+
+    // 4. Horned Apex Dragon-Serpent Head!
+    const hd = pts[0];
+    ctx.save();
+    ctx.translate(hd.x, hd.y);
+    ctx.rotate(boss.angle);
+
+    // Swept obsidian-gold horns
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(4, s * 16);
+      ctx.lineTo(-22, s * 34);
+      ctx.lineTo(-8, s * 14);
+      ctx.closePath();
+      ctx.fillStyle = stunned ? '#ffd447' : '#ff4757';
+      ctx.fill();
+      ctx.strokeStyle = '#ffd447';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Fangs
+      ctx.beginPath();
+      ctx.moveTo(20, s * 11);
+      ctx.lineTo(35, s * 7);
+      ctx.lineTo(18, s * 5);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+
+      // Burning Predator Eyes
+      ctx.beginPath();
+      ctx.arc(10, s * 11, 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = stunned ? '#ffffff' : (telegraph || lunging ? '#ff1e42' : '#ffd447');
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(12, s * 11, 3.0, 0, Math.PI * 2);
+      ctx.fillStyle = '#111';
+      ctx.fill();
+    }
+
+    // Stunned spinning stars around head!
+    if (stunned) {
+      for (let k = 0; k < 4; k++) {
+        const sa = now * 0.008 + k * (Math.PI / 2);
+        ctx.beginPath();
+        ctx.arc(Math.cos(sa) * 32, Math.sin(sa) * 32, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffd447';
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // Floating Tail Core label
+    const tail = pts[n - 1];
+    ctx.font = '900 10px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#67e8f9';
+    ctx.fillText('2× WEAK TAIL', tail.x, tail.y - 20);
+
+    ctx.restore();
+  }
+
+  // --- Update Top-Center Raid Boss HP Bar ---
+  function updateBossHud() {
+    const el = document.getElementById('boss-hud');
+    const toast = document.getElementById('toast');
+    if (!inGame || dead || !boss.alive) {
+      el.style.display = 'none';
+      toast.classList.remove('under-boss');
+      return;
+    }
+    const dist = Math.hypot(boss.x - my.rx, boss.y - my.ry);
+    if (dist > 1100) {
+      el.style.display = 'none';
+      toast.classList.remove('under-boss');
+      return;
+    }
+    el.style.display = 'flex';
+    toast.classList.add('under-boss');
+    const stunned = boss.state === 3;
+    el.classList.toggle('stunned', stunned);
+    const pct = Math.max(0, Math.min(100, (boss.hp / Math.max(1, boss.maxHp)) * 100));
+    document.getElementById('bh-name').textContent = `🐉 APEX LEVIATHAN LV.${boss.level} · ${boss.hp}/${boss.maxHp}`;
+    const pLabels = ['', 'PHASE 1 · STALKER', 'PHASE 2 · VENOM BARRAGE', 'PHASE 3 · APEX ENRAGE'];
+    document.getElementById('bh-phase').textContent = stunned
+      ? '⚡ STUNNED — 2× DAMAGE!'
+      : (boss.state === 1 ? '⚠ LUNGE INCOMING!' : (pLabels[boss.phase] || 'RAID BOSS'));
+    document.getElementById('bh-fill').style.width = `${pct.toFixed(1)}%`;
+    document.getElementById('bh-tip').textContent = stunned
+      ? 'ARMOR CRACKED! Spam RMB / E Venom Strikes & grab Golden Boss Scales!'
+      : 'Bait red Lunge into body = STUN (-220) · RMB / E tail = 2× CRIT';
+  }
+
+  // --- Screen-Edge Boss Compass Arrow (HUD-safe bounds + exact distance sync with radar!) ---
+  function drawBossCompass(W, H, now) {
+    if (!inGame || dead || !boss.alive) return;
+    const dx = boss.x - cam.x, dy = boss.y - cam.y;
+    const dist = Math.round(Math.hypot(boss.x - my.rx, boss.y - my.ry));
+    const screenX = W * 0.5 + dx * cam.zoom;
+    const screenY = H * 0.5 + dy * cam.zoom;
+    if (screenX > 64 && screenX < W - 64 && screenY > 64 && screenY < H - 64) return;
+
+    const ang = Math.atan2(dy, dx);
+    const padX = 76, padTop = 76, padBot = 92;
+    const rx = W * 0.5 - padX;
+    const ry = Math.min(H * 0.5 - padTop, H * 0.5 - padBot);
+    const scale = Math.min(Math.abs(rx / (Math.cos(ang) || 1e-6)), Math.abs(ry / (Math.sin(ang) || 1e-6)));
+    let ax = Math.max(padX, Math.min(W - padX, W * 0.5 + Math.cos(ang) * scale));
+    let ay = Math.max(padTop, Math.min(H - padBot, H * 0.5 + Math.sin(ang) * scale));
+    // Keep clear of top-left utility bar and top-right leaderboard panel
+    if (ay < 96 && ax < 260) ay = 96;
+    if (ay < 230 && ax > W - 265) ax = W - 265;
+    if (ay > H - 195 && ax > W - 185) ax = W - 185;
+    if (ay > H - 125 && ax < 310) ay = H - 125;
+    const pulse = 1 + 0.1 * Math.sin(now * 0.01);
+
+    ctx.save();
+    ctx.translate(ax, ay);
+    ctx.rotate(ang);
+    ctx.scale(pulse, pulse);
+    ctx.beginPath();
+    ctx.moveTo(15, 0);
+    ctx.lineTo(-9, -10);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-9, 10);
+    ctx.closePath();
+    ctx.fillStyle = '#ff4757';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#ffd447';
+    ctx.stroke();
+    ctx.restore();
+
+    const label = `BOSS · ${dist}u`;
+    ctx.save();
+    ctx.font = '800 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    const tw = ctx.measureText(label).width;
+    const pw = tw + 16, ph = 20;
+    const px = ax - pw * 0.5, py = ay + 15;
+    ctx.fillStyle = 'rgba(12, 16, 24, 0.78)';
+    ctx.strokeStyle = 'rgba(255, 212, 71, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pw, ph, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffd447';
+    ctx.fillText(label, ax, py + ph * 0.5 + 0.5);
+    ctx.restore();
+  }
+
+  // --- Main 60 FPS Render Loop ---
+  let prevTime = performance.now();
+  function render(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
+    prevTime = now;
+    stepClient(now, dt);
+    updateBossHud();
+    if (screenShake > 0.1) screenShake *= Math.pow(0.04, dt);
+    else screenShake = 0;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = innerWidth, H = innerHeight;
+    if (canvas.width !== Math.floor(W * dpr) || canvas.height !== Math.floor(H * dpr)) {
+      canvas.width = Math.floor(W * dpr);
+      canvas.height = Math.floor(H * dpr);
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#151b22';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    try {
+      const shX = screenShake > 0 ? (Math.random() - 0.5) * screenShake : 0;
+      const shY = screenShake > 0 ? (Math.random() - 0.5) * screenShake : 0;
+      ctx.translate(W * 0.5 + shX, H * 0.5 + shY);
+      ctx.scale(cam.zoom, cam.zoom);
+      ctx.translate(-cam.x, -cam.y);
+
+      const halfW = (W * 0.5) / cam.zoom + 80;
+      const halfH = (H * 0.5) / cam.zoom + 80;
+      const left = cam.x - halfW, right = cam.x + halfW;
+      const top = cam.y - halfH, bottom = cam.y + halfH;
+
+      // 1. Iconic Dark Hex-Grid Arena Floor
+      ctx.fillStyle = hexPattern;
+      ctx.fillRect(left, top, right - left, bottom - top);
+
+      // 2. Out-of-bounds Red Slither Danger Haze + Glowing Red Wall
+      ctx.fillStyle = 'rgba(170, 18, 28, 0.34)';
+      if (left < 0) ctx.fillRect(left, top, -left, bottom - top);
+      if (right > WORLD) ctx.fillRect(WORLD, top, right - WORLD, bottom - top);
+      if (top < 0) ctx.fillRect(Math.max(0, left), top, Math.min(WORLD, right) - Math.max(0, left), -top);
+      if (bottom > WORLD) ctx.fillRect(Math.max(0, left), WORLD, Math.min(WORLD, right) - Math.max(0, left), bottom - WORLD);
+
+      ctx.strokeStyle = '#ff2e44';
+      ctx.lineWidth = 8;
+      ctx.shadowColor = '#ff2e44';
+      ctx.shadowBlur = 20;
+      ctx.strokeRect(0, 0, WORLD, WORLD);
+      ctx.shadowBlur = 0;
+
+      // 3. Render Exact terrain.txt VIP Octagon Barriers (so players clearly see Layer 3 obstacles!)
+      for (const pr of COURTYARD_CENTERS) {
+        for (const pc of COURTYARD_CENTERS) {
+          const cx = (pc + 0.5) * CELL, cy = (pr + 0.5) * CELL;
+          if (cx + 500 < left || cx - 500 > right || cy + 500 < top || cy - 500 > bottom) continue;
+          const R = 18.5 * CELL, C = 10.5 * CELL;
+          ctx.beginPath();
+          ctx.moveTo(cx - C, cy - R); ctx.lineTo(cx + C, cy - R);
+          ctx.lineTo(cx + R, cy - C); ctx.lineTo(cx + R, cy + C);
+          ctx.lineTo(cx + C, cy + R); ctx.lineTo(cx - C, cy + R);
+          ctx.lineTo(cx - R, cy + C); ctx.lineTo(cx - R, cy - C);
+          ctx.closePath();
+          ctx.fillStyle = my.layer === 3 ? 'rgba(42, 32, 66, 0.45)' : 'rgba(120, 20, 32, 0.28)';
+          ctx.fill();
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = my.layer === 3 ? '#b47cff' : 'rgba(255, 71, 87, 0.62)';
+          ctx.stroke();
+        }
+      }
+
+      // 4. Pulsing Golden Feeding Frenzy Pit (Official Core S_HOTSPOT! Shown in-game only)
+      if (inGame && hotspot.x + hotspot.r + 60 >= left && hotspot.x - hotspot.r - 60 <= right &&
+          hotspot.y + hotspot.r + 60 >= top && hotspot.y - hotspot.r - 60 <= bottom) {
+        const pulse = 1 + 0.04 * Math.sin(now * 0.004);
+        const hg = ctx.createRadialGradient(hotspot.x, hotspot.y, 10, hotspot.x, hotspot.y, hotspot.r * pulse);
+        hg.addColorStop(0, 'rgba(255, 212, 71, 0.18)');
+        hg.addColorStop(0.7, 'rgba(255, 212, 71, 0.06)');
+        hg.addColorStop(1, 'rgba(255, 212, 71, 0)');
+        ctx.beginPath();
+        ctx.arc(hotspot.x, hotspot.y, hotspot.r * pulse, 0, Math.PI * 2);
+        ctx.fillStyle = hg;
+        ctx.fill();
+        ctx.setLineDash([12, 10]);
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = 'rgba(255, 212, 71, 0.55)';
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 5. Ambient Firefly Pellets (drifting & glowing across visible chunks)
+      const minCx = Math.max(0, Math.floor(left / PELLET_CHUNK));
+      const maxCx = Math.min(Math.floor(WORLD / PELLET_CHUNK), Math.floor(right / PELLET_CHUNK));
+      const minCy = Math.max(0, Math.floor(top / PELLET_CHUNK));
+      const maxCy = Math.min(Math.floor(WORLD / PELLET_CHUNK), Math.floor(bottom / PELLET_CHUNK));
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        for (let cx = minCx; cx <= maxCx; cx++) {
+          for (const p of getChunkPellets(cx, cy)) {
+            const resp = eatenAmbient.get(p.key);
+            if (resp && now < resp) continue;
+            const bx = p.x + Math.cos(now * 0.0018 + p.phase) * 3.5;
+            const by = p.y + Math.sin(now * 0.0021 + p.phase) * 3.5;
+            const pulse = 0.88 + 0.16 * Math.sin(now * 0.005 + p.phase * 2);
+            drawOrb(bx, by, p.r, p.color, pulse);
+          }
+        }
+      }
+
+      // 6. Server Corpse/Hotspot Super-Orbs + Local Bot Corpse Orbs + Suction Orbs
+      for (const o of serverOrbs) {
+        if (o.x < left || o.x > right || o.y < top || o.y > bottom) continue;
+        const col = o.kind === 2 ? '#ffd447' : (o.kind === 1 ? '#ff7eb6' : '#4ef28a');
+        const r = o.kind === 2 ? 10.5 : (o.kind === 1 ? 8.2 : 5.5);
+        const pulse = 0.9 + 0.16 * Math.sin(now * 0.007 + o.id);
+        drawOrb(o.x, o.y, r, col, pulse);
+      }
+      for (const o of localOrbs) {
+        if (o.x < left || o.x > right || o.y < top || o.y > bottom) continue;
+        const pulse = 0.9 + 0.18 * Math.sin(now * 0.008 + o.id);
+        drawOrb(o.x, o.y, o.r, o.color, pulse);
+      }
+      for (const s of suckingOrbs) {
+        drawOrb(s.x, s.y, s.r, s.color, 1.1);
+      }
+
+      // 7. Draw All Live Bot Snakes (from S_STATE — reflecting real server boost & tier!)
+      for (const [id, b] of botSnakes) {
+        if (now < b.deadUntil || humanSnakes.has(id) || b.trail.length === 0) continue;
+        if (b.x + 280 < left || b.x - 280 > right || b.y + 280 < top || b.y - 280 > bottom) continue;
+        drawSnake(b.trail, bodyRadius(b.len), b.skin, b.angle, b.name, !!b.boosting, false, b.id === kingPos.id && kingPos.id !== 0, now);
+      }
+
+      // 7b. Telegraphed Boss Hazard Blast Zones (Red filling rings -> DETONATE!)
+      for (const z of bossZones) {
+        if (z.x + z.r < left || z.x - z.r > right || z.y + z.r < top || z.y - z.r > bottom) continue;
+        const p = Math.max(0.05, Math.min(1, z.pct / 100));
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 36, 66, ${(0.12 + 0.28 * p).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = `rgba(255, 71, 87, ${(0.6 + 0.4 * p).toFixed(2)})`;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.r * p, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 110, 48, ${(0.18 + 0.35 * p).toFixed(2)})`;
+        ctx.fill();
+      }
+
+      // 8. Draw Nearby Human Snakes (server-authoritative Delta-i16 trails!)
+      for (const [, s] of humanSnakes) {
+        if (!s.pts || s.pts.length === 0) continue;
+        const ang = s.pts.length >= 2 ? Math.atan2(s.pts[0].y - s.pts[1].y, s.pts[0].x - s.pts[1].x) : 0;
+        drawSnake(
+          s.pts, bodyRadius(s.len), s.skin, ang, s.name,
+          (s.bits & 2) !== 0, (s.bits & 1) !== 0, (s.bits & 4) !== 0, now
+        );
+      }
+
+      // 8b. Draw APEX LEVIATHAN Raid Boss!
+      drawBoss(now);
+
+      // 9. Draw MY Snake on top!
+      if (inGame && !dead && my.trail.length > 0) {
+        drawSnake(my.trail, bodyRadius(my.dispLen), mySkin, my.angle, my.name, boostServerState, my.shield, my.king, now);
+      }
+
+      // 9b. Draw Boss Venom Orbs & Player Venom Fang Strikes!
+      for (const sh of bossShots) {
+        if (sh.x < left - 30 || sh.x > right + 30 || sh.y < top - 30 || sh.y > bottom + 30) continue;
+        if (sh.isBoss) {
+          drawOrb(sh.x, sh.y, 11.5, '#ff2e63', 1 + 0.14 * Math.sin(now * 0.02));
+          ctx.beginPath();
+          ctx.arc(sh.x, sh.y, 6.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffe0ea';
+          ctx.fill();
+        } else {
+          drawOrb(sh.x, sh.y, 9.5, '#35e8ff', 1.15);
+          ctx.beginPath();
+          ctx.arc(sh.x, sh.y, 5, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+        }
+      }
+
+      // 10. Explosion & Boost Sparkle Particles
+      for (const p of particles) {
+        const t = Math.max(0, (now - p.born) / p.dur);
+        const rad = Math.max(0.5, p.r * (1 - t));
+        ctx.globalAlpha = Math.max(0, 1 - t);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+        ctx.fillStyle = p.color;
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // 11. Floating Kill & Jackpot Texts
+      for (const f of floats) {
+        const t = Math.max(0, (now - f.born) / 1100);
+        ctx.globalAlpha = Math.max(0, 1 - t);
+        ctx.font = f.big ? '900 16px -apple-system, sans-serif' : '800 13px -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(0,0,0,0.7)';
+        ctx.fillText(f.text, f.x + 1, f.y - t * 38 + 1);
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, f.x, f.y - t * 38);
+      }
+      ctx.globalAlpha = 1;
+    } finally {
+      ctx.restore();
+    }
+
+    // 12. Screen-Edge Boss Compass Arrow & Authentic Circular Slither.io Minimap
+    if (inGame) {
+      drawBossCompass(W, H, now);
+      drawRadar(now);
+    }
+
+    requestAnimationFrame(render);
+  }
+
+  function drawRadar(now) {
+    const S = 132, pad = 21, span = S - pad * 2;
+    rctx.setTransform(2, 0, 0, 2, 0, 0);
+    rctx.clearRect(0, 0, S, S);
+    rctx.save();
+    rctx.beginPath();
+    rctx.arc(S * 0.5, S * 0.5, S * 0.5 - 2, 0, Math.PI * 2);
+    rctx.clip();
+
+    // Subtle crosshair
+    rctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    rctx.lineWidth = 1;
+    rctx.beginPath();
+    rctx.moveTo(S * 0.5, 0); rctx.lineTo(S * 0.5, S);
+    rctx.moveTo(0, S * 0.5); rctx.lineTo(S, S * 0.5);
+    rctx.stroke();
+
+    // Arena square cleanly inscribed inside circle (all 4 corners visible!)
+    rctx.strokeStyle = 'rgba(255, 71, 87, 0.52)';
+    rctx.strokeRect(pad, pad, span, span);
+
+    const mx = x => pad + (x / WORLD) * span;
+    const myY = y => pad + (y / WORLD) * span;
+
+    // Pulsing Golden Feeding Frenzy Pit (where the 300-bot swarm gathers!)
+    const hx = mx(hotspot.x), hy = myY(hotspot.y);
+    const pulse = 4.5 + 2.2 * Math.sin(now * 0.007);
+    rctx.beginPath();
+    rctx.arc(hx, hy, pulse, 0, Math.PI * 2);
+    rctx.fillStyle = 'rgba(255, 212, 71, 0.35)';
+    rctx.fill();
+    rctx.beginPath();
+    rctx.arc(hx, hy, 3, 0, Math.PI * 2);
+    rctx.fillStyle = '#ffd447';
+    rctx.fill();
+
+    // Nearby live bot dots
+    rctx.fillStyle = 'rgba(130, 225, 255, 0.6)';
+    for (const [, b] of botSnakes) {
+      if (now < b.deadUntil) continue;
+      rctx.fillRect(mx(b.x) - 1, myY(b.y) - 1, 2, 2);
+    }
+
+    // #1 King dot
+    if (kingPos.id && kingPos.id !== my.id) {
+      rctx.beginPath();
+      rctx.arc(mx(kingPos.x), myY(kingPos.y), 3.2, 0, Math.PI * 2);
+      rctx.fillStyle = '#ff6bcb';
+      rctx.fill();
+    }
+
+    // APEX LEVIATHAN Boss Crimson-Gold Diamond on Minimap!
+    if (boss.alive) {
+      const bx = mx(boss.x), by = myY(boss.y);
+      rctx.save();
+      rctx.translate(bx, by);
+      rctx.rotate(Math.PI / 4);
+      rctx.fillStyle = '#ff2e44';
+      rctx.fillRect(-4, -4, 8, 8);
+      rctx.strokeStyle = '#ffd447';
+      rctx.lineWidth = 1.4;
+      rctx.strokeRect(-4, -4, 8, 8);
+      rctx.restore();
+    }
+
+    // My bright white dot
+    if (!dead) {
+      rctx.beginPath();
+      rctx.arc(mx(my.rx), myY(my.ry), 3.4, 0, Math.PI * 2);
+      rctx.fillStyle = '#ffffff';
+      rctx.fill();
+    }
+    rctx.restore();
+
+    const distBoss = boss.alive ? Math.round(Math.hypot(boss.x - my.rx, boss.y - my.ry)) : Math.round(Math.hypot(hotspot.x - my.rx, hotspot.y - my.ry));
+    document.getElementById('radar-meta').textContent = boss.alive ? `🐉 BOSS · ${distBoss}u` : `★ FRENZY PIT · ${distBoss}u`;
+  }
+
+  // Kick off 60fps loop immediately so the hex grid & skin preview animate on the title screen!
+  document.getElementById('skin-name').textContent = SKINS[mySkin].name;
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
