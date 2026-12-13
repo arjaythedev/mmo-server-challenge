@@ -6,7 +6,6 @@ using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Net;
 using FantasyPilotMike.Terrain;
 using FantasyPilotMike.Transport;
-using FantasyPilotMike.World;
 
 namespace FantasyPilotMike.Simulation;
 
@@ -22,9 +21,6 @@ public sealed class World
     private const int InitialCapacity = 64;
     internal const ulong SpawnSeedXor = 0xA5A5_5A5A_C3C3_3C3CUL;
     private const ulong UseSeedXor = 0x0F0F_F0F0_A5C3_3C5AUL;
-    private const float EnterR2 = ProtocolConstants.EnterRadius * ProtocolConstants.EnterRadius;
-    private const float KeepR2 = ProtocolConstants.KeepRadius * ProtocolConstants.KeepRadius;
-    private const float NearR2 = ProtocolConstants.NearRadius * ProtocolConstants.NearRadius;
 
     private static readonly int TimeoutTicks =
         ProtocolConstants.SessionTimeoutMs / ProtocolConstants.TickIntervalMs;
@@ -39,17 +35,14 @@ public sealed class World
     internal readonly List<SessionRow> _sessions = new();
     internal readonly SnapshotPacker _packer = new();
     private readonly ReliablePipe _reliable = new();
+    internal readonly SpatialIndex _spatial = new();
+    private readonly InterestView _interest = new();
     internal PortBatchPool Pool => _packer.Pool;
     private uint _nextPlayerId = 1;
     internal GameMetrics.TickCounts _stepMetrics;
 
     // Hot SoA — index matches _sessions[i]. Struct bag: no container null check.
     internal HotSoA _soa = HotSoA.Create(InitialCapacity);
-
-    // Spatial grid bookkeeping (Plan §7.1). Column buffers live on _soa.
-    private readonly int[] _cellCounts = new int[SpatialGrid.CellCount];
-    private readonly int[] _cellStart = new int[SpatialGrid.CellCount];
-    private readonly int[] _cursor = new int[SpatialGrid.CellCount];
 
     // Player-id indexed (grow with _nextPlayerId). Interest stamps live on each port scratch.
     internal int[] _slotOf = new int[InitialCapacity];
@@ -462,39 +455,7 @@ public sealed class World
     /// <summary>Plan §7.1. Internal for benchmarks.</summary>
     internal void RebuildGrid()
     {
-        Array.Clear(_cellCounts);
-        var live = 0;
-        for (var i = 0; i < _sessions.Count; i++)
-        {
-            if (_sessions[i].Phase != SessionPhase.Welcomed)
-                continue;
-            _soa.CellOf[i] = SpatialGrid.CellOf(_soa.Y[i]) * SpatialGrid.GridSize
-                         + SpatialGrid.CellOf(_soa.X[i]);
-            _cellCounts[_soa.CellOf[i]]++;
-            live++;
-        }
-
-        var acc = 0;
-        for (var c = 0; c < SpatialGrid.CellCount; c++)
-        {
-            _cellStart[c] = acc;
-            acc += _cellCounts[c];
-            _cursor[c] = 0;
-        }
-
-        _soa.EnsureGridCapacity(live);
-
-        for (var i = 0; i < _sessions.Count; i++)
-        {
-            if (_sessions[i].Phase != SessionPhase.Welcomed)
-                continue;
-            var cell = _soa.CellOf[i];
-            var at = _cellStart[cell] + _cursor[cell]++;
-            _soa.Items[at] = i;
-            _soa.GridX[at] = _soa.X[i];
-            _soa.GridY[at] = _soa.Y[i];
-            _soa.GridId[at] = _soa.PlayerId[i];
-        }
+        _spatial.RebuildGrid(this);
     }
 
     private void AdvanceHotspot(uint tick)
@@ -556,9 +517,9 @@ public sealed class World
                 var i = slots[n];
                 var session = _sessions[i];
                 if ((tick & 3) == (session.PlayerId & 3))
-                    BuildInterest(i, session, scratch);
+                    _interest.BuildInterest(this, i, session, scratch);
                 else
-                    BuildNearInterest(i, session, scratch);
+                    _interest.BuildNearInterest(this, i, session, scratch);
                 scratch.Records += session.StateCount;
             }
         });
@@ -639,219 +600,6 @@ public sealed class World
         return _packer.Packed;
     }
 
-    /// <summary>
-    /// Stripe tick: full keep radius. Near and far STATE both go out. Far enter and leave
-    /// are reconciled here. Called only when <c>(tick &amp; 3) == (playerId &amp; 3)</c>.
-    /// </summary>
-    private void BuildInterest(int selfSlot, SessionRow session, PortScratch scratch)
-    {
-        session.PendingInfoIds.Clear();
-        session.PendingLeaveIds.Clear();
-        session.StateCount = 0;
-
-        if (scratch.Gen > int.MaxValue - 2)
-        {
-            Array.Clear(scratch.Stamp);
-            scratch.Gen = 2;
-        }
-
-        var gen = scratch.Gen += 2;
-        foreach (var id in session.Visible)
-        {
-            scratch.Stamp[id] = gen;
-            scratch.Touched.Add(id);
-        }
-
-        var scan = session.VisibleScratch;
-        scan.Clear();
-        scratch.Dist2.Clear();
-        var sx = _soa.X[selfSlot];
-        var sy = _soa.Y[selfSlot];
-        var window = SpatialGrid.Window(sx, sy);
-        for (var r = window.R0; r <= window.R1; r++)
-        {
-            var top = r * SpatialGrid.CellSize;
-            var bot = top + SpatialGrid.CellSize;
-            var rowDy = sy < top ? top - sy : sy > bot ? sy - bot : 0f;
-            if (rowDy > ProtocolConstants.KeepRadius)
-                continue;
-            var half = MathF.Sqrt(MathF.Max(0f, KeepR2 - rowDy * rowDy));
-            var c0 = Math.Max(window.C0, SpatialGrid.CellOf(sx - half) - 1);
-            var c1 = Math.Min(window.C1, SpatialGrid.CellOf(sx + half) + 1);
-            for (var c = c0; c <= c1; c++)
-            {
-                var cell = r * SpatialGrid.GridSize + c;
-                var start = _cellStart[cell];
-                var end = start + _cellCounts[cell];
-                for (var k = start; k < end; k++)
-                {
-                    var slot = _soa.Items[k];
-                    if (slot == selfSlot)
-                        continue;
-                    var id = _soa.GridId[k];
-                    var dx = _soa.GridX[k] - sx;
-                    var dy = _soa.GridY[k] - sy;
-                    var d2 = dx * dx + dy * dy;
-                    var wasVisible = scratch.Stamp[id] == gen;
-                    if (d2 > (wasVisible ? KeepR2 : EnterR2))
-                        continue;
-                    scan.Add(id);
-                    scratch.Dist2.Add(d2);
-                }
-            }
-        }
-
-        foreach (var id in scan)
-        {
-            if (scratch.Stamp[id] != gen)
-                session.PendingInfoIds.Add(id);
-            scratch.Stamp[id] = gen + 1;
-            scratch.Touched.Add(id);
-        }
-
-        foreach (var id in session.Visible)
-        {
-            if (scratch.Stamp[id] == gen)
-                session.PendingLeaveIds.Add(id);
-        }
-
-        EnsureStateCapacity(session, scan.Count);
-        var nearCount = 0;
-        for (var n = 0; n < scan.Count; n++)
-        {
-            if (scratch.Dist2[n] > NearR2)
-                continue;
-            AppendState(session, scan[n]);
-            nearCount++;
-        }
-
-        for (var n = 0; n < scan.Count; n++)
-        {
-            if (scratch.Dist2[n] <= NearR2)
-                continue;
-            AppendState(session, scan[n]);
-        }
-
-        session.StateNearCount = nearCount;
-        if (session.StateCount > session.StateNearCount)
-            session.FarOwed = true;
-
-        scratch.Pairs += scan.Count;
-
-        foreach (var id in scratch.Touched)
-            scratch.Stamp[id] = 0;
-        scratch.Touched.Clear();
-
-        (session.Visible, session.VisibleScratch) = (scan, session.Visible);
-    }
-
-    /// <summary>
-    /// Non-stripe tick: 50-unit walk only. Far ids already visible stay, with no STATE and no
-    /// LEAVE, unless the session is gone, past 155, or a stripe's far STATE is still unclaimed.
-    /// </summary>
-    private void BuildNearInterest(int selfSlot, SessionRow session, PortScratch scratch)
-    {
-        session.PendingInfoIds.Clear();
-        session.PendingLeaveIds.Clear();
-        session.StateCount = 0;
-
-        if (scratch.Gen > int.MaxValue - 2)
-        {
-            Array.Clear(scratch.Stamp);
-            scratch.Gen = 2;
-        }
-
-        var gen = scratch.Gen += 2;
-        foreach (var id in session.Visible)
-        {
-            scratch.Stamp[id] = gen;
-            scratch.Touched.Add(id);
-        }
-
-        var scan = session.VisibleScratch;
-        scan.Clear();
-        var sx = _soa.X[selfSlot];
-        var sy = _soa.Y[selfSlot];
-        var window = SpatialGrid.NearWindow(sx, sy);
-        for (var r = window.R0; r <= window.R1; r++)
-        {
-            for (var c = window.C0; c <= window.C1; c++)
-            {
-                var cell = r * SpatialGrid.GridSize + c;
-                var start = _cellStart[cell];
-                var end = start + _cellCounts[cell];
-                for (var k = start; k < end; k++)
-                {
-                    var slot = _soa.Items[k];
-                    if (slot == selfSlot)
-                        continue;
-                    var dx = _soa.GridX[k] - sx;
-                    var dy = _soa.GridY[k] - sy;
-                    var d2 = dx * dx + dy * dy;
-                    if (d2 > NearR2)
-                        continue;
-                    var id = _soa.GridId[k];
-                    if (scratch.Stamp[id] != gen)
-                        session.PendingInfoIds.Add(id);
-                    scratch.Stamp[id] = gen + 1;
-                    scratch.Touched.Add(id);
-                    scan.Add(id);
-                    AppendState(session, id);
-                }
-            }
-        }
-
-        session.StateNearCount = session.StateCount;
-        foreach (var id in session.Visible)
-        {
-            if (scratch.Stamp[id] != gen)
-                continue;
-            if (LeavesView(id, sx, sy))
-                session.PendingLeaveIds.Add(id);
-            else
-            {
-                scan.Add(id);
-                if (session.FarOwed)
-                    AppendState(session, id);
-            }
-        }
-
-        scratch.Pairs += scan.Count;
-
-        foreach (var id in scratch.Touched)
-            scratch.Stamp[id] = 0;
-        scratch.Touched.Clear();
-
-        (session.Visible, session.VisibleScratch) = (scan, session.Visible);
-    }
-
-    /// <summary>A held id the near walk did not see. Closing and missing rows leave even inside 155.</summary>
-    private bool LeavesView(uint id, float sx, float sy)
-    {
-        if (id >= (uint)_slotOf.Length)
-            return true;
-        var slot = _slotOf[id];
-        if ((uint)slot >= (uint)_sessions.Count)
-            return true;
-        var row = _sessions[slot];
-        if (row.Phase == SessionPhase.Closing || row.PlayerId != id)
-            return true;
-        var dx = _soa.X[slot] - sx;
-        var dy = _soa.Y[slot] - sy;
-        return dx * dx + dy * dy > KeepR2;
-    }
-
-    private void AppendState(SessionRow session, uint id)
-    {
-        var slot = _slotOf[id];
-        EnsureStateCapacity(session, session.StateCount + 1);
-        var si = session.StateCount++;
-        session.StateIds[si] = id;
-        session.StateX[si] = _soa.X[slot];
-        session.StateY[si] = _soa.Y[slot];
-        session.StateFlags[si] = _soa.Flags[slot];
-    }
-
 
     private void EnsurePlayerIdCapacity(uint id)
     {
@@ -866,19 +614,6 @@ public sealed class World
         var oldSlot = _slotOf.Length;
         Array.Resize(ref _slotOf, cap);
         Array.Fill(_slotOf, -1, oldSlot, cap - oldSlot);
-    }
-
-    private static void EnsureStateCapacity(SessionRow row, int needed)
-    {
-        if (needed <= row.StateIds.Length)
-            return;
-        var cap = Math.Max(needed, row.StateIds.Length == 0 ? 16 : row.StateIds.Length * 2);
-        while (cap < needed)
-            cap *= 2;
-        Array.Resize(ref row.StateIds, cap);
-        Array.Resize(ref row.StateX, cap);
-        Array.Resize(ref row.StateY, cap);
-        Array.Resize(ref row.StateFlags, cap);
     }
 
     /// <summary>
