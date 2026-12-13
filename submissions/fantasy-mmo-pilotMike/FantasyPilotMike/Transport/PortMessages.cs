@@ -1,8 +1,8 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using FantasyPilotMike.Contracts;
-using FantasyPilotMike.Net;
 
 namespace FantasyPilotMike.Transport;
 
@@ -25,22 +25,25 @@ public sealed class FlushSignal
     }
 }
 
-/// <summary>One finished datagram for a remote endpoint. Buffer may be batch-retained or ArrayPool-rented.</summary>
+/// <summary>One finished datagram for a remote endpoint. The body is a batch-retained MTU slot.</summary>
 public readonly struct OutboundDatagram
 {
-    public OutboundDatagram(IPEndPoint endpoint, byte[] buffer, int length, bool pooled = false, IntPtr pinned = default)
+    public OutboundDatagram(IPEndPoint endpoint, byte[] buffer, int length, IntPtr pinned = default)
     {
         Endpoint = endpoint;
         Buffer = buffer;
         Length = length;
-        Pooled = pooled;
         Pinned = pinned;
     }
 
     public IPEndPoint Endpoint { get; }
     public byte[] Buffer { get; }
     public int Length { get; }
-    public bool Pooled { get; }
+
+    /// <summary>
+    /// Stable address of <see cref="Buffer"/>, which lives on the pinned object heap.
+    /// Linux <c>sendmmsg</c> builds its iovec from this; macOS <c>sendto</c> ignores it.
+    /// </summary>
     public IntPtr Pinned { get; }
 
     public ReadOnlySpan<byte> Span => Buffer.AsSpan(0, Length);
@@ -48,14 +51,12 @@ public readonly struct OutboundDatagram
 
 /// <summary>
 /// One port's finished snapshot for this tick.
-/// Datagram bodies are retained MTU slots (high-water); <see cref="Clear"/> resets
-/// the cursor without returning to <see cref="System.Buffers.ArrayPool{T}"/>.
+/// Datagram bodies are retained MTU slots on the pinned object heap (high-water).
+/// <see cref="Clear"/> resets the cursor and never frees or unpins a slot.
 /// </summary>
 public sealed class PortBatch
 {
     private readonly List<byte[]> _slots = new(64);
-    private readonly List<IntPtr> _pinned = new(64);
-    private readonly List<GCHandle> _pins = new(64);
     private readonly PortBatchPool? _pool;
     private int _slotCursor;
     private int _armed;
@@ -79,12 +80,6 @@ public sealed class PortBatch
     /// <summary>Snapshot tick packed into this batch.</summary>
     public uint Tick { get; internal set; }
 
-    /// <summary>Stopwatch timestamp when the tick thread <c>Tell</c>s this batch (egress mailbox lag).</summary>
-    public long EnqueuedTimestamp { get; set; }
-
-    /// <summary>Datagrams in this batch whose reliable body contains a LAYER REJECT.</summary>
-    public int LayerRejectDatagrams { get; set; }
-
     /// <summary>LAYER REJECT frames handed to egress in this batch, including resends.</summary>
     public int LayerRejectFrames { get; set; }
 
@@ -92,42 +87,29 @@ public sealed class PortBatch
 
     /// <summary>
     /// Next retained MTU buffer for packing. Grows once to high-water, then 0 alloc.
-    /// On Linux the buffer stays pinned so sendmmsg can use its address.
+    /// Slots are allocated on the pinned object heap, so their address never moves and
+    /// <c>sendmmsg</c> can use it without a <see cref="GCHandle"/>. The address is
+    /// recomputed from the array on reuse, so no parallel address list is kept.
     /// </summary>
-    public (byte[] Buffer, IntPtr Pinned) TakeSlot()
+    public unsafe (byte[] Buffer, IntPtr Pinned) TakeSlot()
     {
         if (_slotCursor < _slots.Count)
         {
-            var existing = _slotCursor++;
-            return (_slots[existing], _pinned[existing]);
+            var existing = _slots[_slotCursor++];
+            return (existing, (IntPtr)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(existing)));
         }
 
-        var buf = new byte[ProtocolConstants.DatagramMaxBytes];
-        var pinned = IntPtr.Zero;
-        if (OperatingSystem.IsLinux())
-        {
-            var handle = GCHandle.Alloc(buf, GCHandleType.Pinned);
-            _pins.Add(handle);
-            pinned = handle.AddrOfPinnedObject();
-        }
-
+        var buf = GC.AllocateArray<byte>(ProtocolConstants.DatagramMaxBytes, pinned: true);
+        var pinned = (IntPtr)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(buf));
         _slots.Add(buf);
-        _pinned.Add(pinned);
         _slotCursor++;
         return (buf, pinned);
     }
 
     public void Clear()
     {
-        foreach (var d in Datagrams)
-        {
-            if (d.Pooled)
-                Wire.ReturnPackData(d.Buffer);
-        }
-
         Datagrams.Clear();
         _slotCursor = 0;
-        LayerRejectDatagrams = 0;
         LayerRejectFrames = 0;
     }
 

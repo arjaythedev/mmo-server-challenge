@@ -7,7 +7,7 @@ namespace FantasyPilotMike.Simulation;
 /// Hotspot path. Period 0 draws u,v into the margin box; later periods
 /// jump exactly <see cref="ProtocolConstants.HotspotJump"/> and reflect.
 /// A terrain map redraws a cell that allows no hotspot layer, up to 1,000 tries,
-/// then snaps to the nearest hotspot-cell centre.
+/// then snaps to the nearest hotspot-cell center.
 /// </summary>
 public sealed class HotspotPath
 {

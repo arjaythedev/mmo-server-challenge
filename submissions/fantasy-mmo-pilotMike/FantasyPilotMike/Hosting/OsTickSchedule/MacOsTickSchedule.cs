@@ -6,11 +6,8 @@ namespace FantasyPilotMike.Hosting.OsTickSchedule;
 
 public sealed class MacOsTickSchedule : IOsTickSchedule
 {
-    private int _tickSchedulingApplied;
-    private int _tickSchedulingLogged;
-    
-    public bool TickScheduleApplied => _tickSchedulingApplied != 0;
-    
+    public bool TickScheduleApplied { get; private set; }
+
     /// <summary>
     /// Interactive QoS does not stop timer coalescing for a background launch:
     /// <c>Sleep(50)</c> returns about 125 ms, the clock catch-up publishes two
@@ -23,11 +20,9 @@ public sealed class MacOsTickSchedule : IOsTickSchedule
         var qos = pthread_set_qos_class_self_np(QosClassUserInteractive, relativePriority: 0);
         var constraint = TryApplyTimeConstraint();
         
-        if (constraint == 0) _tickSchedulingApplied = 1;
-
-        if (constraint == 0 || _tickSchedulingLogged == 0)
+        if (constraint == 0)
         {
-            _tickSchedulingLogged = 1;
+            TickScheduleApplied = true;
             Console.WriteLine($"tick scheduling qos={qos} time_constraint={constraint}");
         }
     }

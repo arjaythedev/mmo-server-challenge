@@ -5,6 +5,8 @@ using FantasyPilotMike.Simulation;
 
 namespace FantasyPilotMikeTests;
 
+
+
 /// <summary>F-Hotspot: path periods match f64 formula; join mid-period gets current point.</summary>
 public sealed class HotspotTests
 {
@@ -32,6 +34,8 @@ public sealed class HotspotTests
         }
 
     }
+    
+    private static (double X, double Y, ulong Period) Hotspot(HotspotPath h) => (h.X, h.Y, h.Period);
 
     [Test]
     public void JoinMidPeriod_ReceivesCurrentHotspotOnWelcomeTick()
@@ -47,7 +51,7 @@ public sealed class HotspotTests
         ctx.GameHello(3, "Ada");
         var batches = ctx.Step(ProtocolConstants.HotspotPeriodTicks + 1);
 
-        var (hx, hy, period) = ctx.World.Hotspot;
+        var (hx, hy, period) = Hotspot(ctx.World.Hotspot);
         Assert.That(period, Is.EqualTo(1ul));
 
         var datagrams = batches.SelectMany(b => b.Datagrams).ToList();
