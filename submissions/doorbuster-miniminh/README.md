@@ -2,6 +2,15 @@
 
 High-density **Slither.io × 3-Phase Raid Boss Arena MMO** built on the frozen v1 core contract (`docs/CORE.md`, `docs/PROTOCOL.md`) of `mmo-server-challenge`.
 
+![DOORBUSTER Live APEX LEVIATHAN Boss Raid](docs/preview_boss.webp)
+
+<details>
+<summary>Title Screen & 12-Skin Selector Preview</summary>
+
+![DOORBUSTER Title Screen](docs/preview_title.webp)
+
+</details>
+
 ## Game Overview
 
 Drop into a **10,000 × 10,000** Grand Concourse arena swarming with rival snakes racing toward the 60-second **Frenzy Pit** (core hotspot) where the **APEX LEVIATHAN** — a 32-segment, 3-phase co-op/PvP Raid Boss — patrols and escalates through enraged lunge, venom fan, and hazard-ring phases:
