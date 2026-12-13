@@ -61,14 +61,14 @@ public sealed class ServerRuntime
         var token = _clockStop.Token;
         var origin = Stopwatch.GetTimestamp();
         uint tick = 0;
+        
+        if (_osTickSchedule is { TickScheduleApplied: false })
+        {
+            _osTickSchedule.ApplyTickScheduling();
+        }
 
         while (!token.IsCancellationRequested)
         {
-            if (_osTickSchedule is { TickScheduleApplied: false })
-            {
-                _osTickSchedule.ApplyTickScheduling();
-            }
-
             var deadline = Simulation.TickSchedule.StartTimestamp(origin, tick);
             var now = Stopwatch.GetTimestamp();
             if (now < deadline)
@@ -103,8 +103,9 @@ public sealed class ServerRuntime
             {
                 var batch = batches[i];
                 datagrams += batch.Datagrams.Count;
-                for (var d = 0; d < batch.Datagrams.Count; d++)
-                    bytes += batch.Datagrams[d].Length;
+                foreach (var t in batch.Datagrams)
+                    bytes += t.Length;
+
                 batch.Publish();
                 if (World.Pool.TryArmFlush(i, stepEnd))
                     Egress[i].Tell(FlushSignal.Instance);
