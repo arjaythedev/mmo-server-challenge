@@ -1,0 +1,682 @@
+using System.Runtime.InteropServices;
+using FantasyPilotMike.Contracts;
+using FantasyPilotMike.Hosting;
+using FantasyPilotMike.Net;
+using FantasyPilotMike.Transport;
+
+namespace FantasyPilotMike.Simulation;
+
+/// <summary>
+/// Tick-thread snapshot packing: port batches, per-port scratch, reliable chunk emit,
+/// and STATE/TICK_END datagram assembly. Does not send sockets.
+/// </summary>
+internal sealed class SnapshotPacker
+{
+    private readonly PortBatchPool _pool = new();
+    private readonly PortBatch[] _packed = new PortBatch[ProtocolConstants.PortCount];
+    private readonly PortScratch[] _scratch;
+    private readonly List<int>[] _portSlots;
+
+    public SnapshotPacker()
+    {
+        _scratch = new PortScratch[ProtocolConstants.PortCount];
+        _portSlots = new List<int>[ProtocolConstants.PortCount];
+        for (var i = 0; i < ProtocolConstants.PortCount; i++)
+        {
+            _scratch[i] = new PortScratch();
+            _portSlots[i] = new List<int>(64);
+        }
+    }
+
+    internal PortBatchPool Pool => _pool;
+
+    internal PortBatch[] Packed => _packed;
+
+    internal PortScratch[] Scratch => _scratch;
+
+    internal List<int>[] PortSlots => _portSlots;
+
+    internal static bool IsHotspotOnlyFrame(ReadOnlySpan<byte> body)
+    {
+        if (body.Length < 3)
+            return false;
+        var len = body[0] | (body[1] << 8);
+        return 2 + len == body.Length && body[2] == Opcodes.Hotspot;
+    }
+
+    /// <summary>Count LAYER REJECT frames in a reliable body. No allocation.</summary>
+    internal static int CountLayerRejects(ReadOnlySpan<byte> body)
+    {
+        var layerRejects = 0;
+        var cursor = 0;
+        while (cursor + 2 <= body.Length)
+        {
+            var len = body[cursor] | (body[cursor + 1] << 8);
+            var frame = cursor + 2;
+            if (len < 1 || frame + len > body.Length)
+                break;
+            if (body[frame] == Opcodes.Reject
+                && len >= 3
+                && body[frame + 1] == Opcodes.Layer)
+                layerRejects++;
+            cursor = frame + len;
+        }
+
+        return layerRejects;
+    }
+
+    /// <summary>Split frame bytes into ≤ REL_MAX chunks on frame boundaries.</summary>
+    internal static void SplitReliableChunks(ReadOnlySpan<byte> frames, List<(int Offset, int Length)> chunks)
+    {
+        chunks.Clear();
+        var start = 0;
+        var cursor = 0;
+        while (cursor < frames.Length)
+        {
+            if (frames.Length - cursor < 2)
+                break;
+            var len = frames[cursor] | (frames[cursor + 1] << 8);
+            var frameBytes = 2 + len;
+            if (cursor + frameBytes > frames.Length)
+                break;
+
+            if (cursor > start && (cursor + frameBytes - start) > ProtocolConstants.ReliableGroupMaxBytes)
+            {
+                chunks.Add((start, cursor - start));
+                start = cursor;
+            }
+
+            cursor += frameBytes;
+        }
+
+        if (cursor > start)
+            chunks.Add((start, cursor - start));
+    }
+
+    internal static int MaxStateRecords(int unreliableBudget)
+    {
+        if (unreliableBudget < Wire.StateFrameBytes(1))
+            return 0;
+        return (unreliableBudget - 9) / ProtocolConstants.StateRecordBytes;
+    }
+
+    /// <summary>Datagrams a STATE record count needs. Matches <see cref="PlanStateSegments"/>.</summary>
+    internal static int SegmentsFor(int stateCount)
+    {
+        if (stateCount <= 0)
+            return 0;
+
+        var budget = Wire.DataPayloadBudget(0, hasReliable: false);
+        var per = MaxStateRecords(budget);
+        var withEnd = MaxStateRecords(budget - TickEndFrameBytes);
+        if (stateCount <= withEnd)
+            return 1;
+
+        var segs = 0;
+        var remaining = stateCount;
+        while (remaining > withEnd)
+        {
+            segs++;
+            remaining -= per;
+        }
+
+        return segs + 1;
+    }
+
+    /// <summary>
+    /// Largest prefix of the state array that fits in <paramref name="room"/> datagrams.
+    /// Near records are kept whole, or the prefix is empty when they do not fit.
+    /// </summary>
+    internal static int FitStateRecords(int nearCount, int stateCount, int room)
+    {
+        if (room <= 0 || stateCount <= 0)
+            return 0;
+        if (SegmentsFor(stateCount) <= room)
+            return stateCount;
+        if (nearCount > 0 && SegmentsFor(nearCount) > room)
+            return 0;
+
+        var lo = nearCount;
+        var hi = stateCount;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo + 1) / 2);
+            if (SegmentsFor(mid) <= room)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+
+        return lo;
+    }
+
+    /// <summary>
+    /// Fills <paramref name="perSeg"/> with STATE record counts per datagram (no reliable).
+    /// TICK_END is reserved on the last segment only.
+    /// </summary>
+    internal static int PlanStateSegments(int stateCount, Span<int> perSeg)
+    {
+        var remaining = stateCount;
+        var nseg = 0;
+
+        while (true)
+        {
+            if (nseg >= perSeg.Length)
+                throw new InvalidOperationException("Snapshot exceeded segment scratch.");
+
+            var budget = Wire.DataPayloadBudget(0, hasReliable: false);
+            var maxWithEnd = MaxStateRecords(budget - TickEndFrameBytes);
+            if (remaining <= maxWithEnd)
+            {
+                perSeg[nseg++] = remaining;
+                return nseg;
+            }
+
+            var take = Math.Min(MaxStateRecords(budget), remaining);
+            if (take <= 0)
+                throw new InvalidOperationException("STATE record cannot fit in a datagram.");
+            perSeg[nseg++] = take;
+            remaining -= take;
+        }
+    }
+
+    internal static void AppendTickEndScratch(PortScratch scratch)
+    {
+        var dest = scratch.Unreliable;
+        var src = CollectionsMarshal.AsSpan(scratch.TickEnd);
+        var at = dest.Count;
+        CollectionsMarshal.SetCount(dest, at + src.Length);
+        src.CopyTo(CollectionsMarshal.AsSpan(dest).Slice(at));
+    }
+
+    /// <summary>
+    /// Stamp the batch generation on a copied chunk. <see cref="ApplyClaims"/> writes
+    /// <c>FirstSentTick</c> once that generation is taken. A 255-cap skip is not stamped.
+    /// </summary>
+    internal static void NotePacked(SessionRow row, int index, uint tick, long generation, PortScratch scratch)
+    {
+        var queued = row.Outbound[index];
+        if (queued.IncludedInGeneration == 0)
+        {
+            if (queued.Due)
+            {
+                scratch.Counts.RejectSent += queued.LayerRejectFrames;
+                var initial = queued.InitialSendTick == 0 ? tick : queued.InitialSendTick;
+                row.Outbound[index] = queued with
+                {
+                    IncludedInGeneration = generation,
+                    InitialSendTick = initial,
+                };
+                return;
+            }
+
+            scratch.Counts.AgedSent++;
+            scratch.Counts.RejectResent += queued.LayerRejectFrames;
+        }
+
+        row.Outbound[index] = queued with { IncludedInGeneration = generation };
+    }
+
+    internal static void AddPackCounts(ref GameMetrics.TickCounts dest, in GameMetrics.TickCounts src)
+    {
+        dest.RejectPacked += src.RejectPacked;
+        dest.RejectSent += src.RejectSent;
+        dest.RejectResent += src.RejectResent;
+        dest.AgedSent += src.AgedSent;
+        dest.AgedSkipped += src.AgedSkipped;
+        dest.NsegTruncated += src.NsegTruncated;
+        dest.SnapshotOmit += src.SnapshotOmit;
+        dest.ReliableDatagrams += src.ReliableDatagrams;
+        dest.StateDatagrams += src.StateDatagrams;
+        dest.TickEndDatagrams += src.TickEndDatagrams;
+        dest.ReliableBytes += src.ReliableBytes;
+        dest.StateBytes += src.StateBytes;
+        dest.TickEndBytes += src.TickEndBytes;
+    }
+
+    internal static long UnackedReliableBytes(SessionRow row)
+    {
+        long sum = 0;
+        for (var i = row.OutboundHead; i < row.Outbound.Count; i++)
+            sum += row.Outbound[i].Length;
+        return sum;
+    }
+
+    internal static byte[] RentReliableBody(PortScratch scratch, int length)
+    {
+        var b = PortScratch.ReliableClass(length);
+        var bucket = scratch.Buckets[b];
+        if (bucket.Count > 0)
+        {
+            var last = bucket.Count - 1;
+            var buf = bucket[last];
+            bucket.RemoveAt(last);
+            return buf;
+        }
+
+        var cap = 16 << b;
+        if (cap < length)
+            cap = length;
+        return new byte[cap];
+    }
+
+    internal void ReturnReliableBody(SessionRow row, byte[] body) =>
+        Scratch[row.PortIndex].Buckets[PortScratch.ReliableClass(body.Length)].Add(body);
+
+    internal void ReturnOutbound(SessionRow row)
+    {
+        for (var i = row.OutboundHead; i < row.Outbound.Count; i++)
+        {
+            var o = row.Outbound[i];
+            if (o.LayerRejectFrames > 0)
+                GameMetrics.NoteRejectDropped(o.LayerRejectFrames);
+            if (o.Pooled && o.Body is not null)
+                ReturnReliableBody(row, o.Body);
+        }
+
+        row.Outbound.Clear();
+        row.OutboundHead = 0;
+        row.HotspotOutboundIndex = -1;
+    }
+
+    internal void NoteStaleLayerRejects(SessionRow row, uint tick)
+    {
+        for (var i = row.OutboundHead; i < row.Outbound.Count; i++)
+        {
+            var queued = row.Outbound[i];
+            if (queued.LayerRejectFrames <= 0 || queued.SlowNoted)
+                continue;
+            if (tick - queued.CreatedTick < LayerRejectReplyTicks)
+                continue;
+
+            GameMetrics.NoteLayerRejectProbe(new GameMetrics.LayerRejectProbe(
+                row.PlayerId,
+                queued.Seq,
+                queued.CreatedTick,
+                queued.ChunksAhead,
+                AckTick: 0,
+                Trimmed: false));
+            row.Outbound[i] = queued with { SlowNoted = true };
+        }
+    }
+
+    /// <summary>
+    /// Rewrite an existing HOTSPOT-only outbound slot in place (fixed frame size).
+    /// Returns false when no such slot exists yet (first jump after join blob).
+    /// </summary>
+    internal bool TryCoalesceHotspot(World world, SessionRow row, uint tick, PortScratch scratch)
+    {
+        scratch.Hotspot.Clear();
+        Wire.AppendHotspot(
+            scratch.Hotspot,
+            tick,
+            (float)world._hotspot.X,
+            (float)world._hotspot.Y,
+            ProtocolConstants.HotspotRadius);
+        var needed = scratch.Hotspot.Count;
+
+        var idx = row.HotspotOutboundIndex;
+        if (idx < row.OutboundHead || idx >= row.Outbound.Count)
+            return false;
+
+        var existing = row.Outbound[idx];
+        if (!IsHotspotOnlyFrame(existing.Body.AsSpan(0, existing.Length)))
+        {
+            row.HotspotOutboundIndex = -1;
+            return false;
+        }
+
+        if (existing.Body.Length < needed)
+            return false;
+
+        CollectionsMarshal.AsSpan(scratch.Hotspot).CopyTo(existing.Body);
+        row.Outbound[idx] = existing with { Length = needed, Due = true };
+        return true;
+    }
+
+    /// <summary>Split the port frame scratch into reliable chunks and append them.</summary>
+    internal void EnqueueReliableScratch(SessionRow row, uint tick, PortScratch scratch)
+    {
+        if (scratch.FrameScratch.Count == 0)
+            return;
+
+        SplitReliableChunks(CollectionsMarshal.AsSpan(scratch.FrameScratch), scratch.Chunks);
+        var frames = CollectionsMarshal.AsSpan(scratch.FrameScratch);
+        for (var i = 0; i < scratch.Chunks.Count; i++)
+        {
+            var chunk = scratch.Chunks[i];
+            var rented = RentReliableBody(scratch, chunk.Length);
+            frames.Slice(chunk.Offset, chunk.Length).CopyTo(rented);
+            var body = rented.AsSpan(0, chunk.Length);
+            var isHotspotOnly = IsHotspotOnlyFrame(body);
+            var rejectFrames = CountLayerRejects(body);
+            var ahead = row.Outbound.Count - row.OutboundHead;
+            if (rejectFrames > 0)
+            {
+                scratch.Counts.RejectPacked += rejectFrames;
+                GameMetrics.RecordRejectChunk(ahead, UnackedReliableBytes(row));
+            }
+
+            row.Outbound.Add(new OutboundReliable(
+                row.SendNext,
+                rented,
+                chunk.Length,
+                FirstSentTick: 0,
+                Pooled: true,
+                CreatedTick: tick,
+                InitialSendTick: 0,
+                LayerRejectFrames: rejectFrames,
+                ChunksAhead: ahead,
+                Due: true));
+            if (isHotspotOnly)
+                row.HotspotOutboundIndex = row.Outbound.Count - 1;
+            row.SendNext++;
+        }
+
+        scratch.FrameScratch.Clear();
+
+        if (UnackedReliableBytes(row) > ProtocolConstants.MaxUnackedReliableBytes)
+        {
+            row.Closing = true;
+            row.Phase = SessionPhase.Closing;
+        }
+    }
+
+    internal void AddPackedDatagram(
+        PortBatch batch,
+        SessionRow row,
+        uint tick,
+        uint relNext,
+        byte seg,
+        byte nseg,
+        uint? reliableSeq,
+        ReadOnlySpan<byte> reliableBody,
+        int layerRejectFrames,
+        bool stateBearing,
+        PortScratch scratch)
+    {
+        var (slot, pinned) = batch.TakeSlot();
+        var length = Wire.PackData(
+            slot,
+            row.SessionId,
+            row.RecvNext,
+            tick,
+            relNext,
+            seg,
+            nseg,
+            reliableSeq,
+            reliableBody,
+            CollectionsMarshal.AsSpan(scratch.Unreliable));
+        batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, slot, length, pooled: false, pinned: pinned));
+        if (reliableBody.Length > 0)
+        {
+            scratch.Counts.ReliableDatagrams++;
+            scratch.Counts.ReliableBytes += length;
+        }
+        else if (stateBearing)
+        {
+            scratch.Counts.StateDatagrams++;
+            scratch.Counts.StateBytes += length;
+        }
+        else
+        {
+            scratch.Counts.TickEndDatagrams++;
+            scratch.Counts.TickEndBytes += length;
+        }
+        if (layerRejectFrames > 0)
+        {
+            batch.LayerRejectDatagrams++;
+            batch.LayerRejectFrames += layerRejectFrames;
+        }
+    }
+
+    internal void EmitSnapshotDatagrams(
+        PortBatch batch,
+        SessionRow row,
+        uint tick,
+        uint relNext,
+        PortScratch scratch)
+    {
+        var stateCount = row.StateCount;
+        var nearCount = row.StateNearCount;
+
+        // STATE plan assumes reliable datagrams are separate; TICK_END rides the last
+        // reliable datagram when there is no STATE. Near records are a prefix of the
+        // state arrays, so a cap trim drops the far tail first.
+        var stateSegs = SegmentsFor(stateCount);
+
+        var dueCount = scratch.Due.Count;
+        var demand = dueCount + stateSegs;
+        if (demand == 0)
+            demand = 1;
+        if (demand > scratch.MaxNseg)
+            scratch.MaxNseg = demand;
+        if (dueCount > scratch.MaxReliable)
+            scratch.MaxReliable = dueCount;
+
+        var cap = ProtocolConstants.MaxDatagramsPerTick;
+        if (dueCount + stateSegs > cap)
+        {
+            var room = Math.Max(0, cap - dueCount);
+            var fitted = FitStateRecords(nearCount, stateCount, room);
+            if (fitted < stateCount)
+                scratch.Counts.SnapshotOmit = 1;
+            stateCount = fitted;
+            stateSegs = SegmentsFor(stateCount);
+        }
+
+        if (stateCount > nearCount)
+            row.FarPackedGeneration = batch.Generation;
+
+        Span<int> statePerSeg = stackalloc int[64];
+        var packedStateSegs = stateCount > 0 ? PlanStateSegments(stateCount, statePerSeg) : 0;
+        var reliableToPack = Math.Min(dueCount, cap);
+        if (dueCount > reliableToPack)
+        {
+            scratch.Counts.NsegTruncated++;
+            scratch.Counts.AgedSkipped += dueCount - reliableToPack;
+        }
+
+        var nseg = reliableToPack + packedStateSegs;
+        if (nseg == 0)
+            nseg = 1; // TICK_END only
+
+        var seg = 0;
+        var recordOffset = 0;
+        var stateSegIndex = 0;
+
+        for (var i = 0; i < reliableToPack; i++)
+        {
+            var index = scratch.Due[i];
+            var queued = row.Outbound[index];
+            scratch.Unreliable.Clear();
+            if (seg == nseg - 1)
+                AppendTickEndScratch(scratch);
+            AddPackedDatagram(
+                batch, row, tick, relNext, (byte)seg, (byte)nseg,
+                queued.Seq, queued.Body.AsSpan(0, queued.Length),
+                queued.LayerRejectFrames,
+                stateBearing: false,
+                scratch);
+            NotePacked(row, index, tick, batch.Generation, scratch);
+            seg++;
+        }
+
+        while (seg < nseg)
+        {
+            var take = stateSegIndex < packedStateSegs ? statePerSeg[stateSegIndex++] : 0;
+            var isLast = seg == nseg - 1;
+            scratch.Unreliable.Clear();
+            if (take > 0)
+            {
+                Wire.AppendState(
+                    scratch.Unreliable,
+                    tick,
+                    row.StateIds.AsSpan(0, stateCount),
+                    row.StateX.AsSpan(0, stateCount),
+                    row.StateY.AsSpan(0, stateCount),
+                    row.StateFlags.AsSpan(0, stateCount),
+                    recordOffset,
+                    take);
+                recordOffset += take;
+            }
+
+            if (isLast)
+                AppendTickEndScratch(scratch);
+
+            AddPackedDatagram(
+                batch, row, tick, relNext, (byte)seg, (byte)nseg,
+                reliableSeq: null, reliableBody: ReadOnlySpan<byte>.Empty,
+                layerRejectFrames: 0,
+                stateBearing: take > 0,
+                scratch: scratch);
+            seg++;
+        }
+    }
+
+    internal void PrepareScratchStamps(World world)
+    {
+        var needed = world._slotOf.Length;
+        for (var port = 0; port < Scratch.Length; port++)
+        {
+            var stamp = Scratch[port].Stamp;
+            if (stamp.Length >= needed)
+                continue;
+            var cap = stamp.Length;
+            while (cap < needed)
+                cap *= 2;
+            Array.Resize(ref stamp, cap);
+            Scratch[port].Stamp = stamp;
+        }
+    }
+
+    /// <summary>
+    /// Credit reliable chunks and far <c>STATE</c> that rode a batch egress took,
+    /// or that a fixture reclaimed without publishing.
+    /// </summary>
+    internal void ApplyClaims(World world)
+    {
+        for (var i = 0; i < world._sessions.Count; i++)
+        {
+            var row = world._sessions[i];
+            var generation = Pool.ClaimedGeneration(row.PortIndex);
+            if (generation == 0)
+                continue;
+
+            var claimedTick = Pool.ClaimedTick(row.PortIndex);
+            if (row.FarPackedGeneration == generation)
+            {
+                row.FarOwed = false;
+                row.FarPackedGeneration = 0;
+            }
+
+            for (var n = row.OutboundHead; n < row.Outbound.Count; n++)
+            {
+                var queued = row.Outbound[n];
+                if (queued.IncludedInGeneration != generation)
+                    continue;
+                var initial = queued.InitialSendTick == 0 ? claimedTick : queued.InitialSendTick;
+                row.Outbound[n] = queued with
+                {
+                    Due = false,
+                    FirstSentTick = claimedTick,
+                    InitialSendTick = initial,
+                    IncludedInGeneration = 0,
+                };
+            }
+        }
+    }
+
+    internal void PackSession(World world, PortBatch batch, int slot, SessionRow row, uint tick, PortScratch scratch)
+    {
+        scratch.FrameScratch.Clear();
+        var x = world._soa.X[slot];
+        var y = world._soa.Y[slot];
+
+        if (row.NeedsWelcome)
+        {
+            Wire.AppendWelcome(scratch.FrameScratch, row.PlayerId, tick, x, y, row.Name);
+            row.NeedsWelcome = false;
+        }
+
+        // HOTSPOT on join shares the WELCOME reliable group (F-Hello: one datagram).
+        // Later jumps coalesce onto a retained HOTSPOT-only outbound slot (0 alloc).
+        if (row.NeedsHotspot)
+        {
+            if (scratch.FrameScratch.Count == 0
+                && row.PendingReply.Count == 0
+                && row.PendingInfoIds.Count == 0
+                && row.PendingLeaveIds.Count == 0
+                && TryCoalesceHotspot(world, row, tick, scratch))
+            {
+                row.NeedsHotspot = false;
+            }
+            else
+            {
+                Wire.AppendHotspot(
+                    scratch.FrameScratch,
+                    tick,
+                    (float)world._hotspot.X,
+                    (float)world._hotspot.Y,
+                    ProtocolConstants.HotspotRadius);
+                row.NeedsHotspot = false;
+            }
+        }
+
+        // Same order as Tidepool send_tick: events (REJECT/RESULT), then interest.
+        if (row.PendingReply.Count > 0)
+        {
+            scratch.FrameScratch.AddRange(row.PendingReply);
+            row.PendingReply.Clear();
+        }
+
+        foreach (var id in row.PendingInfoIds)
+        {
+            var targetSlot = world._slotOf[id];
+            if (targetSlot < 0)
+                continue;
+            Wire.AppendInfo(scratch.FrameScratch, id, world._sessions[targetSlot].Name);
+        }
+
+        row.PendingInfoIds.Clear();
+
+        if (row.PendingLeaveIds.Count > 0)
+        {
+            Wire.AppendLeave(scratch.FrameScratch, tick, CollectionsMarshal.AsSpan(row.PendingLeaveIds));
+            row.PendingLeaveIds.Clear();
+        }
+
+        scratch.TickEnd.Clear();
+        Wire.AppendTickEnd(
+            scratch.TickEnd,
+            tick,
+            world._soa.LastMoveSeq[slot],
+            x,
+            y,
+            world._soa.Flags[slot],
+            world._soa.Layer[slot]);
+
+        EnqueueReliableScratch(row, tick, scratch);
+        NoteStaleLayerRejects(row, tick);
+
+        // Due chunks ride this snapshot, oldest first. A chunk stays due until the
+        // batch that copied it is claimed. An aged resend waits 5 ticks after that claim.
+        scratch.Due.Clear();
+        var resendAfter = (uint)ProtocolConstants.ReliableResendTicks;
+        for (var i = row.OutboundHead; i < row.Outbound.Count; i++)
+        {
+            var queued = row.Outbound[i];
+            var aged = !queued.Due && tick >= queued.FirstSentTick + resendAfter;
+            if (!queued.Due && !aged)
+                continue;
+            scratch.Due.Add(i);
+        }
+
+        EmitSnapshotDatagrams(batch, row, tick, row.SendNext, scratch);
+    }
+
+    internal const int TickEndFrameBytes = 21;
+
+    /// <summary>Bot REPLY window: 2 seconds at 50 ms. A LAYER REJECT still queued then is logged once.</summary>
+    internal const uint LayerRejectReplyTicks = 40;
+}
