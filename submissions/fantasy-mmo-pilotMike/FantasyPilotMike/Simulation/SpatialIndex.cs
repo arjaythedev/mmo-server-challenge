@@ -18,13 +18,13 @@ internal sealed class SpatialIndex
     {
         Array.Clear(CellCounts);
         var live = 0;
-        for (var i = 0; i < world._sessions.Count; i++)
+        for (var i = 0; i < world.Sessions.Count; i++)
         {
-            if (world._sessions[i].Phase != SessionPhase.Welcomed)
+            if (world.Sessions[i].Phase != SessionPhase.Welcomed)
                 continue;
-            world._soa.CellOf[i] = SpatialGrid.CellOf(world._soa.Y[i]) * SpatialGrid.GridSize
-                         + SpatialGrid.CellOf(world._soa.X[i]);
-            CellCounts[world._soa.CellOf[i]]++;
+            world.Soa.CellOf[i] = SpatialGrid.CellOf(world.Soa.Y[i]) * SpatialGrid.GridSize
+                         + SpatialGrid.CellOf(world.Soa.X[i]);
+            CellCounts[world.Soa.CellOf[i]]++;
             live++;
         }
 
@@ -36,18 +36,18 @@ internal sealed class SpatialIndex
             Cursor[c] = 0;
         }
 
-        world._soa.EnsureGridCapacity(live);
+        world.Soa.EnsureGridCapacity(live);
 
-        for (var i = 0; i < world._sessions.Count; i++)
+        for (var i = 0; i < world.Sessions.Count; i++)
         {
-            if (world._sessions[i].Phase != SessionPhase.Welcomed)
+            if (world.Sessions[i].Phase != SessionPhase.Welcomed)
                 continue;
-            var cell = world._soa.CellOf[i];
+            var cell = world.Soa.CellOf[i];
             var at = CellStart[cell] + Cursor[cell]++;
-            world._soa.Items[at] = i;
-            world._soa.GridX[at] = world._soa.X[i];
-            world._soa.GridY[at] = world._soa.Y[i];
-            world._soa.GridId[at] = world._soa.PlayerId[i];
+            world.Soa.Items[at] = i;
+            world.Soa.GridX[at] = world.Soa.X[i];
+            world.Soa.GridY[at] = world.Soa.Y[i];
+            world.Soa.GridId[at] = world.Soa.PlayerId[i];
         }
     }
 }

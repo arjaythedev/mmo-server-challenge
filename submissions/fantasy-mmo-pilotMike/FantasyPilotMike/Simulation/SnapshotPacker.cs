@@ -310,8 +310,8 @@ internal sealed class SnapshotPacker
         Wire.AppendHotspot(
             scratch.Hotspot,
             tick,
-            (float)world._hotspot.X,
-            (float)world._hotspot.Y,
+            (float)world.Hotspot.X,
+            (float)world.Hotspot.Y,
             ProtocolConstants.HotspotRadius);
         var needed = scratch.Hotspot.Count;
 
@@ -536,7 +536,7 @@ internal sealed class SnapshotPacker
 
     internal void PrepareScratchStamps(World world)
     {
-        var needed = world._slotOf.Length;
+        var needed = world.SlotOf.Length;
         for (var port = 0; port < Scratch.Length; port++)
         {
             var stamp = Scratch[port].Stamp;
@@ -556,9 +556,9 @@ internal sealed class SnapshotPacker
     /// </summary>
     internal void ApplyClaims(World world)
     {
-        for (var i = 0; i < world._sessions.Count; i++)
+        for (var i = 0; i < world.Sessions.Count; i++)
         {
-            var row = world._sessions[i];
+            var row = world.Sessions[i];
             var generation = Pool.ClaimedGeneration(row.PortIndex);
             if (generation == 0)
                 continue;
@@ -590,8 +590,8 @@ internal sealed class SnapshotPacker
     internal void PackSession(World world, PortBatch batch, int slot, SessionRow row, uint tick, PortScratch scratch)
     {
         scratch.FrameScratch.Clear();
-        var x = world._soa.X[slot];
-        var y = world._soa.Y[slot];
+        var x = world.Soa.X[slot];
+        var y = world.Soa.Y[slot];
 
         if (row.NeedsWelcome)
         {
@@ -616,8 +616,8 @@ internal sealed class SnapshotPacker
                 Wire.AppendHotspot(
                     scratch.FrameScratch,
                     tick,
-                    (float)world._hotspot.X,
-                    (float)world._hotspot.Y,
+                    (float)world.Hotspot.X,
+                    (float)world.Hotspot.Y,
                     ProtocolConstants.HotspotRadius);
                 row.NeedsHotspot = false;
             }
@@ -632,10 +632,10 @@ internal sealed class SnapshotPacker
 
         foreach (var id in row.PendingInfoIds)
         {
-            var targetSlot = world._slotOf[id];
+            var targetSlot = world.SlotOf[id];
             if (targetSlot < 0)
                 continue;
-            Wire.AppendInfo(scratch.FrameScratch, id, world._sessions[targetSlot].Name);
+            Wire.AppendInfo(scratch.FrameScratch, id, world.Sessions[targetSlot].Name);
         }
 
         row.PendingInfoIds.Clear();
@@ -650,11 +650,11 @@ internal sealed class SnapshotPacker
         Wire.AppendTickEnd(
             scratch.TickEnd,
             tick,
-            world._soa.LastMoveSeq[slot],
+            world.Soa.LastMoveSeq[slot],
             x,
             y,
-            world._soa.Flags[slot],
-            world._soa.Layer[slot]);
+            world.Soa.Flags[slot],
+            world.Soa.Layer[slot]);
 
         EnqueueReliableScratch(row, tick, scratch);
         NoteStaleLayerRejects(row, tick);

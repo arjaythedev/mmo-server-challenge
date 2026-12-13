@@ -57,7 +57,7 @@ internal sealed class ReliablePipe
                 break;
             case ReliableKind.Layer:
                 row.ParkedLayers.Add(input.Layer);
-                world._stats.TickCounts.LayerParked++;
+                world.Stats.TickCounts.LayerParked++;
                 break;
         }
     }
@@ -73,7 +73,7 @@ internal sealed class ReliablePipe
                 existing.Closed = true;
             if (input.Kind == ReliableKind.Layer)
             {
-                world._stats.TickCounts.LayerOooBuffered++;
+                world.Stats.TickCounts.LayerOooBuffered++;
                 GameMetrics.NoteOooDepth(row.Ooo.Count);
             }
 
@@ -96,14 +96,14 @@ internal sealed class ReliablePipe
             if (evict is { } key)
             {
                 row.Ooo.Remove(key);
-                world._stats.TickCounts.OooEvictRecvAdvance++;
+                world.Stats.TickCounts.OooEvictRecvAdvance++;
             }
         }
 
         if (row.Ooo.Count >= MaxOooBuffered)
         {
             if (input.Kind == ReliableKind.Layer)
-                world._stats.TickCounts.LayerOooDropped++;
+                world.Stats.TickCounts.LayerOooDropped++;
             return;
         }
 
@@ -114,7 +114,7 @@ internal sealed class ReliablePipe
         row.Ooo.Add(input.Seq, pending);
         if (input.Kind == ReliableKind.Layer)
         {
-            world._stats.TickCounts.LayerOooBuffered++;
+            world.Stats.TickCounts.LayerOooBuffered++;
             GameMetrics.NoteOooDepth(row.Ooo.Count);
         }
     }
@@ -124,7 +124,7 @@ internal sealed class ReliablePipe
         if (input.Seq < row.RecvNext)
         {
             if (input.Kind == ReliableKind.Layer)
-                world._stats.TickCounts.LayerDuplicate++;
+                world.Stats.TickCounts.LayerDuplicate++;
             return;
         }
 
@@ -179,7 +179,7 @@ internal sealed class ReliablePipe
             }
 
             if (head.Pooled && head.Body is not null)
-                world._packer.ReturnReliableBody(row, head.Body);
+                world.Packer.ReturnReliableBody(row, head.Body);
         }
 
         CompactOutbound(row);
@@ -192,10 +192,10 @@ internal sealed class ReliablePipe
     /// </summary>
     internal void ApplySequencedReliable(World world, uint tick, in ReliableInput input)
     {
-        if (!world._bySession.TryGetValue(input.SessionId, out var slot))
+        if (!world.BySession.TryGetValue(input.SessionId, out var slot))
             return;
 
-        var row = world._sessions[slot];
+        var row = world.Sessions[slot];
         row.LastActivityTick = tick;
         var recvBefore = row.RecvNext;
         AcceptInOrder(world, row, input);
@@ -210,10 +210,10 @@ internal sealed class ReliablePipe
             case ReliableKind.Connect:
                 if (input.Endpoint is null)
                     return;
-                if (world._bySession.ContainsKey(input.SessionId))
+                if (world.BySession.ContainsKey(input.SessionId))
                     return;
-                world._soa.EnsureCapacity(world._sessions.Count + 1);
-                var slot = world._sessions.Count;
+                world.Soa.EnsureCapacity(world.Sessions.Count + 1);
+                var slot = world.Sessions.Count;
                 var connected = new SessionRow
                 {
                     SessionId = input.SessionId,
@@ -227,15 +227,15 @@ internal sealed class ReliablePipe
                     RecvNext = 1,
                     SendNext = 1,
                 };
-                world._soa.Clear(slot);
-                world._sessions.Add(connected);
-                world._bySession[input.SessionId] = slot;
+                world.Soa.Clear(slot);
+                world.Sessions.Add(connected);
+                world.BySession[input.SessionId] = slot;
                 break;
 
             case ReliableKind.Ack:
-                if (world._bySession.TryGetValue(input.SessionId, out var ackSlot))
+                if (world.BySession.TryGetValue(input.SessionId, out var ackSlot))
                 {
-                    var ackRow = world._sessions[ackSlot];
+                    var ackRow = world.Sessions[ackSlot];
                     ackRow.LastActivityTick = tick;
                     ackRow.PeerAck = Math.Max(ackRow.PeerAck, input.Ack);
                     TrimAcked(world, ackRow, tick);
@@ -244,9 +244,9 @@ internal sealed class ReliablePipe
 
             case ReliableKind.Bye:
             case ReliableKind.Malformed:
-                if (world._bySession.TryGetValue(input.SessionId, out var deadSlot))
+                if (world.BySession.TryGetValue(input.SessionId, out var deadSlot))
                 {
-                    var dead = world._sessions[deadSlot];
+                    var dead = world.Sessions[deadSlot];
                     dead.LastActivityTick = tick;
                     dead.Closing = true;
                 }

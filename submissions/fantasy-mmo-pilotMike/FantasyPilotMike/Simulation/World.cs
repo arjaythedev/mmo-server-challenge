@@ -28,23 +28,23 @@ public sealed class World
     private readonly Channel<MoveInput>[] _moveLanes;
     private readonly Channel<ReliableInput>[] _reliableLanes;
     private readonly TerrainMap? _terrain;
-    internal readonly HotspotPath _hotspot;
+    internal HotspotPath Hotspot { get; }
     private SplitMix64 _spawnRng;
     private SplitMix64 _useRng;
-    internal readonly SessionTable _sessions = new();
-    internal readonly SnapshotPacker _packer = new();
+    internal SessionTable Sessions { get; } = new();
+    internal SnapshotPacker Packer { get; } = new();
     private readonly ReliablePipe _reliable = new();
-    internal readonly SpatialIndex _spatial = new();
+    internal SpatialIndex Spatial { get; } = new();
     private readonly InterestView _interest = new();
-    internal PortBatchPool Pool => _packer.Pool;
-    internal readonly StepStats _stats = new();
+    internal PortBatchPool Pool => Packer.Pool;
+    internal StepStats Stats { get; } = new();
 
     // Hot SoA — index matches session slots. Struct bag: no container null check.
-    internal HotSoA _soa = HotSoA.Create(InitialCapacity);
+    internal HotSoA Soa = HotSoA.Create(InitialCapacity);
 
     // Compat accessors for collaborators that still use the old field names.
-    internal Dictionary<uint, int> _bySession => _sessions.BySession;
-    internal int[] _slotOf => _sessions.SlotOf;
+    internal Dictionary<uint, int> BySession => Sessions.BySession;
+    internal int[] SlotOf => Sessions.SlotOf;
 
     public World(
         ulong hotspotSeed,
@@ -60,22 +60,22 @@ public sealed class World
         _moveLanes = moveLanes;
         _reliableLanes = reliableLanes;
         _terrain = terrain;
-        _hotspot = new HotspotPath(hotspotSeed, terrain);
+        Hotspot = new HotspotPath(hotspotSeed, terrain);
         _spawnRng = new SplitMix64(hotspotSeed ^ SpawnSeedXor);
         _useRng = new SplitMix64(hotspotSeed ^ UseSeedXor);
     }
 
-    public int SessionCount => _sessions.Count;
+    public int SessionCount => Sessions.Count;
 
     /// <summary>Observations from the last <see cref="Step"/>.</summary>
-    public StepStats LastStep => _stats;
+    public StepStats LastStep => Stats;
 
     public int WelcomedCount
     {
         get
         {
             var n = 0;
-            foreach (var s in _sessions)
+            foreach (var s in Sessions)
             {
                 if (s.Phase == SessionPhase.Welcomed)
                     n++;
@@ -87,20 +87,20 @@ public sealed class World
 
     public bool TryGetSession(uint sessionId, out SessionSnapshot snapshot)
     {
-        if (_bySession.TryGetValue(sessionId, out var slot))
+        if (BySession.TryGetValue(sessionId, out var slot))
         {
-            var row = _sessions[slot];
+            var row = Sessions[slot];
             snapshot = new SessionSnapshot(
                 row.SessionId,
                 row.PlayerId,
                 row.Phase,
-                _soa.X[slot],
-                _soa.Y[slot],
+                Soa.X[slot],
+                Soa.Y[slot],
                 row.Name,
-                _soa.Dx[slot],
-                _soa.Dy[slot],
-                _soa.LastMoveSeq[slot],
-                _soa.Layer[slot],
+                Soa.Dx[slot],
+                Soa.Dy[slot],
+                Soa.LastMoveSeq[slot],
+                Soa.Layer[slot],
                 row.Balance);
             return true;
         }
@@ -109,29 +109,26 @@ public sealed class World
         return false;
     }
 
-    /// <summary>Current hotspot position (f64 path; cast to f32 only on the wire).</summary>
-    internal (double X, double Y, ulong Period) Hotspot => (_hotspot.X, _hotspot.Y, _hotspot.Period);
-
     /// <summary>Test seam: place a welcomed session at an absolute position.</summary>
     internal bool TrySetPosition(uint sessionId, float x, float y)
     {
-        if (!_bySession.TryGetValue(sessionId, out var slot))
+        if (!BySession.TryGetValue(sessionId, out var slot))
             return false;
-        if (_sessions[slot].Phase != SessionPhase.Welcomed)
+        if (Sessions[slot].Phase != SessionPhase.Welcomed)
             return false;
         var size = (float)ProtocolConstants.WorldSize;
-        _soa.X[slot] = Math.Clamp(x, 0f, size);
-        _soa.Y[slot] = Math.Clamp(y, 0f, size);
+        Soa.X[slot] = Math.Clamp(x, 0f, size);
+        Soa.Y[slot] = Math.Clamp(y, 0f, size);
         return true;
     }
 
     /// <summary>Test seam: current visible player ids for a welcomed session (after last Step).</summary>
     internal bool TryGetVisible(uint sessionId, out IReadOnlyList<uint> visible)
     {
-        if (_bySession.TryGetValue(sessionId, out var slot)
-            && _sessions[slot].Phase == SessionPhase.Welcomed)
+        if (BySession.TryGetValue(sessionId, out var slot)
+            && Sessions[slot].Phase == SessionPhase.Welcomed)
         {
-            visible = _sessions[slot].Visible;
+            visible = Sessions[slot].Visible;
             return true;
         }
 
@@ -142,7 +139,7 @@ public sealed class World
     /// <summary>Test seam: refresh activity so long fixture setup does not hit the 5s timeout.</summary>
     internal void TouchAll(uint tick)
     {
-        foreach (var row in _sessions)
+        foreach (var row in Sessions)
         {
             if (row.Phase != SessionPhase.Closing)
                 row.LastActivityTick = tick;
@@ -152,22 +149,22 @@ public sealed class World
     /// <summary>Bench seam: drop a session's visible set so the next Step re-emits INFO.</summary>
     internal bool TryClearVisible(uint sessionId)
     {
-        if (!_bySession.TryGetValue(sessionId, out var slot))
+        if (!BySession.TryGetValue(sessionId, out var slot))
             return false;
-        if (_sessions[slot].Phase != SessionPhase.Welcomed)
+        if (Sessions[slot].Phase != SessionPhase.Welcomed)
             return false;
-        _sessions[slot].Visible.Clear();
+        Sessions[slot].Visible.Clear();
         return true;
     }
 
     public PortBatch[] Step(uint tick)
     {
-        _stats.Reset();
+        Stats.Reset();
         var drainStart = Stopwatch.GetTimestamp();
         try
         {
             DrainIngress(tick);
-            _sessions.CloseExpired(tick, TimeoutTicks);
+            Sessions.CloseExpired(tick, TimeoutTicks);
             ApplyInputsThenMove(tick);
             var gridStart = Stopwatch.GetTimestamp();
             RebuildGrid();
@@ -177,8 +174,8 @@ public sealed class World
         }
         finally
         {
-            _stats.TickCounts.MaxNseg = _stats.MaxNseg;
-            GameMetrics.FlushTick(_stats.TickCounts);
+            Stats.TickCounts.MaxNseg = Stats.MaxNseg;
+            GameMetrics.FlushTick(Stats.TickCounts);
         }
     }
 
@@ -198,29 +195,29 @@ public sealed class World
 
     private void ParkMove(in MoveInput move)
     {
-        if (!_bySession.TryGetValue(move.SessionId, out var slot))
+        if (!BySession.TryGetValue(move.SessionId, out var slot))
             return;
 
-        var row = _sessions[slot];
+        var row = Sessions[slot];
         if (row.Phase == SessionPhase.Closing)
             return;
 
         // Same-tick coalesce: greatest payload sequence wins.
-        if (_soa.HasParkedMove[slot] && move.Seq <= _soa.ParkedMoveSeq[slot])
+        if (Soa.HasParkedMove[slot] && move.Seq <= Soa.ParkedMoveSeq[slot])
             return;
 
-        _soa.HasParkedMove[slot] = true;
-        _soa.ParkedMoveSeq[slot] = move.Seq;
-        _soa.ParkedDx[slot] = move.Dx;
-        _soa.ParkedDy[slot] = move.Dy;
+        Soa.HasParkedMove[slot] = true;
+        Soa.ParkedMoveSeq[slot] = move.Seq;
+        Soa.ParkedDx[slot] = move.Dx;
+        Soa.ParkedDy[slot] = move.Dy;
     }
 
     private void ApplyInputsThenMove(uint tick)
     {
         // 1. Game HELLO → welcome + uniform spawn.
-        for (var i = 0; i < _sessions.Count; i++)
+        for (var i = 0; i < Sessions.Count; i++)
         {
-            var row = _sessions[i];
+            var row = Sessions[i];
             if (row.Phase is SessionPhase.Closing)
                 continue;
             if (!row.ParkedHello)
@@ -230,18 +227,18 @@ public sealed class World
             if (row.Phase != SessionPhase.Connected)
                 continue;
 
-            _sessions.EnsurePlayerIdCapacity(_sessions.NextPlayerId);
-            row.PlayerId = _sessions.NextPlayerId++;
+            Sessions.EnsurePlayerIdCapacity(Sessions.NextPlayerId);
+            row.PlayerId = Sessions.NextPlayerId++;
             row.Name = PlayerNames.Sanitize(row.ParkedHelloName, row.PlayerId);
             DrawUniformSpawn(i);
-            _soa.Dx[i] = 0f;
-            _soa.Dy[i] = 0f;
-            _soa.LastMoveSeq[i] = 0;
-            _soa.Layer[i] = 0;
+            Soa.Dx[i] = 0f;
+            Soa.Dy[i] = 0f;
+            Soa.LastMoveSeq[i] = 0;
+            Soa.Layer[i] = 0;
             row.Unlocked = _terrain?.FreeMask ?? TerrainMap.OpenFreeMask;
-            _soa.Flags[i] = 0;
-            _soa.PlayerId[i] = row.PlayerId;
-            _slotOf[row.PlayerId] = i;
+            Soa.Flags[i] = 0;
+            Soa.PlayerId[i] = row.PlayerId;
+            SlotOf[row.PlayerId] = i;
             row.Phase = SessionPhase.Welcomed;
             row.NeedsWelcome = true;
             row.NeedsHotspot = true;
@@ -249,12 +246,12 @@ public sealed class World
         }
 
         // 2. LAYER, then USE (ADR-010 / Plan §7).
-        for (var i = 0; i < _sessions.Count; i++)
+        for (var i = 0; i < Sessions.Count; i++)
         {
-            var row = _sessions[i];
+            var row = Sessions[i];
             if (row.Phase == SessionPhase.Closing)
             {
-                _stats.TickCounts.LayerDroppedClosing += row.ParkedLayers.Count;
+                Stats.TickCounts.LayerDroppedClosing += row.ParkedLayers.Count;
                 row.ParkedLayers.Clear();
                 row.ParkedUses.Clear();
                 continue;
@@ -271,43 +268,43 @@ public sealed class World
         }
 
         // 3. Apply parked MOVE directions (newer payload sequence only).
-        for (var i = 0; i < _sessions.Count; i++)
+        for (var i = 0; i < Sessions.Count; i++)
         {
-            var row = _sessions[i];
+            var row = Sessions[i];
             if (row.Phase != SessionPhase.Welcomed)
             {
                 // Keep parked MOVE for Connected until welcome; drop only when closing.
                 if (row.Phase == SessionPhase.Closing)
-                    _soa.HasParkedMove[i] = false;
+                    Soa.HasParkedMove[i] = false;
                 continue;
             }
 
-            if (!_soa.HasParkedMove[i])
+            if (!Soa.HasParkedMove[i])
                 continue;
 
-            var seq = _soa.ParkedMoveSeq[i];
-            if (seq > _soa.LastMoveSeq[i])
+            var seq = Soa.ParkedMoveSeq[i];
+            if (seq > Soa.LastMoveSeq[i])
             {
-                var (ndx, ndy) = Movement.UnitDir(_soa.ParkedDx[i], _soa.ParkedDy[i]);
-                _soa.Dx[i] = ndx;
-                _soa.Dy[i] = ndy;
-                _soa.LastMoveSeq[i] = seq;
+                var (ndx, ndy) = Movement.UnitDir(Soa.ParkedDx[i], Soa.ParkedDy[i]);
+                Soa.Dx[i] = ndx;
+                Soa.Dy[i] = ndy;
+                Soa.LastMoveSeq[i] = seq;
             }
 
-            _soa.HasParkedMove[i] = false;
+            Soa.HasParkedMove[i] = false;
         }
 
         // 4. One clamped step for every welcomed player.
-        for (var i = 0; i < _sessions.Count; i++)
+        for (var i = 0; i < Sessions.Count; i++)
         {
-            if (_sessions[i].Phase != SessionPhase.Welcomed)
+            if (Sessions[i].Phase != SessionPhase.Welcomed)
                 continue;
 
             var (nx, ny) = _terrain is null
-                ? Movement.StepPos(_soa.X[i], _soa.Y[i], _soa.Dx[i], _soa.Dy[i])
-                : Movement.StepTerrain(_soa.X[i], _soa.Y[i], _soa.Dx[i], _soa.Dy[i], _soa.Layer[i], _terrain);
-            _soa.X[i] = nx;
-            _soa.Y[i] = ny;
+                ? Movement.StepPos(Soa.X[i], Soa.Y[i], Soa.Dx[i], Soa.Dy[i])
+                : Movement.StepTerrain(Soa.X[i], Soa.Y[i], Soa.Dx[i], Soa.Dy[i], Soa.Layer[i], _terrain);
+            Soa.X[i] = nx;
+            Soa.Y[i] = ny;
         }
     }
 
@@ -315,9 +312,9 @@ public sealed class World
     {
         foreach (var layer in row.ParkedLayers)
         {
-            if (layer == _soa.Layer[slot])
+            if (layer == Soa.Layer[slot])
             {
-                _stats.TickCounts.LayerApplied++;
+                Stats.TickCounts.LayerApplied++;
                 continue;
             }
 
@@ -326,19 +323,19 @@ public sealed class World
             if (layer >= TerrainMap.LayerCount || !CellAllows(slot, layer))
             {
                 Wire.AppendReject(row.PendingReply, Opcodes.Layer, ProtocolConstants.RejectLayerNotAllowed);
-                _stats.TickCounts.RejectQueued++;
+                Stats.TickCounts.RejectQueued++;
                 continue;
             }
 
             if ((row.Unlocked & (1 << layer)) == 0)
             {
                 Wire.AppendReject(row.PendingReply, Opcodes.Layer, ProtocolConstants.RejectLayerLocked);
-                _stats.TickCounts.RejectQueued++;
+                Stats.TickCounts.RejectQueued++;
                 continue;
             }
 
-            _soa.Layer[slot] = layer;
-            _stats.TickCounts.LayerApplied++;
+            Soa.Layer[slot] = layer;
+            Stats.TickCounts.LayerApplied++;
         }
 
         row.ParkedLayers.Clear();
@@ -374,8 +371,8 @@ public sealed class World
             var y = Math.Clamp((float)(v * size), 0f, size);
             if (_terrain is null || _terrain.Allows(x, y, 0))
             {
-                _soa.X[slot] = x;
-                _soa.Y[slot] = y;
+                Soa.X[slot] = x;
+                Soa.Y[slot] = y;
                 return;
             }
         }
@@ -389,24 +386,24 @@ public sealed class World
             return false;
         if (_terrain is null)
             return layer == 0;
-        return _terrain.Allows(_soa.X[slot], _soa.Y[slot], layer);
+        return _terrain.Allows(Soa.X[slot], Soa.Y[slot], layer);
     }
 
     /// <summary>Plan §7.1. Internal for benchmarks.</summary>
     internal void RebuildGrid()
     {
-        _spatial.RebuildGrid(this);
+        Spatial.RebuildGrid(this);
     }
 
     private void AdvanceHotspot(uint tick)
     {
         var period = tick / (uint)ProtocolConstants.HotspotPeriodTicks;
-        var before = _hotspot.Period;
-        _hotspot.Seek(period);
-        if (_hotspot.Period == before)
+        var before = Hotspot.Period;
+        Hotspot.Seek(period);
+        if (Hotspot.Period == before)
             return;
 
-        foreach (var row in _sessions)
+        foreach (var row in Sessions)
         {
             if (row.Phase == SessionPhase.Welcomed)
                 row.NeedsHotspot = true;
@@ -417,33 +414,33 @@ public sealed class World
     {
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
         {
-            var batch = _packer.Pool.Acquire(port);
+            var batch = Packer.Pool.Acquire(port);
             batch.Tick = tick;
-            _packer.Packed[port] = batch;
+            Packer.Packed[port] = batch;
         }
 
-        _packer.ApplyClaims(this);
+        Packer.ApplyClaims(this);
 
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
-            _packer.PortSlots[port].Clear();
-        for (var i = 0; i < _sessions.Count; i++)
+            Packer.PortSlots[port].Clear();
+        for (var i = 0; i < Sessions.Count; i++)
         {
-            var row = _sessions[i];
+            var row = Sessions[i];
             if (row.Phase == SessionPhase.Welcomed)
-                _packer.PortSlots[row.PortIndex].Add(i);
+                Packer.PortSlots[row.PortIndex].Add(i);
         }
 
-        _packer.PrepareScratchStamps(this);
+        Packer.PrepareScratchStamps(this);
         var interestStart = Stopwatch.GetTimestamp();
         Parallel.For(0, ProtocolConstants.PortCount, port =>
         {
-            var scratch = _packer.Scratch[port];
+            var scratch = Packer.Scratch[port];
             scratch.Pairs = 0;
             scratch.Records = 0;
-            var slots = _packer.PortSlots[port];
+            var slots = Packer.PortSlots[port];
             foreach (var slot in slots)
             {
-                var session = _sessions[slot];
+                var session = Sessions[slot];
                 if ((tick & 3) == (session.PlayerId & 3))
                     _interest.BuildInterest(this, slot, session, scratch);
                 else
@@ -456,55 +453,55 @@ public sealed class World
         var records = 0;
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
         {
-            pairs += _packer.Scratch[port].Pairs;
-            records += _packer.Scratch[port].Records;
+            pairs += Packer.Scratch[port].Pairs;
+            records += Packer.Scratch[port].Records;
         }
 
-        _stats.VisiblePairs = pairs;
-        _stats.StateRecords = records;
+        Stats.VisiblePairs = pairs;
+        Stats.StateRecords = records;
 
         var packStart = Stopwatch.GetTimestamp();
         
         Parallel.For(0, ProtocolConstants.PortCount, port =>
         {
-            var scratch = _packer.Scratch[port];
+            var scratch = Packer.Scratch[port];
             scratch.Counts = default;
             scratch.MaxNseg = 0;
             scratch.MaxReliable = 0;
-            var batch = _packer.Packed[port];
-            var slots = _packer.PortSlots[port];
+            var batch = Packer.Packed[port];
+            var slots = Packer.PortSlots[port];
             foreach (var slot in slots)
             {
-                _packer.PackSession(this, batch, slot, _sessions[slot], tick, scratch);
+                Packer.PackSession(this, batch, slot, Sessions[slot], tick, scratch);
             }
         });
 
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
         {
-            var scratch = _packer.Scratch[port];
-            SnapshotPacker.AddPackCounts(ref _stats.TickCounts, scratch.Counts);
-            if (scratch.MaxNseg > _stats.MaxNseg)
-                _stats.MaxNseg = scratch.MaxNseg;
-            if (scratch.MaxReliable > _stats.MaxReliableChunks)
-                _stats.MaxReliableChunks = scratch.MaxReliable;
+            var scratch = Packer.Scratch[port];
+            SnapshotPacker.AddPackCounts(ref Stats.TickCounts, scratch.Counts);
+            if (scratch.MaxNseg > Stats.MaxNseg)
+                Stats.MaxNseg = scratch.MaxNseg;
+            if (scratch.MaxReliable > Stats.MaxReliableChunks)
+                Stats.MaxReliableChunks = scratch.MaxReliable;
         }
 
-        _stats.ReliableDatagrams = _stats.TickCounts.ReliableDatagrams;
-        _stats.StateDatagrams = _stats.TickCounts.StateDatagrams;
-        _stats.TickEndDatagrams = _stats.TickCounts.TickEndDatagrams;
-        _stats.ReliableBytes = _stats.TickCounts.ReliableBytes;
-        _stats.StateBytes = _stats.TickCounts.StateBytes;
-        _stats.TickEndBytes = _stats.TickCounts.TickEndBytes;
-        _stats.SnapshotOmit = _stats.TickCounts.SnapshotOmit;
+        Stats.ReliableDatagrams = Stats.TickCounts.ReliableDatagrams;
+        Stats.StateDatagrams = Stats.TickCounts.StateDatagrams;
+        Stats.TickEndDatagrams = Stats.TickCounts.TickEndDatagrams;
+        Stats.ReliableBytes = Stats.TickCounts.ReliableBytes;
+        Stats.StateBytes = Stats.TickCounts.StateBytes;
+        Stats.TickEndBytes = Stats.TickCounts.TickEndBytes;
+        Stats.SnapshotOmit = Stats.TickCounts.SnapshotOmit;
 
         // Free closed slots after the leave snapshot has been packed for observers.
-        _sessions.RemoveClosing(_soa, _packer.ReturnOutbound);
+        Sessions.RemoveClosing(Soa, Packer.ReturnOutbound);
 
-        _stats.DrainTicks = drainTicks;
-        _stats.GridTicks = gridTicks;
-        _stats.InterestTicks = packStart - interestStart;
-        _stats.PackTicks = Stopwatch.GetTimestamp() - packStart;
-        return _packer.Packed;
+        Stats.DrainTicks = drainTicks;
+        Stats.GridTicks = gridTicks;
+        Stats.InterestTicks = packStart - interestStart;
+        Stats.PackTicks = Stopwatch.GetTimestamp() - packStart;
+        return Packer.Packed;
     }
 
 
@@ -513,7 +510,7 @@ public sealed class World
     /// </summary>
     internal void AckAllForBench(uint tick)
     {
-        foreach (var row in _sessions)
+        foreach (var row in Sessions)
         {
             row.PeerAck = row.SendNext;
             _reliable.TrimAcked(this, row, tick);
@@ -526,8 +523,8 @@ public sealed class World
     /// </summary>
     internal void TriggerHotspotJumpForBench()
     {
-        _hotspot.Seek(_hotspot.Period + 1);
-        foreach (var row in _sessions)
+        Hotspot.Seek(Hotspot.Period + 1);
+        foreach (var row in Sessions)
         {
             if (row.Phase == SessionPhase.Welcomed)
                 row.NeedsHotspot = true;
