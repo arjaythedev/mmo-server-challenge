@@ -2,6 +2,7 @@ package net
 
 import (
 	"testing"
+	"time"
 
 	"xenofauna/internal/proto"
 )
@@ -29,6 +30,52 @@ func TestGatherDefersSchedulerSend(t *testing.T) {
 	s.EndTick()
 	if got := len(sock.out); got != 1 {
 		t.Fatalf("EndTick sent %d datagrams, want 1", got)
+	}
+}
+
+// TestForcedSchedulerPassResendsDuringGather checks the anti-starvation path:
+// the first scheduler pass inside a gather is skipped, the second retransmits
+// due reliable messages but leaves the tick's pending queue to EndTick.
+func TestForcedSchedulerPassResendsDuringGather(t *testing.T) {
+	s := newTestServer(nil)
+	sock := &socket{out: make(chan outbound, 16)}
+	sess := newSession(1, testAddr("203.0.113.42", 43002), sock, 1, testNow)
+	s.sessions[1] = sess
+
+	s.BeginTick(1)
+	s.SendReliable(1, proto.AppendWelcome(nil, 1, 1, 0, 0, "n"))
+	s.EndTick()
+	if got := len(sock.out); got != 1 {
+		t.Fatalf("first tick sent %d datagrams, want 1", got)
+	}
+	<-sock.out
+
+	s.BeginTick(2)
+	s.SendReliable(1, proto.AppendWelcome(nil, 1, 2, 0, 0, "n"))
+	later := testNow.Add(300 * time.Millisecond)
+	s.schedule(later)
+	if got := len(sock.out); got != 0 {
+		t.Fatalf("first gather pass sent %d datagrams, want 0", got)
+	}
+	s.schedule(later.Add(time.Millisecond))
+	if got := len(sock.out); got != 1 {
+		t.Fatalf("forced pass sent %d datagrams, want 1 resend", got)
+	}
+	resend := <-sock.out
+	h, rels := relsOf(t, resend.data)
+	if h.RelNext != 2 || len(rels) != 1 || rels[0].Seq != 1 {
+		t.Fatalf("forced pass rel_next=%d seqs=%v, want 2 and [1]", h.RelNext, seqs(rels))
+	}
+	s.release(resend)
+
+	s.EndTick()
+	if got := len(sock.out); got != 1 {
+		t.Fatalf("EndTick sent %d datagrams, want the pending frame", got)
+	}
+	last := <-sock.out
+	_, rels = relsOf(t, last.data)
+	if len(rels) != 1 || rels[0].Seq != 2 {
+		t.Fatalf("EndTick seqs=%v, want [2]", seqs(rels))
 	}
 }
 

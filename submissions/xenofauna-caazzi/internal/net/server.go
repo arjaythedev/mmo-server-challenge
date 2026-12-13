@@ -87,6 +87,13 @@ type Server struct {
 	nextID   uint32
 	sessBuf  []*session
 
+	// packLists holds one stable list per socket for EndTick. Sockets are
+	// processed serially by one worker each, so every datagram a socket
+	// receives keeps the same per-tick order. Both fields are owned by the
+	// EndTick caller under sendMu.
+	packLists [][]*session
+	packSocks []int
+
 	batching  atomic.Bool
 	batchTick atomic.Uint32
 	lastTick  atomic.Uint32
@@ -96,6 +103,12 @@ type Server struct {
 	// frames stay in the tick snapshot instead of racing out as an extra
 	// standalone datagram.
 	gathering atomic.Bool
+
+	// schedDeferred records that the last scheduler pass was skipped because
+	// a gather was open. A second consecutive gather pass is allowed through,
+	// so resends and timeouts cannot starve if the scheduler period ever
+	// aligns with the gather window. Guarded by sendMu.
+	schedDeferred bool
 
 	// batchSend selects sendmmsg on the writer path. XF_SEND_BATCH=0 keeps
 	// the serial WriteToUDP fallback for A/B comparison and debugging.
@@ -133,6 +146,13 @@ type socket struct {
 	pc        *ipv4.PacketConn
 	out       chan outbound
 	highWater atomic.Int64
+
+	// sessions is the stable per-socket order used by EndTick. It is guarded
+	// by Server.mu; removed sessions leave a nil slot so the survivors keep
+	// their relative order until a compaction.
+	sessions []*session
+	live     int
+	dead     int
 
 	// Writer-owned scratch reused by every batch. Only writeLoop touches it.
 	msgs  []ipv4.Message
@@ -218,6 +238,7 @@ func New(cfg Config) (*Server, error) {
 		}
 		s.sockets = append(s.sockets, sock)
 	}
+	s.packLists = make([][]*session, len(s.sockets))
 	return s, nil
 }
 
@@ -447,6 +468,22 @@ func (s *Server) schedule(now time.Time) {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
 
+	// The open gather owns this pass: its snapshot packs every queued reliable
+	// frame, so waking sessions now would only race a standalone datagram into
+	// the same tick. A second consecutive pass is let through to keep resends
+	// and timeouts live even if the 50 ms periods drift into phase.
+	force := false
+	if s.gathering.Load() {
+		if !s.schedDeferred {
+			s.schedDeferred = true
+			return
+		}
+		s.schedDeferred = false
+		force = true
+	} else {
+		s.schedDeferred = false
+	}
+
 	tick := s.lastTick.Load()
 	s.mu.Lock()
 	sessions := s.sessBuf[:0]
@@ -458,7 +495,6 @@ func (s *Server) schedule(now time.Time) {
 
 	backlogBytes := int64(0)
 	oldestMs := int64(0)
-	gathering := s.gathering.Load()
 	for _, sess := range sessions {
 		if sess.timedOut(now) {
 			s.obs.Add(obs.CounterReliableTimeouts, 1)
@@ -479,12 +515,18 @@ func (s *Server) schedule(now time.Time) {
 		// Acks ride the next tick snapshot, so the scheduler only wakes a
 		// session for work that cannot wait: a due resend or reliable frames
 		// queued outside the gather window. This keeps an idle server from
-		// emitting a second datagram per player per tick.
-		if gathering || !sess.hasDueLocked(now) {
+		// emitting a second datagram per player per tick. A forced pass during
+		// a gather only retransmits; EndTick still owns the pending queue.
+		if force {
+			if !sess.hasDueResendLocked(now) {
+				sess.mu.Unlock()
+				continue
+			}
+		} else if !sess.hasDueLocked(now) {
 			sess.mu.Unlock()
 			continue
 		}
-		dgrams := sess.flushStandalone(now, tick)
+		dgrams := sess.flushStandaloneMode(now, tick, !force)
 		sess.mu.Unlock()
 		for _, d := range dgrams {
 			sess.sock.sendOut(d)
@@ -527,17 +569,22 @@ func (s *Server) EndTick() {
 		return
 	}
 	tick := s.batchTick.Load()
-	s.mu.Lock()
-	sessions := s.sessBuf[:0]
-	for _, sess := range s.sessions {
-		sessions = append(sessions, sess)
-	}
-	s.sessBuf = sessions
-	s.mu.Unlock()
-
 	packStart := time.Now()
 	now := s.now()
-	s.packSessions(tick, now, sessions)
+	if len(s.sockets) == 0 {
+		// A server built directly in tests has no bound sockets and no
+		// per-socket lists; fall back to the map snapshot.
+		s.mu.Lock()
+		sessions := s.sessBuf[:0]
+		for _, sess := range s.sessions {
+			sessions = append(sessions, sess)
+		}
+		s.sessBuf = sessions
+		s.mu.Unlock()
+		s.packSessions(tick, now, sessions)
+	} else {
+		s.packBySocket(tick, now)
+	}
 	s.obs.SetGauge(obs.GaugeSendPackMicros, time.Since(packStart).Microseconds())
 
 	var highWater int64
@@ -555,6 +602,59 @@ func (s *Server) EndTick() {
 // more than packing a few hundred sessions, so fan out only when each worker
 // has enough work to amortise the wakeup.
 const minSessionsPerPackWorker = 256
+
+// packBySocket packs each socket's sessions serially in stable append order, so
+// a player's position in its socket's tick burst is the same every tick unless
+// the roster changes. Sockets are spread across the pack workers; a socket is
+// never split across workers, because that would reintroduce the per-tick order
+// jitter this path exists to remove.
+func (s *Server) packBySocket(tick uint32, now time.Time) {
+	if len(s.packLists) != len(s.sockets) {
+		s.packLists = make([][]*session, len(s.sockets))
+	}
+	s.mu.Lock()
+	s.packSocks = s.packSocks[:0]
+	for i, sock := range s.sockets {
+		dst := s.packLists[i][:0]
+		for _, sess := range sock.sessions {
+			if sess != nil {
+				dst = append(dst, sess)
+			}
+		}
+		s.packLists[i] = dst
+		if len(dst) > 0 {
+			s.packSocks = append(s.packSocks, i)
+		}
+	}
+	s.mu.Unlock()
+
+	socks := s.packSocks
+	workers := s.packWorkers
+	if workers > len(socks) {
+		workers = len(socks)
+	}
+	if workers <= 1 {
+		for _, i := range socks {
+			for _, sess := range s.packLists[i] {
+				s.packSession(sess, tick, now)
+			}
+		}
+		return
+	}
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for k := w; k < len(socks); k += workers {
+				for _, sess := range s.packLists[socks[k]] {
+					s.packSession(sess, tick, now)
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+}
 
 // packSessions flushes every session's tick traffic, sharded across packWorkers.
 // Sessions are independent and each worker takes a disjoint slice, so the only
@@ -712,6 +812,7 @@ func (s *Server) closeSession(sess *session, sayBye bool) {
 	if s.byAddr[sess.addrKey] == sess {
 		delete(s.byAddr, sess.addrKey)
 	}
+	s.dropSessionLocked(sess)
 	s.obs.SetGauge(obs.GaugeSessions, int64(len(s.sessions)))
 	s.mu.Unlock()
 
@@ -723,6 +824,52 @@ func (s *Server) closeSession(sess *session, sayBye bool) {
 			h.Left(id)
 		}
 	}
+}
+
+// addSessionLocked appends sess to its socket's stable pack order. Caller holds
+// s.mu.
+func (s *Server) addSessionLocked(sess *session) {
+	if sess.sock == nil {
+		return
+	}
+	sess.slot = len(sess.sock.sessions)
+	sess.sock.sessions = append(sess.sock.sessions, sess)
+	sess.sock.live++
+}
+
+// dropSessionLocked tombstones sess's slot. Repeated calls are no-ops, which
+// matters when a CONNECT replaces a session while a close is in flight.
+func (s *Server) dropSessionLocked(sess *session) {
+	sock := sess.sock
+	if sock == nil || sess.slot < 0 || sess.slot >= len(sock.sessions) || sock.sessions[sess.slot] != sess {
+		return
+	}
+	sock.sessions[sess.slot] = nil
+	sess.slot = -1
+	sock.live--
+	sock.dead++
+	if sock.dead >= 256 && sock.dead*4 >= sock.live+sock.dead {
+		s.compactSocketLocked(sock)
+	}
+}
+
+// compactSocketLocked filters tombstones in place, preserving the relative
+// order of the survivors. Caller holds s.mu.
+func (s *Server) compactSocketLocked(sock *socket) {
+	old := sock.sessions
+	keep := old[:0]
+	for _, sess := range old {
+		if sess == nil {
+			continue
+		}
+		sess.slot = len(keep)
+		keep = append(keep, sess)
+	}
+	for i := len(keep); i < len(old); i++ {
+		old[i] = nil
+	}
+	sock.sessions = keep
+	sock.dead = 0
 }
 
 func (s *Server) allocIDLocked() uint32 {
@@ -801,12 +948,14 @@ func (s *Server) connect(sock *socket, addr *net.UDPAddr, nonce, cookie uint64, 
 		}
 		delete(s.byAddr, key)
 		delete(s.sessions, cur.id)
+		s.dropSessionLocked(cur)
 	}
 	id := s.allocIDLocked()
 	sess := newSession(id, addr, sock, nonce, now)
 	sess.obs = s.obs
 	s.sessions[id] = sess
 	s.byAddr[key] = sess
+	s.addSessionLocked(sess)
 	s.obs.SetGauge(obs.GaugeSessions, int64(len(s.sessions)))
 	s.mu.Unlock()
 

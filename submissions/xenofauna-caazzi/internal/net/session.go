@@ -49,6 +49,7 @@ type session struct {
 	addr    *net.UDPAddr
 	addrKey string
 	sock    *socket
+	slot    int // index in sock.sessions; -1 once removed
 	nonce   uint64
 	obs     *obs.Recorder
 
@@ -95,6 +96,7 @@ func newSession(id uint32, addr *net.UDPAddr, sock *socket, nonce uint64, now ti
 		addr:      addr,
 		addrKey:   addr.String(),
 		sock:      sock,
+		slot:      -1,
 		nonce:     nonce,
 		lastRecv:  now,
 		inNext:    1,
@@ -344,9 +346,12 @@ func (s *session) flushTick(tick uint32, now time.Time) []outbound {
 // hasDueLocked reports whether flushStandalone has work that cannot wait for
 // the next tick snapshot. Caller holds mu.
 func (s *session) hasDueLocked(now time.Time) bool {
-	if len(s.pendingRel) > 0 {
-		return true
-	}
+	return len(s.pendingRel) > 0 || s.hasDueResendLocked(now)
+}
+
+// hasDueResendLocked reports whether an inflight reliable message is past the
+// retransmit delay. Caller holds mu.
+func (s *session) hasDueResendLocked(now time.Time) bool {
 	for _, msg := range s.inflight {
 		if now.Sub(msg.sentAt) >= resendAfter {
 			return true
@@ -359,6 +364,14 @@ func (s *session) hasDueLocked(now time.Time) bool {
 // ack outside any tick snapshot. It never carries unreliable frames and names
 // tick, which must be the last completed tick. Caller holds mu.
 func (s *session) flushStandalone(now time.Time, tick uint32) []outbound {
+	return s.flushStandaloneMode(now, tick, true)
+}
+
+// flushStandaloneMode is flushStandalone with control over the pending
+// reliable queue. A pass forced through an open gather leaves that queue to
+// EndTick and only retransmits messages that are already due, so freshly built
+// tick frames are not stolen as extra standalone datagrams.
+func (s *session) flushStandaloneMode(now time.Time, tick uint32, includePending bool) []outbound {
 	if s.closed {
 		return nil
 	}
@@ -396,22 +409,24 @@ func (s *session) flushStandalone(now time.Time, tick uint32) []outbound {
 	}
 
 	// Then any newly queued reliable messages.
-	for len(s.pendingRel) > 0 {
-		body := s.pendingRel[0]
-		s.pendingRel = s.pendingRel[1:]
-		enc := encodedRelLen(body)
-		if enc > maxPayload {
-			s.backlog -= len(body)
-			continue
+	if includePending {
+		for len(s.pendingRel) > 0 {
+			body := s.pendingRel[0]
+			s.pendingRel = s.pendingRel[1:]
+			enc := encodedRelLen(body)
+			if enc > maxPayload {
+				s.backlog -= len(body)
+				continue
+			}
+			if len(cur.body)+enc > maxPayload {
+				flush()
+			}
+			seq := s.nextSeq
+			s.nextSeq++
+			cur.body = proto.AppendRel(cur.body, seq, body)
+			cur.nrel++
+			s.inflight[seq] = &relMessage{seq: seq, body: body, sentAt: now}
 		}
-		if len(cur.body)+enc > maxPayload {
-			flush()
-		}
-		seq := s.nextSeq
-		s.nextSeq++
-		cur.body = proto.AppendRel(cur.body, seq, body)
-		cur.nrel++
-		s.inflight[seq] = &relMessage{seq: seq, body: body, sentAt: now}
 	}
 	flush()
 

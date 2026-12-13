@@ -44,6 +44,8 @@ func TestSendAllParallel(t *testing.T) {
 		}
 		e.viewers[v.session] = v
 		e.byPlayer[id] = v
+		v.slot = len(e.viewerList)
+		e.viewerList = append(e.viewerList, v)
 	}
 	e.buildSnapshot()
 	e.sendAll(10, false, 1000, 1000, false, 0)

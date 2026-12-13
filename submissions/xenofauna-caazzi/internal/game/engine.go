@@ -64,6 +64,11 @@ type Engine struct {
 
 	viewers  map[uint32]*viewer
 	byPlayer map[uint32]*viewer
+	// viewerList is the stable iteration order for the send phase. Joins
+	// append; leaves tombstone their slot. Iterating this instead of the map
+	// keeps each session's worker, position and relative send order constant
+	// across ticks, which removes map-order jitter from delivery latency.
+	viewerList []*viewer
 
 	// Extension state from EXTENSIONS.md: creatures, global codex bits and the
 	// shared beacon. Owned by the tick goroutine.
@@ -108,6 +113,16 @@ type viewScratch struct {
 	speciesBuf []byte
 	extBuf     []byte
 	leaveIDs   []uint32
+
+	// Per-worker telemetry accumulated during one send phase and flushed once
+	// at the end. Counting records on the shared atomic counters made every
+	// record a contended cache-line round trip.
+	infoFrames     uint64
+	leaveFrames    uint64
+	stateRecords   uint64
+	stateFrames    uint64
+	speciesRecords uint64
+	speciesFrames  uint64
 }
 
 type joinReq struct {
@@ -128,6 +143,7 @@ type viewer struct {
 	sess     *net.Session
 	playerID uint32
 	name     string
+	slot     int // index in Engine.viewerList; -1 once removed
 	// seen maps player id -> tick it was last within aoiKeep. The value is
 	// compared with tick-1 to detect a new entry and with tick at cleanup to
 	// detect a departure.
@@ -314,6 +330,7 @@ func (e *Engine) drainJoins() {
 			sess:        e.srv.Session(j.session),
 			playerID:    j.id,
 			name:        j.name,
+			slot:        len(e.viewerList),
 			seen:        make(map[uint32]uint32),
 			needHotspot: true,
 			fresh:       true,
@@ -322,6 +339,7 @@ func (e *Engine) drainJoins() {
 		}
 		e.viewers[j.session] = v
 		e.byPlayer[j.id] = v
+		e.viewerList = append(e.viewerList, v)
 	}
 }
 
@@ -375,19 +393,56 @@ func (e *Engine) drainLefts() {
 			}
 			delete(e.byPlayer, id)
 			delete(e.viewers, v.session)
+			e.dropViewer(v)
 			e.world.Leave(id)
 
 			e.relBuf = e.relBuf[:0]
 			e.relBuf = proto.AppendLeave(e.relBuf, e.world.Tick(), []uint32{id})
 			e.obs.Add(obs.CounterLeaveFrames, 1)
-			for _, other := range e.viewers {
+			for _, other := range e.viewerList {
+				if other == nil {
+					continue
+				}
 				delete(other.seen, id)
 				e.sendReliable(other.sess, e.relBuf)
 			}
 		default:
+			e.maybeCompactViewers()
 			return
 		}
 	}
+}
+
+// dropViewer tombstones v's slot. Iteration order of the survivors is
+// unchanged, so stopped players never reshuffle anyone else's send position.
+func (e *Engine) dropViewer(v *viewer) {
+	if v.slot < 0 || v.slot >= len(e.viewerList) || e.viewerList[v.slot] != v {
+		return
+	}
+	e.viewerList[v.slot] = nil
+	v.slot = -1
+}
+
+// maybeCompactViewers filters tombstones once they pass a quarter of the list.
+// The filter preserves relative order and runs on the tick goroutine.
+func (e *Engine) maybeCompactViewers() {
+	live := len(e.viewers)
+	if live < 256 || len(e.viewerList)*3 <= live*4 {
+		return
+	}
+	old := e.viewerList
+	keep := old[:0]
+	for _, v := range old {
+		if v == nil {
+			continue
+		}
+		v.slot = len(keep)
+		keep = append(keep, v)
+	}
+	for i := len(keep); i < len(old); i++ {
+		old[i] = nil
+	}
+	e.viewerList = keep
 }
 
 // --------------------------------------------------------------- snapshots
@@ -439,25 +494,33 @@ func (e *Engine) buildSnapshot() {
 // sendAll shards the viewers across the send workers and builds every
 // snapshot in parallel. Workers touch disjoint viewers and per-session
 // transport queues, so there is no shared mutable state besides atomics.
+// Viewer order comes from the stable list and the worker is a function of the
+// immutable session id, so a session keeps the same worker and position across
+// ticks.
 func (e *Engine) sendAll(tick uint32, hotspotMoved bool, hx, hy float32, sendBeacon bool, beaconFlags uint8) {
 	if e.workers == 0 {
 		e.initSendWorkers()
 	}
 	if e.workers <= 1 || len(e.viewers) < 2 {
 		sc := e.scratch[0]
-		for _, v := range e.viewers {
+		for _, v := range e.viewerList {
+			if v == nil {
+				continue
+			}
 			e.sendView(v, sc, tick, hotspotMoved, hx, hy, sendBeacon, beaconFlags)
 		}
+		e.flushScratchCounters(sc)
 		return
 	}
 	for i := range e.shards {
 		e.shards[i] = e.shards[i][:0]
 	}
-	n := 0
-	for _, v := range e.viewers {
-		w := n % e.workers
+	for _, v := range e.viewerList {
+		if v == nil {
+			continue
+		}
+		w := int(v.session % uint32(e.workers))
 		e.shards[w] = append(e.shards[w], v)
-		n++
 	}
 	var wg sync.WaitGroup
 	for w, vs := range e.shards {
@@ -470,9 +533,39 @@ func (e *Engine) sendAll(tick uint32, hotspotMoved bool, hx, hy float32, sendBea
 			for _, v := range vs {
 				e.sendView(v, sc, tick, hotspotMoved, hx, hy, sendBeacon, beaconFlags)
 			}
+			e.flushScratchCounters(sc)
 		}(e.scratch[w], vs)
 	}
 	wg.Wait()
+}
+
+// flushScratchCounters publishes one worker's telemetry totals with six atomic
+// adds instead of one per record. It runs after the worker's last viewer.
+func (e *Engine) flushScratchCounters(sc *viewScratch) {
+	if sc.infoFrames > 0 {
+		e.obs.Add(obs.CounterInfoFrames, sc.infoFrames)
+		sc.infoFrames = 0
+	}
+	if sc.leaveFrames > 0 {
+		e.obs.Add(obs.CounterLeaveFrames, sc.leaveFrames)
+		sc.leaveFrames = 0
+	}
+	if sc.stateRecords > 0 {
+		e.obs.Add(obs.CounterStateRecords, sc.stateRecords)
+		sc.stateRecords = 0
+	}
+	if sc.stateFrames > 0 {
+		e.obs.Add(obs.CounterStateFrames, sc.stateFrames)
+		sc.stateFrames = 0
+	}
+	if sc.speciesRecords > 0 {
+		e.obs.Add(obs.CounterSpeciesRecords, sc.speciesRecords)
+		sc.speciesRecords = 0
+	}
+	if sc.speciesFrames > 0 {
+		e.obs.Add(obs.CounterSpeciesFrames, sc.speciesFrames)
+		sc.speciesFrames = 0
+	}
 }
 
 // sendView builds one viewer's frames for tick. Reliable frames (INFO, LEAVE,
@@ -548,7 +641,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			v.seen[id] = tick
 			if !was {
 				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
-				e.obs.Add(obs.CounterInfoFrames, 1)
+				sc.infoFrames++
 				e.appendRecord(sc, tick, id, e.xs[q], e.ys[q])
 				continue
 			}
@@ -568,7 +661,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	for len(sc.leaveIDs) > 0 {
 		n := min(len(sc.leaveIDs), leavePerMsg)
 		sc.relBuf = proto.AppendLeave(sc.relBuf, tick, sc.leaveIDs[:n])
-		e.obs.Add(obs.CounterLeaveFrames, 1)
+		sc.leaveFrames++
 		sc.leaveIDs = sc.leaveIDs[n:]
 	}
 
@@ -593,7 +686,7 @@ func (e *Engine) appendRecord(sc *viewScratch, tick uint32, id uint32, x, y floa
 	sc.chunk = proto.AppendF32(sc.chunk, x)
 	sc.chunk = proto.AppendF32(sc.chunk, y)
 	sc.chunk = append(sc.chunk, 0)
-	e.obs.Add(obs.CounterStateRecords, 1)
+	sc.stateRecords++
 	if len(sc.chunk)/proto.StateRecord >= statePerMsg {
 		e.flushChunk(sc, tick)
 	}
@@ -605,7 +698,7 @@ func (e *Engine) flushChunk(sc *viewScratch, tick uint32) {
 	}
 	sc.unrelBuf = proto.AppendState(sc.unrelBuf, tick, sc.chunk)
 	sc.chunk = sc.chunk[:0]
-	e.obs.Add(obs.CounterStateFrames, 1)
+	sc.stateFrames++
 }
 
 // appendSpecies adds the creatures within 200 units of v to the unreliable
@@ -629,18 +722,18 @@ func (e *Engine) appendSpecies(v *viewer, sc *viewScratch, tick uint32) {
 		sc.speciesBuf = proto.AppendF32(sc.speciesBuf, c.x)
 		sc.speciesBuf = proto.AppendF32(sc.speciesBuf, c.y)
 		sc.speciesBuf = append(sc.speciesBuf, c.state, c.face)
-		e.obs.Add(obs.CounterSpeciesRecords, 1)
+		sc.speciesRecords++
 		n++
 		if n == speciesPerFrame {
 			sc.unrelBuf = appendSpeciesFrame(sc.unrelBuf, tick, sc.speciesBuf)
-			e.obs.Add(obs.CounterSpeciesFrames, 1)
+			sc.speciesFrames++
 			sc.speciesBuf = sc.speciesBuf[:0]
 			n = 0
 		}
 	}
 	if n > 0 {
 		sc.unrelBuf = appendSpeciesFrame(sc.unrelBuf, tick, sc.speciesBuf)
-		e.obs.Add(obs.CounterSpeciesFrames, 1)
+		sc.speciesFrames++
 	}
 }
 
