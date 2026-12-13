@@ -1,0 +1,16 @@
+terrain: /home/michael-dileo/source/mmo-server-challenge/submissions/fantasy-mmo-pilotMike/terrain.txt (2 layers, free layers 1, hotspot layers 1, 0.0% blocked, connected)
+tide-bot: 16 shards -> 127.0.0.1:7000..7015 | mode ramp | seed 42
+   1000 players | PASS | tick jitter p50 3 p95 4 p99 5 ms | input p95 45 ms | vis 100.000% (1154660 checks) | moves 901938 uses 6536 | chasers at the hotspot 45% | 
+   2000 players | PASS | tick jitter p50 6 p95 9 p99 10 ms | input p95 54 ms | vis 100.000% (2844120 checks) | moves 1803831 uses 12872 | chasers at the hotspot 46% | 
+   3000 players | PASS | tick jitter p50 12 p95 17 p99 20 ms | input p95 62 ms | vis 100.000% (6517817 checks) | moves 2704960 uses 19248 | chasers at the hotspot 50% | 
+   4000 players | PASS | tick jitter p50 19 p95 25 p99 28 ms | input p95 71 ms | vis 100.000% (8431805 checks) | moves 3605498 uses 26140 | chasers at the hotspot 50% | 
+   5000 players | PASS | tick jitter p50 21 p95 30 p99 34 ms | input p95 78 ms | vis 100.000% (10377657 checks) | moves 4507818 uses 32628 | chasers at the hotspot 49% | 
+   6000 players | PASS | tick jitter p50 22 p95 34 p99 40 ms | input p95 84 ms | vis 100.000% (12744474 checks) | moves 5407133 uses 39048 | chasers at the hotspot 53% | 
+   7000 players | PASS | tick jitter p50 21 p95 36 p99 45 ms | input p95 88 ms | vis 100.000% (13782353 checks) | moves 6311624 uses 45669 | chasers at the hotspot 49% | 
+   8000 players | PASS | tick jitter p50 19 p95 41 p99 59 ms | input p95 95 ms | vis 100.000% (16015732 checks) | moves 7202160 uses 52422 | chasers at the hotspot 50% | 
+   9000 players | PASS | tick jitter p50 17 p95 36 p99 45 ms | input p95 95 ms | vis 100.000% (17353380 checks) | moves 7996243 uses 58099 | chasers at the hotspot 49% | 
+  10000 players | FAIL | tick jitter p50 18 p95 1860 p99 1952 ms | input p95 97 ms | vis 100.000% (13968821 checks) | moves 9353289 uses 65090 | chasers at the hotspot 45% | tick p95 1860ms; tick p99 1952ms
+   9500 players | FAIL | tick jitter p50 1993 p95 2001 p99 2001 ms | input p95 118 ms | vis 100.000% (18307741 checks) | moves 8016772 uses 61916 | chasers at the hotspot 0% | tick p95 2001ms; tick p99 2001ms; input latency p95 118ms; missed ticks 6.22% + dropped connections 0.00%
+odds over the whole run: PASS 
+SCORE (highest passing step): 9000 players | tie-break: 79922 bytes/player/s
+report written to /home/michael-dileo/source/mmo-server-challenge/submissions/fantasy-mmo-pilotMike/docs/laptop-ci/fantasy-pilotmike-ramp.json

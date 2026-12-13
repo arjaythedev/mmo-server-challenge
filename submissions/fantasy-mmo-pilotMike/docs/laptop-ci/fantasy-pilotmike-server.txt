@@ -1,0 +1,14 @@
+FantasyPilotMike .NET 11.0.1 UDP 7000-7015 seed 42
+terrain /home/michael-dileo/source/mmo-server-challenge/submissions/fantasy-mmo-pilotMike/publish/terrain.txt free 0x1 hotspot 0x1
+warmup 400 players 100 ticks in 101 ms
+tick scheduling os=linux applied=false
+info: Microsoft.Hosting.Lifetime[0]
+      Application started. Press Ctrl+C to shut down.
+info: Microsoft.Hosting.Lifetime[0]
+      Hosting environment: Production
+info: Microsoft.Hosting.Lifetime[0]
+      Content root path: /home/michael-dileo/source/mmo-server-challenge/submissions/fantasy-mmo-pilotMike/publish
+[INFO][12/13/2026 21:15:32.296Z][Thread 0003][CoordinatedShutdown (akka://FantasyPilotMike)] Starting coordinated shutdown from CLR termination hook.
+[INFO][12/13/2026 21:15:32.297Z][Thread 0003][CoordinatedShutdown (akka://FantasyPilotMike)] CoordinatedShutdown invoked due to [Reason:Akka.Actor.CoordinatedShutdown+ClrExitReason]. Exiting with [ExitCode:0].
+info: Microsoft.Hosting.Lifetime[0]
+      Application is shutting down...

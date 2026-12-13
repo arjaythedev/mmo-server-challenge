@@ -1,0 +1,29 @@
+fd limit: 524288
+tidepool server on 0.0.0.0:7000-7015 (udp) | io threads 16 | fan-out threads 16 | frenzy seed 42
+terrain: /home/michael-dileo/source/mmo-server-challenge/data/tidepool_terrain.txt (4 layers, 0.00% blocked, valid)
+tick 101 | online 200 | avg sim 0.05ms grid 0.71ms fanout 1.22ms | worst 3.73ms | late 0 | out 0.3 MB/s (1644 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 202 | online 200 | avg sim 0.05ms grid 1.04ms fanout 1.46ms | worst 4.46ms | late 0 | out 0.3 MB/s (1603 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 303 | online 200 | avg sim 0.04ms grid 1.16ms fanout 1.41ms | worst 5.51ms | late 0 | out 0.3 MB/s (1516 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 403 | online 200 | avg sim 0.05ms grid 1.26ms fanout 1.47ms | worst 4.20ms | late 0 | out 0.3 MB/s (1543 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 504 | online 200 | avg sim 0.04ms grid 1.25ms fanout 1.46ms | worst 4.54ms | late 0 | out 0.3 MB/s (1617 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 605 | online 200 | avg sim 0.04ms grid 1.09ms fanout 1.41ms | worst 4.05ms | late 0 | out 0.3 MB/s (1730 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 706 | online 200 | avg sim 0.04ms grid 1.21ms fanout 1.46ms | worst 3.92ms | late 0 | out 0.4 MB/s (1863 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 807 | online 200 | avg sim 0.04ms grid 1.23ms fanout 1.46ms | worst 4.39ms | late 0 | out 0.4 MB/s (1978 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 908 | online 200 | avg sim 0.04ms grid 1.18ms fanout 1.46ms | worst 3.66ms | late 0 | out 0.4 MB/s (2139 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 1009 | online 200 | avg sim 0.04ms grid 1.21ms fanout 1.48ms | worst 4.20ms | late 0 | out 0.5 MB/s (2658 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 1110 | online 200 | avg sim 0.04ms grid 1.08ms fanout 1.45ms | worst 3.75ms | late 0 | out 0.4 MB/s (2208 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 1211 | online 200 | avg sim 0.04ms grid 0.90ms fanout 1.45ms | worst 2.95ms | late 0 | out 0.4 MB/s (2228 B/player/s) | conns +200 -0 slow-kicks 0 udp-tx-drops 0
+tick 1312 | online 200 | avg sim 0.05ms grid 0.91ms fanout 1.46ms | worst 3.74ms | late 0 | out 0.5 MB/s (2666 B/player/s) | conns +201 -1 slow-kicks 0 udp-tx-drops 0
+tick 1413 | online 200 | avg sim 0.05ms grid 0.94ms fanout 1.48ms | worst 7.27ms | late 0 | out 0.6 MB/s (3059 B/player/s) | conns +201 -1 slow-kicks 0 udp-tx-drops 0
+tick 1514 | online 200 | avg sim 0.05ms grid 0.90ms fanout 1.44ms | worst 3.93ms | late 0 | out 0.6 MB/s (3181 B/player/s) | conns +201 -1 slow-kicks 0 udp-tx-drops 0
+tick 1615 | online 200 | avg sim 0.05ms grid 0.88ms fanout 1.48ms | worst 3.61ms | late 0 | out 0.7 MB/s (3421 B/player/s) | conns +202 -2 slow-kicks 0 udp-tx-drops 0
+tick 1716 | online 200 | avg sim 0.05ms grid 0.98ms fanout 1.48ms | worst 3.79ms | late 0 | out 0.7 MB/s (3496 B/player/s) | conns +202 -2 slow-kicks 0 udp-tx-drops 0
+tick 1817 | online 200 | avg sim 0.05ms grid 0.89ms fanout 1.50ms | worst 3.13ms | late 0 | out 0.6 MB/s (3078 B/player/s) | conns +202 -2 slow-kicks 0 udp-tx-drops 0
+tick 1918 | online 200 | avg sim 0.05ms grid 0.87ms fanout 1.46ms | worst 3.57ms | late 0 | out 0.5 MB/s (2287 B/player/s) | conns +202 -2 slow-kicks 0 udp-tx-drops 0
+tick 2019 | online 200 | avg sim 0.04ms grid 0.93ms fanout 1.43ms | worst 3.94ms | late 0 | out 0.4 MB/s (2151 B/player/s) | conns +202 -2 slow-kicks 0 udp-tx-drops 0
+tick 2119 | online 200 | avg sim 0.04ms grid 1.08ms fanout 1.53ms | worst 4.26ms | late 0 | out 0.4 MB/s (2137 B/player/s) | conns +202 -2 slow-kicks 0 udp-tx-drops 0
+tick 2219 | online 200 | avg sim 0.04ms grid 1.13ms fanout 1.52ms | worst 3.87ms | late 0 | out 0.5 MB/s (2551 B/player/s) | conns +202 -2 slow-kicks 0 udp-tx-drops 0
+tick 2320 | online 200 | avg sim 0.04ms grid 1.08ms fanout 1.50ms | worst 4.00ms | late 0 | out 0.4 MB/s (2139 B/player/s) | conns +202 -2 slow-kicks 0 udp-tx-drops 0
+tick 2421 | online 200 | avg sim 0.04ms grid 1.17ms fanout 1.47ms | worst 5.12ms | late 0 | out 0.4 MB/s (2168 B/player/s) | conns +203 -3 slow-kicks 0 udp-tx-drops 0
+tick 2522 | online 200 | avg sim 0.05ms grid 1.06ms fanout 1.54ms | worst 3.58ms | late 0 | out 0.5 MB/s (2658 B/player/s) | conns +203 -3 slow-kicks 0 udp-tx-drops 0
+tick 2623 | online 200 | avg sim 0.05ms grid 1.07ms fanout 1.47ms | worst 3.68ms | late 0 | out 0.7 MB/s (3368 B/player/s) | conns +204 -4 slow-kicks 0 udp-tx-drops 0

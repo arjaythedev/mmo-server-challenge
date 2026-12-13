@@ -1,0 +1,38 @@
+terrain: /home/michael-dileo/source/mmo-server-challenge/data/tidepool_terrain.txt (4 layers, free layers 3, hotspot layers 2, 0.0% blocked, connected)
+tide-bot: 16 shards -> 127.0.0.1:7000..7015 | mode check | seed 42
+  .. PASS so far: 
+  hotspot period: 38 of 84 chasers inside the radius (45%), 84 within 1.5 radii where they aim (100%)
+  .. PASS so far: 
+  .. PASS so far: 
+  hotspot period: 51 of 85 chasers inside the radius (60%), 85 within 1.5 radii where they aim (100%)
+  .. PASS so far: 
+    200 players | PASS | tick jitter p50 2 p95 3 p99 3 ms | input p95 46 ms | vis 100.000% (301627 checks) | moves 480915 uses 3365 | chasers at the hotspot 53% | 
+odds over the whole run: PASS 
+
+CONFORMANCE CHECK: 200 players for 120 s
+  PASS     terrain map valid          /home/michael-dileo/source/mmo-server-challenge/data/tidepool_terrain.txt (4 layers, free layers 3, hotspot layers 2, 0.0% blocked, connected)
+  PASS     players connected          200 of 200 (need 99%)
+  PASS     tick timing                jitter p95 3 ms, p99 3 ms (limits 50 / 100)
+  PASS     20 ticks a second          100% of expected tick slots
+  PASS     missed ticks + drops       0.00% + 0.00%
+  PASS     input latency              p95 46 ms, p99 50 ms (10238 samples)
+  PASS     visibility                 near 0/66291 missed, far 0/235336 missed
+  PASS     nobody beyond 155 units    0 of 16704 records too far
+  PASS     positions exact            0 wrong of 16704
+  PASS     movement exact             0 wrong of 480915
+  PASS     move acks                  0 wrong of 480915
+  PASS     hotspot position           0 wrong of 404
+  PASS     hotspot announced          0 wrong of 400
+  PASS     USE balances exact         0 wrong of 3365
+  PASS     USE answered in 2 ticks    0 wrong of 3365
+  PASS     USE answered within 2 s    0 wrong of 3365
+  PASS     too-early USE rejected     0 wrong of 336
+  PASS     layer switches exact       0 wrong of 480919
+  PASS     terrain respected          0 wrong of 480923
+  PASS     illegal LAYER rejected     0 wrong of 345
+  PASS     LAYER reject reasons       0 wrong of 345
+  PASS     locked LAYER rejected (17) 0 accepted or wrong reason of 141 (want REJECT 17)
+  PASS     legal actions accepted     0 wrongly rejected
+  PASS     valid frames and datagrams 0 violations
+  PASS     USE odds within 5 sigma    matches data/core.json
+CONFORMANT: every core check passed. Next step: a ramp on the official box.
