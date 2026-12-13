@@ -432,19 +432,36 @@ public sealed class World
 
         Packer.PrepareScratchStamps(this);
         var interestStart = Stopwatch.GetTimestamp();
+        var hotR2 = ProtocolConstants.HotspotRadius * ProtocolConstants.HotspotRadius;
+        var hotX = (float)Hotspot.X;
+        var hotY = (float)Hotspot.Y;
         Parallel.For(0, ProtocolConstants.PortCount, port =>
         {
             var scratch = Packer.Scratch[port];
             scratch.Pairs = 0;
             scratch.Records = 0;
+            scratch.BeginInterestProbe();
             var slots = Packer.PortSlots[port];
             foreach (var slot in slots)
             {
                 var session = Sessions[slot];
+                var callStart = Stopwatch.GetTimestamp();
                 if ((tick & 3) == (session.PlayerId & 3))
+                {
                     _interest.BuildInterest(this, slot, session, scratch);
+                    scratch.FarTicks += Stopwatch.GetTimestamp() - callStart;
+                }
                 else
+                {
                     _interest.BuildNearInterest(this, slot, session, scratch);
+                    scratch.NearTicks += Stopwatch.GetTimestamp() - callStart;
+                }
+
+                var dx = Soa.X[slot] - hotX;
+                var dy = Soa.Y[slot] - hotY;
+                scratch.NoteVisible(dx * dx + dy * dy <= hotR2, session.Visible.Count);
+                if (session.StateCount > scratch.StateMax)
+                    scratch.StateMax = session.StateCount;
                 scratch.Records += session.StateCount;
             }
         });
@@ -461,18 +478,24 @@ public sealed class World
         Stats.StateRecords = records;
 
         var packStart = Stopwatch.GetTimestamp();
-        
+
         Parallel.For(0, ProtocolConstants.PortCount, port =>
         {
             var scratch = Packer.Scratch[port];
             scratch.Counts = default;
             scratch.MaxNseg = 0;
             scratch.MaxReliable = 0;
+            scratch.BeginPackProbe();
             var batch = Packer.Packed[port];
             var slots = Packer.PortSlots[port];
             foreach (var slot in slots)
             {
+                var before = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes;
                 Packer.PackSession(this, batch, slot, Sessions[slot], tick, scratch);
+                var packed = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes - before;
+                var dx = Soa.X[slot] - hotX;
+                var dy = Soa.Y[slot] - hotY;
+                scratch.NotePacked(dx * dx + dy * dy <= hotR2, packed, scratch.LastPackedNseg);
             }
         });
 
@@ -501,6 +524,8 @@ public sealed class World
         Stats.GridTicks = gridTicks;
         Stats.InterestTicks = packStart - interestStart;
         Stats.PackTicks = Stopwatch.GetTimestamp() - packStart;
+        for (var port = 0; port < ProtocolConstants.PortCount; port++)
+            Stats.AbsorbProbe(Packer.Scratch[port]);
         return Packer.Packed;
     }
 

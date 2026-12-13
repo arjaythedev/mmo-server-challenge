@@ -1,0 +1,135 @@
+# Performance plan
+
+Active prompt for scale work on this entry. Architecture, the tick, and the wire format stay in `Plan.md`. If this file and `Plan.md` disagree, `Plan.md` wins. Do not start a second design document. Raw ramp logs and the long 2026-12-13 working note live in `tmp/perf/` (gitignored). This file is the copy that travels with the repo.
+
+Paste the block at the bottom into a new chat.
+
+## Rules for a performance session
+
+- One lever per experiment. Re-measure before the next idea.
+- One ramp at a time on this 16-vCPU laptop. A second ramp steals the CPU the cliff is measured on.
+- No boss bytes, no `GCHeapCount` change, no reliable-lane drops. That window is `docs/phase-2.md`.
+- Revert a lever that makes 9 000 fail. The 2026-12-13 distance-bound attempt did that.
+- Timeline profiles show the shape of the pipe. The score is an unprofiled ramp. Profiler overhead moves the cliff earlier.
+- Publish with `~/.dotnet` on `PATH` (`global.json` pins .NET 11). `/usr/share/dotnet` on this machine cannot build this project.
+
+## Machine and score
+
+Ubuntu 26.04 laptop, 16 vCPU, 61 GiB. Not an official `c6in.2xlarge` score. Seed 42, `terrain.txt`, UDP 7000–7015.
+
+| Entry | Ramp score | First fail | Half-step |
+|---|---|---|---|
+| FantasyPilotMike | **9 000** | 10 000 (tick p95/p99 1860/1952 ms) | 9 500 FAIL |
+| Tidepool | **16 500** | 17 000 (804/888 ms) | 16 500 PASS |
+
+Tick p95 stays in the 30–40 ms band through 9 000, then falls off. FantasyPilotMike is about 55% of Tidepool on this box.
+
+## What the unprofiled counters decided
+
+Short cliff ramp, published binary, `Features__LogTickTelemetry=true`, `--start 8000 --step 500 --step-secs 60 --window 45 --half 500 --max 10000`. Artifacts: `tmp/perf/laptop-ci/fantasy-pilotmike-cliff-*`.
+
+Score **9 000**. **9 500** failed (bot tick p95/p99 **2001/2001** ms, missed 4.68%). That is the same cliff as the full ramp (9 000 pass, 10 000 fail, half-step 9 500 fail), seen at a 500-player step.
+
+| | 8 000 pass | 9 000 settled | 9 500 climb |
+|---|---:|---:|---:|
+| step p50 / p95 / p99 | 23 / 34 / 38 | 31 / 46 / 52 | **50 / 56 / 60** |
+| late p99 | 0 | 7, then climbs at the end of the step | **~40 ms/s, ~2 000 ms mid-window** |
+| interest p99 | 22 | 36 | 41 |
+| pack p99 | 9 | 13 | 15 |
+| egress mailbox p99 | 14 | 15 | 17 |
+| send p99 | 16 | 20 | 30 |
+| slot_replace / aged_sent | 0 / 0 | 0 / 0 | 0 / 0 until the process is already seconds late |
+| gc pause | ~0 | 0 | 0 |
+| RSS | ~0.4 GiB | ~1.15 GiB | **~1.22 GiB** |
+
+The bot’s 2001 ms tick p95 is schedule slip. Step itself stays near 50–60 ms. Interest is the largest tick-thread phase. Interest plus pack cross the 50 ms budget, so lateness compounds. Mailbox p99 stays under one tick, so egress is keeping up. GC is not the stall. RSS does not jump to the profiled ~3 GB.
+
+The Rider Timeline (`~/FantasyPilotMike - [2026-12-13 16-22-15].dtp`, 8 000 pass → 8 500 fail) showed interest as the base and then a pack / `sendmmsg` surge. That surge is the profiled pipe, not the unprofiled score. Do not optimize `sendmmsg` or the mailbox until a later unprofiled ramp shows mailbox p99 past ~50 ms while step p50 is still inside the budget.
+
+## Near versus far
+
+Same cliff shape after near/far CPU sums and per-observer histograms (`tmp/perf/laptop-ci/fantasy-pilotmike-split-*`). Still **9 000 pass / 9 500 fail**.
+
+At settled 9 000, median of the one-second lines:
+
+| Counter | Value |
+|---|---:|
+| interest wall p99 | 34 ms |
+| near CPU p50 / p99 | **137 / 246 ms** |
+| far CPU p50 / p99 | 70 / 131 ms |
+| visible max (exact) | **3094** (hot and cold both ~3 000) |
+| packed bytes max | **~42 KB** (hot and cold both ~40 KB) |
+| state_max | 3094 (a stripe tick emits STATE for the whole visible set) |
+| dgram_max | 32 (`nseg_max` matches; the 255 cap is not binding) |
+
+Near is about two-thirds of interest CPU because it runs on three of every four ticks. Per session the far walk costs more, and it is not the larger total. `alloc_B` on settled seconds stays under 1 MB/s. This is not a per-session allocation problem.
+
+How to read the tick line:
+
+- `interest_ms`, `pack_ms`, `step_ms`, `near_cpu_ms`, and `far_cpu_ms` p99 values are over the last 512 ticks (~26 s), not the last second.
+- `near_cpu_ms` and `far_cpu_ms` are sums of per-session CPU time. Parallel ports add. They are not wall time. Compare them to each other.
+- `vis_p50` / `vis_p99` / `bytes_p50` / `bytes_p99` are bucket ceilings. `vis_max`, `bytes_max`, `state_max`, and `dgram_max` are exact. Hot means within `HotspotRadius` (200).
+
+## Failed lever (reverted)
+
+Skip `LeavesView` for held ids that cannot walk out of the 155 keep radius in one tick (`StepUnits` is 5), and leave closing ids from a once-per-tick stamp. Full ramp shape, telemetry on (`tmp/perf/laptop-ci/fantasy-pilotmike-lever-*`).
+
+| Step | Result | Tick p95 |
+|---|---|---:|
+| 8 000 | PASS | 37 ms |
+| 9 000 | **FAIL** | **50 ms** |
+| 8 500 half-step | PASS | 33 ms |
+
+Score **8 500**. The bound still walked every held id, and the extra distance list pushed 9 000 onto the 50 ms line. Do not retry a per-id side list, stored distance, or aging bound.
+
+## How to run
+
+From `submissions/fantasy-mmo-pilotMike`:
+
+```text
+docs/laptop-ci/run-ramp.sh fantasy
+```
+
+That is the official local shape (`--start 1000 --step 1000 --step-secs 60 --window 45 --half 500`), seed 42, and `Features__LogTickTelemetry=true`. Logs go to `tmp/perf/laptop-ci/`.
+
+Cliff window, when the question is the 9 000 / 9 500 edge rather than the full score:
+
+```text
+tide-bot --port 7000 --seed 42 --transport udp --terrain terrain.txt \
+  --mode ramp --start 8000 --step 500 --step-secs 60 --window 45 --half 500 --max 10000
+```
+
+Start the published binary the same way `run-ramp.sh` does (`env -i`, `HOTSPOT_SEED=42`, `PORT=7000`, `Features__LogTickTelemetry=true`). Rider Timeline, when needed, uses `docs/laptop-ci/run-ramp-profile.sh` with the same seed. Sampling averages the fail window away.
+
+Success for one lever: first fail past 10 000, and/or the 9 500 half-step passes, with tick p95 still in the pre-cliff band at 9 000. Tidepool parity is not the bar. Revert if 9 000 fails.
+
+## Next phase
+
+Split the near walk, then delete work in whichever half owns the CPU. No new per-session storage.
+
+`BuildNearInterest` does two kinds of work on every non-stripe tick: the 3×3 cell scan inside 50, and the passes over the held visible set (stamp, then `LeavesView` for ids the cell scan did not refresh). The reverted lever assumed the second one and made it heavier. Time those two regions with `Stopwatch` around the existing loops only. Add the pair to the tick line next to `near_cpu_ms`. Do not change who is visible.
+
+Then one short cliff ramp (8 000 / 500 / max 10 000, telemetry on).
+
+Then one lever, only in the region the split names:
+
+- Cell scan: skip a cell whose closest point is outside 50. No stored distances.
+- Held-id scan: remove iterations. Do not add a list, a stamp of distances, or a cache. The failed attempt already showed that shape loses.
+
+Full `run-ramp.sh fantasy` after that lever. Revert if 9 000 fails.
+
+Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id.
+
+## New-chat prompt
+
+```text
+Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it.
+Plan.md wins on architecture and the wire format.
+Logs and the long 2026-12-13 note are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
+
+Current conclusion: unprofiled cliff is the tick thread crossing 50 ms at 9 500.
+Interest is the base (near ~2/3 of interest CPU). Egress mailbox is not backed up.
+A per-id distance bound on LeavesView regressed the score from 9 000 to 8 500 and was reverted.
+
+Next: time the near cell scan vs the held-id scan, one short cliff ramp, then one lever that deletes work in the winner. Revert if 9 000 fails.
+```

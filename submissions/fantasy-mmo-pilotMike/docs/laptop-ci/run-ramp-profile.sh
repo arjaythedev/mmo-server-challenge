@@ -12,11 +12,13 @@
 #
 # Override load shape:
 #   START=7500 STEP=500 STEP_SECS=60 ./docs/laptop-ci/run-ramp-profile.sh
+# Bot logs land in tmp/perf/laptop-ci/ (gitignored). See PerformancePlan.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
-OUT="$(cd "$(dirname "$0")" && pwd)"
 ENTRY="$ROOT/submissions/fantasy-mmo-pilotMike"
+OUT="$ENTRY/tmp/perf/laptop-ci"
+mkdir -p "$OUT"
 BOT="${BOT:-$ROOT/target/release/tide-bot}"
 terrain="$ENTRY/terrain.txt"
 
@@ -74,6 +76,7 @@ if [[ "$start_server" == 1 ]]; then
       ASPNETCORE_ENVIRONMENT=Production \
       DOTNET_NOLOGO=1 \
       DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false \
+      Features__LogTickTelemetry=true \
       ./FantasyPilotMike
   ) > "$OUT/${name}-server.txt" 2>&1 &
   server_pid=$!

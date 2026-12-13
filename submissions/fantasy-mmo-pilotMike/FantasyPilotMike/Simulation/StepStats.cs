@@ -46,6 +46,57 @@ public sealed class StepStats
     /// <summary>Ports that dropped STATE records to stay within 255 datagrams. One per port, not per session.</summary>
     public int SnapshotOmit { get; internal set; }
 
+    /// <summary>Sum of per-session CPU time in <c>BuildNearInterest</c>. Not wall time.</summary>
+    public long NearTicks { get; internal set; }
+
+    /// <summary>Sum of per-session CPU time in <c>BuildInterest</c>. Not wall time.</summary>
+    public long FarTicks { get; internal set; }
+
+    /// <summary>Largest STATE record count on one observer this tick.</summary>
+    public int StateMax { get; internal set; }
+
+    /// <summary>Largest packed datagram count on one observer this tick.</summary>
+    public int DgramMax { get; internal set; }
+
+    public int VisHotCount { get; internal set; }
+    public int VisColdCount { get; internal set; }
+    public int VisHotMax { get; internal set; }
+    public int VisColdMax { get; internal set; }
+    public int BytesHotCount { get; internal set; }
+    public int BytesColdCount { get; internal set; }
+    public int BytesHotMax { get; internal set; }
+    public int BytesColdMax { get; internal set; }
+    internal readonly int[] VisHot = new int[ObserverHist.VisUppers.Length];
+    internal readonly int[] VisCold = new int[ObserverHist.VisUppers.Length];
+    internal readonly int[] BytesHot = new int[ObserverHist.ByteUppers.Length];
+    internal readonly int[] BytesCold = new int[ObserverHist.ByteUppers.Length];
+
+    internal void AbsorbProbe(PortScratch scratch)
+    {
+        NearTicks += scratch.NearTicks;
+        FarTicks += scratch.FarTicks;
+        if (scratch.StateMax > StateMax)
+            StateMax = scratch.StateMax;
+        if (scratch.DgramMax > DgramMax)
+            DgramMax = scratch.DgramMax;
+        VisHotCount += scratch.VisHotCount;
+        VisColdCount += scratch.VisColdCount;
+        BytesHotCount += scratch.BytesHotCount;
+        BytesColdCount += scratch.BytesColdCount;
+        if (scratch.VisHotMax > VisHotMax)
+            VisHotMax = scratch.VisHotMax;
+        if (scratch.VisColdMax > VisColdMax)
+            VisColdMax = scratch.VisColdMax;
+        if (scratch.BytesHotMax > BytesHotMax)
+            BytesHotMax = scratch.BytesHotMax;
+        if (scratch.BytesColdMax > BytesColdMax)
+            BytesColdMax = scratch.BytesColdMax;
+        ObserverHist.Add(VisHot, scratch.VisHot);
+        ObserverHist.Add(VisCold, scratch.VisCold);
+        ObserverHist.Add(BytesHot, scratch.BytesHot);
+        ObserverHist.Add(BytesCold, scratch.BytesCold);
+    }
+
     internal void Reset()
     {
         TickCounts = default;
@@ -64,5 +115,21 @@ public sealed class StepStats
         MaxNseg = 0;
         MaxReliableChunks = 0;
         SnapshotOmit = 0;
+        NearTicks = 0;
+        FarTicks = 0;
+        StateMax = 0;
+        DgramMax = 0;
+        VisHotCount = 0;
+        VisColdCount = 0;
+        VisHotMax = 0;
+        VisColdMax = 0;
+        BytesHotCount = 0;
+        BytesColdCount = 0;
+        BytesHotMax = 0;
+        BytesColdMax = 0;
+        Array.Clear(VisHot);
+        Array.Clear(VisCold);
+        Array.Clear(BytesHot);
+        Array.Clear(BytesCold);
     }
 }

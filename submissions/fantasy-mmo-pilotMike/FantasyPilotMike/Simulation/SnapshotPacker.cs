@@ -477,6 +477,7 @@ internal sealed class SnapshotPacker
         var nseg = reliableToPack + packedStateSegs;
         if (nseg == 0)
             nseg = 1; // TICK_END only
+        scratch.LastPackedNseg = nseg;
 
         var seg = 0;
         var recordOffset = 0;

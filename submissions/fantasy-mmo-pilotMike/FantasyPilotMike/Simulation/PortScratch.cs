@@ -28,6 +28,91 @@ internal sealed class PortScratch
     public int MaxNseg;
     public int MaxReliable;
 
+    /// <summary>CPU time inside <c>BuildNearInterest</c> this phase, summed on this port.</summary>
+    public long NearTicks;
+    /// <summary>CPU time inside <c>BuildInterest</c> (stripe / far walk) this phase, summed on this port.</summary>
+    public long FarTicks;
+    public int StateMax;
+    public int DgramMax;
+    public int LastPackedNseg;
+    public int VisHotCount;
+    public int VisColdCount;
+    public int VisHotMax;
+    public int VisColdMax;
+    public int BytesHotCount;
+    public int BytesColdCount;
+    public int BytesHotMax;
+    public int BytesColdMax;
+    public readonly int[] VisHot = new int[ObserverHist.VisUppers.Length];
+    public readonly int[] VisCold = new int[ObserverHist.VisUppers.Length];
+    public readonly int[] BytesHot = new int[ObserverHist.ByteUppers.Length];
+    public readonly int[] BytesCold = new int[ObserverHist.ByteUppers.Length];
+
+    internal void BeginInterestProbe()
+    {
+        NearTicks = 0;
+        FarTicks = 0;
+        StateMax = 0;
+        VisHotCount = 0;
+        VisColdCount = 0;
+        VisHotMax = 0;
+        VisColdMax = 0;
+        Array.Clear(VisHot);
+        Array.Clear(VisCold);
+    }
+
+    internal void BeginPackProbe()
+    {
+        DgramMax = 0;
+        BytesHotCount = 0;
+        BytesColdCount = 0;
+        BytesHotMax = 0;
+        BytesColdMax = 0;
+        Array.Clear(BytesHot);
+        Array.Clear(BytesCold);
+    }
+
+    internal void NoteVisible(bool hotspot, int count)
+    {
+        var bucket = ObserverHist.Bucket(count, ObserverHist.VisUppers);
+        if (hotspot)
+        {
+            VisHot[bucket]++;
+            VisHotCount++;
+            if (count > VisHotMax)
+                VisHotMax = count;
+        }
+        else
+        {
+            VisCold[bucket]++;
+            VisColdCount++;
+            if (count > VisColdMax)
+                VisColdMax = count;
+        }
+    }
+
+    internal void NotePacked(bool hotspot, int bytes, int nseg)
+    {
+        var bucket = ObserverHist.Bucket(bytes, ObserverHist.ByteUppers);
+        if (hotspot)
+        {
+            BytesHot[bucket]++;
+            BytesHotCount++;
+            if (bytes > BytesHotMax)
+                BytesHotMax = bytes;
+        }
+        else
+        {
+            BytesCold[bucket]++;
+            BytesColdCount++;
+            if (bytes > BytesColdMax)
+                BytesColdMax = bytes;
+        }
+
+        if (nseg > DgramMax)
+            DgramMax = nseg;
+    }
+
     internal static List<byte[]>[] CreateReliableBuckets()
     {
         var buckets = new List<byte[]>[ReliableBucketCount];

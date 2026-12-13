@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using FantasyPilotMike.Simulation;
 
 namespace FantasyPilotMike.Hosting;
 
@@ -18,6 +19,8 @@ public sealed class TickTelemetry : IDisposable
     private readonly long[] _gridTicks = new long[Window];
     private readonly long[] _interestTicks = new long[Window];
     private readonly long[] _packTicks = new long[Window];
+    private readonly long[] _nearTicks = new long[Window];
+    private readonly long[] _farTicks = new long[Window];
     private readonly long[] _mailboxTicks = new long[Window];
     private readonly long[] _sendTicks = new long[Window];
     private readonly Lock _stepLock = new();
@@ -37,6 +40,21 @@ public sealed class TickTelemetry : IDisposable
     private long _stateSum;
     private int _pairsSamples;
     private long _lastReportTimestamp = Stopwatch.GetTimestamp();
+
+    private readonly int[] _visHot = new int[ObserverHist.VisUppers.Length];
+    private readonly int[] _visCold = new int[ObserverHist.VisUppers.Length];
+    private readonly int[] _bytesHot = new int[ObserverHist.ByteUppers.Length];
+    private readonly int[] _bytesCold = new int[ObserverHist.ByteUppers.Length];
+    private int _visHotCount;
+    private int _visColdCount;
+    private int _bytesHotCount;
+    private int _bytesColdCount;
+    private int _visHotMax;
+    private int _visColdMax;
+    private int _bytesHotMax;
+    private int _bytesColdMax;
+    private int _stateMax;
+    private int _dgramMax;
 
     private long _ingressHeldPeak;
     private long _ingressPauseTicks;
@@ -64,7 +82,8 @@ public sealed class TickTelemetry : IDisposable
         int visiblePairs,
         int stateRecords,
         int datagrams,
-        long bytes)
+        long bytes,
+        StepStats stats)
     {
         if (_logEnabled)
         {
@@ -77,6 +96,8 @@ public sealed class TickTelemetry : IDisposable
                 _gridTicks[i] = gridTicks;
                 _interestTicks[i] = interestTicks;
                 _packTicks[i] = packTicks;
+                _nearTicks[i] = stats.NearTicks;
+                _farTicks[i] = stats.FarTicks;
                 if (_stepCount < Window)
                     _stepCount++;
 
@@ -85,6 +106,27 @@ public sealed class TickTelemetry : IDisposable
                 _pairsSum += visiblePairs;
                 _stateSum += stateRecords;
                 _pairsSamples++;
+
+                ObserverHist.Add(_visHot, stats.VisHot);
+                ObserverHist.Add(_visCold, stats.VisCold);
+                ObserverHist.Add(_bytesHot, stats.BytesHot);
+                ObserverHist.Add(_bytesCold, stats.BytesCold);
+                _visHotCount += stats.VisHotCount;
+                _visColdCount += stats.VisColdCount;
+                _bytesHotCount += stats.BytesHotCount;
+                _bytesColdCount += stats.BytesColdCount;
+                if (stats.VisHotMax > _visHotMax)
+                    _visHotMax = stats.VisHotMax;
+                if (stats.VisColdMax > _visColdMax)
+                    _visColdMax = stats.VisColdMax;
+                if (stats.BytesHotMax > _bytesHotMax)
+                    _bytesHotMax = stats.BytesHotMax;
+                if (stats.BytesColdMax > _bytesColdMax)
+                    _bytesColdMax = stats.BytesColdMax;
+                if (stats.StateMax > _stateMax)
+                    _stateMax = stats.StateMax;
+                if (stats.DgramMax > _dgramMax)
+                    _dgramMax = stats.DgramMax;
             }
         }
 
@@ -155,6 +197,8 @@ public sealed class TickTelemetry : IDisposable
         long[] gridCopy;
         long[] interestCopy;
         long[] packCopy;
+        long[] nearCopy;
+        long[] farCopy;
         int stepCount;
         long dgrams;
         long bytes;
@@ -162,6 +206,20 @@ public sealed class TickTelemetry : IDisposable
         long stateSum;
         int pairSamples;
         long elapsedTicks;
+        int[] visHotCopy;
+        int[] visColdCopy;
+        int[] bytesHotCopy;
+        int[] bytesColdCopy;
+        int visHotCount;
+        int visColdCount;
+        int bytesHotCount;
+        int bytesColdCount;
+        int visHotMax;
+        int visColdMax;
+        int bytesHotMax;
+        int bytesColdMax;
+        int stateMax;
+        int dgramMax;
 
         lock (_stepLock)
         {
@@ -172,6 +230,8 @@ public sealed class TickTelemetry : IDisposable
             gridCopy = Copy(_gridTicks, stepCount);
             interestCopy = Copy(_interestTicks, stepCount);
             packCopy = Copy(_packTicks, stepCount);
+            nearCopy = Copy(_nearTicks, stepCount);
+            farCopy = Copy(_farTicks, stepCount);
             dgrams = _dgramsWindow;
             bytes = _bytesWindow;
             pairsSum = _pairsSum;
@@ -182,6 +242,34 @@ public sealed class TickTelemetry : IDisposable
             _pairsSum = 0;
             _stateSum = 0;
             _pairsSamples = 0;
+            visHotCopy = (int[])_visHot.Clone();
+            visColdCopy = (int[])_visCold.Clone();
+            bytesHotCopy = (int[])_bytesHot.Clone();
+            bytesColdCopy = (int[])_bytesCold.Clone();
+            Array.Clear(_visHot);
+            Array.Clear(_visCold);
+            Array.Clear(_bytesHot);
+            Array.Clear(_bytesCold);
+            visHotCount = _visHotCount;
+            visColdCount = _visColdCount;
+            bytesHotCount = _bytesHotCount;
+            bytesColdCount = _bytesColdCount;
+            visHotMax = _visHotMax;
+            visColdMax = _visColdMax;
+            bytesHotMax = _bytesHotMax;
+            bytesColdMax = _bytesColdMax;
+            stateMax = _stateMax;
+            dgramMax = _dgramMax;
+            _visHotCount = 0;
+            _visColdCount = 0;
+            _bytesHotCount = 0;
+            _bytesColdCount = 0;
+            _visHotMax = 0;
+            _visColdMax = 0;
+            _bytesHotMax = 0;
+            _bytesColdMax = 0;
+            _stateMax = 0;
+            _dgramMax = 0;
             var now = Stopwatch.GetTimestamp();
             elapsedTicks = now - _lastReportTimestamp;
             _lastReportTimestamp = now;
@@ -205,6 +293,10 @@ public sealed class TickTelemetry : IDisposable
         var gridMs = ToSortedMs(gridCopy);
         var interestMs = ToSortedMs(interestCopy);
         var packMs = ToSortedMs(packCopy);
+        var nearMs = ToSortedMs(nearCopy);
+        var farMs = ToSortedMs(farCopy);
+        var visN = visHotCount + visColdCount;
+        var bytesN = bytesHotCount + bytesColdCount;
         var mailboxMs = ToSortedMs(mailboxCopy);
         var sendMs = ToSortedMs(sendCopy);
 
@@ -232,6 +324,8 @@ public sealed class TickTelemetry : IDisposable
             $"late_ms p99={Pct(lateMs, 0.99):F2} " +
             $"drain_ms p99={Pct(drainMs, 0.99):F2} grid_ms p99={Pct(gridMs, 0.99):F2} " +
             $"interest_ms p99={Pct(interestMs, 0.99):F2} pack_ms p99={Pct(packMs, 0.99):F2} " +
+            $"near_cpu_ms p50={Pct(nearMs, 0.50):F2} p99={Pct(nearMs, 0.99):F2} " +
+            $"far_cpu_ms p50={Pct(farMs, 0.50):F2} p99={Pct(farMs, 0.99):F2} " +
             $"egress_mb_ms p50={Pct(mailboxMs, 0.50):F2} p99={Pct(mailboxMs, 0.99):F2} (n={mailboxCount}) " +
             $"send_ms p99={Pct(sendMs, 0.99):F2} (n={sendCount}) " +
             $"send_calls={w.SendSyscalls} send_dgrams={w.SendDatagrams} " +
@@ -245,7 +339,22 @@ public sealed class TickTelemetry : IDisposable
             $"rej_age_ms p99={w.RejectAgeP99Ms:F0} rej_depth p99={w.RejectDepthP99} " +
             $"nseg_max={w.NsegMax} aged_sent={w.AgedSent} aged_skip={w.AgedSkipped} nseg_trunc={w.NsegTruncated} " +
             $"snapshot_omit={w.SnapshotOmit} slot_replace={w.SlotReplace} " +
-            $"gc_pause_ms={gcPauseMs:F2} alloc_B={alloc} ingress_alloc_B={w.IngressAllocBytes} gen2={gen2} udp_fail={w.UdpSendFailed}");
+            $"gc_pause_ms={gcPauseMs:F2} alloc_B={alloc} ingress_alloc_B={w.IngressAllocBytes} gen2={gen2} udp_fail={w.UdpSendFailed} " +
+            $"vis_n={visN} vis_p50={ObserverHist.PercentileSum(visHotCopy, visColdCopy, ObserverHist.VisUppers, 0.50)} " +
+            $"vis_p95={ObserverHist.PercentileSum(visHotCopy, visColdCopy, ObserverHist.VisUppers, 0.95)} " +
+            $"vis_p99={ObserverHist.PercentileSum(visHotCopy, visColdCopy, ObserverHist.VisUppers, 0.99)} " +
+            $"vis_max={Math.Max(visHotMax, visColdMax)} " +
+            $"vis_hot_n={visHotCount} vis_hot_p99={ObserverHist.Percentile(visHotCopy, ObserverHist.VisUppers, visHotCount, 0.99)} " +
+            $"vis_hot_max={visHotMax} vis_cold_n={visColdCount} " +
+            $"vis_cold_p99={ObserverHist.Percentile(visColdCopy, ObserverHist.VisUppers, visColdCount, 0.99)} vis_cold_max={visColdMax} " +
+            $"bytes_n={bytesN} bytes_p50={ObserverHist.PercentileSum(bytesHotCopy, bytesColdCopy, ObserverHist.ByteUppers, 0.50)} " +
+            $"bytes_p95={ObserverHist.PercentileSum(bytesHotCopy, bytesColdCopy, ObserverHist.ByteUppers, 0.95)} " +
+            $"bytes_p99={ObserverHist.PercentileSum(bytesHotCopy, bytesColdCopy, ObserverHist.ByteUppers, 0.99)} " +
+            $"bytes_max={Math.Max(bytesHotMax, bytesColdMax)} " +
+            $"bytes_hot_n={bytesHotCount} bytes_hot_p99={ObserverHist.Percentile(bytesHotCopy, ObserverHist.ByteUppers, bytesHotCount, 0.99)} " +
+            $"bytes_hot_max={bytesHotMax} bytes_cold_n={bytesColdCount} " +
+            $"bytes_cold_p99={ObserverHist.Percentile(bytesColdCopy, ObserverHist.ByteUppers, bytesColdCount, 0.99)} bytes_cold_max={bytesColdMax} " +
+            $"state_max={stateMax} dgram_max={dgramMax}");
 
         foreach (var probe in GameMetrics.DrainProbeLog())
         {

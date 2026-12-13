@@ -2,9 +2,10 @@
 # Local relative ramp (not an official score). Mirrors ops/bench/drive.sh bot args.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
-OUT="$(cd "$(dirname "$0")" && pwd)"
-BOT="$ROOT/target/release/tide-bot"
 ENTRY="$ROOT/submissions/fantasy-mmo-pilotMike"
+OUT="$ENTRY/tmp/perf/laptop-ci"
+mkdir -p "$OUT"
+BOT="$ROOT/target/release/tide-bot"
 which="$1" # fantasy | tidepool
 
 ulimit -n 1000000 2>/dev/null || true
@@ -21,6 +22,7 @@ if [[ "$which" == fantasy ]]; then
       ASPNETCORE_ENVIRONMENT=Production \
       DOTNET_NOLOGO=1 \
       DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false \
+      Features__LogTickTelemetry=true \
       ./FantasyPilotMike
   ) > "$OUT/${name}-ramp-server.txt" 2>&1 &
 elif [[ "$which" == tidepool ]]; then

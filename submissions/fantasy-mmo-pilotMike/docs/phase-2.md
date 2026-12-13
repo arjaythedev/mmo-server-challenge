@@ -48,7 +48,7 @@ Kept from that review, and already checked against the referee: bots discard `ST
 - [ ] Visible-set size: p99 / max, split hotspot vs not, and near vs far
 - [ ] Worst-observer datagrams and `STATE` records per tick, if the existing line (`nseg_max`, `slot_replace`, `send_ms`) does not already show them
 - [ ] Linux tick-thread evidence: `late_ms` against interest and pack, and whether the clock thread is competing. No `GCHeapCount` change in this window
-- [ ] Read [egress-timeline-findings.md](egress-timeline-findings.md), [linux-scale-cliff-findings.md](linux-scale-cliff-findings.md), and the M6.5 ramp before any send-path code
+- [ ] Read [egress-timeline-findings.md](egress-timeline-findings.md), [../PerformancePlan.md](../PerformancePlan.md), and the M6.5 ramp before any send-path code
 
 ### Dec 16 — official number, if the scripts stay green
 
