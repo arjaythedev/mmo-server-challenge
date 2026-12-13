@@ -47,30 +47,13 @@ public sealed class World
     private readonly PortScratch[] _scratch;
     private readonly List<int>[] _portSlots;
 
-    // Hot SoA — index matches _sessions[i].
-    private float[] _x = new float[InitialCapacity];
-    private float[] _y = new float[InitialCapacity];
-    private float[] _dx = new float[InitialCapacity];
-    private float[] _dy = new float[InitialCapacity];
-    private uint[] _lastMoveSeq = new uint[InitialCapacity];
-    private byte[] _layer = new byte[InitialCapacity];
-    private byte[] _flags = new byte[InitialCapacity];
-    private uint[] _parkedMoveSeq = new uint[InitialCapacity];
-    private float[] _parkedDx = new float[InitialCapacity];
-    private float[] _parkedDy = new float[InitialCapacity];
-    private bool[] _hasParkedMove = new bool[InitialCapacity];
-    private uint[] _playerId = new uint[InitialCapacity];
+    // Hot SoA — index matches _sessions[i]. Struct bag: no container null check.
+    private HotSoA _soa = HotSoA.Create(InitialCapacity);
 
-    // Spatial grid (Plan §7.1).
-    private int[] _cellOf = new int[InitialCapacity];
+    // Spatial grid bookkeeping (Plan §7.1). Column buffers live on _soa.
     private readonly int[] _cellCounts = new int[SpatialGrid.CellCount];
     private readonly int[] _cellStart = new int[SpatialGrid.CellCount];
     private readonly int[] _cursor = new int[SpatialGrid.CellCount];
-    private int[] _items = new int[InitialCapacity];
-    // Grid order, filled with the slot so the 9×9 scan reads x/y/id sequentially.
-    private float[] _gridX = new float[InitialCapacity];
-    private float[] _gridY = new float[InitialCapacity];
-    private uint[] _gridId = new uint[InitialCapacity];
 
     // Player-id indexed (grow with _nextPlayerId). Interest stamps live on each port scratch.
     private int[] _slotOf = new int[InitialCapacity];
@@ -170,13 +153,13 @@ public sealed class World
                 row.SessionId,
                 row.PlayerId,
                 row.Phase,
-                _x[slot],
-                _y[slot],
+                _soa.X[slot],
+                _soa.Y[slot],
                 row.Name,
-                _dx[slot],
-                _dy[slot],
-                _lastMoveSeq[slot],
-                _layer[slot],
+                _soa.Dx[slot],
+                _soa.Dy[slot],
+                _soa.LastMoveSeq[slot],
+                _soa.Layer[slot],
                 row.Balance);
             return true;
         }
@@ -196,8 +179,8 @@ public sealed class World
         if (_sessions[slot].Phase != SessionPhase.Welcomed)
             return false;
         var size = (float)ProtocolConstants.WorldSize;
-        _x[slot] = Math.Clamp(x, 0f, size);
-        _y[slot] = Math.Clamp(y, 0f, size);
+        _soa.X[slot] = Math.Clamp(x, 0f, size);
+        _soa.Y[slot] = Math.Clamp(y, 0f, size);
         return true;
     }
 
@@ -283,13 +266,13 @@ public sealed class World
             return;
 
         // Same-tick coalesce: greatest payload sequence wins.
-        if (_hasParkedMove[slot] && move.Seq <= _parkedMoveSeq[slot])
+        if (_soa.HasParkedMove[slot] && move.Seq <= _soa.ParkedMoveSeq[slot])
             return;
 
-        _hasParkedMove[slot] = true;
-        _parkedMoveSeq[slot] = move.Seq;
-        _parkedDx[slot] = move.Dx;
-        _parkedDy[slot] = move.Dy;
+        _soa.HasParkedMove[slot] = true;
+        _soa.ParkedMoveSeq[slot] = move.Seq;
+        _soa.ParkedDx[slot] = move.Dx;
+        _soa.ParkedDy[slot] = move.Dy;
     }
 
     private void ApplyReliableSignal(int port, uint tick, in ReliableInput input)
@@ -301,7 +284,7 @@ public sealed class World
                     return;
                 if (_bySession.ContainsKey(input.SessionId))
                     return;
-                EnsureCapacity(_sessions.Count + 1);
+                _soa.EnsureCapacity(_sessions.Count + 1);
                 var slot = _sessions.Count;
                 var connected = new SessionRow
                 {
@@ -316,7 +299,7 @@ public sealed class World
                     RecvNext = 1,
                     SendNext = 1,
                 };
-                ClearHot(slot);
+                _soa.Clear(slot);
                 _sessions.Add(connected);
                 _bySession[input.SessionId] = slot;
                 break;
@@ -583,13 +566,13 @@ public sealed class World
             row.PlayerId = _nextPlayerId++;
             row.Name = PlayerNames.Sanitize(row.ParkedHelloName, row.PlayerId);
             DrawUniformSpawn(i);
-            _dx[i] = 0f;
-            _dy[i] = 0f;
-            _lastMoveSeq[i] = 0;
-            _layer[i] = 0;
+            _soa.Dx[i] = 0f;
+            _soa.Dy[i] = 0f;
+            _soa.LastMoveSeq[i] = 0;
+            _soa.Layer[i] = 0;
             row.Unlocked = _terrain?.FreeMask ?? TerrainMap.OpenFreeMask;
-            _flags[i] = 0;
-            _playerId[i] = row.PlayerId;
+            _soa.Flags[i] = 0;
+            _soa.PlayerId[i] = row.PlayerId;
             _slotOf[row.PlayerId] = i;
             row.Phase = SessionPhase.Welcomed;
             row.NeedsWelcome = true;
@@ -627,23 +610,23 @@ public sealed class World
             {
                 // Keep parked MOVE for Connected until welcome; drop only when closing.
                 if (row.Phase == SessionPhase.Closing)
-                    _hasParkedMove[i] = false;
+                    _soa.HasParkedMove[i] = false;
                 continue;
             }
 
-            if (!_hasParkedMove[i])
+            if (!_soa.HasParkedMove[i])
                 continue;
 
-            var seq = _parkedMoveSeq[i];
-            if (seq > _lastMoveSeq[i])
+            var seq = _soa.ParkedMoveSeq[i];
+            if (seq > _soa.LastMoveSeq[i])
             {
-                var (ndx, ndy) = Movement.UnitDir(_parkedDx[i], _parkedDy[i]);
-                _dx[i] = ndx;
-                _dy[i] = ndy;
-                _lastMoveSeq[i] = seq;
+                var (ndx, ndy) = Movement.UnitDir(_soa.ParkedDx[i], _soa.ParkedDy[i]);
+                _soa.Dx[i] = ndx;
+                _soa.Dy[i] = ndy;
+                _soa.LastMoveSeq[i] = seq;
             }
 
-            _hasParkedMove[i] = false;
+            _soa.HasParkedMove[i] = false;
         }
 
         // 4. One clamped step for every welcomed player.
@@ -653,10 +636,10 @@ public sealed class World
                 continue;
 
             var (nx, ny) = _terrain is null
-                ? Movement.StepPos(_x[i], _y[i], _dx[i], _dy[i])
-                : Movement.StepTerrain(_x[i], _y[i], _dx[i], _dy[i], _layer[i], _terrain);
-            _x[i] = nx;
-            _y[i] = ny;
+                ? Movement.StepPos(_soa.X[i], _soa.Y[i], _soa.Dx[i], _soa.Dy[i])
+                : Movement.StepTerrain(_soa.X[i], _soa.Y[i], _soa.Dx[i], _soa.Dy[i], _soa.Layer[i], _terrain);
+            _soa.X[i] = nx;
+            _soa.Y[i] = ny;
         }
     }
 
@@ -664,7 +647,7 @@ public sealed class World
     {
         foreach (var layer in row.ParkedLayers)
         {
-            if (layer == _layer[slot])
+            if (layer == _soa.Layer[slot])
             {
                 _stepMetrics.LayerApplied++;
                 continue;
@@ -686,7 +669,7 @@ public sealed class World
                 continue;
             }
 
-            _layer[slot] = layer;
+            _soa.Layer[slot] = layer;
             _stepMetrics.LayerApplied++;
         }
 
@@ -723,8 +706,8 @@ public sealed class World
             var y = Math.Clamp((float)(v * size), 0f, size);
             if (_terrain is null || _terrain.Allows(x, y, 0))
             {
-                _x[slot] = x;
-                _y[slot] = y;
+                _soa.X[slot] = x;
+                _soa.Y[slot] = y;
                 return;
             }
         }
@@ -738,7 +721,7 @@ public sealed class World
             return false;
         if (_terrain is null)
             return layer == 0;
-        return _terrain.Allows(_x[slot], _y[slot], layer);
+        return _terrain.Allows(_soa.X[slot], _soa.Y[slot], layer);
     }
 
     /// <summary>Plan §7.1. Internal for benchmarks.</summary>
@@ -750,9 +733,9 @@ public sealed class World
         {
             if (_sessions[i].Phase != SessionPhase.Welcomed)
                 continue;
-            _cellOf[i] = SpatialGrid.CellOf(_y[i]) * SpatialGrid.GridSize
-                         + SpatialGrid.CellOf(_x[i]);
-            _cellCounts[_cellOf[i]]++;
+            _soa.CellOf[i] = SpatialGrid.CellOf(_soa.Y[i]) * SpatialGrid.GridSize
+                         + SpatialGrid.CellOf(_soa.X[i]);
+            _cellCounts[_soa.CellOf[i]]++;
             live++;
         }
 
@@ -764,25 +747,18 @@ public sealed class World
             _cursor[c] = 0;
         }
 
-        if (live > _items.Length)
-        {
-            var cap = Math.Max(live, _items.Length * 2);
-            Array.Resize(ref _items, cap);
-            Array.Resize(ref _gridX, cap);
-            Array.Resize(ref _gridY, cap);
-            Array.Resize(ref _gridId, cap);
-        }
+        _soa.EnsureGridCapacity(live);
 
         for (var i = 0; i < _sessions.Count; i++)
         {
             if (_sessions[i].Phase != SessionPhase.Welcomed)
                 continue;
-            var cell = _cellOf[i];
+            var cell = _soa.CellOf[i];
             var at = _cellStart[cell] + _cursor[cell]++;
-            _items[at] = i;
-            _gridX[at] = _x[i];
-            _gridY[at] = _y[i];
-            _gridId[at] = _playerId[i];
+            _soa.Items[at] = i;
+            _soa.GridX[at] = _soa.X[i];
+            _soa.GridY[at] = _soa.Y[i];
+            _soa.GridId[at] = _soa.PlayerId[i];
         }
     }
 
@@ -911,7 +887,7 @@ public sealed class World
             var last = _sessions.Count - 1;
             if (i != last)
             {
-                SwapHot(i, last);
+                _soa.Swap(i, last);
                 _sessions[i] = _sessions[last];
                 _bySession[_sessions[i].SessionId] = i;
                 if (_sessions[i].PlayerId != 0)
@@ -970,8 +946,8 @@ public sealed class World
         var scan = session.VisibleScratch;
         scan.Clear();
         scratch.Dist2.Clear();
-        var sx = _x[selfSlot];
-        var sy = _y[selfSlot];
+        var sx = _soa.X[selfSlot];
+        var sy = _soa.Y[selfSlot];
         var window = SpatialGrid.Window(sx, sy);
         for (var r = window.R0; r <= window.R1; r++)
         {
@@ -990,12 +966,12 @@ public sealed class World
                 var end = start + _cellCounts[cell];
                 for (var k = start; k < end; k++)
                 {
-                    var slot = _items[k];
+                    var slot = _soa.Items[k];
                     if (slot == selfSlot)
                         continue;
-                    var id = _gridId[k];
-                    var dx = _gridX[k] - sx;
-                    var dy = _gridY[k] - sy;
+                    var id = _soa.GridId[k];
+                    var dx = _soa.GridX[k] - sx;
+                    var dy = _soa.GridY[k] - sy;
                     var d2 = dx * dx + dy * dy;
                     var wasVisible = scratch.Stamp[id] == gen;
                     if (d2 > (wasVisible ? KeepR2 : EnterR2))
@@ -1075,8 +1051,8 @@ public sealed class World
 
         var scan = session.VisibleScratch;
         scan.Clear();
-        var sx = _x[selfSlot];
-        var sy = _y[selfSlot];
+        var sx = _soa.X[selfSlot];
+        var sy = _soa.Y[selfSlot];
         var window = SpatialGrid.NearWindow(sx, sy);
         for (var r = window.R0; r <= window.R1; r++)
         {
@@ -1087,15 +1063,15 @@ public sealed class World
                 var end = start + _cellCounts[cell];
                 for (var k = start; k < end; k++)
                 {
-                    var slot = _items[k];
+                    var slot = _soa.Items[k];
                     if (slot == selfSlot)
                         continue;
-                    var dx = _gridX[k] - sx;
-                    var dy = _gridY[k] - sy;
+                    var dx = _soa.GridX[k] - sx;
+                    var dy = _soa.GridY[k] - sy;
                     var d2 = dx * dx + dy * dy;
                     if (d2 > NearR2)
                         continue;
-                    var id = _gridId[k];
+                    var id = _soa.GridId[k];
                     if (scratch.Stamp[id] != gen)
                         session.PendingInfoIds.Add(id);
                     scratch.Stamp[id] = gen + 1;
@@ -1141,8 +1117,8 @@ public sealed class World
         var row = _sessions[slot];
         if (row.Phase == SessionPhase.Closing || row.PlayerId != id)
             return true;
-        var dx = _x[slot] - sx;
-        var dy = _y[slot] - sy;
+        var dx = _soa.X[slot] - sx;
+        var dy = _soa.Y[slot] - sy;
         return dx * dx + dy * dy > KeepR2;
     }
 
@@ -1152,16 +1128,16 @@ public sealed class World
         EnsureStateCapacity(session, session.StateCount + 1);
         var si = session.StateCount++;
         session.StateIds[si] = id;
-        session.StateX[si] = _x[slot];
-        session.StateY[si] = _y[slot];
-        session.StateFlags[si] = _flags[slot];
+        session.StateX[si] = _soa.X[slot];
+        session.StateY[si] = _soa.Y[slot];
+        session.StateFlags[si] = _soa.Flags[slot];
     }
 
     private void PackSession(PortBatch batch, int slot, SessionRow row, uint tick, PortScratch scratch)
     {
         scratch.FrameScratch.Clear();
-        var x = _x[slot];
-        var y = _y[slot];
+        var x = _soa.X[slot];
+        var y = _soa.Y[slot];
 
         if (row.NeedsWelcome)
         {
@@ -1220,11 +1196,11 @@ public sealed class World
         Wire.AppendTickEnd(
             scratch.TickEnd,
             tick,
-            _lastMoveSeq[slot],
+            _soa.LastMoveSeq[slot],
             x,
             y,
-            _flags[slot],
-            _layer[slot]);
+            _soa.Flags[slot],
+            _soa.Layer[slot]);
 
         EnqueueReliableScratch(row, tick, scratch);
         NoteStaleLayerRejects(row, tick);
@@ -1760,33 +1736,6 @@ public sealed class World
         return (unreliableBudget - 9) / ProtocolConstants.StateRecordBytes;
     }
 
-    private void EnsureCapacity(int needed)
-    {
-        if (needed <= _x.Length)
-            return;
-
-        var cap = _x.Length;
-        while (cap < needed)
-            cap *= 2;
-
-        Array.Resize(ref _x, cap);
-        Array.Resize(ref _y, cap);
-        Array.Resize(ref _dx, cap);
-        Array.Resize(ref _dy, cap);
-        Array.Resize(ref _lastMoveSeq, cap);
-        Array.Resize(ref _layer, cap);
-        Array.Resize(ref _flags, cap);
-        Array.Resize(ref _parkedMoveSeq, cap);
-        Array.Resize(ref _parkedDx, cap);
-        Array.Resize(ref _parkedDy, cap);
-        Array.Resize(ref _hasParkedMove, cap);
-        Array.Resize(ref _playerId, cap);
-        Array.Resize(ref _cellOf, cap);
-        Array.Resize(ref _items, cap);
-        Array.Resize(ref _gridX, cap);
-        Array.Resize(ref _gridY, cap);
-        Array.Resize(ref _gridId, cap);
-    }
 
     private void EnsurePlayerIdCapacity(uint id)
     {
@@ -1816,39 +1765,7 @@ public sealed class World
         Array.Resize(ref row.StateFlags, cap);
     }
 
-    private void ClearHot(int slot)
-    {
-        _x[slot] = 0f;
-        _y[slot] = 0f;
-        _dx[slot] = 0f;
-        _dy[slot] = 0f;
-        _lastMoveSeq[slot] = 0;
-        _layer[slot] = 0;
-        _flags[slot] = 0;
-        _parkedMoveSeq[slot] = 0;
-        _parkedDx[slot] = 0f;
-        _parkedDy[slot] = 0f;
-        _hasParkedMove[slot] = false;
-        _playerId[slot] = 0;
-        _cellOf[slot] = 0;
-    }
 
-    private void SwapHot(int a, int b)
-    {
-        (_x[a], _x[b]) = (_x[b], _x[a]);
-        (_y[a], _y[b]) = (_y[b], _y[a]);
-        (_dx[a], _dx[b]) = (_dx[b], _dx[a]);
-        (_dy[a], _dy[b]) = (_dy[b], _dy[a]);
-        (_lastMoveSeq[a], _lastMoveSeq[b]) = (_lastMoveSeq[b], _lastMoveSeq[a]);
-        (_layer[a], _layer[b]) = (_layer[b], _layer[a]);
-        (_flags[a], _flags[b]) = (_flags[b], _flags[a]);
-        (_parkedMoveSeq[a], _parkedMoveSeq[b]) = (_parkedMoveSeq[b], _parkedMoveSeq[a]);
-        (_parkedDx[a], _parkedDx[b]) = (_parkedDx[b], _parkedDx[a]);
-        (_parkedDy[a], _parkedDy[b]) = (_parkedDy[b], _parkedDy[a]);
-        (_hasParkedMove[a], _hasParkedMove[b]) = (_hasParkedMove[b], _hasParkedMove[a]);
-        (_playerId[a], _playerId[b]) = (_playerId[b], _playerId[a]);
-        (_cellOf[a], _cellOf[b]) = (_cellOf[b], _cellOf[a]);
-    }
 
     private void ReturnOutbound(SessionRow row)
     {
@@ -1917,10 +1834,6 @@ public sealed class World
         dest.TickEndBytes += src.TickEndBytes;
     }
 
-    /// <summary>
-    /// Per-port interest and pack buffers. Sixteen of these run together;
-    /// a session is only touched by the scratch of its own port.
-    /// </summary>
     private sealed class PortScratch
     {
         public List<float> Dist2 { get; } = new(64);
