@@ -110,8 +110,8 @@ public sealed class ServerRuntime
                     Egress[i].Tell(FlushSignal.Instance);
             }
 
-            for (var i = 0; i < Ingress.Length; i++)
-                Ingress[i].Tell(DrainCredit.Instance);
+            foreach (var ingress in Ingress)
+                ingress.Tell(DrainCredit.Instance);
 
             _telemetry.NoteStep(
                 stepEnd - stepStart,
