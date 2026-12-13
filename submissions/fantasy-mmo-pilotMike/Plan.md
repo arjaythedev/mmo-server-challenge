@@ -567,3 +567,57 @@ Each one fails if the named rule regresses. F-Window and F-Tick are already in t
 - [x] M0 gate green (connect, stay up, monotonic `TICK_END`, 0 protocol violations; F-Hello / F-Bye green). Full checklist rows for movement / visibility / USE wait on later milestones.
 
 The rest of section 12 is the backlog, tied to M1–M3. The settled-disc benchmark lands with M2, not before the snapshot exists.
+
+---
+
+## 14. Deferred follow-ups: metrics flow and dead-state audit
+
+Not M7 work and not a ramp blocker. This is the to-do list for a later session. Each item is a decision to make and record, not a change to start now.
+
+**Tool.** `dotnet run --project tools/WriteOnlyFieldSweep` reports fields and auto-properties that are written and never read, across all three projects. It uses `MSBuildWorkspace` and unions use counts by a `type|member|kind` key, so a reader in the test project counts. `tools/WriteOnlyFieldAnalyzer` (FPM0001) is the same rule as a per-project analyzer. It is not wired into `FantasyPilotMike.csproj`, so the submission build stays warning-free.
+
+### 14.1 Flagged members
+
+The sweep currently reports 11 of 453 candidates. Verify the flow of each before deleting: a member can look dead because the read was planned and never added, or because two mechanisms bookkeep the same event and one is ignored.
+
+| Id | Finding | Where |
+|---|---|---|
+| FL-1 | `GameMetrics.Window` delta fields `LayerDuplicate`, `LayerOooBuffered`, `OooEvictRecvAdvance`, `LayerApplied`, `LayerDroppedClosing`, `RejectPacked`, `RejectDroppedUnacked`, `IngressDatagrams`, `MoveDropped`, `ReliablePauses`. `ConsumeWindow` fills every one and `TickTelemetry.Report` prints none of them | `GameMetrics.cs:548-572` |
+| FL-2 | `SessionRow.WelcomeTick` is set once and never read. Decide whether it should feed a login-latency metric, or go | `SessionRow.cs:18`, written at `World.cs:245` |
+| FL-3 | The sweep does not report a member with **no** references at all, which is how `PortBatch.EnqueuedTimestamp` survived. Decide whether that case belongs in the sweep (public members have no compiler warning) | `tools/WriteOnlyFieldSweep` |
+| FL-4 | Analyzer limits: mutator list is a heuristic, cross-assembly reads need the sweep, interface members are aliased to implementations. Decide whether FPM0001 is wired into the build once FL-1 is settled, or deleted | `tools/WriteOnlyFieldAnalyzer` |
+| FL-5 | The sweep pulls `Microsoft.Build.Tasks.Core` 17.7.2 transitively, which NuGet flags as `NU1903` (high severity). Dev-only, not shipped. Bump or accept | `tools/WriteOnlyFieldSweep.csproj` |
+
+### 14.2 One authoritative metrics flow
+
+Three paths exist today. Nothing states which one owns a given number, and at least two events are counted twice.
+
+| Path | Carrier | Consumer | State |
+|---|---|---|---|
+| Counters and histograms | `GameMetrics` statics → `Meter` observable instruments | OTLP, opt-in through `OTEL_EXPORTER_OTLP_ENDPOINT` | Accurate and complete, but dark unless the env var is set |
+| Window deltas | `GameMetrics.ConsumeWindow` → `Window` struct | Intended for the console line | Mostly unused; see FL-1 |
+| Ring buffers | `TickTelemetry` arrays | Console percentiles | This is what every ramp readout actually reads |
+
+Decisions to record:
+
+- **Per-metric authority.** Pick one owner for each family (`tick_*`, `egress_*`, `reject_*`, `ingress_*`, `packed_*`) and delete the other bookkeeping. Today `NoteStep` records the same durations into both `GameMetrics` histograms and `TickTelemetry` arrays.
+- **Double-counted ingress signals.** `move_drop` and `pauses` are incremented in `GameMetrics` (`IngressRouter.cs:202`, `:280`) **and** in `LaneStats`. The console prints the `LaneStats` values through `NoteIngressPressure`; the `GameMetrics` copies land in `Window.MoveDropped` / `Window.ReliablePauses` and are never printed. Keep one source.
+- **`rej_age_ms p99` is not a percentile.** `GameMetrics.Percentile` returns the upper edge of the containing bucket, so the printed value is quantized to `AgeEdges`. Either record a real quantile or relabel the column as a bucket bound. The OTLP histogram is the accurate view.
+- **Duplicated bucket edges.** `RejectDepth` repeats the `DepthEdges` literal instead of referencing it, so the two can drift.
+- **`ingress_datagrams`** is counted per datagram and never printed. Add it or drop it.
+
+### 14.3 Best-practice pass
+
+- **Naming.** Metric names are prefixed (`tick_step_ms`, `egress_send_ms`, `reject_age_ms`); console keys are abbreviated and sometimes unrelated (`dgrams/s`, `dgram_rel`, `rej_q`). Record the metric-to-column map for the ones that are not obvious.
+- **Units.** `By` for bytes on some instruments, plain counts on others, `ms` on histograms. Confirm every instrument has a unit where one exists.
+- **Cardinality.** Instruments deliberately carry no session, player, or sequence tags. Keep that, and say so where the meters are declared so it is not "fixed" later.
+- **Switches.** There are two independent ones: `Features:LogTickTelemetry` (default `false` in `appsettings.json`) and the OTLP env var. Document which ramp and smoke runs set which.
+- **Allocation.** `TickTelemetry.ToSortedMs` allocates and sorts per report on the timer thread. Acceptable, but confirm it stays off the tick thread.
+- **Lifecycle.** `Meter` is a static that is never disposed, and `TickTelemetry` is `IDisposable` with a timer. Confirm shutdown ordering in `Program.cs` flushes or ignores a final report deliberately.
+
+### 14.4 Exit criteria
+
+- FL-1 through FL-5 each closed with a recorded decision.
+- A small table, in this section, naming the single owner of each metric family.
+- The console line and the OTLP view agree within one reporting window for every metric that both carry.
+- `dotnet run --project tools/WriteOnlyFieldSweep` reports 0 findings, or each remaining finding is listed above with a reason.
