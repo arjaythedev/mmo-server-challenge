@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
+	"math/bits"
 	"runtime"
 	"strings"
 	"sync"
@@ -30,7 +31,9 @@ const (
 	cellSize    = float32(25)
 	gridSide    = int(sim.WorldSize / cellSize) // 400
 	gridCells   = gridSide * gridSide
-	statePerMsg = 95 // 95 * 13 bytes leaves room for TICK_END in the same datagram
+	phases      = 4                    // far record buckets; one bucket is due each tick
+	occWords    = (gridSide + 63) / 64 // bitmap words per row and phase
+	statePerMsg = 105                  // 105 * 13 plus the STATE header fills one DATA payload
 	leavePerMsg = 256
 )
 
@@ -110,10 +113,12 @@ type Engine struct {
 	ys     []float32
 	names  []string
 	moving []bool
+	recs   []byte // pre-encoded 13-byte STATE records, snapshot order
 
-	cellStart  []int32
-	cellCursor []int32
+	cellStart  []uint16
+	cellCursor []uint16
 	items      []int32
+	occ        []uint64 // non-empty (row, phase, column) cells for the far scan
 
 	// Snapshot send workers. Viewers are sharded across them every tick and
 	// each worker owns one scratch, so the send phase scales with cores.
@@ -132,10 +137,11 @@ type Engine struct {
 type viewScratch struct {
 	relBuf     []byte
 	unrelBuf   []byte
-	chunk      []byte
 	speciesBuf []byte
 	extBuf     []byte
 	leaveIDs   []uint32
+	chunkAt    int
+	chunkN     int
 
 	// Per-worker telemetry accumulated during one send phase and flushed once
 	// at the end. Counting records on the shared atomic counters made every
@@ -214,8 +220,9 @@ func New(cfg Config) (*Engine, error) {
 		exts:       make(chan inputReq, 1<<12),
 		viewers:    make(map[uint32]*viewer),
 		byPlayer:   make(map[uint32]*viewer),
-		cellStart:  make([]int32, gridCells+1),
-		cellCursor: make([]int32, gridCells),
+		cellStart:  make([]uint16, gridCells*phases+1),
+		cellCursor: make([]uint16, gridCells*phases),
+		occ:        make([]uint64, gridSide*phases*occWords),
 	}
 	e.nextID.Store(1)
 	e.initSpecies()
@@ -595,6 +602,7 @@ func (e *Engine) buildSnapshot() {
 	e.ys = e.ys[:0]
 	e.names = e.names[:0]
 	e.moving = e.moving[:0]
+	e.recs = e.recs[:0]
 	if cap(e.ids) < n {
 		e.ids = make([]uint32, 0, n)
 		e.xs = make([]float32, 0, n)
@@ -602,31 +610,58 @@ func (e *Engine) buildSnapshot() {
 		e.names = make([]string, 0, n)
 		e.moving = make([]bool, 0, n)
 	}
+	if cap(e.recs) < n*proto.StateRecord {
+		e.recs = make([]byte, 0, n*proto.StateRecord)
+	}
+	e.recs = e.recs[:n*proto.StateRecord]
+	i := 0
 	e.world.ForEach(func(p sim.Player) {
 		e.ids = append(e.ids, p.ID)
 		e.xs = append(e.xs, p.X)
 		e.ys = append(e.ys, p.Y)
 		e.names = append(e.names, p.Name)
 		e.moving = append(e.moving, p.DirX != 0 || p.DirY != 0)
+		off := i * proto.StateRecord
+		binary.LittleEndian.PutUint32(e.recs[off:], p.ID)
+		binary.LittleEndian.PutUint32(e.recs[off+4:], math.Float32bits(p.X))
+		binary.LittleEndian.PutUint32(e.recs[off+8:], math.Float32bits(p.Y))
+		e.recs[off+12] = 0
+		i++
 	})
 
+	slots := gridCells * phases
+	if len(e.cellStart) < slots+1 {
+		e.cellStart = make([]uint16, slots+1)
+	}
+	if len(e.cellCursor) < slots {
+		e.cellCursor = make([]uint16, slots)
+	}
+	if len(e.occ) < gridSide*phases*occWords {
+		e.occ = make([]uint64, gridSide*phases*occWords)
+	}
+	clear(e.occ)
 	clear(e.cellStart)
 	for i := range e.ids {
-		c := cellIndex(e.xs[i], e.ys[i])
-		e.cellStart[c+1]++
+		at := cellIndex(e.xs[i], e.ys[i])*phases + phaseOf(e.ids[i])
+		e.cellStart[at+1]++
+		row := at / (gridSide * phases)
+		lane := at % (gridSide * phases)
+		col := lane / phases
+		phase := lane % phases
+		e.occ[(row*phases+phase)*occWords+col/64] |= 1 << (col & 63)
 	}
-	for c := 0; c < gridCells; c++ {
-		e.cellStart[c+1] += e.cellStart[c]
+	for i := 0; i < slots; i++ {
+		e.cellStart[i+1] += e.cellStart[i]
 	}
-	copy(e.cellCursor, e.cellStart[:gridCells])
+	copy(e.cellCursor, e.cellStart[:slots])
 	if cap(e.items) < n {
 		e.items = make([]int32, n)
 	}
 	e.items = e.items[:n]
 	for i := range e.ids {
-		c := cellIndex(e.xs[i], e.ys[i])
-		e.items[e.cellCursor[c]] = int32(i)
-		e.cellCursor[c]++
+		at := cellIndex(e.xs[i], e.ys[i])*phases + phaseOf(e.ids[i])
+		e.items[e.cellCursor[at]] = int32(i)
+		e.cellCursor[at]++
 	}
 }
 
@@ -731,7 +766,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 
 	sc.relBuf = sc.relBuf[:0]
 	sc.unrelBuf = sc.unrelBuf[:0]
-	sc.chunk = sc.chunk[:0]
+	sc.chunkN = 0
 	sc.leaveIDs = sc.leaveIDs[:0]
 
 	if v.game && v.needGameAck {
@@ -763,9 +798,51 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	}
 
 	vx, vy := p.X, p.Y
-	y0 := cellCoord(vy - aoiKeep)
-	y1 := cellCoord(vy + aoiKeep)
-	for gy := y0; gy <= y1; gy++ {
+	near2 := near * near
+	keep2 := aoiKeep * aoiKeep
+	for gy := cellCoord(vy - near); gy <= cellCoord(vy+near); gy++ {
+		top := float32(gy) * cellSize
+		bot := top + cellSize
+		var dy float32
+		if vy < top {
+			dy = top - vy
+		} else if vy > bot {
+			dy = vy - bot
+		}
+		if dy > near {
+			continue
+		}
+		w := float32(math.Sqrt(float64(near2-dy*dy))) + 0.01
+		x0 := cellCoord(maxf(0, vx-w))
+		x1 := cellCoord(maxf(0, vx+w))
+		row := gy * gridSide
+		a := e.cellStart[(row+x0)*phases]
+		b := e.cellStart[(row+x1+1)*phases]
+		for k := a; k < b; k++ {
+			q := e.items[k]
+			id := e.ids[q]
+			if id == v.playerID {
+				continue
+			}
+			dx := e.xs[q] - vx
+			dy2 := e.ys[q] - vy
+			d2 := dx*dx + dy2*dy2
+			if d2 > near2 {
+				continue // far item: its phase bucket handles it
+			}
+			if _, added := v.seen.track(id, tick, true); added {
+				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
+				sc.infoFrames++
+			}
+			e.appendRecord(sc, tick, q)
+		}
+	}
+
+	// Far pass: one record bucket per tick, so every far id is recorded
+	// once per farEvery ticks. Cells are 25 units wide, so the near pass
+	// above owns everything within near and this pass skips it.
+	due := int(-tick & (phases - 1))
+	for gy := cellCoord(vy - aoiKeep); gy <= cellCoord(vy+aoiKeep); gy++ {
 		top := float32(gy) * cellSize
 		bot := top + cellSize
 		var dy float32
@@ -777,51 +854,56 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		if dy > aoiKeep {
 			continue
 		}
-		w := float32(math.Sqrt(float64(aoiKeep*aoiKeep-dy*dy))) + 0.01
+		w := float32(math.Sqrt(float64(keep2-dy*dy))) + 0.01
 		x0 := cellCoord(maxf(0, vx-w))
 		x1 := cellCoord(maxf(0, vx+w))
 		row := gy * gridSide
-		a := e.cellStart[row+x0]
-		b := e.cellStart[row+x1+1]
-		for k := a; k < b; k++ {
-			q := e.items[k]
-			id := e.ids[q]
-			if id == v.playerID {
-				continue
+		bitsAt := (gy*phases + due) * occWords
+		w0, w1 := x0>>6, x1>>6
+		for w := w0; w <= w1; w++ {
+			mask := e.occ[bitsAt+w]
+			if w == w0 {
+				mask &= ^uint64(0) << uint(x0&63)
 			}
-			dx := e.xs[q] - vx
-			dy2 := e.ys[q] - vy
-			d2 := dx*dx + dy2*dy2
-			if d2 > aoiKeep*aoiKeep {
-				continue
+			if w == w1 {
+				mask &= ^uint64(0) >> uint(63-x1&63)
 			}
-			// One probe serves both the presence check and the insert. A
-			// second hash walk per candidate was measurable at crowd density.
-			val, slot, free := v.seen.probe(id)
-			was := slot >= 0 && val == tick-1
-			if !was && d2 > aoi*aoi {
-				continue
-			}
-			if slot < 0 && (v.seen.live+1)*2 > len(v.seen.keys) {
-				v.seen.grow()
-				_, slot, free = v.seen.probe(id)
-			}
-			v.seen.stamp(id, tick, slot, free)
-			if !was {
-				v.seen.markNew(id)
-				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
-				sc.infoFrames++
-				e.appendRecord(sc, tick, id, e.xs[q], e.ys[q])
-				continue
-			}
-			if d2 <= near*near || (tick+id)%farEvery == 0 {
-				e.appendRecord(sc, tick, id, e.xs[q], e.ys[q])
+			for mask != 0 {
+				gx := w<<6 + bits.TrailingZeros64(mask)
+				mask &= mask - 1
+				at := (row+gx)*phases + due
+				a := e.cellStart[at]
+				b := e.cellStart[at+1]
+				for k := a; k < b; k++ {
+					q := e.items[k]
+					id := e.ids[q]
+					if id == v.playerID {
+						continue
+					}
+					dx := e.xs[q] - vx
+					dy2 := e.ys[q] - vy
+					d2 := dx*dx + dy2*dy2
+					if d2 <= near2 || d2 > keep2 {
+						continue
+					}
+					seen, added := v.seen.track(id, tick, d2 <= aoi*aoi)
+					if !seen {
+						continue
+					}
+					if added {
+						sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
+						sc.infoFrames++
+					}
+					e.appendRecord(sc, tick, q)
+				}
 			}
 		}
 	}
 	e.flushChunk(sc, tick)
 
-	sc.leaveIDs = v.seen.advance(tick, sc.leaveIDs)
+	if tick&(farEvery-1) == 0 {
+		sc.leaveIDs = v.seen.advance(tick, sc.leaveIDs)
+	}
 	for len(sc.leaveIDs) > 0 {
 		n := min(len(sc.leaveIDs), leavePerMsg)
 		sc.relBuf = proto.AppendLeave(sc.relBuf, tick, sc.leaveIDs[:n])
@@ -845,23 +927,30 @@ func (e *Engine) sendReliable(sess *net.Session, frames []byte) {
 	e.srv.SendReliableTo(sess, frames)
 }
 
-func (e *Engine) appendRecord(sc *viewScratch, tick uint32, id uint32, x, y float32) {
-	sc.chunk = binary.LittleEndian.AppendUint32(sc.chunk, id)
-	sc.chunk = proto.AppendF32(sc.chunk, x)
-	sc.chunk = proto.AppendF32(sc.chunk, y)
-	sc.chunk = append(sc.chunk, 0)
+func (e *Engine) appendRecord(sc *viewScratch, tick uint32, q int32) {
+	if sc.chunkN == 0 {
+		// Reserve the STATE frame header: u16 length, u8 opcode, u32 tick,
+		// u16 count. flushChunk patches all three fields.
+		sc.chunkAt = len(sc.unrelBuf)
+		sc.unrelBuf = append(sc.unrelBuf, 0, 0, proto.SState, 0, 0, 0, 0, 0, 0)
+	}
+	off := int(q) * proto.StateRecord
+	sc.unrelBuf = append(sc.unrelBuf, e.recs[off:off+proto.StateRecord]...)
 	sc.stateRecords++
-	if len(sc.chunk)/proto.StateRecord >= statePerMsg {
+	sc.chunkN++
+	if sc.chunkN >= statePerMsg {
 		e.flushChunk(sc, tick)
 	}
 }
 
 func (e *Engine) flushChunk(sc *viewScratch, tick uint32) {
-	if len(sc.chunk) == 0 {
+	if sc.chunkN == 0 {
 		return
 	}
-	sc.unrelBuf = proto.AppendState(sc.unrelBuf, tick, sc.chunk)
-	sc.chunk = sc.chunk[:0]
+	binary.LittleEndian.PutUint16(sc.unrelBuf[sc.chunkAt:], uint16(len(sc.unrelBuf)-sc.chunkAt-2))
+	binary.LittleEndian.PutUint32(sc.unrelBuf[sc.chunkAt+3:], tick)
+	binary.LittleEndian.PutUint16(sc.unrelBuf[sc.chunkAt+7:], uint16(sc.chunkN))
+	sc.chunkN = 0
 	sc.stateFrames++
 }
 
@@ -916,6 +1005,12 @@ func cellCoord(v float32) int {
 
 func cellIndex(x, y float32) int {
 	return cellCoord(y)*gridSide + cellCoord(x)
+}
+
+// phaseOf buckets an id by its join ordinal. Phases are stable for the whole
+// session, so each far player is scanned exactly once per farEvery ticks.
+func phaseOf(id uint32) int {
+	return int(id>>1) & (phases - 1)
 }
 
 func maxf(a, b float32) float32 {

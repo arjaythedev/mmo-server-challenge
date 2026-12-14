@@ -92,8 +92,8 @@ func newCrowdEngine(cfg crowdConfig, tr transport) (*Engine, float32, float32) {
 		exts:       make(chan inputReq, 64),
 		viewers:    make(map[uint32]*viewer),
 		byPlayer:   make(map[uint32]*viewer),
-		cellStart:  make([]int32, gridCells+1),
-		cellCursor: make([]int32, gridCells),
+		cellStart:  make([]uint16, gridCells*phases+1),
+		cellCursor: make([]uint16, gridCells*phases),
 	}
 
 	hot := sim.NewHotspotPath(cfg.seed)

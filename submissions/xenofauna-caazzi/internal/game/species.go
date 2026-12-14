@@ -203,8 +203,8 @@ func (e *Engine) nearestPlayer(x, y, radius float32, movingOnly bool) (px, py fl
 	y1 := cellCoord(y + radius)
 	for gy := y0; gy <= y1; gy++ {
 		row := gy * gridSide
-		a := e.cellStart[row+x0]
-		b := e.cellStart[row+x1+1]
+		a := e.cellStart[(row+x0)*phases]
+		b := e.cellStart[(row+x1+1)*phases]
 		for k := a; k < b; k++ {
 			q := e.items[k]
 			if movingOnly && !e.moving[q] {

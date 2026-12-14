@@ -104,8 +104,8 @@ func newExtEngine(t testing.TB, seed uint64) (*Engine, *fakeTransport) {
 		exts:       make(chan inputReq, 64),
 		viewers:    make(map[uint32]*viewer),
 		byPlayer:   make(map[uint32]*viewer),
-		cellStart:  make([]int32, gridCells+1),
-		cellCursor: make([]int32, gridCells),
+		cellStart:  make([]uint16, gridCells*phases+1),
+		cellCursor: make([]uint16, gridCells*phases),
 	}
 	e.initSendWorkers()
 	return e, ft
@@ -433,10 +433,17 @@ func TestFirstTickVisibilitySet(t *testing.T) {
 
 	ft.reset()
 	e.world.Leave(peer.playerID)
-	e.buildSnapshot()
-	e.sendAll(2, false, 0, 0, false, 0)
-	if !hasOp(ft.frames(t), proto.SLeave) {
-		t.Fatal("departure after the first tick sent no LEAVE")
+	// advance keeps a stamp for farEvery ticks and runs once per phase, so a
+	// departure may take up to two far windows to report.
+	left := false
+	for tick := uint32(2); tick <= 1+2*farEvery && !left; tick++ {
+		ft.reset()
+		e.buildSnapshot()
+		e.sendAll(tick, false, 0, 0, false, 0)
+		left = hasOp(ft.frames(t), proto.SLeave)
+	}
+	if !left {
+		t.Fatal("departure within the far window sent no LEAVE")
 	}
 }
 

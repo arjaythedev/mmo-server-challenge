@@ -24,6 +24,21 @@ func equalIDs(a, b []uint32) bool {
 	return true
 }
 
+// TestSeenHashCoversOddIDs guards the home-slot distribution. Player ids
+// advance by two, so an odd multiplier without a fold maps every id to an odd
+// slot and leaves half the table unreachable.
+func TestSeenHashCoversOddIDs(t *testing.T) {
+	var used [256]bool
+	for id := uint32(1); id < 20000; id += 2 {
+		used[seenHash(id)&255] = true
+	}
+	for slot, ok := range used {
+		if !ok {
+			t.Fatalf("slot %d never used by odd ids", slot)
+		}
+	}
+}
+
 // TestSeenSetSetRemove exercises growth, lookup and backward-shift deletion
 // against a Go map.
 func TestSeenSetSetRemove(t *testing.T) {
@@ -62,38 +77,33 @@ func TestSeenSetSetRemove(t *testing.T) {
 	}
 }
 
-// TestSeenSetAdvance models the per-tick stamp contract: advance must report
-// exactly the ids that were stamped tick-1 and are not seen at tick, drop them
-// from the set, and leave prev holding the current tick's ids.
+// TestSeenSetAdvance models the far phase contract: an id is only stamped on
+// ticks where (tick+id)%farEvery == 0. advance must keep an id for farEvery
+// ticks so the phases in between do not look like departures, then report it
+// once a full phase passes without a stamp.
 func TestSeenSetAdvance(t *testing.T) {
 	var s seenSet
 	ref := make(map[uint32]uint32)
 	rng := rand.New(rand.NewSource(2))
 	const universe = 300
 
-	for tick := uint32(1); tick <= 300; tick++ {
-		seen := make(map[uint32]bool)
+	for tick := uint32(1); tick <= 400; tick++ {
 		for id := uint32(1); id <= universe; id++ {
-			if rng.Intn(4) == 0 {
+			if (tick+id)%farEvery != 0 {
 				continue
 			}
-			val, slot, free := s.probe(id)
-			was := slot >= 0 && val == tick-1
-			if slot < 0 && (s.live+1)*2 > len(s.keys) {
-				s.grow()
-				_, slot, free = s.probe(id)
+			// A deterministic hole simulates a player leaving the radius:
+			// its next phase finds nothing and the id is dropped.
+			if rng.Intn(8) == 0 {
+				continue
 			}
-			s.stamp(id, tick, slot, free)
-			if !was {
-				s.markNew(id)
-			}
-			seen[id] = true
+			s.track(id, tick, true)
 			ref[id] = tick
 		}
 
 		var expected []uint32
 		for id, stamp := range ref {
-			if stamp == tick-1 && !seen[id] {
+			if tick-stamp >= farEvery {
 				expected = append(expected, id)
 			}
 		}
@@ -112,20 +122,27 @@ func TestSeenSetAdvance(t *testing.T) {
 				t.Fatalf("tick %d: lookup(%d) = %d, want %d", tick, id, val, stamp)
 			}
 		}
-		// prev must be exactly the ids stamped at this tick, with no duplicates.
-		if len(s.prev) != len(ref) {
-			t.Fatalf("tick %d: prev %d ids, want %d", tick, len(s.prev), len(ref))
-		}
-		inPrev := make(map[uint32]bool, len(s.prev))
-		for _, id := range s.prev {
-			if inPrev[id] {
-				t.Fatalf("tick %d: duplicate id %d in prev", tick, id)
+		// Every live id must have exactly one stamp slot, and no stale id
+		// may linger in prev after advance cleared it.
+		inPrev := make(map[uint32]uint32, len(s.prev))
+		for _, e := range s.prev {
+			if e.id == 0 {
+				if e.tick != 0 {
+					t.Fatalf("tick %d: empty prev slot has tick %d", tick, e.tick)
+				}
+				continue
 			}
-			inPrev[id] = true
+			if _, dup := inPrev[e.id]; dup {
+				t.Fatalf("tick %d: duplicate id %d in prev", tick, e.id)
+			}
+			inPrev[e.id] = e.tick
 		}
-		for id := range ref {
-			if !inPrev[id] {
-				t.Fatalf("tick %d: id %d missing from prev", tick, id)
+		if len(inPrev) != len(ref) {
+			t.Fatalf("tick %d: prev %d ids, want %d", tick, len(inPrev), len(ref))
+		}
+		for id, stamp := range ref {
+			if got, ok := inPrev[id]; !ok || got != stamp {
+				t.Fatalf("tick %d: prev[%d] = %d/%v, want %d", tick, id, got, ok, stamp)
 			}
 		}
 	}
@@ -138,8 +155,6 @@ func TestSeenSetRemovedLeaverNoDuplicateLeave(t *testing.T) {
 	var s seenSet
 	s.set(7, 1)
 	s.set(9, 1)
-	s.markNew(7)
-	s.markNew(9)
 	if leave := s.advance(1, nil); len(leave) != 0 {
 		t.Fatalf("first advance emitted %v", leave)
 	}

@@ -170,8 +170,8 @@ func TestNearestPlayerMovingFilter(t *testing.T) {
 
 	e := &Engine{
 		world:      w,
-		cellStart:  make([]int32, gridCells+1),
-		cellCursor: make([]int32, gridCells),
+		cellStart:  make([]uint16, gridCells*phases+1),
+		cellCursor: make([]uint16, gridCells*phases),
 	}
 	e.buildSnapshot()
 
@@ -196,8 +196,8 @@ func TestSpeciesSnapshotRange(t *testing.T) {
 
 	e := &Engine{
 		world:      w,
-		cellStart:  make([]int32, gridCells+1),
-		cellCursor: make([]int32, gridCells),
+		cellStart:  make([]uint16, gridCells*phases+1),
+		cellCursor: make([]uint16, gridCells*phases),
 	}
 	e.buildSnapshot()
 	e.creatures = []creature{
@@ -219,8 +219,8 @@ func TestSpeciesSnapshotRange(t *testing.T) {
 func TestStarterGrazerStaysNearSpawn(t *testing.T) {
 	e := &Engine{world: sim.NewWorld(sim.Config{Seed: 42})}
 	e.initSpecies()
-	e.cellStart = make([]int32, gridCells+1)
-	e.cellCursor = make([]int32, gridCells)
+	e.cellStart = make([]uint16, gridCells*phases+1)
+	e.cellCursor = make([]uint16, gridCells*phases)
 	e.buildSnapshot()
 
 	var starter *creature
@@ -250,8 +250,8 @@ func TestStarterGrazerStaysNearSpawn(t *testing.T) {
 // 300-unit hotspot radius a grazer walks toward the hotspot at 0.8 u/tick.
 func TestGrazerDriftsTowardFarHotspot(t *testing.T) {
 	e := &Engine{
-		cellStart:  make([]int32, gridCells+1),
-		cellCursor: make([]int32, gridCells),
+		cellStart:  make([]uint16, gridCells*phases+1),
+		cellCursor: make([]uint16, gridCells*phases),
 	}
 	c := &creature{id: 1, kind: kindGrazer, x: 1000, y: 1000, anchorX: 1000, anchorY: 1000}
 	e.stepGrazer(c, 0, 1400, 1000)
@@ -264,8 +264,8 @@ func TestGrazerDriftsTowardFarHotspot(t *testing.T) {
 // advances by the flee speed, which is below player speed.
 func TestStriderFleeSpeed(t *testing.T) {
 	e := &Engine{
-		cellStart:  make([]int32, gridCells+1),
-		cellCursor: make([]int32, gridCells),
+		cellStart:  make([]uint16, gridCells*phases+1),
+		cellCursor: make([]uint16, gridCells*phases),
 	}
 	c := &creature{
 		id: 1, kind: kindStrider, x: 1000, y: 1000, face: 0,
