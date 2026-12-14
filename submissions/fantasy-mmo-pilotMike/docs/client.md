@@ -12,7 +12,7 @@ The browser client is the committed canvas in `web/`. ADR-002 stands: no WebGL, 
 
 ## Next screen
 
-The boss frame is on the wire (ADR-013, opcode `0xA0` in `web/protocol.js`). The Dec 19–23 canvas task in [phase-2.md](phase-2.md) draws it.
+The boss frame is on the wire (ADR-013, opcode `0xA0` in `web/protocol.js`). The Dec 19–23 canvas task in [phase-2.md](phase-2.md) draws it. Path lists and locked HUD sizes below are the silhouette pass (dressing slice 6 / D1–D4).
 
 - Local player, already on the canvas
 - The one boss at the hotspot position from that frame
@@ -24,18 +24,176 @@ A personal hit result (`0xA2`) is shown only to the attacker. Dress smoke: `web/
 
 ## Not this lane
 
-Icons, character art, and a second client stack wait until the frame above is on the wire. Do not add an npm build. `build.sh` does not compile JavaScript.
+Icons, character art, and a second client stack. Do not add an npm build. `build.sh` does not compile JavaScript.
 
-## Kagi prompt
+## Silhouettes and telegraphs
 
-Paste the block below into a new Kagi Search AI session. Attach [`../ChristmasGame/GameIdeas.md`](../ChristmasGame/GameIdeas.md) as the session context. It is the fiction reference. Where it asks for towns, camps, extra creatures, or stacked 3D parts, translate that into a canvas drawing of the one boss, or mark it as later.
+One boss at the hotspot. Paths and colors only. No sprite sheet. Aim 0 is +X. Full path text is [`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasGame/docs/KagiPathLists.md).
+
+| Row | Silhouette | Telegraph |
+|---|---|---|
+| 0 Grubnash | `moveTo` a wide trapezoid body, `lineTo` a circle head, `arc` a bell with a short clapper line, three small triangles for a crown. Fill `#6b4f2a`. Bell `#d4a017`. | Wedge: `moveTo` the boss, `arc` ±30° out to radius 150, `closePath`. Three radial strips inside that arc, fills `#c9a227`, `#8c2f2f`, `#6b7c3a`. |
+| 1 Skree | Two wing triangles and a small diamond body. Fill `#4a5560`. | Lane: a rectangle on the aim, width 40, length 150. Fill `#8a8f86`. |
+| 2 Nerissa | Circle head. Six `quadraticCurveTo` snakes for hair. Fill `#1f6b4a`. Hair `#7dffb3`. | Disk to radius 150, stroke `#7dffb3`, three gap sectors left unfilled. Short hail-white strokes on the outer arc, `#f7fbff`. |
+| 3 The Tannenbaum | Three stacked triangles, a short trunk rectangle, a five-point star on top. Fill `#0d5c2e`. Star `#f0c84b`. | Circle radius 45, center on the aim at distance 105. Fill `#f0c84b`. |
+| 4 phase 0 Saint Nick | Round body, a sack ellipse to one side, a hat triangle. Fill `#8e1b1b`. Trim `#f4f4f4`. | Lane: rectangle on the aim, width 55, length 150. Fill `#e24b4b`, center line `#f0c84b`. The lane is the sleigh. It does not travel. |
+| 4 phase 1 Krampus | Same anchor. Two horn curves and a heavier trapezoid. Fill `#2a2420`. Horns `#c4b8a5`. A short tongue path `#c0392b` (silhouette only). | Annulus: two arcs, inner radius 100, outer 125. Stroke `#3a3a3a`. |
+
+Cosmetic substitutes (allowed with the silhouette pass):
+
+- Banner strips are the three wedge fills on Grubnash. They stand in for an army.
+- The grey lane (`#8a8f86`) stands in for a boulder. It is the floor of the lane, not a projectile.
+- Hail-white flecks (`#f7fbff`) on the Undertow arc stand in for weather. They are strokes, not a storm.
+- A small triangle in `#8e1b1b` may sit on any silhouette. It stands in for elves. It is not a second figure.
+- Trophy labels, with no portrait and no second character: bell-crown, wing-cloak, snake-hat, and the Tannenbaum star.
+
+## Review of the canvas reply
+
+[`../ChristmasGame/docs/CanvasIdeas.md`](../ChristmasGame/docs/CanvasIdeas.md) is the 2026-12-14 reply to the prompt below. Judged with the pass/fail table in [`../ChristmasGame/Plan.md`](../ChristmasGame/Plan.md). The silhouette and telegraph table above already stands. Cast ranges stay the rows in [`../ChristmasGame/content.md`](../ChristmasGame/content.md). `RESULT` is `u16 outcome` plus the cumulative balance. Every shipped reward is positive. Nothing in this section is in `web/` yet.
+
+| Proposal | Verdict | File | If taken as written | Smallest version |
+|---|---|---|---|---|
+| A three-part `Path2D` map in `bosses.js`, a local box, height 7–9× a player | Reshape | This file | A new module that replaces the rows above | One screen-space figure at the hotspot, taller than the local dot (radius 7), with a ground ellipse and a 2px near-black stroke. The paths above may bob a few pixels |
+| A 300ms cross-fade on every identity change | Reshape | This file | A second transition beside the one-second beat | A period change uses the beat below. Santa to Krampus swaps paths on the same anchor |
+| Grubnash as a green body whose trophy is the arms, with no bell | Reshape | This file | Drops the bell the row is built around | Trapezoid, bell, and crown stay. Fill `#6b4f2a`. The trophy is the bell |
+| Skree as wing fans, a beak, and talons | Reshape | This file | Replaces the two triangles and the diamond | Those shapes stay. Fill `#4a5560`. The wings may bob |
+| Skree's telegraph as a ring of radius 46, centered up to 220 away | Reject | Nowhere | A hit past 150, and a different cast than the lane | The grey lane stays, width 40, length 150 |
+| Nerissa as a snake column with seven hair curves, wedge out to 260 | Reject | Nowhere | A second body, and a range past 150 | Circle head, six snakes, disk to 150, three gaps |
+| Mirewarden in the interim slot | Reject | Nowhere | A sixth period. The slot is The Tannenbaum | No row |
+| Saint Nick as an egg and a beard, lane 40×320, chevrons that march, bag as a trophy | Reshape | This file | A lane past 150, and a sleigh that travels | Round body, sack, hat. Lane width 55, length 150. It does not travel. Santa is not a trophy source |
+| Krampus as a jagged pelt with a tongue, and three wedge stripes | Reject | Nowhere | Replaces the annulus with lashes | Horns and the heavier trapezoid stay. Annulus inner 100, outer 125. A tongue path alone is not this proposal; see the path-list review |
+| Optional `a0`, `a1`, `len` on the boss message | Reject | Nowhere | Wire fields before the opcode ADR. The roster already fixes the shape | The table above is the shape |
+| Telegraph fill under the dots, alpha following the cast bar, a short white flash on resolve | Accept | This file | A length that grows with that alpha | Fill under the dots. Alpha follows the bar. Lengths stay |
+| A wizard glyph that rises from a seam and takes a part | Reject | The labels above | A second figure, even for one second | The paths separate. One path shrinks to the label. No hat, cloak, or staff |
+| That beat driven by a death message and spent HP | Reject | Nowhere | HP stays at the roster max. There is no death opcode | The beat is how the client draws a period change, once that frame exists |
+| USE branching on a positive gain, a curse flag, or a missing payload | Reshape | This file | Coal is reward 1, so "positive" draws it as a gift. A curse flag is a new field | Branch on `RESULT` outcome. A missing frame draws nothing |
+| Snow, as two screen-space layers and a white cap | Accept, later | This file | Drawing it before the boss frame | Later. Not in `web/` |
+| A five-path hat on every dot | Reshape | This file | A second hat system | The `#8e1b1b` triangle already stands in for a hat. It may later sit on a player dot |
+| Lantern posts, garlands, and cobble from a position list | Reshape | This file | Authored town points. Spawn stays uniform | Later, one warm glow at the hotspot. No posts and no cobble |
+| Camps, a sleigh flyover, adds, vines, shops | Reject | Nowhere | Already not instantiated | No row |
+
+## Kept from that reply
+
+USE toast names (gift label + balance) and the silhouette pass below ship in `web/app.js`.
+
+The boss is one screen-space figure whose feet sit on the hotspot. Height is a multiple of the local player radius (7): periods 0–3 are **3×**, Saint Nick is **4×**, Krampus is **5×** (taller than 5× is still open). Ground ellipse: about **1.4×** figure width by **10 px** high, fill `rgba(0,0,0,0.18)`. Stroke is **2 px** `#1a1a1a`. Paths bob **±3 px** on a **~0.8 s** period. They are not a part list and not another file.
+
+A telegraph is the shape in the table, drawn under the dots. Its fill alpha rises while the cast bar runs. The cast bar spans the **telegraph only** (18 ticks). Resolve flash is **1 tick**, white. Grubnash's wedge may carry a few specks in the three strip colors. The arc stays ±30° and the length stays 150.
+
+The HP band is a **full strip with no number**. HP stays at the roster max this phase.
+
+On a period change, the current paths separate for one second and one of them shrinks to the trophy label: the bell (bell-crown), one wing (wing-cloak), the hair (snake-hat), or the star (The Tannenbaum). No second figure is drawn. Santa to Krampus is the path swap on the same anchor, with no label. HP is not spent, so this beat waits on the boss frame. It is not a death opcode.
+
+The USE toast shows the **gift name and the balance** (no tier word). The USE flourish is three rects (body, lid, ribbon) at the attacker's own dot, on that client only, for about 350ms. Branch on the frame already sent:
+
+| Frame | Draw |
+|---|---|
+| `RESULT` outcome 0, Coal in the Toe | The lid opens. A dark lump (`#1d1a18`) drops and bounces once |
+| `RESULT` outcome 1–4 | The lid opens. A few rects in `#f4f4f4`, `#d4a017`, and `#8e1b1b`. The name may rise |
+| `RESULT` outcome 5, The Unopened Gift | The lid stays shut. The name may rise |
+| `REJECT` | The box shakes and stays shut |
+| No frame | Draw nothing |
+
+Later, and still not in `web/`: snow as two screen-space particle layers plus a small white cap on the boss and on player dots; the red triangle on a player dot; one warm glow at the hotspot. No hat module, no lantern posts, and no cobble town.
+
+## Paper decisions (2026-12-13)
+
+Locked for drawings that wait on the boss frame:
+
+| Topic | Decision |
+|---|---|
+| Height | Local-box scale so on-screen height is **3×** player radius (7) for periods 0–3, **4×** for Saint Nick, **5×** for Krampus. Taller than 5× for Krampus is still open |
+| Bob | ±3 px, ~0.8 s period |
+| Ground + stroke | Ellipse ~1.4× figure width × 10 px, `rgba(0,0,0,0.18)`; stroke 2 px `#1a1a1a` |
+| Cast bar / flash | Bar spans telegraph (18 ticks) only; white resolve flash 1 tick |
+| HP band | Full strip, no number |
+| USE toast | Gift name + balance (shipped in `web/app.js`) |
+| Trophy labels | bell-crown, wing-cloak, snake-hat, and the Tannenbaum star |
+| Local box | Feet `(0,0)`, up is −y. Box `x ∈ [−70, 70]`, `y ∈ [−100, 0]`. One box for all rows; `k` is 0.21 / 0.28 / 0.35 so on-screen height is 21 / 28 / 35 px. `lineWidth = 2/k` |
+| HUD bars | Screen space after the figure. HP strip `40 × 4`, cast bar `40 × 3`, both centred on feet. Cast bar only while telegraph runs; white on the resolve tick |
+| USE box | Body `14 × 11`, lid `15 × 4`, ribbon `2 × 15` at the attacker's dot, ~350 ms. Toast stays the existing DOM toast |
+
+Paper path lists, bar placement, period-change timeline, and USE box size are judged below. Still not drawn in `web/` except the USE toast names.
+
+## Review of the path-list reply
+
+[`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasGame/docs/KagiPathLists.md) is the reply to the path-list prompt below. Judged with the pass/fail table in [`../ChristmasGame/Plan.md`](../ChristmasGame/Plan.md). The silhouette and telegraph table above still stands for shapes and colors. Nothing in this section is in `web/` yet except the USE toast.
+
+| Proposal | Verdict | File | If taken as written | Smallest version |
+|---|---|---|---|---|
+| One 100-tall local box and per-row `k` (0.21 / 0.28 / 0.35) | Accept | This file | A second module or atlas | `translate(hotspot)` → `scale(k,k)` → stroke `#1a1a1a` at `2/k`. Paths stay in this file |
+| Path lists for rows 0–3 and both period-4 phases | Accept | This file | Drawing them in `web/` now | The lists under Kept path geometry. Trophy parts are bell, wings, snakes, star |
+| Grubnash boots, belt, ears as extra subpaths | Accept | This file | A part map in another file | Same row. Bell remains the trophy |
+| Skree wing flap ±6 local, opposite phase | Reshape | This file | A second motion system beside bob | Whole figure bob ±3 px stays. Wings may use that bob; no separate flap system required |
+| Nerissa snakes as stroke only; no viper heads at k 0.21 | Accept | This file | Detail that fails at 21 px | Six `quadraticCurveTo` strokes. Trophy is the hair |
+| Saint Nick sack labelled as the trophy | Reshape | This file | A fifth trophy label; Santa was not a trophy source | Sack is a silhouette part. Trophy labels stay the four. Santa→Krampus has no trophy beat |
+| Krampus tongue path `#c0392b` | Accept | This file | Treating it as the rejected pelt+stripes package | Silhouette only. Annulus unchanged. Path in `KagiPathLists.md` §1 |
+| Ground ellipse `0.7·width × 5` | Reject | Nowhere | Shrinks the locked ellipse | Keep ~1.4× figure width × 10 px, `rgba(0,0,0,0.18)` |
+| HP `40 × 4` and cast `40 × 3` above the figure, screen space | Accept | This file | Bars that scale with `k` | Fixed px. Cast fill `t = (18 − left) / 18`. White on the resolve tick. Suppress both during the 1 s period beat |
+| "Damage moves the strip" | Reshape | This file | Spent HP this phase | Strip stays full. No number |
+| Period-change timeline with trophy hand-off at one point | Accept | This file | A second figure or wizard | 1000 ms table under Kept path geometry. Labels: bell, wing, hair, star |
+| Santa→Krampus path swap, `k` 0.28→0.35, horns grow out | Accept | This file | A trophy label on that flip | No separation beat. No trophy |
+| During the beat, every USE returns `!ok` | Reject | Nowhere | A new server reject rule | Client may hide telegraphs during the beat. USE reject stays whatever the server already sends |
+| USE box 14×11 / 15×4 / 2×15 and the 350 ms beats | Accept | This file | Drawing toast on the canvas | Box sizes and beats under Kept. Toast stays the DOM element already showing the gift name |
+| Canvas toast at `dy − 16` | Reject | Nowhere | A second toast surface | `web/app.js` toast element only |
+
+## Kept path geometry
+
+Full path text lives in [`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasGame/docs/KagiPathLists.md) §1; this file keeps the rules that passed.
+
+Draw order at the hotspot: ground ellipse → silhouette (`scale(k,k)`, feet on hotspot) → telegraph under dots → HP strip → cast bar (telegraph ticks only). Bob ±3 px on the figure after scale. Skree does not need a separate wing-flap clock.
+
+Period change (1000 ms) when the outgoing row has a trophy (Grubnash, Skree, Nerissa, The Tannenbaum). Leaving Krampus into Grubnash uses the same separation without an outgoing trophy part.
+
+| ms | Draw |
+|---|---|
+| 0–40 | Outgoing figure full |
+| 40–260 | Parts separate: body down, head up, trophy shrinks |
+| 220–380 | Body and head fade out; trophy keeps shrinking |
+| 260–620 | Trophy alone moves to the hand point and scale 0 |
+| 620–820 | Incoming body and head grow in from the feet; no second figure |
+| 620–780 | Incoming trophy grows from that hand point |
+| 700–1000 | HP strip fills left→right (still no number); settle; bob resumes at 1000 |
+
+Santa → Krampus only: brief white rim, path swap on the same anchors, `k` lerps 0.28→0.35, horns and the tongue path appear. No trophy. No USE reject invented for this window.
+
+USE box at the attacker's dot, that client only:
+
+| Rect | Size | Colour |
+|---|---|---|
+| body | 14 × 11 | `#b02a2a` |
+| lid | 15 × 4 | `#8e1b1b` |
+| ribbon | 2 × 15 | `#f0c84b` |
+
+About 350 ms: pop, lid opens (or stays shut for outcome 5 / `REJECT`), coal lump or gift rects, fade. Branches stay the frame table under Kept from that reply.
+
+## Kagi prompt (path lists)
+
+Answered. The reply is [`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasGame/docs/KagiPathLists.md). The review above is the judgment. The block is the question that was asked.
+
+```
+Plain 2D canvas, no WebGL, no Path2D atlas file, no bosses.js module. Player radius is 7. Boss feet at local (0,0), local y up negative or state your convention.
+
+Given the locked silhouette recipes (trapezoid+bell, two wings+diamond, head+six snakes, three triangles+star, round+sack+hat, horns+trapezoid) and heights 3× / 4× / 5× of radius 7:
+
+1. One local-box path list per row (moveTo/lineTo/arc/quadraticCurveTo with numbers). Feet on (0,0). Scale so the drawn height matches that row's multiplier.
+2. Where to place a full HP strip (no number) and a cast bar that only runs during an 18-tick telegraph, relative to that figure.
+3. A one-second period-change timeline: paths separate; one shrinks to bell, wing, hair, or star; Santa→Krampus is a path swap only.
+4. Pixel size for a three-rect USE gift box at the attacker's dot (~350 ms).
+
+Do not add entities, WebGL, sprite sheets, or casts past radius 150.
+```
+
+## Kagi prompt (2026-12-14 silhouette pass)
+
+Answered on 2026-12-14. The reply is [`../ChristmasGame/docs/CanvasIdeas.md`](../ChristmasGame/docs/CanvasIdeas.md). The review above is the judgment. The block is the question that was asked. Attach [`../ChristmasGame/GameIdeas.md`](../ChristmasGame/GameIdeas.md) if a later session needs the same fiction. Where it asks for towns, camps, extra creatures, or stacked 3D parts, translate that into a canvas drawing of the one boss, or mark it as later.
 
 ```
 You are helping a 2D canvas browser client feel like a Christmas fantasy fight. The attached GameIdeas.md is flavor. The client is plain ES modules and a 2D canvas. There is no WebGL, no sprite atlas, no icon pack, and no bundler.
 
 What the player can see:
 - Their own dot, other players as dots, and a hotspot ring. That already exists.
-- One boss, drawn at the hotspot. It changes identity every 60 seconds: Goblin King, Arakokra, Medusa, one interim, then Santa who becomes Krampus.
+- One boss, drawn at the hotspot. It changes identity every 60 seconds: Goblin King, Arakokra, Medusa, The Tannenbaum, then Santa who becomes Krampus.
 - One HP band and one cast bar, from a single small boss message.
 - A personal hit result shown only to the attacker.
 - The existing USE key, which should look like opening a gift or a curse.

@@ -46,9 +46,9 @@ Depends on map legend from [`terrain-world-plan.md`](terrain-world-plan.md). Unt
 | B3 | Hotspot fill warmer; keep radius 200 ring | Ritual circle |
 | B4 | One warm glow at hotspot center | Accepted “later” in `client.md` |
 | B5 | Snow particles (two screen-space layers) | Shipped. Cap 58: 40 far (~1 px, behind the ring), 18 near (~1.7×2.3 px, in front). No PNG |
-| B6 | Optional white cap on local player / boss later | After boss draw |
+| B6 | Optional white cap on boss (player later) | Shipped on boss with D1–D4 |
 
-**Done when:** first viewport feels like a winter place, not a debug grid. Still no cobble town props as entities. Met on `?dress=1` (2026-12-14) through B5. B6 waits with the boss draw.
+**Done when:** first viewport feels like a winter place, not a debug grid. Still no cobble town props as entities. Met on `?dress=1` (2026-12-14) through B5; B6 boss cap ships with D1–D4.
 
 ### C — Juice on existing verbs
 
@@ -61,15 +61,15 @@ Depends on map legend from [`terrain-world-plan.md`](terrain-world-plan.md). Unt
 
 ### D — Boss draw
 
-Gate met in `docs/phase-2.md` (frame on the unreliable tail; 3500 still passes). Combat HUD + a simple boss disc already ship; D1–D4 is the paper silhouette pass.
+Gate met in `docs/phase-2.md` (frame on the unreliable tail; 3500 still passes). D1–D4 (+ B6) replace the combat disc with the paper silhouette pass.
 
 | Step | Draw | Notes |
 |---|---|---|
-| D1 | Ground ellipse + `scale(k)` paths from KagiPathLists | In `web/app.js`, no `bosses.js` |
-| D2 | Telegraph under dots; cast bar + HP strip | Sizes locked in `client.md` |
-| D3 | Period-change 1000 ms beat | Trophy hand-off; Santa→Krampus swap |
-| D4 | Tongue on Krampus | Silhouette only |
-| D5 | Snow cap on boss | Optional dressing |
+| D1 | Ground ellipse + `scale(k)` paths from KagiPathLists | Shipped in `web/app.js`, no `bosses.js` |
+| D2 | Telegraph under dots; cast bar + HP strip | Shipped. Canvas 40×4 / 40×3 |
+| D3 | Period-change 1000 ms beat | Shipped. Trophy hand-off; Santa→Krampus swap. `B` cycles on `?dress=1` |
+| D4 | Tongue on Krampus | Shipped. Silhouette only |
+| D5 | Snow cap on boss | Shipped with D1–D4 (B6) |
 
 ### E — Optional filmstrip experiment (side quest)
 
@@ -126,7 +126,7 @@ Three lanes. Dressing does not pick up the other two’s files.
 | Lane | Worktree | Touches | Waits on |
 |---|---|---|---|
 | Measure / boss bytes | Current server branch | C# under `FantasyPilotMike/`, `docs/phase-2.md` | Histograms, then the Dec 17 boss ADR |
-| Dressing | Separate branch, rebased onto the measure branch | `web/*.js`, `web/style.css`, `web/index.html`, this file | C1 shipped. Boss silhouette (D1–D4) is next; B6 waits with it |
+| Dressing | Separate branch, rebased onto the measure branch | `web/*.js`, `web/style.css`, `web/index.html`, this file | Slices 1–6 shipped (through boss silhouette + B6) |
 | Terrain map | Later, after a score is locked | `terrain.txt`, terrain generator | [`../ChristmasGame/docs/terrain-plan.md`](../ChristmasGame/docs/terrain-plan.md). Not a source of tokens |
 
 One plan-mode session per slice, then implement that plan on the dressing worktree. Slice 1 added the fixture; later slices reuse it.
@@ -138,7 +138,7 @@ One plan-mode session per slice, then implement that plan on the dressing worktr
 | 3. Terrain tint | B2 from the current density square | Done. Locked `#9aafc2`, free `#d4e0ec` square; fixture on seam |
 | 4. Snow | B5, cap 58 (40 far + 18 near) | Done. Two screen-space layers; crowd, ring, and seam still read |
 | 5. USE flourish | C1 | Done. Gift toast names restored; three-rect box on RESULT / USE REJECT; Space cycles on `?dress=1` |
-| 6. Boss | D1–D4 | **Next.** Gate met; replace the disc with paper paths + locked HUD sizes |
+| 6. Boss | D1–D4 (+ B6 cap) | Done. Ground ellipse, scale(k) paths, telegraph under dots, 40×4 / 40×3 bars, period beat, Krampus tongue, white cap |
 
 ## Setup
 
@@ -190,27 +190,24 @@ Each slice should be one PR-sized change, screenshotable. The table under **Work
 
 - Crowd tokens read as adventurers at a glance.
 - World reads winter fantasy without a sprite atlas.
-- Boss draw checklist (D) is either waiting on the gate or implemented from paper.
+- Boss draw checklist (D1–D4 + B6) is implemented from paper in `web/app.js`.
 - No npm toolchain in `build.sh` / scoring path.
 
 ## Next work prompt
 
-Slices 1–5 (tokens, place through snow, USE flourish) are done. Gate for boss silhouette is met.
+Paste into a fresh agent. Do not keep dressing and measure in one session.
 
 ```
-Read first: AGENTS.md, docs/client-dressing-plan.md (Work split, D — Boss
-draw), docs/client.md (paper geometry from 2026-12-13 if restored; else the
-locked sizes in the dressing plan / prior client.md review), docs/phase-2.md.
-Plan.md wins over any drawing idea that touches the server. ADR-002 stands:
-plain ES modules in web/, no WebGL, no bundler, no package.json.
+Read first: AGENTS.md, docs/client-dressing-plan.md (Work split), docs/client.md,
+docs/phase-2.md. Plan.md wins over any drawing idea that touches the server.
+ADR-002 stands: plain ES modules in web/, no WebGL, no bundler, no package.json.
 
-Slice 5 (USE flourish, C1) is done. Do not redo tokens, ?dress=1, snow clear,
-hotspot ring/glow, terrain tint, snow cap 58, or the USE box (14×11 / 15×4 /
-2×15). Do not edit C#, terrain.txt, or build.sh. Do not add server-side
+Slices 1–6 are done (tokens through boss silhouette D1–D4 + B6 cap). Do not
+redo those. Do not edit C#, terrain.txt, or build.sh. Do not add server-side
 mannequins. Do not run scripts/dev.sh.
 
-The next slice is 6 (boss draw, D1–D4). A combat disc + aim telegraph already
-exist; replace them with ground ellipse + scale(k) paths, telegraph under
-dots, locked HP/cast bars, period-change beat, Krampus tongue. B6 (white
-caps) waits with that draw. Keep drawing in web/app.js — no bosses.js.
+Dressing track checklist is met for the boss draw. Next dressing work is only
+if a screenshot fails the Done-when list, or optional filmstrip (E) as a side
+quest. Prefer a live bridge smoke of F-cast + period change over more canvas
+polish.
 ```
