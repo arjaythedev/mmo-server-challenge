@@ -46,30 +46,30 @@ Depends on map legend from [`terrain-world-plan.md`](terrain-world-plan.md). Unt
 | B3 | Hotspot fill warmer; keep radius 200 ring | Ritual circle |
 | B4 | One warm glow at hotspot center | Accepted “later” in `client.md` |
 | B5 | Snow particles (two screen-space layers) | Shipped. Cap 58: 40 far (~1 px, behind the ring), 18 near (~1.7×2.3 px, in front). No PNG |
-| B6 | Optional white cap on local player / boss later | After boss draw |
+| B6 | Optional white cap on boss (player later) | Shipped on boss with D1–D4 |
 
-**Done when:** first viewport feels like a winter place, not a debug grid. Still no cobble town props as entities. Met on `?dress=1` (2026-12-14) through B5. B6 waits with the boss draw.
+**Done when:** first viewport feels like a winter place, not a debug grid. Still no cobble town props as entities. Met on `?dress=1` (2026-12-14) through B5; B6 boss cap ships with D1–D4.
 
 ### C — Juice on existing verbs
 
 | Step | Draw | Notes |
 |---|---|---|
-| C1 | USE box flourish (sizes locked) | After or with boss frame; personal only |
+| C1 | USE box flourish (sizes locked) | Shipped. Body 14×11, lid 15×4, ribbon 2×15, ~350 ms at the local dot. RESULT branches; USE cooldown REJECT shakes. Toast stays DOM gift name + balance |
 | C2 | Short wake / foot dash on move | Optional; keep cheap |
-| C3 | Aim line or cast preview for player attack | Only when aimed cast exists on wire |
+| C3 | Aim line or cast preview for player attack | Aimed cast is on the wire; optional polish beyond the existing cast send |
 | C4 | Kenney / jsfxr one-shots | Optional; commit audio under `web/` if used |
 
-### D — Boss draw (blocked on gate)
+### D — Boss draw
 
-Do **not** start until `docs/phase-2.md` says histograms exist, 3500 still passes, and the boss frame is on the unreliable tail.
+Gate met in `docs/phase-2.md` (frame on the unreliable tail; 3500 still passes). D1–D4 (+ B6) replace the combat disc with the paper silhouette pass.
 
 | Step | Draw | Notes |
 |---|---|---|
-| D1 | Ground ellipse + `scale(k)` paths from KagiPathLists | In `web/app.js`, no `bosses.js` |
-| D2 | Telegraph under dots; cast bar + HP strip | Sizes locked in `client.md` |
-| D3 | Period-change 1000 ms beat | Trophy hand-off; Santa→Krampus swap |
-| D4 | Tongue on Krampus | Silhouette only |
-| D5 | Snow cap on boss | Optional dressing |
+| D1 | Ground ellipse + `scale(k)` paths from KagiPathLists | Shipped in `web/app.js`, no `bosses.js` |
+| D2 | Telegraph under dots; cast bar + HP strip | Shipped. Canvas 40×4 / 40×3 |
+| D3 | Period-change 1000 ms beat | Shipped. Trophy hand-off; Santa→Krampus swap. `B` cycles on `?dress=1` |
+| D4 | Tongue on Krampus | Shipped. Silhouette only |
+| D5 | Snow cap on boss | Shipped with D1–D4 (B6) |
 
 ### E — Optional filmstrip experiment (side quest)
 
@@ -126,7 +126,7 @@ Three lanes. Dressing does not pick up the other two’s files.
 | Lane | Worktree | Touches | Waits on |
 |---|---|---|---|
 | Measure / boss bytes | Current server branch | C# under `FantasyPilotMike/`, `docs/phase-2.md` | Histograms, then the Dec 17 boss ADR |
-| Dressing | Separate branch, rebased onto the measure branch | `web/*.js`, `web/style.css`, `web/index.html`, this file | Boss draw (D) waits on the frame. C1 and C3 wait with it |
+| Dressing | Separate branch, rebased onto the measure branch | `web/*.js`, `web/style.css`, `web/index.html`, this file | Slices 1–6 shipped (through boss silhouette + B6) |
 | Terrain map | Later, after a score is locked | `terrain.txt`, terrain generator | [`../ChristmasGame/docs/terrain-plan.md`](../ChristmasGame/docs/terrain-plan.md). Not a source of tokens |
 
 One plan-mode session per slice, then implement that plan on the dressing worktree. Slice 1 added the fixture; later slices reuse it.
@@ -137,8 +137,8 @@ One plan-mode session per slice, then implement that plan on the dressing worktr
 | 2. Winter clear + hotspot glow | B1, B3, B4 | Done. Snow ground `#d4e0ec`, warmer ring, one glow |
 | 3. Terrain tint | B2 from the current density square | Done. Locked `#9aafc2`, free `#d4e0ec` square; fixture on seam |
 | 4. Snow | B5, cap 58 (40 far + 18 near) | Done. Two screen-space layers; crowd, ring, and seam still read |
-| 5. USE flourish | C1 | **Next, after the boss frame.** Do not start before that |
-| 6. Boss | D1–D4 | After the frame is on the unreliable tail |
+| 5. USE flourish | C1 | Done. Gift toast names restored; three-rect box on RESULT / USE REJECT; Space cycles on `?dress=1` |
+| 6. Boss | D1–D4 (+ B6 cap) | Done. Ground ellipse, scale(k) paths, telegraph under dots, 40×4 / 40×3 bars, period beat, Krampus tongue, white cap |
 
 ## Setup
 
@@ -177,12 +177,13 @@ Build `tide-bridge` / `tide-bot` from this challenge repo when the binaries are 
 
 ## Suggested iteration slices
 
-Each slice should be one PR-sized change, screenshotable. The table under **Work split** is the order. Slice 1–4 are on the dressing branch. Later slices reuse `?dress=1`.
+Each slice should be one PR-sized change, screenshotable. The table under **Work split** is the order. Slice 1–5 are on the dressing branch. Later slices reuse `?dress=1`.
 
 ## Validation
 
 - Screenshot: `?dress=1` at zoom 2.4. Crowd still reads, local player is obvious, names sit no worse than the circle baseline.
 - Live, after that shot: join via the bridge, move through free vs locked, stand on the hotspot, USE, watch the toast.
+- Live smoke (2026-12-14): bridge on `8091` → server `7200`. Joined, walked to hotspot, `F` returned `Cast: Miss` (`0xA2`). Period beat fired on identity change (trophy `3→4`) and Santa→Krampus (`santaKrampus` `4→5`); HUD name settled on Krampus after the beat.
 - Perf: dressing must not tank the browser with thousands of peers — prefer shared path styles, capped particles, no per-entity Image decode.
 - Review: `ChristmasGame/Plan.md` pass/fail table — zero extra entities, no WebGL, no shops.
 
@@ -190,32 +191,26 @@ Each slice should be one PR-sized change, screenshotable. The table under **Work
 
 - Crowd tokens read as adventurers at a glance.
 - World reads winter fantasy without a sprite atlas.
-- Boss draw checklist (D) is either waiting on the gate or implemented from paper.
+- Boss draw checklist (D1–D4 + B6) is implemented from paper in `web/app.js`.
 - No npm toolchain in `build.sh` / scoring path.
 
 ## Next work prompt
 
-Place (B1–B5) is done. Do not start the next slice until the boss frame exists.
+Paste into a fresh agent. Do not keep dressing and measure in one session.
 
 ```
-Do not dress the FantasyPilotMike canvas further in this session.
+Read first: AGENTS.md, docs/client-dressing-plan.md (Work split), docs/client.md,
+docs/phase-2.md. Plan.md wins over any drawing idea that touches the server.
+ADR-002 stands: plain ES modules in web/, no WebGL, no bundler, no package.json.
 
-Read first: AGENTS.md, docs/client-dressing-plan.md (Work split, B — Place,
-C — Juice), docs/client.md, docs/phase-2.md. Plan.md wins over any drawing
-idea that touches the server. ADR-002 stands: plain ES modules in web/, no
-WebGL, no bundler, no package.json.
+Slices 1–6 are done (tokens through boss silhouette D1–D4 + B6 cap). Live
+F-cast + period-change bridge smoke is recorded under Validation. Do not redo
+those. Do not edit C#, terrain.txt, or build.sh. Do not add server-side
+mannequins. Do not run scripts/dev.sh.
 
-Slice 4 (snow) is done. web/app.js has two screen-space layers, cap 58
-(SNOW_FAR_N 40 behind the hotspot, SNOW_NEAR_N 18 in front of the tokens).
-Do not redo tokens, ?dress=1, snow clear, hotspot ring/glow, terrain tint,
-or that cap. Do not edit C#, terrain.txt, or build.sh. Do not draw the boss.
-Do not add server-side mannequins. Do not run scripts/dev.sh.
+Dressing track is idle. Touch canvas only if a screenshot fails the Done-when
+list, or take optional filmstrip (E) as a side quest. Prefer measure / freeze
+work over more dressing polish.
 
-The next slice is 5 (USE flourish, C1). It waits until docs/phase-2.md says
-the boss frame is on the unreliable tail and 3500 still passes (Dec 17 ADR).
-C1 is personal only and uses the RESULT the server already sends. Sizes stay
-whatever docs/client.md already locks; do not invent a new box. Slice 6
-(boss draw, D1–D4) waits on that same frame. B6 waits with the boss draw.
-
-Until that gate, leave web/ alone.
+Commit the changes when done.
 ```

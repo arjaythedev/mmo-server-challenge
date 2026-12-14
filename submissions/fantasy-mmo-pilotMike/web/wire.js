@@ -17,6 +17,9 @@ export class W {
     this.b.push(v & 255, (v >> 8) & 255);
     return this;
   }
+  i16(v) {
+    return this.u16(v);
+  }
   u32(v) {
     this.b.push(v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >>> 24) & 255);
     return this;
@@ -49,6 +52,11 @@ export class R {
   }
   u16() {
     const v = this.dv.getUint16(this.p, true);
+    this.p += 2;
+    return v;
+  }
+  i16() {
+    const v = this.dv.getInt16(this.p, true);
     this.p += 2;
     return v;
   }

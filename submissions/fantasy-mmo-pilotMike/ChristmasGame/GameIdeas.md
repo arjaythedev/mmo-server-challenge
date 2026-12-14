@@ -7,6 +7,17 @@ stages and will turn into Krampus for his final stage, marking the end of the ga
 As for the project, there will be two planning components: the ideas for the gameplay itself and how to structure the
 code within the Actor pattern.
 
+**This file is fiction, not Phase 2 law.** Server rules win: [`../Plan.md`](../Plan.md) ADR-011–013, [`content.md`](content.md), [`../docs/client.md`](../docs/client.md). Camps, shops, cheats, and a second live wizard NPC are not spawned in this phase.
+
+## Deferred fiction (after 2026-12-26)
+
+Accepted as the desired fun arc; **not** implemented before feature freeze. Clock periods and mid-window Krampus stay law until a new ADR.
+
+1. **HP death.** Bosses fall when HP reaches 0 (not only when the 1,200-tick clock rolls). Clock-only “death” is too short and thin for a demo; a real HP system is the later feature.
+2. **Wizard pieces.** On a fall, the wizard grabs a piece (bell / wing / hair / star). Story stands now; the canvas may show a brief glyph on the period-change beat. No second entity.
+3. **Santa unlock.** Santa appears only after at least **3 distinct** pieces have been taken. Until then Phase 2 still shows Santa as roster period 4 on the clock.
+4. **Krampus on defeat.** Santa turns into Krampus when Santa is defeated, not only when `tick % 1200 >= 600`. The clock phase flip remains current law.
+
 ## Game components or areas
 ## World
 What sort of terrain types should there be? Should it be always snowy since it's christmas themed? Towns could have Christmas

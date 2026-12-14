@@ -161,12 +161,25 @@ internal sealed class IngressRouter
         var reader = new Wire.FrameReader(body);
         while (reader.MoveNext())
         {
-            // ADR-013 extensions are not core frames. 0xA1 CAST is ignored until the aimed-cast loop.
-            if (reader.Opcode >= Opcodes.ExtFirst)
+            // ADR-013: CAST is the only extension ingress accepts. Other 0xA0–0xFF stay ignored.
+            if (reader.Opcode >= Opcodes.ExtFirst && reader.Opcode != Opcodes.Cast)
                 continue;
 
             switch (reader.Opcode)
             {
+                case Opcodes.Cast:
+                    if (reader.Payload.Length != 2)
+                    {
+                        malformed = true;
+                        ok = false;
+                        break;
+                    }
+
+                    var castAim = BinaryPrimitives.ReadInt16LittleEndian(reader.Payload);
+                    ok = EnqueueOrPause(new ReliableInput(
+                        sessionId, ReliableKind.Cast, seq, 0, 0, null, null, Aim: castAim));
+                    break;
+
                 case Opcodes.Hello:
                     if (!Wire.TryReadStr(reader.Payload, out var name, out var consumed) || consumed != reader.Payload.Length)
                     {

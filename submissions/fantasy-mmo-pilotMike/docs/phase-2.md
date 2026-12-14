@@ -93,7 +93,9 @@ Settled 3,500, 22 one-second lines with `late_ms` p99 at 0, pairs about 9.44e5, 
 - Engaged visible p99 1,024. Exact max median 943, peak 945. Unengaged visible exact max median 933.
 - `eng_n` median 9,180 samples, about 460 players inside 150. `state_max` median 943. `dgram_max` median 10, peak 11.
 
-**Next prompt.** Dec 19–23 may start. One aimed cast (`0xA1` / `0xA2`) and the canvas HUD from the boss frame. No WebGL, no extra NPCs, no `GCHeapCount` change, and no send-path edit in that slice. The Ubuntu laptop lane and the terrain candidate stay separate.
+**Aimed cast + canvas (2026-12-14).** Player `CAST` / `PERSONAL`, boss telegraph on the frame, canvas boss + HUD. F-Cast green. Boss-offense fan-out still deferred. No WebGL, no extra NPCs, no `GCHeapCount` change, no send-path edit. The Ubuntu laptop lane and the terrain candidate stay separate.
+
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, local ramp at 3500, PR updates.
 
 ### Dec 16 — official number, if the scripts stay green
 
@@ -110,10 +112,10 @@ Settled 3,500, 22 one-second lines with `late_ms` p99 at 0, pairs about 9.44e5, 
 
 The 2026-12-14 step-500 ramp cleared 3500 with the frame on the wire. 4000 failed.
 
-- [ ] One aimed cast, server-validated. Reliable outcome only to the attacker
-- [ ] Core `USE` stays the loot roll. Its balance is still the sum of USE rewards only
-- [ ] Canvas: draw the boss and a cast / HP-band HUD from that one frame. No WebGL
-- [ ] Combat is a scalar phase on the boss plus the attacker's cooldown. Not an event queue, and not an NPC fan-out
+- [x] One aimed cast, server-validated. Reliable outcome only to the attacker
+- [x] Core `USE` stays the loot roll. Its balance is still the sum of USE rewards only
+- [x] Canvas: draw the boss and a cast / HP-band HUD from that one frame. No WebGL
+- [x] Combat is a scalar phase on the boss plus the attacker's cooldown. Not an event queue, and not an NPC fan-out
 
 ### Dec 24–26
 

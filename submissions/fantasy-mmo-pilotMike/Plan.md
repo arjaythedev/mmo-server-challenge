@@ -187,14 +187,15 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 | Opcode | Name | Lane | This ADR |
 |---|---|---|---|
 | `0xA0` | `BOSS` | Server → client, unreliable tail, after `STATE` and before `TICK_END` | Sent each tick to observers within 150, bots included |
-| `0xA1` | `CAST` | Client → server, reliable | Number reserved. Ingress ignores it until the aimed-cast loop. A client that sends it is not malformed |
-| `0xA2` | `PERSONAL` | Server → client, reliable, attacker only, same class as `RESULT` | Number reserved. Not sent until that loop |
+| `0xA1` | `CAST` | Client → server, reliable | Aimed player bolt. Payload `i16 aim`. Accepted on the reliable lane |
+| `0xA2` | `PERSONAL` | Server → client, reliable, attacker only, same class as `RESULT` | Cast outcome. Payload `u8 outcome`, `u8 hpBandAfter` |
 | `0xA3–0xAF` | reserved | — | Must not be sent |
 
-**`BOSS` layout.** 11 bytes on the wire (`u16` length, opcode, 8-byte payload), under the 25-byte target. Payload, little-endian: `u8 periodIndex` (`Hotspot.Period % 5`), `u8 phase` (0, or 1 when the index is 4 and `tick % 1200 >= 600`), `u8 castId`, `i16 aim` (0 while idle; 0 is +x, positive is counterclockwise, a full circle is 65536), `u16 ticksLeft` (0 while idle), `u8 hpBand` (255 until combat writes a band). The snapshot tick is the datagram tick. The frame does not repeat x/y; the boss position is the hotspot.
+**`BOSS` layout.** 11 bytes on the wire (`u16` length, opcode, 8-byte payload), under the 25-byte target. Payload, little-endian: `u8 periodIndex` (`Hotspot.Period % 5`), `u8 phase` (0, or 1 when the index is 4 and `tick % 1200 >= 600`), `u8 castId`, `i16 aim` (0 is +x, positive is counterclockwise, a full circle is 65536; telegraph aim while the cast phase is not idle), `u16 ticksLeft` (countdown in the current cast phase), `u8 hpBand` (`floor(hp * 255 / MaxHp)`, MaxHp is 10_000). The snapshot tick is the datagram tick. The frame does not repeat x/y; the boss position is the hotspot.
+**`CAST` / `PERSONAL`.** `CAST` is direction only (2-byte payload). Cooldown is 10 ticks. Range is 150 against the hotspot. Hit test is `CastGeometry.Hits` with the player-bolt wedge (origin = player, target = boss). Outcomes: 0 hit, 1 miss, 2 out of range, 3 cooldown. A hit subtracts 100 from the scalar HP; the USE balance is unchanged. `PERSONAL` is 5 bytes on the wire and goes only to the attacker.
 **Cast ids.** 0 Goblin King, 1 Arakokra, 2 Medusa, 3 Interim, 4 Santa, 5 Krampus. Krampus is phase 1 of period 4, not a sixth row. The interim's proper name is still open.
-**Pack.** For an observer inside 150 the packer reserves those 11 bytes with `TICK_END` on the last segment, so the frame fits and `STATE` records are not dropped to make room. If the reservation needs another datagram, that datagram is part of the same snapshot and `nseg` includes it before the first datagram is sent. An observer kept out to 155 gets neither the frame nor bit 0. `0xA1` and `0xA2` are not on this path.
-**Not this decision:** aimed-cast validation, personal results, canvas drawing, HP changes, and any write of `STATE` flags.
+**Pack.** For an observer inside 150 the packer reserves those 11 bytes with `TICK_END` on the last segment, so the frame fits and `STATE` records are not dropped to make room. If the reservation needs another datagram, that datagram is part of the same snapshot and `nseg` includes it before the first datagram is sent. An observer kept out to 155 gets neither the frame nor bit 0. `0xA1` is ingress-only. `0xA2` rides the reliable prefix like `RESULT`.
+**Not this decision:** boss-offense fan-out of `PERSONAL` to every observer in 150 (ADR-012 still waits on that budget), any write of `STATE` flags, WebGL, extra NPCs.
 
 ---
 
@@ -537,7 +538,9 @@ The histogram gate was met on the 2026-12-13 laptop cliff. ADR-013 (2026-12-14) 
 
 **Gate:** the histograms exist, the M6.5 send cliff has been read, and a local ramp with the frame still scores 3500. Met.
 
-**Next prompt.** One aimed cast (`0xA1` / `0xA2`) and the canvas HUD from the boss frame. No WebGL, no extra NPCs, no `GCHeapCount` change, no send-path edit in that slice. The Ubuntu laptop lane and the terrain candidate stay separate.
+**Aimed cast + canvas (Dec 19–23 slice, 2026-12-14).** Player `CAST` / attacker `PERSONAL`, boss telegraph on the frame, canvas boss + HP/cast HUD. F-Cast green. Boss-offense fan-out still deferred. No WebGL, no extra NPCs, no `GCHeapCount` change, no send-path edit. The Ubuntu laptop lane and the terrain candidate stay separate.
+
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at the last good count (3500), and PR updates. Boss-offense `PERSONAL` fan-out only if the engaged-observer budget still allows it.
 
 ---
 
@@ -632,6 +635,7 @@ Each one fails if the named rule regresses. F-Window and F-Tick are already in t
 | F-LeaveSplit | A `LEAVE` of more than 322 ids is several `LEAVE` frames. Each datagram is ≤ 1,400 bytes, every id is present, and pack does not throw. A server frame that still exceeds 1,300 bytes fails this fixture | M6.3 |
 | F-NsegCap | More than 255 due reliable chunks: this snapshot sends at most 255 datagrams, the header `nseg` equals that count, and the tail stays queued with `FirstSentTick` unchanged so it is still due next tick. The oldest chunks go first | M6.3 |
 | F-SnapshotOmit | After `HandOff` and before `Release`, the next `Step` packs `REJECT`, `TICK_END`, and near `STATE`, and `snapshot_omit` stays 0. A stripe tick while that batch is held packs far `STATE`. A non-stripe tick, held or not, keeps a far id visible with no `STATE` and no `LEAVE`. Past 155, or a closing session, still emits `LEAVE` on a non-stripe tick. The 255 cap drops far records before near records | M6.4 |
+| F-Cast | An aimed `CAST` inside 150 that points at the boss emits `PERSONAL` hit same tick, drops HP, and leaves the USE balance unchanged. Out of range, miss, and cooldown each emit `PERSONAL` with no HP change | Phase 2 |
 
 ---
 

@@ -31,6 +31,8 @@ public static class ProtocolConstants
     public const float HotspotJump = 3_000f;
     public const int UseCooldownTicks = 20;
     public const int UseReplyTicks = 2;
+    /// <summary>Player cast cooldown. At most one cast per 10 ticks (ADR-011).</summary>
+    public const int CastCooldownTicks = 10;
     public const byte RejectUseTooSoon = 15;
     public const byte RejectLayerNotAllowed = 16;
     public const byte RejectLayerLocked = 17;
