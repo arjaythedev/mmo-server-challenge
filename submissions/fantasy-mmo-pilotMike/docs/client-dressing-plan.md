@@ -183,6 +183,7 @@ Each slice should be one PR-sized change, screenshotable. The table under **Work
 
 - Screenshot: `?dress=1` at zoom 2.4. Crowd still reads, local player is obvious, names sit no worse than the circle baseline.
 - Live, after that shot: join via the bridge, move through free vs locked, stand on the hotspot, USE, watch the toast.
+- Live smoke (2026-12-14): bridge on `8091` → server `7200`. Joined, walked to hotspot, `F` returned `Cast: Miss` (`0xA2`). Period beat fired on identity change (trophy `3→4`) and Santa→Krampus (`santaKrampus` `4→5`); HUD name settled on Krampus after the beat.
 - Perf: dressing must not tank the browser with thousands of peers — prefer shared path styles, capped particles, no per-entity Image decode.
 - Review: `ChristmasGame/Plan.md` pass/fail table — zero extra entities, no WebGL, no shops.
 
@@ -202,12 +203,14 @@ Read first: AGENTS.md, docs/client-dressing-plan.md (Work split), docs/client.md
 docs/phase-2.md. Plan.md wins over any drawing idea that touches the server.
 ADR-002 stands: plain ES modules in web/, no WebGL, no bundler, no package.json.
 
-Slices 1–6 are done (tokens through boss silhouette D1–D4 + B6 cap). Do not
-redo those. Do not edit C#, terrain.txt, or build.sh. Do not add server-side
+Slices 1–6 are done (tokens through boss silhouette D1–D4 + B6 cap). Live
+F-cast + period-change bridge smoke is recorded under Validation. Do not redo
+those. Do not edit C#, terrain.txt, or build.sh. Do not add server-side
 mannequins. Do not run scripts/dev.sh.
 
-Dressing track checklist is met for the boss draw. Next dressing work is only
-if a screenshot fails the Done-when list, or optional filmstrip (E) as a side
-quest. Prefer a live bridge smoke of F-cast + period change over more canvas
-polish.
+Dressing track is idle. Touch canvas only if a screenshot fails the Done-when
+list, or take optional filmstrip (E) as a side quest. Prefer measure / freeze
+work over more dressing polish.
+
+Commit the changes when done.
 ```
