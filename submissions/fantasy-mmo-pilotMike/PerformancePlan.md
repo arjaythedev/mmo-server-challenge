@@ -341,21 +341,55 @@ Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7, agains
 
 The steady pipe did not improve. On the 12 000 climb, pairs ~2.06e7, interest p99 41, pack p99 18, held p99 173, late stuck near 675 (join slack was interest 39, pack 16, late ~284). Do not retry a middle-band bulk repay copy, and do not treat `state/pairs` ~0.5 on that climb as a reason to widen the generation match (`slot_replace` stayed 0).
 
+## Failed lever (reverted): retire far debt mid-tick
+
+The reference server (`crates/server/src/game.rs`) does not repay a snapshot. Every viewer scans the keep circle every tick, one contiguous span per row, on 25-unit cells. Far `STATE` follows the observed id, `(tick + id) % 4 == 0`, so no viewer writes its whole visible set on one tick. Those bytes are built inside the same fan-out. `Plan.md` keeps the per-viewer stripe, the 50-unit grid, and the repay, so this lever did not copy that schedule.
+
+The near walk re-read the egress claim and cleared `FarOwed` when that generation was already taken. A take that landed during the tick skipped the repay. An untaken batch still repaid. Short cliff, powersave, telemetry on, published binary (`fantasy-pilotmike-retire-*`). Start 10 000, step 500, max 12 000. Bot: **10 000 PASS** (42/50), **10 500 PASS** (34/42), **11 000 PASS** (27/35), **11 500 PASS** (23/31), **12 000 FAIL** (**332/456**, input p95 114, visibility 100%). Score line **11 500**. 12 000 was worse than join slack (227/329), so this is reverted.
+
+Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7, against join slack:
+
+| | Join slack | Mid-tick retire |
+|---|---:|---:|
+| step p50 / p99 | 22 / 39 | 22 / 39 |
+| interest wall p99 | 25 | 25 |
+| pack p99 | 6 | 7 |
+| held CPU p50 / p99 | 58 / 112 | 55 / 104 |
+| far CPU p50 / p99 | 75 / 157 | 77 / 132 |
+
+The steady pipe did not move. On the 12 000 climb, pairs went to ~2.16e7, `state/pairs` stayed ~0.42 (the join-slack spike was ~0.52), interest p99 was 40, pack p99 was 12, and late stuck near 418. Skipping some repays did not save the window. Do not sample the claim again inside the near walk. Do not treat the lower ratio as a reason to widen the generation match (`slot_replace` stayed 0). Do not switch to the reference schedule (every-tick 155 scan, per-id far turn, pack inside the fan-out) unless `Plan.md` changes; that is a different interest contract, not a smaller repay.
+
+## Failed lever (reverted): datagram high-water slack
+
+The 12 000 second's leftover 51 MB then 58 MB is about the size of new pinned 1 400-byte datagram slots (`PortBatch.TakeSlot` grows one buffer at a time past the old high water). Healthy ticks reserved free batches out to 3/2 of the most datagrams that port had packed, at most 1 MB of new slots on a tick whose interest wall was under 28 ms. Short cliff, powersave, telemetry on, published binary (`fantasy-pilotmike-dgram-*`). Start 10 000, step 500, max 12 000. Bot: **10 000 PASS** (42/50), **10 500 PASS** (32/41), **11 000 PASS** (25/33), **11 500 PASS** (23/32), **12 000 FAIL** (**595/654**, input p95 126, visibility 100%). Score line **11 500**. 12 000 was worse than join slack (227/329), so this is reverted.
+
+Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7, against join slack:
+
+| | Join slack | Datagram slack |
+|---|---:|---:|
+| step p50 / p99 | 22 / 39 | 23 / 40 |
+| interest wall p99 | 25 | 25 |
+| pack p99 | 6 | 7 |
+| held CPU p50 / p99 | 58 / 112 | 59 / 108 |
+| far CPU p50 / p99 | 75 / 157 | 75 / 138 |
+
+The steady pipe did not move. The 12 000 second did stop pinning those buffers (alloc 14 MB then 12 MB, not 51 MB then 58 MB). The slack itself was paid earlier: the 11 000 climb allocated 109 MB then 97 MB and went late 81, and that step still passed (bot tick p99 33). On the 12 000 climb, pairs went to ~2.07e7, interest p99 was 43, pack p99 was 16, and late stuck near 613 (join slack was interest 39, pack 16, late ~284). Held p99 rose to 194 and far p99 to 200. `slot_replace` stayed 0. Moving the alloc off that second did not keep the tick under budget, and the extra retained slots made the storm stick. Do not retry a datagram high-water slack.
+
 ## Next phase
 
-The full-ramp score is still **11 000**. The join-slack cliff's first fail is 12 000, and 12 000 did not pass, so do not run `run-ramp.sh fantasy`. The list doubling on the join second is paid. What remains is that dense second: interest wall p99 39 and pack p99 16, step p99 59, late stuck near 284, `slot_replace` 0. Settled 11 500 is inside the budget (interest 21, pack 6). Far on the steady 1.3e7 band did not move (75/157).
+The full-ramp score is still **11 000**. The join-slack cliff's first fail is 12 000, and 12 000 did not pass, so do not run `run-ramp.sh fantasy`. The list doubling on the join second is paid. Prepaying the leftover ~50 MB as datagram slots moved that alloc off the 12 000 second and made the window worse, so that alloc is not the miss. What remains is that dense second: interest wall p99 39 and pack p99 16, step p99 59, late stuck near 284, `slot_replace` 0. Settled 11 500 is inside the budget (interest 21, pack 6). Far on the steady 1.3e7 band did not move (75/157).
 
-Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, or a FarOwed middle bulk repay copy. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack on the 12 000 miss.
+Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, a FarOwed middle bulk repay copy, a second far-debt sample inside the near walk, or a datagram high-water slack. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack on the 12 000 miss. Do not switch to the reference every-tick 155 scan or per-id far turn unless `Plan.md` changes.
 
 What is left:
 
-- **The join second is still over the budget after the resize is gone.** Step p50 stayed ~24, interest p99 went to 39, pack p99 to 16, late stuck near 284, and `slot_replace` stayed 0. Pairs spiked to ~2.07e7 and then the window remembered it. Bulk middle repay made that second worse.
+- **The join second is still over the budget after the resize is gone.** Step p50 stayed ~24, interest p99 went to 39, pack p99 to 16, late stuck near 284, and `slot_replace` stayed 0. Pairs spiked to ~2.07e7 and then the window remembered it. Bulk middle repay made that second worse. Paying the leftover alloc as datagram-slot slack also made it worse (bot 595/654, late ~613) even though that second's alloc fell to 14 MB then 12 MB.
 - **The steady pipe is unchanged.** At 1.22e7–1.32e7, interest p99 stayed 25 and far p50 stayed 75. Another distance list on the stripe spends the gain that got the short cliff to 11 500.
 - **Do not chase the late tails or the mailbox spike.** Mailbox p99 on the settled 11 500 band was 17. The 55 ms mailbox line is the 12 000 step already late.
 
 One lever, then the short cliff (10 000 / 500 / max 12 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff's 12 000 passes. Revert if a full ramp's 11 000 fails. A start-at-10 000 cliff is a different hotspot minute than the full ramp.
 
-Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
+Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling (the 3/2 high-water slack already failed), `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
 
 ## New-chat prompt
 
@@ -390,15 +424,34 @@ A FarOwed middle bulk repay (block-copy into Visible and StateIds when nobody
 is closing) scored the same 11 500 line but made 12 000 worse (647/718) and
 did not move the steady pipe. Reverted. Do not retry that copy.
 
-Indexed for-loops over Visible and Touched are in this publish. They were
-not in the stripe 11 500 binary. Do not count them as that score.
+The reference server scans the keep circle every tick on 25-unit cells, one
+row span at a time, and sends far STATE by observed id `(tick + id) % 4`.
+It builds those bytes in the same fan-out and does not repay a snapshot.
+Plan.md keeps our stripe, our 50-unit grid, and the repay. Re-reading the
+egress claim at the start of each near walk, so a take during the tick skips
+FarOwed, scored the same 11 500 line and made 12 000 worse (332/456). The
+steady pipe stayed interest 25, pack 7, far 77/132. On that 12 000 climb
+state/pairs stayed ~0.42 and late stuck near 418. Reverted. Do not sample
+the claim again inside the near walk, and do not copy the reference schedule
+unless Plan.md changes.
+
+Prepaying the 12 000 second's leftover ~50 MB as pinned datagram slots
+(free batches reserved to 3/2 of the port's datagram high water, at most
+1 MB of new slots when interest was under 28 ms) scored the same 11 500
+line and made 12 000 worse (595/654). That second's alloc fell to 14 MB
+then 12 MB. The slack was paid on the 11 000 climb (109 MB then 97 MB,
+late 81, and 11 000 still passed). On the 12 000 climb interest p99 was
+43, pack p99 was 16, and late stuck near 613. Reverted. Do not retry a
+datagram high-water slack. The leftover alloc is not the budget miss.
 
 Do not put the full held walk back on close. Do not partition pack below a port.
 Do not retry a per-id distance list, a keep-radius cell shell, another
-held-id scan of the middle band, or a FarOwed middle bulk repay. Do not undo
-the one-store stripe bands. Do not undo the join slack. Do not widen the
-far-generation match unless state/pairs sits near 1 while slot_replace is
-still 0. Do not replace the scanner until a full ramp says the cell scan
-grew back.
+held-id scan of the middle band, a FarOwed middle bulk repay, a second
+far-debt sample inside the near walk, or a datagram high-water slack.
+Do not undo the one-store stripe bands.
+Do not undo the join slack. Do not widen the far-generation match unless
+state/pairs sits near 1 while slot_replace is still 0. Do not replace the
+scanner until a full ramp says the cell scan grew back. Do not switch to
+the reference every-tick 155 scan or per-id far turn unless Plan.md changes.
 Revert a lever that makes a full ramp's 11 000 fail.
 ```
