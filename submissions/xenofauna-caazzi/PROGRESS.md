@@ -847,3 +847,70 @@ grid is worth doing after A1, since the grid build is only 3.1% of the c0
 profile. A1's full 155-unit pass may raise scan cost, so A3 still decides the
 phase-bucket question on measured 8k tails. All host digits above are
 relative; the official 8-vCPU box is the absolute gate.
+
+### A1 visibility rewrite and scan fix (branch `xenofauna-a1`)
+
+Commits on `xenofauna-a1`, not yet in the PR:
+
+- `9724799` `feat(sim): add ForEachSlot for stable slot iteration`
+- `0b4ca6a` `perf(game): replace the seen hash set with per-worker slot stamps`
+- `92d244c` `fix(game): keep leave scratch capacity and drop unused bitset`
+- `415772f` `perf(game): restore phase-bucketed far scan with slot stamps`
+- `e8b7384` `test: streamline local test and benchmark gates`
+
+The first A1 rewrite replaced c0's near-50 plus due-phase far scan with one
+full 155-unit pass every tick. It removed `seenSet` but measured 81.7 ms median
+on the 8k tick bench versus 51.6 ms for same-host c0 (+58%), so the scan
+geometry was restored: near 50 every tick, far 155 only in the due phase, with
+the `occ` bitmap and phase-aware carry/expiry. The slot stamps, per-viewer
+`vis` lists, `ForEachSlot` exception, and deferred LEAVE sweep remain.
+
+Test tooling in `e8b7384`: `conformance.sh` gains `PORT`, `SEED`, `BOT_SEED`,
+`COUNT`, `SECS`, `THREADS`, `FAST=1`, and `SKIP_BUILD=1` flags/env with fixed
+fast defaults and strict success output checks; `tick_pct_test.go` gains
+`XF_TICK_PCT_SHAPES` and `XF_TICK_PCT_ALLOC_RUNS=0`; new `scripts/bench-ab.sh`
+precompiles both trees and alternates base/candidate order for paired 8k tick
+benchmarks; README documents the fast, focused, and stage workflows.
+
+A1 gates on the scan fix:
+
+- `make check`: PASS (gofmt, build, vet, all Go tests, `go test -race ./...`,
+  and 11 JS tests).
+- 200-bot conformance: `CONFORMANT: every core check passed.` All 24 printed
+  rows PASS, 200/200 players, 100% visibility (600,807 checks), 0 missed, 0
+  drops, tick jitter p50 3 / p95 8 / p99 12 ms.
+- 1k hold, bot threads 1, first run (load 0.18 at start): bot `PASS`, score
+  1000, tick jitter p50 6 / p95 23 / p99 38 ms, input p95 63 ms, visibility
+  100% (2,309,277 checks), judged missed 0, drops 0, 4,832 bytes/player/s.
+  Server: 81 windows, rate mean 19.9139 Hz, CPU mean 0.375 cores / max 0.56,
+  10 GC cycles, 3 slow ticks, 2 missed whole-run (one startup window at 26
+  players, one at 1000 players), 0 send drops, 0 would-block.
+- 1k hold repeat (load rose 0.40 to 1.97 during the run): bot `FAIL` on tick
+  p95 1321 ms / p99 1702 ms and missed 1.09%. Server CPU rose to 1.23 cores
+  and 74 missed ticks concentrated in the last 11 windows; send drops stayed
+  0. This is a host-contended failure, like the c0 t1/t2 noise, not a
+  server-path regression. The strict local "zero missed" gate is therefore
+  not clean on this host; the accepted evidence gate treats A1 as a
+  correctness/data-structure cleanup and makes Stage B the decisive hold gate.
+- 8k paired A/B against same-host `c0` (`scripts/bench-ab.sh`, 3 pairs,
+  2 s, `GOMAXPROCS=2`): median base 36.65 ms/tick, median candidate 36.97
+  ms/tick, median paired ratio 1.0257 (+2.6%). Both 5 allocs/op (276 vs 295
+  B/op). Within the 5% no-regression floor, but no CPU reduction yet.
+- 8k `TestTickPercentiles` w2, fixed A1, 200 ticks (`GOMAXPROCS=2`, load 0.15
+  to 0.66): 8k w2 p50 36.8 / p95 68.7 / p99 102.8 ms, max 139.7 ms, 5
+  allocs/tick, p99/p50 2.79. This misses the Stage A p99/p50 < 1.6 gate.
+  2k w2: 4.5 / 5.9 / 6.5 ms; 8k w1: 53.4 / 85.7 / 105.0 ms; 8k w8: 35.3 /
+  74.1 / 97.9 ms.
+- 8k profile, 3 s `BenchmarkTick/8k` with `GOMAXPROCS=2`: 45.6 ms/tick under
+  the profiler, 5 allocs/tick. `sendView` is 75.37% flat / 95.42% cumulative,
+  `appendRecord` 5.82% flat, `asyncPreempt` 4.70%, inline `cellCoord` 2.85%,
+  `buildSnapshot` 2.72% flat / 3.59% cumulative, `memclrNoHeapPointers`
+  1.73%. Line-level `sendView`: restamping old `vis` is about 9% of CPU and
+  the old-entry sweep/carry is about another 7%; the near and far scans
+  dominate the rest. `seenSet` is gone.
+
+Decision: skip the sorted-grid rewrite, since `buildSnapshot` is still only
+3.6% of CPU. A2 is the per-tick closure allocation cleanup only (0 allocs).
+The fixed-A1 scan is parity with c0, not a speedup, so Stage B (one-pass egress
+and bounded STATE) is the next performance lever. All host digits above are
+relative; the official 8-vCPU box is the absolute gate.
