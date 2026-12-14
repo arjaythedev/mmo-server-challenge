@@ -158,7 +158,7 @@ internal sealed class InterestView
 
     private void BuildNearFull(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen)
     {
-        world.NearFullWalks++;
+        Interlocked.Increment(ref world.NearFullWalks);
         var heldStart = Stopwatch.GetTimestamp();
         foreach (var id in session.Visible)
         {

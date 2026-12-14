@@ -3,8 +3,9 @@ using FantasyPilotMike.Hosting;
 namespace FantasyPilotMike.Simulation;
 
 /// <summary>
-/// Per-port interest and pack buffers. Sixteen of these run together;
-/// a session is only touched by the scratch of its own port.
+/// Interest or pack buffers. Pack keeps one per port (frame bytes and reliable buckets).
+/// Interest keeps one per fan-out worker (stamp, distance list, touched ids).
+/// A session is touched by only one interest scratch in a tick.
 /// </summary>
 internal sealed class PortScratch
 {
@@ -28,13 +29,13 @@ internal sealed class PortScratch
     public int MaxNseg;
     public int MaxReliable;
 
-    /// <summary>CPU time inside <c>BuildNearInterest</c> this phase, summed on this port.</summary>
+    /// <summary>CPU time inside <c>BuildNearInterest</c> this phase, summed on this scratch.</summary>
     public long NearTicks;
-    /// <summary>CPU time in the near 3×3 cell scan, summed on this port. Subset of <see cref="NearTicks"/>.</summary>
+    /// <summary>CPU time in the near 3×3 cell scan, summed on this scratch. Subset of <see cref="NearTicks"/>.</summary>
     public long NearCellTicks;
-    /// <summary>CPU time in the held-id stamp and leave passes, summed on this port. Subset of <see cref="NearTicks"/>.</summary>
+    /// <summary>CPU time in the held-id stamp and leave passes, summed on this scratch. Subset of <see cref="NearTicks"/>.</summary>
     public long NearHeldTicks;
-    /// <summary>CPU time inside <c>BuildInterest</c> (stripe / far walk) this phase, summed on this port.</summary>
+    /// <summary>CPU time inside <c>BuildInterest</c> (stripe / far walk) this phase, summed on this scratch.</summary>
     public long FarTicks;
     public int StateMax;
     public int DgramMax;

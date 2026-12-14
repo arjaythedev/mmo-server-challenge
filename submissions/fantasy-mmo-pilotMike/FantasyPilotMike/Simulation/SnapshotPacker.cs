@@ -7,15 +7,23 @@ using FantasyPilotMike.Transport;
 namespace FantasyPilotMike.Simulation;
 
 /// <summary>
-/// Tick-thread snapshot packing: port batches, per-port scratch, reliable chunk emit,
+/// Tick-thread snapshot packing: port batches, interest-worker scratch, reliable chunk emit,
 /// and STATE/TICK_END datagram assembly. Does not send sockets.
 /// </summary>
 internal sealed class SnapshotPacker
 {
+    /// <summary>
+    /// Sessions a worker takes before asking for another range. Matches the reference
+    /// fan-out minimum so a crowded observer does not pin one core for the rest of a port.
+    /// </summary>
+    internal const int InterestChunk = 64;
+
     private readonly PortBatchPool _pool = new();
     private readonly PortBatch[] _packed = new PortBatch[ProtocolConstants.PortCount];
     private readonly PortScratch[] _scratch;
+    private readonly PortScratch[] _interestWorkers;
     private readonly List<int>[] _portSlots;
+    private readonly List<int> _interestSlots = new(256);
 
     public SnapshotPacker()
     {
@@ -26,6 +34,11 @@ internal sealed class SnapshotPacker
             _scratch[i] = new PortScratch();
             _portSlots[i] = new List<int>(64);
         }
+
+        var workers = Math.Max(1, Environment.ProcessorCount);
+        _interestWorkers = new PortScratch[workers];
+        for (var i = 0; i < workers; i++)
+            _interestWorkers[i] = new PortScratch();
     }
 
     internal PortBatchPool Pool => _pool;
@@ -34,7 +47,11 @@ internal sealed class SnapshotPacker
 
     internal PortScratch[] Scratch => _scratch;
 
+    internal PortScratch[] InterestWorkers => _interestWorkers;
+
     internal List<int>[] PortSlots => _portSlots;
+
+    internal List<int> InterestSlots => _interestSlots;
 
     internal static bool IsHotspotOnlyFrame(ReadOnlySpan<byte> body)
     {
@@ -540,16 +557,22 @@ internal sealed class SnapshotPacker
     internal void PrepareScratchStamps(World world)
     {
         var needed = world.SlotOf.Length;
-        for (var port = 0; port < Scratch.Length; port++)
+        GrowStamps(Scratch, needed);
+        GrowStamps(InterestWorkers, needed);
+    }
+
+    private static void GrowStamps(PortScratch[] scratches, int needed)
+    {
+        for (var i = 0; i < scratches.Length; i++)
         {
-            var stamp = Scratch[port].Stamp;
+            var stamp = scratches[i].Stamp;
             if (stamp.Length >= needed)
                 continue;
             var cap = stamp.Length;
             while (cap < needed)
                 cap *= 2;
             Array.Resize(ref stamp, cap);
-            Scratch[port].Stamp = stamp;
+            scratches[i].Stamp = stamp;
         }
     }
 

@@ -112,7 +112,7 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 - A session is a row in `World`: slot, monotonic player id, port, stripe, position, direction, reliable cursors, visible-id list.
 - Sixteen ingress actors and sixteen egress actors, one pair per bound port. Clients stay on the port they picked.
 - Player ids are never reused. A slot is not recycled until the snapshot that emits its `LEAVE` has been packed.
-- Snapshot parallelism is `Parallel.For` over the 16 ports. Each port gets private scratch (stamp, distance list, frame buffers, reliable-body buckets). Still one `Step`, still one handoff per port. The 16 egress actors already send those sockets concurrently. Region actors are not the plan: a boundary exchange delays a neighbor who just walked inside 50 units, and that appearance has to be the same tick.
+- Interest fans out across welcomed sessions. Worker count is `Environment.ProcessorCount` (the reference server's fan-out default). Each worker has private interest scratch (stamp, distance list, touched ids) and takes sessions in chunks of 64, so a crowded port does not hold one core for every session on that socket. Pack stays `Parallel.For` over the 16 ports: frame buffers, reliable-body buckets, and the batch stay per port. Still one `Step`, still one handoff per port. The 16 egress actors already send those sockets concurrently. Region actors are not the plan: a boundary exchange delays a neighbor who just walked inside 50 units, and that appearance has to be the same tick.
 
 ### ADR-005 — The clock calls `World.Step`
 **Status:** accepted.
