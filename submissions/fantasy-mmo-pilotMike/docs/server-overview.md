@@ -88,7 +88,7 @@ sequenceDiagram
   Note over C,W: Game HELLO is a core frame 0x01
   C->>I: DATA with game HELLO name
   I->>W: reliable lane
-  W->>C: WELCOME + current HOTSPOT then TICK_END
+  W->>C: WELCOME + current HOTSPOT, then BOSS if within 150, then TICK_END
 ```
 
 UDP `HELLO` / `CHALLENGE` / `CONNECT` never allocate a player id. Game `HELLO` welcomes, spawns, and first appears in that tick’s snapshot.

@@ -12,7 +12,7 @@ The browser client is the committed canvas in `web/`. ADR-002 stands: no WebGL, 
 
 ## Next screen
 
-Draw it when the boss frame exists, not before. Until then this file is the list, and `web/` stays the core client (move, USE, hotspot ring).
+The boss frame is on the wire (ADR-013, opcode `0xA0` in `web/protocol.js`). Drawing it is the Dec 19–23 canvas task in [phase-2.md](phase-2.md). Until that task, `web/` stays the core client (move, USE, hotspot ring).
 
 - Local player, already on the canvas
 - The one boss at the hotspot position from that frame

@@ -6,7 +6,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 
 ## Read first
 
-1. `Plan.md` sections 3, 7, 8, and 9, plus ADR-011 and ADR-012. `docs/phase-2.md` is the server task list. `ChristmasGame/Plan.md` is only the prompt for reviewing catalog and client ideas.
+1. `Plan.md` sections 3, 7, 8, and 9, plus ADR-011, ADR-012, and ADR-013. `docs/phase-2.md` is the server task list. `ChristmasGame/Plan.md` is only the prompt for reviewing catalog and client ideas.
 2. The challenge contract, from the repo root: `docs/CORE.md` and `docs/PROTOCOL.md`.
 3. `data/core.json` in this folder. It is a copy. Do not read or write `data/` or `crates/` outside this submission. The entry has to build and run without them.
 
@@ -21,7 +21,8 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 - Per-port `PortBatchPool`: three preallocated batches, LIFO, and one slot. The clock `Publish`es. A newer publish releases the previous unsent batch without claiming it. Egress takes the slot, claims that generation, sends the batch to completion, and `Release`s. `HandOff` is the fixture take. A batch nobody publishes or hands off is claimed when the next `Acquire` reclaims it. The pool grows only when takes are not released.
 - Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` (Q7).
 - Terrain is a separate 25-unit map in `terrain.txt` (M6). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 on cells `[160, 240)`, north edge `3`, everywhere else locked layer 1 (`2`). No map file means the open world. Layers are not a visibility split.
-- ADR-011: one boss, position = hotspot, engagement 150, unreliable boss frame for observers within 150, ≤1 KB/tick extra on the worst observer only after histograms. No other NPCs, no WebGL, spawn stays uniform. No boss bytes before `docs/phase-2.md` says the histograms exist. `ChristmasGame/docs/CharacterIdeas.md` is an unreviewed draft, not this decision.
+- ADR-011: one boss, position = hotspot, engagement 150, unreliable boss frame for observers within 150, ≤1 KB/tick extra on the worst observer only after histograms. No other NPCs, no WebGL, spawn stays uniform. The histograms exist. The frame is ADR-013. `ChristmasGame/docs/CharacterIdeas.md` is an unreviewed draft, not this decision.
+- ADR-013: `TICK_END` bit 0 is `Engaged` inside 150. `STATE` flags stay 0. `0xA0` `BOSS` is an 11-byte unreliable frame for observers within 150. `0xA1` `CAST` and `0xA2` `PERSONAL` are reserved and not sent. `0xA3–0xAF` must not be sent.
 - ADR-012: an actor is a consistency boundary, not a catalog noun. Ingress and egress stay the only actors. The five hotspot periods are one `BossSim` on `World` plus a static roster, not five entities and not a boss actor. Cluster, a player actor, a zone actor, and per-actor timers are not this entry. `CharacterIdeas.md` and a generic Akka taxonomy are not the actor model. `docs/game-layer-constraints.md` is the constraint note.
 
 ## Where the code is
@@ -30,6 +31,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 |---|---|
 | `FantasyPilotMike/Program.cs` | Process entry. M0 wires Akka.Hosting and the clock here |
 | `FantasyPilotMike/Simulation/World.cs` | `Step`. SoA hot state + cold rows. Phase order is fixed; later milestone bodies stay stubs |
+| `FantasyPilotMike/Game/` | ADR-013 boss roster, sim, and range check. Not an actor |
 | `FantasyPilotMike/Simulation/Movement.cs` | `UnitDir` / `StepPos` (f32, match core.rs) |
 | `FantasyPilotMike/Simulation/TickSchedule.cs` | Absolute 50 ms deadlines. The tick index never skips |
 | `FantasyPilotMike/World/SpatialGrid.cs` | Cell size and the 9×9 window |
@@ -75,13 +77,13 @@ dotnet run --project tools/GenProtocolJs
 
 ## Upcoming work
 
-Do the server lane before any boss bytes. The catalog and the client may be edited on paper in parallel. History of M0–M7 is `Plan.md` §9. Do not reopen the M6.3 `LEAVE` abort or the M7 scripts unless a Linux check fails.
+ADR-013 is the boss frame. The catalog and the client may be edited on paper in parallel. History of M0–M7 is `Plan.md` §9. Do not reopen the M6.3 `LEAVE` abort or the M7 scripts unless a Linux check fails.
 
 **Last local score.** M6.5, macOS, 2026-12-12: **3500**, tie-break 22,197 bytes/player/s. That figure is a mean, not the hotspot observer. 4000 failed on send (p99 about 236 ms, interest p99 about 13 ms), not on the 100 KB cap. Do not regress 3500. Ramp detail is `Plan.md` §9 and `results/m6.5-egress-slot-ramp.json`.
 
 ### Server — now through 2026-12-16
 
-`docs/phase-2.md`. Per-observer packed bytes (p50/p95/p99/max and the tick of the max) and visible-set size (p99/max, hotspot vs not, near vs far). Read `docs/egress-timeline-findings.md` and the M6.5 ramp before any send-path change. No `GCHeapCount` change. No flag-bit or `0xA0–0xAF` code (Q11) and no boss frame until those histograms exist.
+`docs/phase-2.md`. The per-observer histograms and the M6.5 cliff are recorded. ADR-013 is the boss frame. Do not add aimed-cast handling, personal results, or a canvas HUD in that ADR's place. No `GCHeapCount` change. Read `docs/egress-timeline-findings.md` and the M6.5 ramp before any further send-path change.
 
 Linux CI proof is still open. `docker/rehearse-ci.sh` boots the binary and does not run `tide-bot`. The laptop sequence is `README.md`: `install.sh`, `build.sh`, `run.sh` on port 7000, then `tide-bot --mode check` with `terrain.txt`. Compare with `tide-server` only after `CONFORMANT`. A laptop ramp is not the official score.
 
@@ -96,13 +98,13 @@ An official benchmark is a pull request plus the `benchmark` label, after that c
 
 `ChristmasGame` is not on the tick. No camps, adds, shops, or a second boss. Loot stays the core USE balance.
 
-### Client — paper until the boss frame
+### Client — paper until the canvas task draws the frame
 
-`docs/client.md`. `web/` stays the canvas client (move, USE, hotspot ring). Silhouettes and a cast telegraph may be designed now. Do not draw the boss, add WebGL, or add an npm build before the boss frame exists. `build.sh` does not compile JavaScript.
+`docs/client.md`. `web/` stays the canvas client (move, USE, hotspot ring). The boss frame is on the wire (ADR-013). Drawing it is the Dec 19–23 canvas task. Do not add WebGL or an npm build. `build.sh` does not compile JavaScript.
 
-### After the histograms
+### After ADR-013
 
-Dec 17–23, and only if 3500 still passes: Q11 flag bits and opcodes, then the boss frame on the unreliable tail for observers within 150, then one aimed cast and a canvas HUD. Dec 24 is a feature freeze. Dec 25–26 is conformance, a local ramp at the last good count, and PR updates.
+Dec 19–23, and only if 3500 still passes: one aimed cast (`0xA1` / `0xA2`) and a canvas HUD from the boss frame. Dec 24 is a feature freeze. Dec 25–26 is conformance, a local ramp at the last good count, and PR updates. The 3500 score has not been re-run with the frame.
 
 ### Deferred
 

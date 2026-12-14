@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using FantasyPilotMike.Contracts;
+using FantasyPilotMike.Game;
 using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Net;
 using FantasyPilotMike.Transport;
@@ -100,15 +101,18 @@ internal sealed class SnapshotPacker
         return (unreliableBudget - 9) / ProtocolConstants.StateRecordBytes;
     }
 
-    /// <summary>Datagrams a STATE record count needs. Matches <see cref="PlanStateSegments"/>.</summary>
-    internal static int SegmentsFor(int stateCount)
+    /// <summary>
+    /// Datagrams a STATE record count needs. Matches <see cref="PlanStateSegments"/>.
+    /// <paramref name="tailExtra"/> is reserved with <c>TICK_END</c> on the last segment.
+    /// </summary>
+    internal static int SegmentsFor(int stateCount, int tailExtra = 0)
     {
         if (stateCount <= 0)
             return 0;
 
         var budget = Wire.DataPayloadBudget(0, hasReliable: false);
         var per = MaxStateRecords(budget);
-        var withEnd = MaxStateRecords(budget - TickEndFrameBytes);
+        var withEnd = MaxStateRecords(budget - TickEndFrameBytes - tailExtra);
         if (stateCount <= withEnd)
             return 1;
 
@@ -127,13 +131,13 @@ internal sealed class SnapshotPacker
     /// Largest prefix of the state array that fits in <paramref name="room"/> datagrams.
     /// Near records are kept whole, or the prefix is empty when they do not fit.
     /// </summary>
-    internal static int FitStateRecords(int nearCount, int stateCount, int room)
+    internal static int FitStateRecords(int nearCount, int stateCount, int room, int tailExtra = 0)
     {
         if (room <= 0 || stateCount <= 0)
             return 0;
-        if (SegmentsFor(stateCount) <= room)
+        if (SegmentsFor(stateCount, tailExtra) <= room)
             return stateCount;
-        if (nearCount > 0 && SegmentsFor(nearCount) > room)
+        if (nearCount > 0 && SegmentsFor(nearCount, tailExtra) > room)
             return 0;
 
         var lo = nearCount;
@@ -141,7 +145,7 @@ internal sealed class SnapshotPacker
         while (lo < hi)
         {
             var mid = lo + ((hi - lo + 1) / 2);
-            if (SegmentsFor(mid) <= room)
+            if (SegmentsFor(mid, tailExtra) <= room)
                 lo = mid;
             else
                 hi = mid - 1;
@@ -152,9 +156,9 @@ internal sealed class SnapshotPacker
 
     /// <summary>
     /// Fills <paramref name="perSeg"/> with STATE record counts per datagram (no reliable).
-    /// TICK_END is reserved on the last segment only.
+    /// TICK_END and <paramref name="tailExtra"/> are reserved on the last segment only.
     /// </summary>
-    internal static int PlanStateSegments(int stateCount, Span<int> perSeg)
+    internal static int PlanStateSegments(int stateCount, Span<int> perSeg, int tailExtra = 0)
     {
         var remaining = stateCount;
         var nseg = 0;
@@ -165,7 +169,7 @@ internal sealed class SnapshotPacker
                 throw new InvalidOperationException("Snapshot exceeded segment scratch.");
 
             var budget = Wire.DataPayloadBudget(0, hasReliable: false);
-            var maxWithEnd = MaxStateRecords(budget - TickEndFrameBytes);
+            var maxWithEnd = MaxStateRecords(budget - TickEndFrameBytes - tailExtra);
             if (remaining <= maxWithEnd)
             {
                 perSeg[nseg++] = remaining;
@@ -432,15 +436,18 @@ internal sealed class SnapshotPacker
         SessionRow row,
         uint tick,
         uint relNext,
-        PortScratch scratch)
+        PortScratch scratch,
+        int tailExtra,
+        in BossSim boss)
     {
         var stateCount = row.StateCount;
         var nearCount = row.StateNearCount;
 
         // STATE plan assumes reliable datagrams are separate; TICK_END rides the last
         // reliable datagram when there is no STATE. Near records are a prefix of the
-        // state arrays, so a cap trim drops the far tail first.
-        var stateSegs = SegmentsFor(stateCount);
+        // state arrays, so a cap trim drops the far tail first. tailExtra (the boss
+        // frame) is reserved with TICK_END so those STATE records are not dropped.
+        var stateSegs = SegmentsFor(stateCount, tailExtra);
 
         var dueCount = scratch.Due.Count;
         var demand = dueCount + stateSegs;
@@ -455,11 +462,11 @@ internal sealed class SnapshotPacker
         if (dueCount + stateSegs > cap)
         {
             var room = Math.Max(0, cap - dueCount);
-            var fitted = FitStateRecords(nearCount, stateCount, room);
+            var fitted = FitStateRecords(nearCount, stateCount, room, tailExtra);
             if (fitted < stateCount)
                 scratch.Counts.SnapshotOmit = 1;
             stateCount = fitted;
-            stateSegs = SegmentsFor(stateCount);
+            stateSegs = SegmentsFor(stateCount, tailExtra);
         }
 
         if (stateCount > nearCount && row.FarPackedGeneration != batch.Generation)
@@ -471,7 +478,7 @@ internal sealed class SnapshotPacker
         }
 
         Span<int> statePerSeg = stackalloc int[64];
-        var packedStateSegs = stateCount > 0 ? PlanStateSegments(stateCount, statePerSeg) : 0;
+        var packedStateSegs = stateCount > 0 ? PlanStateSegments(stateCount, statePerSeg, tailExtra) : 0;
         var reliableToPack = Math.Min(dueCount, cap);
         if (dueCount > reliableToPack)
         {
@@ -494,7 +501,10 @@ internal sealed class SnapshotPacker
             var queued = row.Outbound[index];
             scratch.Unreliable.Clear();
             if (seg == nseg - 1)
+            {
+                AppendBossTail(scratch, tailExtra, boss);
                 AppendTickEndScratch(scratch);
+            }
             AddPackedDatagram(
                 batch, row, tick, relNext, (byte)seg, (byte)nseg,
                 queued.Seq, queued.Body.AsSpan(0, queued.Length),
@@ -525,7 +535,10 @@ internal sealed class SnapshotPacker
             }
 
             if (isLast)
+            {
+                AppendBossTail(scratch, tailExtra, boss);
                 AppendTickEndScratch(scratch);
+            }
 
             AddPackedDatagram(
                 batch, row, tick, relNext, (byte)seg, (byte)nseg,
@@ -652,6 +665,11 @@ internal sealed class SnapshotPacker
             row.PendingLeaveIds.Clear();
         }
 
+        var inRange = CastGeometry.InRange(x, y, world.Hotspot.X, world.Hotspot.Y);
+        var flags = world.Soa.Flags[slot];
+        if (inRange)
+            flags |= PlayerFlags.Engaged;
+
         scratch.TickEnd.Clear();
         Wire.AppendTickEnd(
             scratch.TickEnd,
@@ -659,7 +677,7 @@ internal sealed class SnapshotPacker
             world.Soa.LastMoveSeq[slot],
             x,
             y,
-            world.Soa.Flags[slot],
+            flags,
             world.Soa.Layer[slot]);
 
         EnqueueReliableScratch(row, tick, scratch);
@@ -678,7 +696,28 @@ internal sealed class SnapshotPacker
             scratch.Due.Add(i);
         }
 
-        EmitSnapshotDatagrams(batch, row, tick, row.SendNext, scratch);
+        EmitSnapshotDatagrams(
+            batch,
+            row,
+            tick,
+            row.SendNext,
+            scratch,
+            inRange ? Wire.BossFrameBytes : 0,
+            world.Boss);
+    }
+
+    private static void AppendBossTail(PortScratch scratch, int tailExtra, in BossSim boss)
+    {
+        if (tailExtra == 0)
+            return;
+        Wire.AppendBossFrame(
+            scratch.Unreliable,
+            boss.PeriodIndex,
+            boss.Phase,
+            boss.CastId,
+            boss.Aim,
+            boss.TicksLeft,
+            boss.HpBand);
     }
 
     internal const int TickEndFrameBytes = 21;
