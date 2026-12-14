@@ -14,6 +14,8 @@ internal sealed class SessionTable : IEnumerable<SessionRow>
     internal readonly List<SessionRow> Rows = new();
     internal int[] SlotOf = CreateSlotOf(InitialCapacity);
     internal uint NextPlayerId = 1;
+    /// <summary>A welcomed player is <see cref="SessionPhase.Closing"/> after the last <see cref="CloseExpired"/>.</summary>
+    internal bool LeavingPlayer;
 
     internal int Count => Rows.Count;
 
@@ -48,10 +50,15 @@ internal sealed class SessionTable : IEnumerable<SessionRow>
 
     internal void CloseExpired(uint tick, int timeoutTicks)
     {
+        LeavingPlayer = false;
         foreach (var row in Rows)
         {
             if (row.Phase == SessionPhase.Closing)
+            {
+                if (row.PlayerId != 0)
+                    LeavingPlayer = true;
                 continue;
+            }
 
             var silent = tick - row.LastActivityTick >= (uint)timeoutTicks;
             var noHello = row.Phase == SessionPhase.Connected
@@ -60,23 +67,29 @@ internal sealed class SessionTable : IEnumerable<SessionRow>
             {
                 row.Closing = true;
                 row.Phase = SessionPhase.Closing;
+                if (row.PlayerId != 0)
+                    LeavingPlayer = true;
             }
         }
         // Disconnect LEAVE is emitted by interest: Closing slots are off-grid.
         // The stripe walk misses them and queues LEAVE. A non-stripe tick checks
-        // the held id and queues LEAVE without walking the far ring.
+        // the held id and queues LEAVE without walking the far ring. A closing
+        // player forces that full check so a banded near walk cannot skip them.
     }
 
     /// <summary>
     /// Swap-remove closed rows after leave snapshots packed. Mutates matching SoA slots.
     /// </summary>
-    internal void RemoveClosing(HotSoA soa, Action<SessionRow> returnOutbound)
+    internal bool RemoveClosing(HotSoA soa, Action<SessionRow> returnOutbound)
     {
+        var removedPlayer = false;
         for (var i = Rows.Count - 1; i >= 0; i--)
         {
             var row = Rows[i];
             if (row.Phase != SessionPhase.Closing)
                 continue;
+            if (row.PlayerId != 0)
+                removedPlayer = true;
             BySession.Remove(row.SessionId);
             if (row.PlayerId != 0 && row.PlayerId < SlotOf.Length)
                 SlotOf[row.PlayerId] = -1;
@@ -93,6 +106,8 @@ internal sealed class SessionTable : IEnumerable<SessionRow>
 
             Rows.RemoveAt(last);
         }
+
+        return removedPlayer;
     }
 
     private static int[] CreateSlotOf(int capacity)

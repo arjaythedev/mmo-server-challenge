@@ -180,6 +180,168 @@ public sealed class InterestTests
 
     }
 
+    [Test]
+    public void NearBand_MiddleId_StaysVisible_WhileMovingApart()
+    {
+        var middle = (MathF.Sqrt(InterestView.StampR2) + MathF.Sqrt(InterestView.CoreR2)) * 0.5f;
+        var (ctx, observer, target, targetId, tick) = StripeApart(middle);
+
+        ctx.Move(observer, moveSeq: 1, dx: -1f, dy: 0f);
+        ctx.Move(target, moveSeq: 1, dx: 1f, dy: 0f);
+        for (var n = 0; n < 3; n++)
+        {
+            var frames = FramesFor(ctx.Step(tick++), observer);
+            AssertHeldFar(ctx, observer, targetId, frames);
+            Assert.That(Distance(ctx, observer, target), Is.LessThanOrEqualTo(ProtocolConstants.KeepRadius));
+        }
+    }
+
+    [Test]
+    public void NearBand_EdgeId_LeavesOnTheNonStripeItCrossesKeep()
+    {
+        var edge = MathF.Max(MathF.Sqrt(InterestView.CoreR2) + 1f, ProtocolConstants.KeepRadius - 19f);
+        var (ctx, observer, target, targetId, tick) = StripeApart(edge);
+
+        ctx.Move(observer, moveSeq: 1, dx: -1f, dy: 0f);
+        ctx.Move(target, moveSeq: 1, dx: 1f, dy: 0f);
+
+        var stillInside = FramesFor(ctx.Step(tick++), observer);
+        AssertHeldFar(ctx, observer, targetId, stillInside);
+        Assert.That(Distance(ctx, observer, target), Is.LessThanOrEqualTo(ProtocolConstants.KeepRadius));
+
+        var crossed = FramesFor(ctx.Step(tick), observer);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Distance(ctx, observer, target), Is.GreaterThan(ProtocolConstants.KeepRadius));
+            Assert.That(LeaveIds(crossed), Does.Contain(targetId));
+            Assert.That(StateIds(crossed), Does.Not.Contain(targetId));
+            Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
+            Assert.That(CountOf(visible, targetId), Is.Zero);
+        }
+    }
+
+    [Test]
+    public void NearBand_StampId_EntersNearWithoutSecondInfo()
+    {
+        var stampDist = MathF.Min(80f, MathF.Sqrt(InterestView.StampR2));
+        var (ctx, observer, target, targetId, tick) = StripeApart(stampDist);
+
+        ctx.Move(observer, moveSeq: 1, dx: 1f, dy: 0f);
+        ctx.Move(target, moveSeq: 1, dx: -1f, dy: 0f);
+        var sawNear = false;
+        for (var n = 0; n < 3; n++)
+        {
+            var frames = FramesFor(ctx.Step(tick++), observer);
+            var insideNear = Distance(ctx, observer, target) <= ProtocolConstants.NearRadius;
+            if (insideNear)
+                sawNear = true;
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(InfoIds(frames), Does.Not.Contain(targetId));
+                Assert.That(LeaveIds(frames), Does.Not.Contain(targetId));
+                Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
+                Assert.That(CountOf(visible, targetId), Is.EqualTo(1));
+                if (insideNear)
+                    Assert.That(StateIds(frames), Does.Contain(targetId));
+                else
+                    Assert.That(StateIds(frames), Does.Not.Contain(targetId));
+            }
+        }
+
+        Assert.That(sawNear, Is.True);
+    }
+
+    [Test]
+    public void NearBand_ClosingMiddleId_LeavesOnNonStripe()
+    {
+        var middle = (MathF.Sqrt(InterestView.StampR2) + MathF.Sqrt(InterestView.CoreR2)) * 0.5f;
+        var (ctx, observer, target, targetId, tick) = StripeApart(middle);
+
+        ctx.Bye(target);
+        var frames = FramesFor(ctx.Step(tick), observer);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(LeaveIds(frames), Does.Contain(targetId));
+            Assert.That(StateIds(frames), Does.Not.Contain(targetId));
+            Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
+            Assert.That(CountOf(visible, targetId), Is.Zero);
+            Assert.That(ctx.World.TryGetSession(target, out _), Is.False);
+        }
+    }
+
+    private static (WorldTestContext Ctx, uint Observer, uint Target, uint TargetId, uint NextTick) StripeApart(
+        float distance)
+    {
+        var ctx = new WorldTestContext();
+        var (observer, target, tick) = WelcomePair(ctx, observerSession: 70, targetSession: 71);
+        Assert.That(ctx.World.TryGetSession(observer, out var obs), Is.True);
+        ctx.World.TrySetPosition(observer, 100f, 100f);
+        ctx.World.TrySetPosition(target, 9000f, 9000f);
+        tick = AlignStripe(ctx, observer, tick, obs.PlayerId, emitFar: true);
+        ctx.World.TrySetPosition(observer, 5000f, 5000f);
+        ctx.World.TrySetPosition(target, 5000f + distance, 5000f);
+        var enter = FramesFor(ctx.Step(tick++), observer);
+        var targetId = TargetPlayerId(ctx, target);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(StateIds(enter), Does.Contain(targetId));
+            Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
+            Assert.That(CountOf(visible, targetId), Is.EqualTo(1));
+        }
+
+        return (ctx, observer, target, targetId, tick);
+    }
+
+    private static void AssertHeldFar(
+        WorldTestContext ctx,
+        uint observer,
+        uint targetId,
+        List<(byte Opcode, byte[] Payload)> frames)
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(InfoIds(frames), Does.Not.Contain(targetId));
+            Assert.That(LeaveIds(frames), Does.Not.Contain(targetId));
+            Assert.That(StateIds(frames), Does.Not.Contain(targetId));
+            Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
+            Assert.That(CountOf(visible, targetId), Is.EqualTo(1));
+        }
+    }
+
+    private static int CountOf(IReadOnlyList<uint> ids, uint id)
+    {
+        var n = 0;
+        for (var i = 0; i < ids.Count; i++)
+        {
+            if (ids[i] == id)
+                n++;
+        }
+
+        return n;
+    }
+
+    private static float Distance(WorldTestContext ctx, uint observer, uint target)
+    {
+        Assert.That(ctx.World.TryGetSession(observer, out var obs), Is.True);
+        Assert.That(ctx.World.TryGetSession(target, out var tgt), Is.True);
+        var dx = tgt.X - obs.X;
+        var dy = tgt.Y - obs.Y;
+        return MathF.Sqrt(dx * dx + dy * dy);
+    }
+
+    private static List<uint> InfoIds(List<(byte Opcode, byte[] Payload)> frames)
+    {
+        var ids = new List<uint>();
+        foreach (var (op, payload) in frames)
+        {
+            if (op != Opcodes.Info || payload.Length < 4)
+                continue;
+            ids.Add(BinaryPrimitives.ReadUInt32LittleEndian(payload));
+        }
+
+        return ids;
+    }
+
     private static (uint Observer, uint Target, uint NextTick) WelcomePair(
         WorldTestContext ctx,
         uint observerSession,

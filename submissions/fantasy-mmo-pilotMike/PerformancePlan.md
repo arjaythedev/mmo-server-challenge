@@ -130,20 +130,40 @@ Keep the visible list in place. Drop `LeavesView` for cells whose farthest corne
 
 Score **9 000**. Held CPU p50 moved 94 → 87. The 50-unit cells that are not strictly inside 155 still hold most of the far set, so the shell walk replaces the leave loop with a similar number of visits. Do not retry a keep-radius cell shell, an in-place visible list, or a departed-id side list.
 
+## Band lever (kept)
+
+Near interest partitions the visible list on the stripe (and on any full held walk) into three bands, using distance already computed for that walk. Two counts on the session describe the bands. There is no per-id distance list.
+
+A pair can separate by at most about 10.5 units in one tick (`StepUnits` is 5, both players, plus a 0.25 f32 slack). Three near ticks sit between stripes, so 31.5 units:
+
+- stamp band, `d ≤ 50 + 31.5`: might enter the 3×3, so those ids are stamped
+- middle, up to `d ≤ 155 − 31.5`: cannot reach 50 or leave 155 before the next stripe; copied as a block, no `LeavesView`
+- edge: `LeavesView` only
+
+A closing player, a player removed after interest, or `TrySetPosition` forces the old full held walk for that tick and rebuilds the bands. Legal `MOVE` steps do not.
+
+Cliff ramp, telemetry on, powersave governor (`fantasy-pilotmike-band-*`). Score **9 000**. **9 500** failed the 100 ms gate (bot tick p95/p99 **121/139**, input p95 108) with visibility still 100%. That is not the old 2 001 ms collapse.
+
+Settled 9 000, median of the one-second lines, late still under 20:
+
+| | Before | Band lever |
+|---|---:|---:|
+| near CPU p50 | 137 | **78** |
+| cell CPU p50 | 26 | 27 |
+| held CPU p50 | **94** | **44** |
+| far CPU p50 | 70 | **90** |
+| interest wall p99 | 36 | 33 |
+| step p50 / p95 / p99 | 31 / 46 / 52 | 28 / 44 / 50 |
+
+Held is no longer ~3× the cell scan. Far rose because the stripe pays a partition pass over the visible set. Mailbox p99 stayed ~16 ms.
+
 ## Next phase
 
-The held-id passes own the near CPU: stamp every visible id, then `LeavesView` for ids the 3×3 did not refresh. `near_cell_cpu_ms` and `near_held_cpu_ms` stay on the tick line. Delete iterations in that held walk without a new per-session store.
-
-Do not retry:
-
-- a per-id distance list or an aging bound (score 8 500)
-- a keep-radius cell shell, an in-place visible list, or a departed-id side list (held p50 94 → 87, score still 9 000)
-
-The 3×3 cell-skip (skip a cell whose closest point is outside 50) stays on the shelf until a ramp shows cell CPU overtaking held.
+9 500 still misses the bot's 100 ms tick gate. Step p50 there reached the high 40s while held was no longer the 3× term. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, or a departed-id side list.
 
 One lever, then the short cliff (8 000 / 500 / max 10 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff moves. Revert if 9 000 fails.
 
-Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id.
+Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
 
 ## New-chat prompt
 
@@ -152,12 +172,12 @@ Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it.
 Plan.md wins on architecture and the wire format.
 Logs and the long 2026-12-13 note are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
 
-Current conclusion: unprofiled cliff is the tick thread crossing 50 ms at 9 500.
-Interest is the base. Inside the near walk, held-id passes are ~3× the 3×3 cell scan
-(held CPU p50 ~94 vs cell ~26 at settled 9 000). Egress mailbox is not backed up.
-A per-id distance bound regressed 9 000 → 8 500. A keep-radius cell shell left the
-score at 9 000 (held p50 94 → 87) and was reverted.
+Current conclusion: score is still 9 000. The 9 500 fail is no longer a 2 001 ms
+collapse (bot tick p95/p99 121/139, visibility 100%). Interest is still the base.
+The near walk now partitions held ids on the stripe. At settled 9 000, held CPU p50
+is ~44 and cell ~27 (was 94 and 26). Far CPU p50 rose 70 → 90 from that partition.
+Egress mailbox is not backed up.
 
-Next: one lever that deletes held-id iterations. No per-id distance, no shell walk
-of the outer keep cells, no new per-session store. Revert if 9 000 fails.
+Do not retry a per-id distance list, a keep-radius cell shell, or another held-id
+scan of the middle band. Revert a lever that makes 9 000 fail.
 ```

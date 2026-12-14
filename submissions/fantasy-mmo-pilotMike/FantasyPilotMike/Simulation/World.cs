@@ -39,6 +39,12 @@ public sealed class World
     internal PortBatchPool Pool => Packer.Pool;
     internal StepStats Stats { get; } = new();
 
+    /// <summary>
+    /// This tick's near walk must visit every held id. A teleport, a closing player,
+    /// or a player removed after interest already ran invalidates the keep bands.
+    /// </summary>
+    internal bool ForceFullHeldWalk;
+
     // Hot SoA — index matches session slots. Struct bag: no container null check.
     internal HotSoA Soa = HotSoA.Create(InitialCapacity);
 
@@ -119,6 +125,7 @@ public sealed class World
         var size = (float)ProtocolConstants.WorldSize;
         Soa.X[slot] = Math.Clamp(x, 0f, size);
         Soa.Y[slot] = Math.Clamp(y, 0f, size);
+        ForceFullHeldWalk = true;
         return true;
     }
 
@@ -153,7 +160,10 @@ public sealed class World
             return false;
         if (Sessions[slot].Phase != SessionPhase.Welcomed)
             return false;
-        Sessions[slot].Visible.Clear();
+        var row = Sessions[slot];
+        row.Visible.Clear();
+        row.HeldStampCount = -1;
+        row.HeldCoreCount = -1;
         return true;
     }
 
@@ -165,6 +175,8 @@ public sealed class World
         {
             DrainIngress(tick);
             Sessions.CloseExpired(tick, TimeoutTicks);
+            if (Sessions.LeavingPlayer)
+                ForceFullHeldWalk = true;
             ApplyInputsThenMove(tick);
             var gridStart = Stopwatch.GetTimestamp();
             RebuildGrid();
@@ -466,6 +478,8 @@ public sealed class World
             }
         });
 
+        ForceFullHeldWalk = false;
+
         var pairs = 0;
         var records = 0;
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
@@ -518,7 +532,10 @@ public sealed class World
         Stats.SnapshotOmit = Stats.TickCounts.SnapshotOmit;
 
         // Free closed slots after the leave snapshot has been packed for observers.
-        Sessions.RemoveClosing(Soa, Packer.ReturnOutbound);
+        // A player removed here was not in this tick's interest, so the next near walk
+        // cannot trust keep bands that still name them.
+        if (Sessions.RemoveClosing(Soa, Packer.ReturnOutbound))
+            ForceFullHeldWalk = true;
 
         Stats.DrainTicks = drainTicks;
         Stats.GridTicks = gridTicks;
