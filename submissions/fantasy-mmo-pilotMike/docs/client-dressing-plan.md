@@ -113,7 +113,7 @@ That page is the screenshot for every dressing slice. The IDE browser’s screen
 | `?dress=1` in `web/app.js` | Every dressing screenshot. Fixed crowd, fixed headings, reload in a second. No UDP port. |
 | This entry’s server + `tide-bridge` + optional `tide-bot` | One live pass after the fixture looks right: move, free vs locked, hotspot, USE, toast. A real chaser pile only if you stand on the ring. |
 | `scripts/dev.sh` (`tide-server`, `tide-bot`, bridge default `--web web`) | The Tidepool reference game. Its client is `web/` at the repo root (boats and fish). It does not dress this canvas. |
-| `terrain.txt` / [`terrain-world-plan.md`](terrain-world-plan.md) | Walkability and, later, the B2 ground tint. The map does not load characters. Spawn stays uniform (Q7). Map redesign stays outside this window. |
+| `terrain.txt` / [`../ChristmasGame/docs/terrain-plan.md`](../ChristmasGame/docs/terrain-plan.md) | Walkability and, later, the B2 ground tint. The map does not load characters. Spawn stays uniform (Q7). Map redesign stays outside this window. |
 
 A bot process fills the viewport only at the hotspot. Spawn is uniform on `[0, 10000]²`. Keep-visible is 155, so a player standing at random sees under one peer per thousand bots. About 40% of bots chase; the pile is whoever reached the radius-200 ring, and it moves. That needs a game server, a bot process of at least 65 seconds, and a UDP port. The measure lane uses this entry’s server. The fixture is the drawing loop. The bot pile is the optional live check that the same `drawActor` still reads when the rows come from `STATE`.
 
@@ -127,7 +127,7 @@ Three lanes. Dressing does not pick up the other two’s files.
 |---|---|---|---|
 | Measure / boss bytes | Current server branch | C# under `FantasyPilotMike/`, `docs/phase-2.md` | Histograms, then the Dec 17 boss ADR |
 | Dressing | Separate branch, rebased onto the measure branch | `web/*.js`, `web/style.css`, `web/index.html`, this file | Boss draw (D) waits on the frame. C1 and C3 wait with it |
-| Terrain map | Later, after a score is locked | `terrain.txt`, terrain generator | [`terrain-world-plan.md`](terrain-world-plan.md). Not a source of tokens |
+| Terrain map | Later, after a score is locked | `terrain.txt`, terrain generator | [`../ChristmasGame/docs/terrain-plan.md`](../ChristmasGame/docs/terrain-plan.md). Not a source of tokens |
 
 One plan-mode session per slice, then implement that plan on the dressing worktree. Slice 1 added the fixture; later slices reuse it.
 

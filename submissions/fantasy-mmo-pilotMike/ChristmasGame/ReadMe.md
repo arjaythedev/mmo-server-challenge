@@ -14,6 +14,7 @@ Plot and content ideas live here. Server contracts do not.
 | [`../docs/game-layer-constraints.md`](../docs/game-layer-constraints.md) | Where the boss demo may live without breaking the core loop |
 | [`../docs/kagi-search-brief.md`](../docs/kagi-search-brief.md) | The search prompt. Not the spec |
 | [`../docs/client-dressing-plan.md`](../docs/client-dressing-plan.md) | Iterative canvas dressing (tokens, winter place, snow). Boss draw waits on the gate |
-| [`../docs/terrain-world-plan.md`](../docs/terrain-world-plan.md) | Custom `terrain.txt`: regions, generator, validator, chase hold. After score lock |
+| [docs/terrain-plan.md](docs/terrain-plan.md) | Christmas valley: walk mask, biome tint, ring skin, worktree slices. Scoring `terrain.txt` stays until the score gate |
+| [`../docs/terrain-world-plan.md`](../docs/terrain-world-plan.md) | Server gate for that plan. Do not swap `terrain.txt` here |
 
 The accepted game shape is one boss at the hotspot, engagement range 150. See `docs/phase-2.md`.
