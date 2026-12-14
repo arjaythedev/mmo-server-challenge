@@ -1,0 +1,11 @@
+[package]
+name = "sonar-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sonar = { path = "../common" }
+mio = { version = "1", features = ["os-poll", "net"] }
+rayon = "1"
+libc = "0.2"
+rustrict = { version = "=0.7.39", default-features = false, features = ["censor"] }
