@@ -19,10 +19,10 @@ Ubuntu 26.04 laptop, 16 vCPU, 61 GiB. Not an official `c6in.2xlarge` score. Seed
 
 | Entry | Ramp score | First fail | Half-step |
 |---|---|---|---|
-| FantasyPilotMike | **9 500** | 10 000 (tick p95/p99 274/643 ms) | 9 500 PASS |
+| FantasyPilotMike | **11 000** | 12 000 (tick p95/p99 1679/1916 ms) | 11 500 FAIL |
 | Tidepool | **16 500** | 17 000 (804/888 ms) | 16 500 PASS |
 
-Tick p95 stays under 30 ms through 9 500, then falls off. FantasyPilotMike is about 58% of Tidepool on this box. Before the far-debt claim fix the score was 9 000, with 10 000 at 1860/1952 ms and a failed 9 500 half-step.
+11 000 passes with tick p95 27. 12 000 falls off, and the 11 500 half-step never catches up (tick p95/p99 2001/2001, missed 4.02%). FantasyPilotMike is about 67% of Tidepool on this box. The previous full ramp, before the interest fan-out, scored 9 500.
 
 ## What the unprofiled counters decided
 
@@ -192,15 +192,36 @@ Short cliff, powersave, telemetry on (`fantasy-pilotmike-drop-*`). **9 500 PAS
 | cell CPU p99 | 34 | 31 |
 | far CPU p50 / p99 | 75 / 86 | 77 / 88 |
 
-The full ramp score is still the debt-fix ramp (**9 500**, 10 000 at 274/643). This cliff did not move the first fail, so it did not earn a full ramp.
+This cliff did not move the first fail, so it did not earn a full ramp. The score at that point was still the debt-fix ramp (**9 500**, 10 000 at 274/643).
 
 At the 10 000 spike, pairs hit ~13.7e6, step p99 crossed to 66, and late climbed to ~639 before the window slid off. Held p50 stayed ~40. Far p99 and cell p99 rose with the crowd. State/pairs peaked ~0.51, not 1. The miss is that density spike, not a stuck full walk.
 
+## Interest fan-out (kept)
+
+Interest no longer runs as one serial chain per port. Worker count is `Environment.ProcessorCount`. Each worker has its own stamp and takes welcomed sessions in chunks of 64. Pack stays one body per port: the batch and the pack scratch are per socket, and `Parallel.For` already caps that loop at the CPU count. `Plan.md` ADR-004 records this. Branch `perf/interest-fanout`.
+
+Short cliff, powersave, telemetry on (`fantasy-pilotmike-fanout-*`). **10 000 PASS** (bot tick p95/p99 29/38, input p95 93, visibility 100%). The ramp's max was 10 000, so that cliff had no later fail. Settled ~1.03e7 pairs, late 0, `slot_replace` 0:
+
+| | Closing-id drop, 9 500 | Fan-out, ~10 000 |
+|---|---:|---:|
+| step p50 / p95 / p99 | 26 / 29 | **27 / 38 / 45** |
+| interest wall p99 | 18 | **26** |
+| pack p99 | — | 14 |
+| mailbox p99 | — | 17 |
+| held CPU p50 / p99 | 38 / 52 | 48 / 93 |
+| far CPU p50 / p99 | 77 / 88 | 101 / 196 |
+
+Per-session CPU rose. The wall did not. Pairs peaked at 1.40e7 with late still 0 and step p99 45. The old 10 000 miss was that same density with step p99 66 and late climbing to ~639.
+
+Full ramp, same governor (`fantasy-pilotmike-ramp-*`, previous transcripts kept as `*-before-fanout*`). Score **11 000**, tie-break 89 415 bytes/player/s. 10 000 tick p95 33. **11 000 PASS** (tick p95/p99 27/44, input p95 91, visibility 100%). **12 000 FAIL** (1679/1916, input p95 97, visibility 100%, missed 0). Half-step **11 500 FAIL** (p50 1931, p95/p99 2001/2001, missed 4.02%, chasers 0%).
+
+On the 12 000 climb, pairs went from ~1.43e7 to **1.86e7**. Step p50 stayed ~29 while p99 went from 55 to 76. Interest p99 went 32 → 43, pack 19 → 26, mailbox 29 → 34, send up to 58. `slot_replace` stayed 0. State/pairs stayed ~0.49. Late then stuck near 2 100 ms, and the 11 500 window inherited that. The half-step is the unrecovered cliff, not a separate 11 500 budget miss. Cell p99 stayed under held p99. Mailbox p99 stayed under a tick.
+
 ## Next phase
 
-10 000 still misses the bot's 100 ms tick gate when the crowd compresses (pairs ~1.3e7). Interest is still the base. The disconnect full-walk is no longer the held tail. Do not put `ForceFullHeldWalk` back on close. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0.
+12 000 misses when the crowd reaches ~1.86e7 pairs. Interest is still the base. Step p50 stays near 29 while the tail crosses 50 ms and lateness compounds. The per-port chain is no longer the tail. Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0.
 
-One lever, then the short cliff (8 000 / 500 / max 10 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff moves. Revert if 9 500 fails.
+One lever, then the short cliff (10 000 / 500 / max 12 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff moves 12 000. Revert if 11 000 fails.
 
 Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
 
@@ -211,19 +232,18 @@ Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it.
 Plan.md wins on architecture and the wire format.
 Logs and the long 2026-12-13 note are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
 
-Current conclusion: full-ramp score is 9 500. That ramp's first fail is 10 000
-(bot tick p95/p99 274/643, visibility 100%) and the 9 500 half-step passes
-(tick p95 20). Interest is still the base. The near walk still partitions held
-ids on the stripe. A one-tick-late claim of a far stripe clears the debt.
-A closing id is dropped from the stamp and middle bands; a disconnect no longer
-forces a full held walk. On the short cliff that change cut settled held CPU p99
-from 128 to 52 and interest p99 from 24 to 18. 9 500 still passes (tick p95 14).
-10 000 still fails when pairs spike to ~1.3e7 (bot tick p50 9, p95/p99 607/670).
-Far and the 3×3 rise with that crowd. Held p50 stays ~40. Egress mailbox is not
-backed up.
+Current conclusion: full-ramp score is 11 000 on branch perf/interest-fanout.
+First fail is 12 000 (bot tick p95/p99 1679/1916, visibility 100%). The 11 500
+half-step fails (2001/2001, missed 4%) because lateness from that cliff never
+drains. Interest fans out across sessions, one scratch per core, chunks of 64.
+Pack stays one body per port. Interest is still the base. At the 12 000 climb
+pairs reach ~1.86e7, step p50 stays ~29, and step p99 crosses to ~76
+(interest p99 ~43, pack ~26). Mailbox p99 stays ~34. slot_replace stays 0.
+State/pairs stays ~0.49.
 
-Do not put the full held walk back on close. Do not retry a per-id distance list,
-a keep-radius cell shell, or another held-id scan of the middle band. Do not widen
-the far-generation match unless state/pairs sits near 1 while slot_replace is still 0.
-Revert a lever that makes 9 500 fail.
+Do not put the full held walk back on close. Do not partition pack below a port.
+Do not retry a per-id distance list, a keep-radius cell shell, or another
+held-id scan of the middle band. Do not widen the far-generation match unless
+state/pairs sits near 1 while slot_replace is still 0.
+Revert a lever that makes 11 000 fail.
 ```
