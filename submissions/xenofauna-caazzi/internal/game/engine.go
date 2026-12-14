@@ -128,9 +128,21 @@ type Engine struct {
 
 	// Snapshot send workers. Viewers are sharded across them every tick and
 	// each worker owns one scratch, so the send phase scales with cores.
-	workers int
-	shards  [][]*viewer
-	scratch []*viewScratch
+	// workerFns are built once in initSendWorkers; per-tick arguments and
+	// shard slices live in the send* fields written by sendAll before launch.
+	// Only one sendAll runs at a time and its Wait completes before return,
+	// so workers safely read these fields during the tick.
+	workers          int
+	shards           [][]*viewer
+	scratch          []*viewScratch
+	workerFns        []func()
+	sendWG           sync.WaitGroup
+	sendTick         uint32
+	sendHotspotMoved bool
+	sendHx           float32
+	sendHy           float32
+	sendBeacon       bool
+	sendBeaconFlags  uint8
 
 	// Single-threaded scratch for paths outside the send phase.
 	extBuf []byte
@@ -277,6 +289,24 @@ func (e *Engine) initSendWorkers() {
 	e.scratch = make([]*viewScratch, workers)
 	for i := range e.scratch {
 		e.scratch[i] = &viewScratch{}
+	}
+	e.buildWorkerFns()
+}
+
+// buildWorkerFns prebuilds one closure per worker so sendAll launches them as
+// plain goroutines with no per-tick allocation.
+func (e *Engine) buildWorkerFns() {
+	e.workerFns = make([]func(), e.workers)
+	for w := range e.workerFns {
+		w := w
+		e.workerFns[w] = func() {
+			defer e.sendWG.Done()
+			sc := e.scratch[w]
+			for _, v := range e.shards[w] {
+				e.sendView(v, sc, e.sendTick, e.sendHotspotMoved, e.sendHx, e.sendHy, e.sendBeacon, e.sendBeaconFlags)
+			}
+			e.flushScratchCounters(sc)
+		}
 	}
 }
 
@@ -696,6 +726,9 @@ func (e *Engine) sendAll(tick uint32, hotspotMoved bool, hx, hy float32, sendBea
 	if e.workers == 0 {
 		e.initSendWorkers()
 	}
+	if len(e.workerFns) != e.workers {
+		e.buildWorkerFns()
+	}
 	if e.workers <= 1 || len(e.viewers) < 2 {
 		sc := e.scratch[0]
 		for _, v := range e.viewerList {
@@ -717,21 +750,20 @@ func (e *Engine) sendAll(tick uint32, hotspotMoved bool, hx, hy float32, sendBea
 		w := int(v.session % uint32(e.workers))
 		e.shards[w] = append(e.shards[w], v)
 	}
-	var wg sync.WaitGroup
+	e.sendTick = tick
+	e.sendHotspotMoved = hotspotMoved
+	e.sendHx = hx
+	e.sendHy = hy
+	e.sendBeacon = sendBeacon
+	e.sendBeaconFlags = beaconFlags
 	for w, vs := range e.shards {
 		if len(vs) == 0 {
 			continue
 		}
-		wg.Add(1)
-		go func(sc *viewScratch, vs []*viewer) {
-			defer wg.Done()
-			for _, v := range vs {
-				e.sendView(v, sc, tick, hotspotMoved, hx, hy, sendBeacon, beaconFlags)
-			}
-			e.flushScratchCounters(sc)
-		}(e.scratch[w], vs)
+		e.sendWG.Add(1)
+		go e.workerFns[w]()
 	}
-	wg.Wait()
+	e.sendWG.Wait()
 }
 
 // flushScratchCounters publishes one worker's telemetry totals with six atomic
