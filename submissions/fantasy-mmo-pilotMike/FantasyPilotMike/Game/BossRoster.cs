@@ -12,6 +12,10 @@ internal static class BossRoster
     internal const byte SantaPeriod = 4;
     internal const int KrampusTick = ProtocolConstants.HotspotPeriodTicks / 2;
     internal const byte FullHpBand = 255;
+    /// <summary>Scalar HP. The wire carries <see cref="ToHpBand"/> only.</summary>
+    internal const uint MaxHp = 10_000;
+    /// <summary>Damage from one accepted player bolt. Balance stays USE-only.</summary>
+    internal const uint PlayerHitDamage = 100;
 
     internal const byte CastGoblinKing = 0;
     internal const byte CastArakokra = 1;
@@ -19,6 +23,15 @@ internal static class BossRoster
     internal const byte CastInterim = 3;
     internal const byte CastSanta = 4;
     internal const byte CastKrampus = 5;
+
+    internal static byte ToHpBand(uint hp)
+    {
+        if (hp == 0)
+            return 0;
+        if (hp >= MaxHp)
+            return FullHpBand;
+        return (byte)(hp * FullHpBand / MaxHp);
+    }
 
     internal readonly record struct Row(
         byte Period,

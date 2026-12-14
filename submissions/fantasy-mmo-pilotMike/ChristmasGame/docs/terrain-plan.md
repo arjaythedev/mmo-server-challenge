@@ -210,9 +210,10 @@ Spawn stays uniform over `[0, 10000]²` and is redrawn until the cell allows lay
 
 ## Next work prompt
 
-Terrain slices 1–4 are done on `feat/terrain`. Do not merge `feat/terrain`
-into `fantasy-pilotMike` from a terrain prompt unless that merge is the
-task. Leave GenTerrain, candidate/biome/preview, chase sample notes, and
-the ring skin alone. Tokens and snow stay with the dressing plan.
-The valley fill on the canvas is [terrain-picture.md](terrain-picture.md).
-A score ramp belongs in the end-of-window measure lane, not a terrain redo.
+Terrain slices 1–4 are done (valley walk mask, chase sample, ring skin,
+client picture). Scoring `terrain.txt` is the valley. Leave GenTerrain,
+candidate/biome/preview, chase sample notes, and the ring skin alone unless
+a follow-up asks. Tokens, snow, boss silhouette, and cast HUD stay with the
+dressing / phase-2 track. The valley fill on the canvas is
+[terrain-picture.md](terrain-picture.md). A score ramp at 3500 belongs in the
+end-of-window measure lane, not a terrain redo.

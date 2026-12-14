@@ -59,6 +59,22 @@ internal sealed class PortScratch
     public uint BytesColdMaxTick;
     public bool BytesHotMaxStripe;
     public bool BytesColdMaxStripe;
+    public int VisEngagedCount;
+    public int VisUnengagedCount;
+    public int VisEngagedMax;
+    public int VisUnengagedMax;
+    public uint VisEngagedMaxTick;
+    public uint VisUnengagedMaxTick;
+    public bool VisEngagedMaxStripe;
+    public bool VisUnengagedMaxStripe;
+    public int BytesEngagedCount;
+    public int BytesUnengagedCount;
+    public int BytesEngagedMax;
+    public int BytesUnengagedMax;
+    public uint BytesEngagedMaxTick;
+    public uint BytesUnengagedMaxTick;
+    public bool BytesEngagedMaxStripe;
+    public bool BytesUnengagedMaxStripe;
     public readonly int[] VisHot = new int[ObserverHist.VisUppers.Length];
     public readonly int[] VisCold = new int[ObserverHist.VisUppers.Length];
     public readonly int[] VisNear = new int[ObserverHist.VisUppers.Length];
@@ -67,6 +83,10 @@ internal sealed class PortScratch
     public readonly int[] VisHotFar = new int[ObserverHist.VisUppers.Length];
     public readonly int[] BytesHot = new int[ObserverHist.ByteUppers.Length];
     public readonly int[] BytesCold = new int[ObserverHist.ByteUppers.Length];
+    public readonly int[] VisEngaged = new int[ObserverHist.VisUppers.Length];
+    public readonly int[] VisUnengaged = new int[ObserverHist.VisUppers.Length];
+    public readonly int[] BytesEngaged = new int[ObserverHist.ByteUppers.Length];
+    public readonly int[] BytesUnengaged = new int[ObserverHist.ByteUppers.Length];
 
     internal void BeginInterestProbe()
     {
@@ -87,12 +107,22 @@ internal sealed class PortScratch
         VisFarMax = 0;
         VisHotNearMax = 0;
         VisHotFarMax = 0;
+        VisEngagedCount = 0;
+        VisUnengagedCount = 0;
+        VisEngagedMax = 0;
+        VisUnengagedMax = 0;
+        VisEngagedMaxTick = 0;
+        VisUnengagedMaxTick = 0;
+        VisEngagedMaxStripe = false;
+        VisUnengagedMaxStripe = false;
         Array.Clear(VisHot);
         Array.Clear(VisCold);
         Array.Clear(VisNear);
         Array.Clear(VisFar);
         Array.Clear(VisHotNear);
         Array.Clear(VisHotFar);
+        Array.Clear(VisEngaged);
+        Array.Clear(VisUnengaged);
     }
 
     internal void BeginPackProbe()
@@ -106,15 +136,25 @@ internal sealed class PortScratch
         BytesColdMaxTick = 0;
         BytesHotMaxStripe = false;
         BytesColdMaxStripe = false;
+        BytesEngagedCount = 0;
+        BytesUnengagedCount = 0;
+        BytesEngagedMax = 0;
+        BytesUnengagedMax = 0;
+        BytesEngagedMaxTick = 0;
+        BytesUnengagedMaxTick = 0;
+        BytesEngagedMaxStripe = false;
+        BytesUnengagedMaxStripe = false;
         Array.Clear(BytesHot);
         Array.Clear(BytesCold);
+        Array.Clear(BytesEngaged);
+        Array.Clear(BytesUnengaged);
     }
 
     /// <summary>
     /// <paramref name="near"/> is the ≤50 count already on the session.
     /// Far is the rest of <paramref name="count"/>. <paramref name="stripe"/> is this observer's far tick.
     /// </summary>
-    internal void NoteVisible(bool hotspot, int count, int near, uint tick, bool stripe)
+    internal void NoteVisible(bool hotspot, bool engaged, int count, int near, uint tick, bool stripe)
     {
         if (near < 0)
             near = 0;
@@ -150,9 +190,22 @@ internal sealed class PortScratch
             VisColdCount++;
             Raise(ref VisColdMax, ref VisColdMaxTick, ref VisColdMaxStripe, count, tick, stripe);
         }
+
+        if (engaged)
+        {
+            VisEngaged[bucket]++;
+            VisEngagedCount++;
+            Raise(ref VisEngagedMax, ref VisEngagedMaxTick, ref VisEngagedMaxStripe, count, tick, stripe);
+        }
+        else
+        {
+            VisUnengaged[bucket]++;
+            VisUnengagedCount++;
+            Raise(ref VisUnengagedMax, ref VisUnengagedMaxTick, ref VisUnengagedMaxStripe, count, tick, stripe);
+        }
     }
 
-    internal void NotePacked(bool hotspot, int bytes, int nseg, uint tick, bool stripe)
+    internal void NotePacked(bool hotspot, bool engaged, int bytes, int nseg, uint tick, bool stripe)
     {
         var bucket = ObserverHist.Bucket(bytes, ObserverHist.ByteUppers);
         if (hotspot)
@@ -166,6 +219,19 @@ internal sealed class PortScratch
             BytesCold[bucket]++;
             BytesColdCount++;
             Raise(ref BytesColdMax, ref BytesColdMaxTick, ref BytesColdMaxStripe, bytes, tick, stripe);
+        }
+
+        if (engaged)
+        {
+            BytesEngaged[bucket]++;
+            BytesEngagedCount++;
+            Raise(ref BytesEngagedMax, ref BytesEngagedMaxTick, ref BytesEngagedMaxStripe, bytes, tick, stripe);
+        }
+        else
+        {
+            BytesUnengaged[bucket]++;
+            BytesUnengagedCount++;
+            Raise(ref BytesUnengagedMax, ref BytesUnengagedMaxTick, ref BytesUnengagedMaxStripe, bytes, tick, stripe);
         }
 
         if (nseg > DgramMax)

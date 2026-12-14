@@ -22,7 +22,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 - Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` (Q7).
 - Terrain is a separate 25-unit map in `terrain.txt` (Christmas valley). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 in the basin, north trailhead `3`, crag outside locked layer 1 (`2`). No map file means the open world. Layers are not a visibility split.
 - ADR-011: one boss, position = hotspot, engagement 150, unreliable boss frame for observers within 150, ≤1 KB/tick extra on the worst observer only after histograms. No other NPCs, no WebGL, spawn stays uniform. The histograms exist. The frame is ADR-013. `ChristmasGame/docs/CharacterIdeas.md` is an unreviewed draft, not this decision.
-- ADR-013: `TICK_END` bit 0 is `Engaged` inside 150. `STATE` flags stay 0. `0xA0` `BOSS` is an 11-byte unreliable frame for observers within 150. `0xA1` `CAST` and `0xA2` `PERSONAL` are reserved and not sent. `0xA3–0xAF` must not be sent.
+- ADR-013: `TICK_END` bit 0 is `Engaged` inside 150. `STATE` flags stay 0. `0xA0` `BOSS` is an 11-byte unreliable frame for observers within 150. `0xA1` `CAST` is the aimed player bolt (`i16 aim`). `0xA2` `PERSONAL` is the attacker-only outcome (`u8 outcome`, `u8 hpBandAfter`). `0xA3–0xAF` must not be sent.
 - ADR-012: an actor is a consistency boundary, not a catalog noun. Ingress and egress stay the only actors. The five hotspot periods are one `BossSim` on `World` plus a static roster, not five entities and not a boss actor. Cluster, a player actor, a zone actor, and per-actor timers are not this entry. `CharacterIdeas.md` and a generic Akka taxonomy are not the actor model. `docs/game-layer-constraints.md` is the constraint note.
 
 ## Where the code is
@@ -31,7 +31,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 |---|---|
 | `FantasyPilotMike/Program.cs` | Process entry. M0 wires Akka.Hosting and the clock here |
 | `FantasyPilotMike/Simulation/World.cs` | `Step`. SoA hot state + cold rows. Phase order is fixed; later milestone bodies stay stubs |
-| `FantasyPilotMike/Game/` | ADR-013 boss roster, sim, and range check. Not an actor |
+| `FantasyPilotMike/Game/` | Boss roster, sim, cast shapes, personal outcomes. Not an actor |
 | `FantasyPilotMike/Simulation/Movement.cs` | `UnitDir` / `StepPos` (f32, match core.rs) |
 | `FantasyPilotMike/Simulation/TickSchedule.cs` | Absolute 50 ms deadlines. The tick index never skips |
 | `FantasyPilotMike/World/SpatialGrid.cs` | Cell size and the 9×9 window |
@@ -79,15 +79,15 @@ dotnet run --project tools/GenProtocolJs
 
 ADR-013 is the boss frame. The catalog and the client may be edited on paper in parallel. History of M0–M7 is `Plan.md` §9. Do not reopen the M6.3 `LEAVE` abort or the M7 scripts unless a Linux check fails.
 
-**Last local score.** M6.5, macOS, 2026-12-12: **3500**, tie-break 22,197 bytes/player/s. That figure is a mean, not the hotspot observer. 4000 failed on send (p99 about 236 ms, interest p99 about 13 ms), not on the 100 KB cap. Do not regress 3500. Ramp detail is `Plan.md` §9 and `results/m6.5-egress-slot-ramp.json`.
+**Last local score.** M6.5, macOS, 2026-12-12: **3500**, tie-break 22,197 bytes/player/s. That figure is a mean, not the hotspot observer. 4000 failed on send (p99 about 236 ms, interest p99 about 13 ms), not on the 100 KB cap. Do not regress 3500. Ramp detail is `Plan.md` §9 and `results/m6.5-egress-slot-ramp.json`. The 2026-12-14 re-run with the boss frame, `--start 2500 --step 500 --max 4000`, scored **3500**, tie-break 26,745 bytes/player/s, and failed 4000. A cold start at 3000 earlier that day scored 0 and does not replace this. Detail is `docs/phase-2.md`.
 
 ### Server — now through 2026-12-16
 
-`docs/phase-2.md`. The per-observer histograms and the M6.5 cliff are recorded. ADR-013 is the boss frame. Do not add aimed-cast handling, personal results, or a canvas HUD in that ADR's place. No `GCHeapCount` change. Read `docs/egress-timeline-findings.md` and the M6.5 ramp before any further send-path change.
+`docs/phase-2.md`. The per-observer histograms and the M6.5 cliff are recorded. Tick logs also split observers inside engagement 150 (`eng_*` / `uneng_*`) from the hotspot-200 buckets. ADR-013 is the boss frame. The 2026-12-14 step-500 ramp cleared 3500, so the aimed cast and the canvas HUD may start. No `GCHeapCount` change and no send-path edit in that slice. Read `docs/egress-timeline-findings.md` and the M6.5 ramp before any send-path change.
 
 Linux CI proof is still open. `docker/rehearse-ci.sh` boots the binary and does not run `tide-bot`. The laptop sequence is `README.md`: `install.sh`, `build.sh`, `run.sh` on port 7000, then `tide-bot --mode check` with `terrain.txt`. Compare with `tide-server` only after `CONFORMANT`. A laptop ramp is not the official score.
 
-**Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`ChristmasGame/docs/terrain-plan.md`](ChristmasGame/docs/terrain-plan.md) is the valley map (scoring `terrain.txt` swapped on `feat/terrain`; ramp deferred). [`ChristmasGame/docs/terrain-picture.md`](ChristmasGame/docs/terrain-picture.md) is the client picture of that valley (fills, path, props). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) points at the score gate. Q7 spawn stays uniform.
+**Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens through boss silhouette; dressing track idle). [`ChristmasGame/docs/terrain-plan.md`](ChristmasGame/docs/terrain-plan.md) is the valley map (scoring `terrain.txt` is the valley; ramp deferred). [`ChristmasGame/docs/terrain-picture.md`](ChristmasGame/docs/terrain-picture.md) is the client picture of that valley (fills, path, props). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) points at the score gate. Q7 spawn stays uniform.
 
 **Deferred, not M7:** `Plan.md` §14 is a to-do list for a later session. It covers the 11 write-only members the sweep reports, one authoritative metrics flow (three paths exist, and `move_drop` / `pauses` are counted twice), and a metrics best-practice pass. Each item is a decision to record, not work to start. `dotnet run --project tools/WriteOnlyFieldSweep` produces the findings; FPM0001 is not wired into the build.
 An official benchmark is a pull request plus the `benchmark` label, after that check is green. It is not a rewrite of `install.sh`.
@@ -98,13 +98,15 @@ An official benchmark is a pull request plus the `benchmark` label, after that c
 
 `ChristmasGame` is not on the tick. No camps, adds, shops, or a second boss. Loot stays the core USE balance.
 
-### Client — paper until the canvas task draws the frame
+### Client — canvas draws the boss frame
 
-`docs/client.md`. `web/` stays the canvas client (move, USE, hotspot ring). The boss frame is on the wire (ADR-013). Drawing it is the Dec 19–23 canvas task. Do not add WebGL or an npm build. `build.sh` does not compile JavaScript.
+`docs/client.md`. `web/` draws the boss, HP band, and cast bar from `0xA0`, sends `0xA1` with `F`, and toasts `0xA2`. No WebGL or npm build. `build.sh` does not compile JavaScript. Dress smoke: `web/?dress=1`.
 
-### After ADR-013
+### After the aimed-cast slice
 
-Dec 19–23, and only if 3500 still passes: one aimed cast (`0xA1` / `0xA2`) and a canvas HUD from the boss frame. Dec 24 is a feature freeze. Dec 25–26 is conformance, a local ramp at the last good count, and PR updates. The 3500 score has not been re-run with the frame.
+The 2026-12-14 Mac ramps are in `docs/phase-2.md`. Aimed cast (`0xA1` / `0xA2`), boss telegraph, and canvas HUD are on the main entry. Boss-offense `PERSONAL` fan-out stays deferred (ADR-012). No send-path edit in that slice.
+
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at 3500 (valley `terrain.txt`), and PR updates. Ubuntu laptop lane stays separate.
 
 ### Deferred
 

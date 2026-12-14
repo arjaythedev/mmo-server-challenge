@@ -84,6 +84,22 @@ public sealed class StepStats
     public uint BytesColdMaxTick { get; internal set; }
     public bool BytesHotMaxStripe { get; internal set; }
     public bool BytesColdMaxStripe { get; internal set; }
+    public int VisEngagedCount { get; internal set; }
+    public int VisUnengagedCount { get; internal set; }
+    public int VisEngagedMax { get; internal set; }
+    public int VisUnengagedMax { get; internal set; }
+    public uint VisEngagedMaxTick { get; internal set; }
+    public uint VisUnengagedMaxTick { get; internal set; }
+    public bool VisEngagedMaxStripe { get; internal set; }
+    public bool VisUnengagedMaxStripe { get; internal set; }
+    public int BytesEngagedCount { get; internal set; }
+    public int BytesUnengagedCount { get; internal set; }
+    public int BytesEngagedMax { get; internal set; }
+    public int BytesUnengagedMax { get; internal set; }
+    public uint BytesEngagedMaxTick { get; internal set; }
+    public uint BytesUnengagedMaxTick { get; internal set; }
+    public bool BytesEngagedMaxStripe { get; internal set; }
+    public bool BytesUnengagedMaxStripe { get; internal set; }
     internal readonly int[] VisHot = new int[ObserverHist.VisUppers.Length];
     internal readonly int[] VisCold = new int[ObserverHist.VisUppers.Length];
     internal readonly int[] VisNear = new int[ObserverHist.VisUppers.Length];
@@ -92,6 +108,10 @@ public sealed class StepStats
     internal readonly int[] VisHotFar = new int[ObserverHist.VisUppers.Length];
     internal readonly int[] BytesHot = new int[ObserverHist.ByteUppers.Length];
     internal readonly int[] BytesCold = new int[ObserverHist.ByteUppers.Length];
+    internal readonly int[] VisEngaged = new int[ObserverHist.VisUppers.Length];
+    internal readonly int[] VisUnengaged = new int[ObserverHist.VisUppers.Length];
+    internal readonly int[] BytesEngaged = new int[ObserverHist.ByteUppers.Length];
+    internal readonly int[] BytesUnengaged = new int[ObserverHist.ByteUppers.Length];
 
     internal void AbsorbProbe(PortScratch scratch)
     {
@@ -143,6 +163,38 @@ public sealed class StepStats
             BytesColdMaxStripe = scratch.BytesColdMaxStripe;
         }
 
+        VisEngagedCount += scratch.VisEngagedCount;
+        VisUnengagedCount += scratch.VisUnengagedCount;
+        BytesEngagedCount += scratch.BytesEngagedCount;
+        BytesUnengagedCount += scratch.BytesUnengagedCount;
+        if (scratch.VisEngagedMax > VisEngagedMax)
+        {
+            VisEngagedMax = scratch.VisEngagedMax;
+            VisEngagedMaxTick = scratch.VisEngagedMaxTick;
+            VisEngagedMaxStripe = scratch.VisEngagedMaxStripe;
+        }
+
+        if (scratch.VisUnengagedMax > VisUnengagedMax)
+        {
+            VisUnengagedMax = scratch.VisUnengagedMax;
+            VisUnengagedMaxTick = scratch.VisUnengagedMaxTick;
+            VisUnengagedMaxStripe = scratch.VisUnengagedMaxStripe;
+        }
+
+        if (scratch.BytesEngagedMax > BytesEngagedMax)
+        {
+            BytesEngagedMax = scratch.BytesEngagedMax;
+            BytesEngagedMaxTick = scratch.BytesEngagedMaxTick;
+            BytesEngagedMaxStripe = scratch.BytesEngagedMaxStripe;
+        }
+
+        if (scratch.BytesUnengagedMax > BytesUnengagedMax)
+        {
+            BytesUnengagedMax = scratch.BytesUnengagedMax;
+            BytesUnengagedMaxTick = scratch.BytesUnengagedMaxTick;
+            BytesUnengagedMaxStripe = scratch.BytesUnengagedMaxStripe;
+        }
+
         ObserverHist.Add(VisHot, scratch.VisHot);
         ObserverHist.Add(VisCold, scratch.VisCold);
         ObserverHist.Add(VisNear, scratch.VisNear);
@@ -151,6 +203,10 @@ public sealed class StepStats
         ObserverHist.Add(VisHotFar, scratch.VisHotFar);
         ObserverHist.Add(BytesHot, scratch.BytesHot);
         ObserverHist.Add(BytesCold, scratch.BytesCold);
+        ObserverHist.Add(VisEngaged, scratch.VisEngaged);
+        ObserverHist.Add(VisUnengaged, scratch.VisUnengaged);
+        ObserverHist.Add(BytesEngaged, scratch.BytesEngaged);
+        ObserverHist.Add(BytesUnengaged, scratch.BytesUnengaged);
     }
 
     internal void Reset()
@@ -197,6 +253,22 @@ public sealed class StepStats
         BytesColdMaxTick = 0;
         BytesHotMaxStripe = false;
         BytesColdMaxStripe = false;
+        VisEngagedCount = 0;
+        VisUnengagedCount = 0;
+        VisEngagedMax = 0;
+        VisUnengagedMax = 0;
+        VisEngagedMaxTick = 0;
+        VisUnengagedMaxTick = 0;
+        VisEngagedMaxStripe = false;
+        VisUnengagedMaxStripe = false;
+        BytesEngagedCount = 0;
+        BytesUnengagedCount = 0;
+        BytesEngagedMax = 0;
+        BytesUnengagedMax = 0;
+        BytesEngagedMaxTick = 0;
+        BytesUnengagedMaxTick = 0;
+        BytesEngagedMaxStripe = false;
+        BytesUnengagedMaxStripe = false;
         Array.Clear(VisHot);
         Array.Clear(VisCold);
         Array.Clear(VisNear);
@@ -205,5 +277,9 @@ public sealed class StepStats
         Array.Clear(VisHotFar);
         Array.Clear(BytesHot);
         Array.Clear(BytesCold);
+        Array.Clear(VisEngaged);
+        Array.Clear(VisUnengaged);
+        Array.Clear(BytesEngaged);
+        Array.Clear(BytesUnengaged);
     }
 }

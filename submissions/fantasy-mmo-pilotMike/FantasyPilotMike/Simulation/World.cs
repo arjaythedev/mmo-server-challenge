@@ -328,7 +328,7 @@ public sealed class World
             row.WelcomeTick = tick;
         }
 
-        // 2. LAYER, then USE (ADR-010 / Plan §7).
+        // 2. LAYER, then USE, then CAST (ADR-010 / Plan §7 / ADR-012 player attack).
         for (var i = 0; i < Sessions.Count; i++)
         {
             var row = Sessions[i];
@@ -337,6 +337,7 @@ public sealed class World
                 Stats.TickCounts.LayerDroppedClosing += row.ParkedLayers.Count;
                 row.ParkedLayers.Clear();
                 row.ParkedUses.Clear();
+                row.ParkedCasts.Clear();
                 continue;
             }
 
@@ -348,6 +349,7 @@ public sealed class World
 
             ApplyParkedLayers(row, i);
             ApplyParkedUses(row, tick);
+            ApplyParkedCasts(row, i, tick);
         }
 
         // 3. Apply parked MOVE directions (newer payload sequence only).
@@ -441,6 +443,45 @@ public sealed class World
         }
 
         row.ParkedUses.Clear();
+    }
+
+    private void ApplyParkedCasts(SessionRow row, int slot, uint tick)
+    {
+        foreach (var aim in row.ParkedCasts)
+        {
+            if (row.NextCastTick != 0 && tick < row.NextCastTick)
+            {
+                Wire.AppendPersonal(row.PendingReply, PersonalOutcome.Cooldown, Boss.HpBand);
+                continue;
+            }
+
+            row.NextCastTick = tick + (uint)ProtocolConstants.CastCooldownTicks;
+            var x = Soa.X[slot];
+            var y = Soa.Y[slot];
+            if (!CastGeometry.InRange(x, y, Hotspot.X, Hotspot.Y))
+            {
+                Wire.AppendPersonal(row.PendingReply, PersonalOutcome.OutOfRange, Boss.HpBand);
+                continue;
+            }
+
+            var hit = CastGeometry.Hits(
+                CastGeometry.PlayerBolt,
+                x,
+                y,
+                (float)Hotspot.X,
+                (float)Hotspot.Y,
+                aim);
+            if (!hit)
+            {
+                Wire.AppendPersonal(row.PendingReply, PersonalOutcome.Miss, Boss.HpBand);
+                continue;
+            }
+
+            Boss.ApplyHit(BossRoster.PlayerHitDamage);
+            Wire.AppendPersonal(row.PendingReply, PersonalOutcome.Hit, Boss.HpBand);
+        }
+
+        row.ParkedCasts.Clear();
     }
 
     private void DrawUniformSpawn(int slot)
@@ -543,8 +584,10 @@ public sealed class World
                 var dx = Soa.X[slot] - hotX;
                 var dy = Soa.Y[slot] - hotY;
                 var stripe = (tick & 3) == (session.PlayerId & 3);
+                var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], Hotspot.X, Hotspot.Y);
                 scratch.NoteVisible(
                     dx * dx + dy * dy <= hotR2,
+                    engaged,
                     session.Visible.Count,
                     session.StateNearCount,
                     tick,
@@ -587,8 +630,10 @@ public sealed class World
                 var packed = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes - before;
                 var dx = Soa.X[slot] - hotX;
                 var dy = Soa.Y[slot] - hotY;
+                var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], Hotspot.X, Hotspot.Y);
                 scratch.NotePacked(
                     dx * dx + dy * dy <= hotR2,
+                    engaged,
                     packed,
                     scratch.LastPackedNseg,
                     tick,

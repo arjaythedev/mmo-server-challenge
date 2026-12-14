@@ -164,6 +164,20 @@ public static class Wire
     }
 
     /// <summary>
+    /// Personal cast outcome, attacker only. Payload: u8 outcome, u8 hpBandAfter.
+    /// Five bytes on the wire (len + opcode + 2).
+    /// </summary>
+    public const int PersonalFrameBytes = 5;
+
+    public static void AppendPersonal(List<byte> buf, byte outcome, byte hpBandAfter)
+    {
+        var at = BeginFrame(buf, Opcodes.Personal);
+        buf.Add(outcome);
+        buf.Add(hpBandAfter);
+        EndFrame(buf, at);
+    }
+
+    /// <summary>
     /// Boss frame, 11 bytes on the wire: length, opcode, then period, phase, cast id,
     /// aim (i16), ticks left (u16), and HP band. ADR-013.
     /// </summary>

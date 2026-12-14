@@ -68,7 +68,8 @@ public readonly record struct ReliableInput(
     byte Layer,
     IPEndPoint? Endpoint,
     string? Name,
-    uint PayloadSeq = 0);
+    uint PayloadSeq = 0,
+    short Aim = 0);
 
 public enum ReliableKind
 {
@@ -83,6 +84,8 @@ public enum ReliableKind
     RecvAdvance = 7,
     /// <summary>End of one reliable body. Every frame in the body is applied, then RecvNext advances by one.</summary>
     ChunkCommit = 8,
+    /// <summary>Aimed cast. Direction in <see cref="ReliableInput.Aim"/>.</summary>
+    Cast = 9,
 }
 
 /// <summary>Shared ingress diagnostics. Move-lane drops are counted here; reliable never drops.</summary>
