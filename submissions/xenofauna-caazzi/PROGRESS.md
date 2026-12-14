@@ -726,3 +726,124 @@ at the end. The A-tree soak on the same host ended at load 0.36 and used 483
 CPU-s against 663 here. The always-on species step is 10.2 us/tick at 2,000
 players, so the extra CPU and reconnects track the host load, not the game
 path. The official 8-vCPU box is the clean stability measurement.
+
+## 2026-12-14
+
+### C0 baseline (tag `c0` = `6e4fa1a`)
+
+Commands run from `/tmp/opencode/xf-base/submissions/xenofauna-caazzi`, a
+detached worktree at `c0`. The tag moved from `8979fd7` to `6e4fa1a` after the
+missing window `would_block` delta was added, before the baseline hold and
+compute runs; the earlier conformance log is kept as
+`conformance-8979fd7.log`.
+
+`make check`: PASS (gofmt, build, vet, all Go tests, `go test -race ./...`,
+and 11 JS tests).
+
+Conformance:
+
+```
+BOT=<challenge>/target/release/tide-bot ./scripts/conformance.sh
+```
+
+Result: `CONFORMANT: every core check passed.` All 24 printed rows PASS
+(200 bots, 120 s, threads 2, open-world map). 200/200 connected, 100% tick
+slots, jitter p50 5 / p95 26 / p99 47 ms, input p95 61 / p99 79 ms, visibility
+100% of 571,644 checks, 0 drops, 0 missed ticks, 0 resends, 0 protocol
+violations. The locked-LAYER row is not printed without layer locks; the
+reference terrain prints 25 rows and passed 25/25 in the 2026-12-09 record.
+
+1k hold, bot threads 1 (passing local gate):
+
+```
+GOMAXPROCS=2 XF_HEARTBEAT=2s XF_METRICS=127.0.0.1:6063 ./bin/xenofauna \
+  --port 7636 --seed 42
+tide-bot --port 7636 --seed 42 --transport udp --mode hold --count 1000 \
+  --secs 120 --threads 1 --out /tmp/opencode/c0/hold1k-t1.json
+```
+
+Result: `PASS`, score 1000, valid and not void. Bot tick jitter p50 6 /
+p95 18 / p99 34 ms, input p95 60 ms, visibility 100% (1,988,071 checks),
+missed 0, drops 0, 4,701 bytes/player/s (judged step, 4,274 run-wide).
+Server: 82 heartbeat windows, rate mean 19.971 Hz (range 10.5 to 21.242),
+cumulative tick_rate 19.938 Hz, CPU mean 0.392 cores (max 0.50), 8 GC cycles,
+37 slow ticks, 11 missed whole-run, 0 send drops, 0 would-block, queue
+high-water 283. Cumulative schedule wait p50 50 us / p99 100 us / max 52.8 ms;
+schedule pass p50 500 us / p99 5 ms / max 28.6 ms; queue age 68,041 samples,
+p50 5 ms / p99 50 ms / max 1.74 s (worst 2 s window max 250 ms). Host load at
+start 6.87, at end 2.90, so this pass carries a noisy-host label.
+
+1k hold, bot threads 2 (host-bound failure):
+
+Result: `FAIL` on tick p99 155 ms, valid and not void, score 0. Bot tick
+jitter p50 6 / p95 38 / p99 155 ms, input p95 66 ms, visibility 100%
+(2,457,890 checks), missed 0, drops 0, 5,796 bytes/player/s (judged step).
+Server: 76 windows, rate mean 19.935 Hz (range 10.477 to 23.844), CPU mean
+0.389 cores (max 0.53), 13 GC cycles, 28 slow ticks, 11 missed whole-run,
+0 drops, 0 would-block, high-water 175. Schedule wait p99 20 ms / max 48.5 ms;
+queue age 72,493 samples, p99 50 ms / max 1.79 s. Host load at start 0.20, at
+end 1.13. With the server at 0.39 cores, the failure is the 2-core host
+sharing between the server and the bot's two threads, not server CPU.
+
+Reference server, 1k hold, threads 2 (terrain map):
+
+```
+HOTSPOT_SEED=42 ./target/release/tide-server --port 7645 --ports 16 \
+  --transport udp --terrain data/tidepool_terrain.txt
+tide-bot --port 7645 --seed 42 --transport udp \
+  --terrain data/tidepool_terrain.txt --mode hold --count 1000 --secs 120 \
+  --threads 2 --out /tmp/opencode/c0/ref-hold1k.json
+```
+
+Result: `PASS`, score 1000, valid and not void. Bot tick jitter p50 5 /
+p95 13 / p99 36 ms, input p95 55 ms, visibility 100% (3,317,975 checks),
+missed 0, drops 0, 8,116 bytes/player/s (judged step, 7,385 run-wide).
+Server 5 s log windows: sim 0.10 to 0.11 ms, grid 0.59 to 0.67 ms, fanout
+12.63 to 14.43 ms, worst 22.82 to 36.37 ms, late 0, 0 slow-kicks, 0 udp tx
+drops. Host load at start 0.63, at end 1.53. The reference map is terrain and
+the c0 run map is open world, so the byte rates are not directly comparable;
+the reference sends more per player in this shape.
+
+C0 compute table:
+
+| Metric | c0 | Reference | Notes |
+|---|---|---|---|
+| 8k `TestTickPercentiles` w2 p50/p95/p99 | 32.8 / 44.8 / 56.2 ms | n/a | 200 ticks, `GOMAXPROCS=2`, load 0.7 to 2.0 |
+| 8k `TestTickPercentiles` w1 p50/p95/p99 | 55.2 / 72.4 / 82.0 ms | n/a | serial |
+| 8k `TestTickPercentiles` w8 p50/p95/p99 | 35.9 / 52.1 / 74.7 ms | n/a | shape check only on 2 cores |
+| 8k `BenchmarkTick` median (range) | 39.4 ms (34.1 to 43.1) | n/a | count 5, 3 s, 5 allocs/tick, 236 to 388 B/op |
+| 8k allocs/tick w1 / w2 / w8 | 0 / 5 / 17 | n/a | per-worker closures |
+| 1k hold | PASS t1, FAIL t2 | PASS | t2 failure is host oversubscription |
+| 1k bot tick jitter p50/p95/p99 | 6 / 18 / 34 ms (t1) | 5 / 13 / 36 ms | bot-observed |
+| 1k server tick p50/p95/p99 | 10 / 50 / 100 ms (t1) | n/a | server histogram buckets; ref has 5 s averages |
+| 1k rate mean | 19.97 Hz (t1) | n/a | 82 windows include startup |
+| 1k CPU cores mean/max | 0.39 / 0.50 (t1) | n/a | not CPU-bound at 1k |
+| 1k schedule wait p99/max | 100 us / 52.8 ms | n/a | cumulative t1 |
+| 1k schedule pass p99/max | 5 ms / 28.6 ms | n/a | cumulative t1 |
+| 1k queue age p99/max | 50 ms / 1.74 s | n/a | cumulative t1; 2 s window max 250 ms |
+| 1k bytes/player/s | 4,701 step / 4,274 run | 8,116 / 7,385 | different maps, not directly comparable |
+| 1k GC cycles | 8 (t1) | n/a | windows |
+| 200-bot conformance | 24/24 PASS | 25/25 PASS (2026-12-09) | reference terrain has the locked-LAYER row |
+
+Profile:
+
+```
+GOMAXPROCS=2 go test ./internal/game -run '^$' -bench 'BenchmarkTick/8k' \
+  -benchtime=10x -cpuprofile /tmp/opencode/c0/cpu-8k.prof \
+  -memprofile /tmp/opencode/c0/mem-8k.prof
+go tool pprof -top -nodecount=30 /tmp/opencode/c0/cpu-8k.prof
+```
+
+Result: 70.6 ms/tick under the profiler, 5 allocs/tick. Top frames:
+`sendView` 94.16% cumulative (33.33% flat), `seenSet.track` 45.70% cumulative
+(29.90% flat), `runtime.asyncPreempt` 8.25%, `seenSet.grow` 7.90%,
+`appendRecord` 4.81%, `buildSnapshot` 3.09%, `memclrNoHeapPointers` 2.06%,
+`seenSet.advance` 2.06%, `memmove` 1.37%, `maps.ctrlGroup.matchH2` 1.03%.
+`buildSnapshot` is not the cost at c0; the visibility hash set is.
+
+Decision: start A1 (per-worker slot stamps and the reference generation
+scheme). Keep A2's fan-out closure prebuild, but re-check whether the sorted
+grid is worth doing after A1, since the grid build is only 3.1% of the c0
+profile. A1's full 155-unit pass may raise scan cost, so A3 still decides the
+phase-bucket question on measured 8k tails. All host digits above are
+relative; the official 8-vCPU box is the absolute gate.
