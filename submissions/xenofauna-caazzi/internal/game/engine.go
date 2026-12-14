@@ -30,9 +30,8 @@ const (
 	cellSize    = float32(25)
 	gridSide    = int(sim.WorldSize / cellSize) // 400
 	gridCells   = gridSide * gridSide
-	phases      = 4                    // far record buckets; one bucket is due each tick
-	occWords    = (gridSide + 63) / 64 // bitmap words per row and phase
-	statePerMsg = 105                  // 105 * 13 plus the STATE header fills one DATA payload
+	phases      = 4   // far record buckets; one bucket is due each tick
+	statePerMsg = 105 // 105 * 13 plus the STATE header fills one DATA payload
 	leavePerMsg = 256
 )
 
@@ -121,7 +120,6 @@ type Engine struct {
 	cellStart  []uint16
 	cellCursor []uint16
 	items      []int32
-	occ        []uint64 // non-empty (row, phase, column) cells for the far scan
 
 	// Snapshot send workers. Viewers are sharded across them every tick and
 	// each worker owns one scratch, so the send phase scales with cores.
@@ -134,7 +132,7 @@ type Engine struct {
 }
 
 // snapPlayer is one player's state for the current tick. The STATE record is
-// pre-encoded in the same struct so the near and far scans fetch the id,
+// pre-encoded in the same struct so the single AOI scan fetches the id,
 // position and wire bytes from one cache line. The layout is 32 bytes, two
 // entries per 64-byte line.
 type snapPlayer struct {
@@ -247,7 +245,6 @@ func New(cfg Config) (*Engine, error) {
 		byPlayer:   make(map[uint32]*viewer),
 		cellStart:  make([]uint16, gridCells*phases+1),
 		cellCursor: make([]uint16, gridCells*phases),
-		occ:        make([]uint64, gridSide*phases*occWords),
 	}
 	e.nextID.Store(1)
 	e.initSpecies()
@@ -649,20 +646,11 @@ func (e *Engine) buildSnapshot() {
 	if len(e.cellCursor) < slots {
 		e.cellCursor = make([]uint16, slots)
 	}
-	if len(e.occ) < gridSide*phases*occWords {
-		e.occ = make([]uint64, gridSide*phases*occWords)
-	}
-	clear(e.occ)
 	clear(e.cellStart)
 	for i := range e.snap {
 		s := &e.snap[i]
 		at := cellIndex(s.x, s.y)*phases + phaseOf(s.id)
 		e.cellStart[at+1]++
-		row := at / (gridSide * phases)
-		lane := at % (gridSide * phases)
-		col := lane / phases
-		phase := lane % phases
-		e.occ[(row*phases+phase)*occWords+col/64] |= 1 << (col & 63)
 	}
 	for i := 0; i < slots; i++ {
 		e.cellStart[i+1] += e.cellStart[i]
@@ -900,11 +888,11 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		}
 	}
 	v.vis, sc.visNew = sc.visNew, v.vis[:0]
-	for len(sc.leaveIDs) > 0 {
-		n := min(len(sc.leaveIDs), leavePerMsg)
-		sc.relBuf = proto.AppendLeave(sc.relBuf, tick, sc.leaveIDs[:n])
+	for off := 0; off < len(sc.leaveIDs); {
+		n := min(len(sc.leaveIDs)-off, leavePerMsg)
+		sc.relBuf = proto.AppendLeave(sc.relBuf, tick, sc.leaveIDs[off:off+n])
 		sc.leaveFrames++
-		sc.leaveIDs = sc.leaveIDs[n:]
+		off += n
 	}
 
 	if v.game && (v.fresh || (tick+v.playerID)%speciesSnapEvery == 0) {
@@ -1003,7 +991,8 @@ func cellIndex(x, y float32) int {
 }
 
 // phaseOf buckets an id by its join ordinal. Phases are stable for the whole
-// session, so each far player is scanned exactly once per farEvery ticks.
+// session, so the single AOI scan records each far player once per farEvery
+// ticks.
 func phaseOf(id uint32) int {
 	return int(id>>1) & (phases - 1)
 }
