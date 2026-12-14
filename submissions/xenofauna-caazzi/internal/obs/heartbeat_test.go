@@ -56,7 +56,7 @@ func TestRunHeartbeat(t *testing.T) {
 				"seconds", "ticks", "rate_hz", "tick_us", "phases", "interval_us",
 				"lateness_us", "start_lag_us", "schedule_us", "schedule_wait_us",
 				"queue_age_us", "queue_high_water", "catchup", "resyncs", "slow",
-				"gc_cycles", "cpu_cores",
+				"gc_cycles", "cpu_cores", "would_block",
 			} {
 				if _, ok := win[key]; !ok {
 					t.Fatalf("heartbeat window missing %q: %q", key, line)

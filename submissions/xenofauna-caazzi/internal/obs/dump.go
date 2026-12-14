@@ -142,6 +142,7 @@ type windowView struct {
 	InputDrops     uint64              `json:"input_drops"`
 	QueueDrops     uint64              `json:"queue_evictions"`
 	SendDrops      uint64              `json:"send_drops"`
+	WouldBlock     uint64              `json:"would_block"`
 }
 
 type heartbeatView struct {
@@ -251,6 +252,7 @@ func (r *Recorder) heartbeatLine(s Snapshot, prev *Snapshot, seconds float64) []
 			InputDrops:     s.Counters[CounterInputDrops] - prev.Counters[CounterInputDrops],
 			QueueDrops:     s.Counters[CounterQueueEvictions] - prev.Counters[CounterQueueEvictions],
 			SendDrops:      s.Counters[CounterSendDrops] - prev.Counters[CounterSendDrops],
+			WouldBlock:     s.Counters[CounterWouldBlock] - prev.Counters[CounterWouldBlock],
 		}
 		for i := 0; i < int(NumPhases); i++ {
 			win.Phases[phaseNames[i]] = viewOf(subHist(s.Phases[i], prev.Phases[i]))
