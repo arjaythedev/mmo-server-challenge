@@ -142,8 +142,8 @@ public static class Wire
         var at = BeginFrame(buf, Opcodes.Leave);
         AppendU32(buf, tick);
         AppendU16(buf, (ushort)ids.Length);
-        foreach (var id in ids)
-            AppendU32(buf, id);
+        for (var i = 0; i < ids.Length; i++)
+            AppendU32(buf, ids[i]);
         EndFrame(buf, at);
     }
 

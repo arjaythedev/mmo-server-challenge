@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Net;
@@ -690,8 +690,9 @@ internal sealed class SnapshotPacker
             row.PendingReply.Clear();
         }
 
-        foreach (var id in row.PendingInfoIds)
+        for (int i = 0; i < row.PendingInfoIds.Count; i++)
         {
+            var id = row.PendingInfoIds[i];
             var targetSlot = world.SlotOf[id];
             if (targetSlot < 0)
                 continue;

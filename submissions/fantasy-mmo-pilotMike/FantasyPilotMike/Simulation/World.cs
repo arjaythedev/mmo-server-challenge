@@ -104,8 +104,9 @@ public sealed class World
         get
         {
             var n = 0;
-            foreach (var s in Sessions)
+            for (int i = 0; i < Sessions.Count; i++)
             {
+                var s = Sessions[i];
                 if (s.Phase == SessionPhase.Welcomed)
                     n++;
             }
@@ -164,16 +165,20 @@ public sealed class World
 
         if (Sessions.LeavingPlayer)
         {
-            foreach (var row in Sessions)
+            for (int i = 0; i < Sessions.Count; i++)
             {
+                var row = Sessions[i];
                 if (row.Phase != SessionPhase.Closing || row.PlayerId == 0)
                     continue;
                 StampDrop(row.PlayerId, gen);
             }
         }
 
-        foreach (var id in _pendingDropIds)
+        for (int i = 0; i < _pendingDropIds.Count; i++)
+        {
+            var id = _pendingDropIds[i];
             StampDrop(id, gen);
+        }
         _pendingDropIds.Clear();
         DropGeneration = gen;
     }
@@ -223,8 +228,9 @@ public sealed class World
     /// <summary>Test seam: refresh activity so long fixture setup does not hit the 5s timeout.</summary>
     internal void TouchAll(uint tick)
     {
-        foreach (var row in Sessions)
+        for (var i = 0; i < Sessions.Count; i++)
         {
+            var row = Sessions[i];
             if (row.Phase != SessionPhase.Closing)
                 row.LastActivityTick = tick;
         }
@@ -398,8 +404,9 @@ public sealed class World
 
     private void ApplyParkedLayers(SessionRow row, int slot)
     {
-        foreach (var layer in row.ParkedLayers)
+        for (int i = 0; i < row.ParkedLayers.Count; i++)
         {
+            var layer = row.ParkedLayers[i];
             if (layer == Soa.Layer[slot])
             {
                 Stats.TickCounts.LayerApplied++;
@@ -431,8 +438,9 @@ public sealed class World
 
     private void ApplyParkedUses(SessionRow row, uint tick)
     {
-        foreach (var payloadSeq in row.ParkedUses)
+        for (var i = 0; i < row.ParkedUses.Count; i++)
         {
+            var payloadSeq = row.ParkedUses[i];
             if (row.NextUseTick != 0 && tick < row.NextUseTick)
             {
                 Wire.AppendReject(row.PendingReply, Opcodes.Use, ProtocolConstants.RejectUseTooSoon);
@@ -491,8 +499,9 @@ public sealed class World
         if (Hotspot.Period == before)
             return;
 
-        foreach (var row in Sessions)
+        for (var i = 0; i < Sessions.Count; i++)
         {
+            var row = Sessions[i];
             if (row.Phase == SessionPhase.Welcomed)
                 row.NeedsHotspot = true;
         }
@@ -600,8 +609,9 @@ public sealed class World
             scratch.BeginPackProbe();
             var batch = Packer.Packed[port];
             var slots = Packer.PortSlots[port];
-            foreach (var slot in slots)
+            for (int si = 0; si < slots.Count; si++)
             {
+                var slot = slots[si];
                 var session = Sessions[slot];
                 var before = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes;
                 Packer.PackSession(this, batch, slot, session, tick, scratch);
@@ -639,8 +649,9 @@ public sealed class World
         // was not told to drop (closed during pack) are repaired on the next tick.
         _removedIds.Clear();
         Sessions.RemoveClosing(Soa, Packer.ReturnOutbound, _removedIds);
-        foreach (var id in _removedIds)
+        for (var i = 0; i < _removedIds.Count; i++)
         {
+            var id = _removedIds[i];
             if (!IsDropped(id))
                 _pendingDropIds.Add(id);
         }
@@ -706,8 +717,9 @@ public sealed class World
     /// </summary>
     internal void AckAllForBench(uint tick)
     {
-        foreach (var row in Sessions)
+        for (var i = 0; i < Sessions.Count; i++)
         {
+            var row = Sessions[i];
             row.PeerAck = row.SendNext;
             _reliable.TrimAcked(this, row, tick);
         }
@@ -720,8 +732,9 @@ public sealed class World
     internal void TriggerHotspotJumpForBench()
     {
         Hotspot.Seek(Hotspot.Period + 1);
-        foreach (var row in Sessions)
+        for (var i = 0; i < Sessions.Count; i++)
         {
+            var row = Sessions[i];
             if (row.Phase == SessionPhase.Welcomed)
                 row.NeedsHotspot = true;
         }

@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 
 namespace FantasyPilotMike.Simulation;
 
@@ -51,8 +51,9 @@ internal sealed class SessionTable : IEnumerable<SessionRow>
     internal void CloseExpired(uint tick, int timeoutTicks)
     {
         LeavingPlayer = false;
-        foreach (var row in Rows)
+        for (int i = 0; i < Rows.Count; i++)
         {
+            var row = Rows[i];
             if (row.Phase == SessionPhase.Closing)
             {
                 if (row.PlayerId != 0)

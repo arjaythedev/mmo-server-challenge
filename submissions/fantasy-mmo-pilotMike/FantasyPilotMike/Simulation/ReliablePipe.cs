@@ -1,4 +1,4 @@
-using FantasyPilotMike.Hosting;
+﻿﻿using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Transport;
 
 namespace FantasyPilotMike.Simulation;
@@ -15,8 +15,9 @@ internal sealed class ReliablePipe
     {
         if (body.Frames.Count == 0)
             return false;
-        foreach (var frame in body.Frames)
+        for (int i = 0; i < body.Frames.Count; i++)
         {
+            var frame = body.Frames[i];
             if (frame.Kind is not (ReliableKind.RecvAdvance or ReliableKind.ChunkCommit))
                 return false;
         }
@@ -147,8 +148,11 @@ internal sealed class ReliablePipe
     {
         while (row.Ooo.Remove(row.RecvNext, out var pending))
         {
-            foreach (var frame in pending.Frames)
+            for (int i = 0; i < pending.Frames.Count; i++)
+            {
+                var frame = pending.Frames[i];
                 AcceptInOrder(world, row, frame);
+            }
         }
     }
 
