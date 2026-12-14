@@ -245,6 +245,10 @@ Settled seconds with late still 0, pairs 1.15e7–1.30e7, median of the one-seco
 
 The scan got cheaper. Far p99 did not, because that tail is the crowded stripe writing hits, and the keep-radius bench was only ~1.9×. Then one overrun put late p99 near 177 while step p50 stayed 28. Those p99 numbers are the last 512 ticks (~26 s), so the 177 sat on the line for about that long. Pairs were still ~1.23e7 and `slot_replace` was 0. The 11 000 join then pushed pairs to ~1.65e7, pack p99 to 97, `slot_replace` to 96, and state/pairs to 1. That is the failed step falling over, the same shape as the old 12 000 teardown, not a slower distance loop.
 
+Timeline of this SIMD publish, Running only, shape capture (profiler moves the cliff). Settled window 65–80 s: late 0, step ~28/32/34, pairs ~1.09–1.15e7. Worker Running under `SnapshotAndPack` was 72011 ms. `BuildNearBanded` own 29.8% (the AVX2 kernel, `ScanNear`, and `AppendState` inlined into it). Named `DistanceScanner.ScanNear` own 0.3%, `CollectKeep` own 0.7%. `EmitSnapshotDatagrams` own 17.9% (`Wire.AppendState` inlined). `BuildInterest` own 5.6%.
+
+The first busy bucket (93.45–95.98 s, 2.5 s, not one tick) is where CPU went from ~1100% to 1495% and the log went late 8→321, step p99 61→72. Worker time rose from 4.8 to 6.0 cores. `BuildNearBanded`'s share fell to 27.0% (its own-time rate rose 13%, the workers rose 25%). `EmitSnapshotDatagrams` stayed 17.1%. `BuildInterest` own rose to 7.5%. The frames that were under 1% in the settled window are the new cost: `GC.AllocateArray` inside `PortBatch.TakeSlot` (pinned MTU buffers crossing a high-water), `Array.Resize` in `EnsureStateCapacity`, `List.AddWithResize` on the visible lists and `EnqueueReliableScratch`, `CompactOutbound`'s `RemoveRange`, and `Wire.WriteStr`. Server `gc_pause_ms` on those seconds is ~27 ms. The tick thread's wait is the `Parallel.For` join plus `Sleep`. About 2.8 of the ~4 extra cores are outside the two worker methods, so this tree does not name the rest of the CPU jump. The kernel is not the new spend. The burst is capacity growth as the crowd arrives.
+
 ## Next phase
 
 12 000 misses when the crowd reaches ~1.86e7 pairs. Interest is still the base. Step p50 stays near 29 while the tail crosses 50 ms and lateness compounds. The per-port chain is no longer the tail. Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0.
@@ -272,9 +276,13 @@ uses one SIMD scanner (AVX-512, else AVX2, else SSE, else scalar). This laptop
 is AVX2. Keep it. A start-at-10 000 cliff failed its 11 000 step (bot tick
 185/213) on a different hotspot minute than the full ramp. Settled pairs
 1.15e7–1.30e7 with late 0: cell CPU p50 32→25, interest p99 28→21, step p99
-47→40. Far p99 stayed ~158. The next lever is encode each player's STATE once
-per tick and copy it. Do not treat that cliff's pack p99 97 or slot_replace
-96 as the steady pipe; they appear when the failed step falls over.
+47→40. Far p99 stayed ~158. A Timeline of this build shows the AVX2 kernel
+inlined into BuildNearBanded (own ~30% of worker Running while late is 0).
+On the first busy bucket that share fell, and the new frames were high-water
+allocates: TakeSlot pinned buffers, EnsureStateCapacity, visible-list and
+reliable-list growth, CompactOutbound. The next lever is encode each player's
+STATE once per tick and copy it. Do not treat that cliff's pack p99 97 or
+slot_replace 96 as the steady pipe; they appear when the failed step falls over.
 
 Do not put the full held walk back on close. Do not partition pack below a port.
 Do not retry a per-id distance list, a keep-radius cell shell, or another
