@@ -211,10 +211,11 @@ func New(cfg Config) (*Server, error) {
 			s.closeSockets()
 			return nil, fmt.Errorf("net: bind %s: %w", addr, err)
 		}
-		// The benchmark box allows 16 MB per direction. Ask for 4 MB so a
-		// whole tick burst fits without dropping; ignore a lower local limit.
+		// The benchmark box allows 16 MB per direction. Ask for 4 MB read so a
+		// whole tick burst fits without dropping, and keep the write buffer at
+		// 1 MB so kernel queueing stays bounded; ignore a lower local limit.
 		_ = conn.SetReadBuffer(4 << 20)
-		_ = conn.SetWriteBuffer(4 << 20)
+		_ = conn.SetWriteBuffer(1 << 20)
 		tuneSocket(conn)
 		sock := &socket{
 			server: s,
