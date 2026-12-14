@@ -19,10 +19,10 @@ Ubuntu 26.04 laptop, 16 vCPU, 61 GiB. Not an official `c6in.2xlarge` score. Seed
 
 | Entry | Ramp score | First fail | Half-step |
 |---|---|---|---|
-| FantasyPilotMike | **11 000** | 12 000 (tick p95/p99 1679/1916 ms) | 11 500 FAIL |
+| FantasyPilotMike | **13 000** | 14 000 (tick p95/p99 2001/2001 ms) | 13 500 FAIL |
 | Tidepool | **16 500** | 17 000 (804/888 ms) | 16 500 PASS |
 
-11 000 passes with tick p95 27. 12 000 falls off, and the 11 500 half-step never catches up (tick p95/p99 2001/2001, missed 4.02%). FantasyPilotMike is about 67% of Tidepool on this box. The previous full ramp, before the interest fan-out, scored 9 500.
+13 000 passes with tick p95 22. 14 000 falls off, and the 13 500 half-step never catches up (tick p95/p99 2001/2001, missed 7.42%). FantasyPilotMike is about 79% of Tidepool on this box. The previous full ramp, before the edge position check, scored 11 000. The ramp before the interest fan-out scored 9 500.
 
 ## What the unprofiled counters decided
 
@@ -428,37 +428,55 @@ The interest wall did not move. Held and far sums did: those passes were the ext
 
 On the 12 000 climb, pairs went to ~2.08e7 with `slot_replace` still 0. The first late line was step 22/50, interest 30, pack 14, held 53/122, far 72/135, late 38, state/pairs 0.48. The next was pairs ~1.90e7, step 22/57, interest 33, pack 15, late 121. Late did not stick near 284. The ratio-1 spike and `slot_replace` 144 are that failed step falling over. Do not treat them as the steady pipe. Do not put the per-observer zero back on that 12 000.
 
+## Edge position check (kept)
+
+With nobody closing, the keep-edge walk no longer loads the session row. `DropStamp` already names a closing id, and a legal move cannot carry an edge id into the 50-unit scan before the next stripe. The kept ids are written into the visible list with one count update. A distance past 155 still emits `LEAVE`. A far repay still appends `STATE` for the ids that stay. A tick that is closing someone still uses `LeavesView`. The SIMD scanner, the once-per-tick STATE encode, the one-store stripe bands, the join slack, and the stamp generation stay.
+
+Short cliff, powersave, telemetry on, published binary (`fantasy-pilotmike-edge-*`). Start 10 000, step 500, max 12 000. Bot: **10 000 PASS** (tick p95/p99 37/43), **10 500 PASS** (32/40), **11 000 PASS** (33/48), **11 500 PASS** (24/32), **12 000 PASS** (22/30, input p95 86, visibility 100%). Score line **12 000**, tie-break 100 619 bytes/player/s. 12 000 passed, so this earned `run-ramp.sh fantasy`. The previous cliff's 12 000 was 46/165.
+
+Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7 (n=41), against the stamp-generation cliff:
+
+| | Stamp gen | Edge check |
+|---|---:|---:|
+| step p50 / p99 | 21 / 36 | 20 / 41 |
+| interest wall p99 | 25 | 25 |
+| pack p99 | 6 | 6 |
+| cell CPU p50 | 25 | 24 |
+| held CPU p50 / p99 | 53 / 111 | **26 / 93** |
+| far CPU p50 / p99 | 74 / 146 | 74 / 157 |
+
+Held is the move. The wall at that pair band did not move. Far did not. State/pairs stayed 0.37. `slot_replace` stayed 0.
+
+On the old 12 000 second, pairs ~2.02e7, late stayed 0 (n of late lines at ≥1.9e7 was 0). Step 22/33, interest p99 16, pack 7, held 27/86, far 73/135. The stamp-generation climb there was interest 30 then 33, pack 14 then 15, late 38 then 121.
+
+Full ramp, same governor (`fantasy-pilotmike-edgefull-*`). Score **13 000**, tie-break 106 969 bytes/player/s. 11 000 tick p95/p99 31/49. **12 000 PASS** (28/38, input p95 85, visibility 100%). **13 000 PASS** (22/36, input p95 88, visibility 100%). **14 000 FAIL** (2001/2001, input p95 153, visibility 100%, missed 9.22%, chasers 0%). Half-step **13 500 FAIL** (2001/2001, missed 7.42%, chasers 0%). The half-step is the unrecovered cliff, the same shape as the old 11 500.
+
+Settled seconds on that full ramp, late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7 (n=27), against the stamp-generation cliff:
+
+| | Stamp gen cliff | Edge full ramp |
+|---|---:|---:|
+| step p50 / p99 | 21 / 36 | **20 / 33** |
+| interest wall p99 | 25 | **19** |
+| pack p99 | 6 | 7 |
+| cell CPU p50 | 25 | 23 |
+| held CPU p50 / p99 | 53 / 111 | **24 / 89** |
+| far CPU p50 / p99 | 74 / 146 | **69 / 135** |
+
+The 14 000 climb's first late line was pairs ~2.01e7, step 22/58, interest 30, pack 16, held 30/102, far 82/150, late 7, alloc 115 MB, `slot_replace` 0, state/pairs 0.43. The next was pairs ~2.43e7, step 22/72, interest 40, pack 24, late 275. Late then stuck and the 13 500 window inherited it. The ratio-1 spike and `slot_replace` 199 are that failed step falling over. Do not treat them as the steady pipe. Do not put the session-row check back on the quiet edge.
+
+An earlier second around 1.78e7 allocated 317 MB and went late 42 (interest 29, pack 16). The following window came back to late 0, and 11 000, 12 000, and 13 000 still passed. That alloc is not the 14 000 miss.
+
 ## Next phase
 
-The full-ramp score is still **11 000**. This cliff's first fail is still 12 000 (bot tick p95/p99 46/165, was 227/329), so do not run `run-ramp.sh fantasy`. The per-observer stamp zero is gone. The dense second got cheaper (interest p99 39 → 30 then 33, pack 16 → 14 then 15, step p99 59 → 50 then 57, late 284 → 121) and still misses the window on p99. Settled 1.22e7–1.32e7 is inside the budget (interest 25, pack 6). Held p50 is 53 and far p99 is 146 there.
+The full-ramp score is **13 000**. 14 000 fails at bot tick p95/p99 2001/2001, and the 13 500 half-step does not recover, so do not run `run-ramp.sh fantasy` again until a short cliff's 14 000 passes. The quiet edge no longer loads the session row. Settled 1.22e7–1.32e7 on the full ramp is inside the budget (interest p99 19, pack 7, held 24/89, far 69/135, late 0). Cell p50 is 23 and held p50 is 24. Cell has not overtaken held.
 
-The 8-core paired cliff was the join-slack binary, source unchanged, not this one. It scored Fantasy **10 500**. 11 000 failed at tick p95/p99 37/170 and 12 000 did not run. Do not treat that pin as a measurement of the stamp-generation build. Tidepool on that pin passed through 12 000. This cliff stops there, so the 16 500 full-ramp score stands.
+The 14 000 second is the budget miss. Interest p99 went 30 then 40, pack 16 then 24, step p50 stayed 22 while p99 went 58 then 72, and late went 7 then 275 and stuck. `slot_replace` stayed 0 until the step fell over. State/pairs was 0.43 then 0.55, not 1.
 
-Do not put `ForceFullHeldWalk` back on close. Do not put the per-observer stamp zero back. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, a FarOwed middle bulk repay copy, a second far-debt sample inside the near walk, or a datagram high-water slack. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack on the 12 000 miss. Do not switch to the reference every-tick 155 scan or per-id far turn unless `Plan.md` changes.
+Do not put `ForceFullHeldWalk` back on close. Do not put the per-observer stamp zero back. Do not put the session-row check back on the quiet edge. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, a FarOwed middle bulk repay copy, a second far-debt sample inside the near walk, or a datagram high-water slack. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack. Do not switch to the reference every-tick 155 scan or per-id far turn unless `Plan.md` changes.
 
-What is left:
+One lever, then the short cliff (12 000 / 500 / max 14 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff's 14 000 passes. Revert if a full ramp's 13 000 fails. A start-at-12 000 cliff is a different hotspot minute than the full ramp.
 
-- **12 000 still fails, on a thinner tail.** p95 is 46. p99 is 165. The dense second's interest wall was 30 then 33 and pack was 14 then 15. Step p50 stayed 22. Late climbed to 121 and did not stick at 284. `slot_replace` stayed 0 until the step fell over.
-- **The steady interest wall is unchanged.** At 1.22e7–1.32e7, interest p99 stayed 25 and pack stayed 6. Held p50 moved 58 → 53 and far p99 moved 157 → 146. That was the zero. Another distance list on the stripe spends the gain that got the short cliff to 11 500.
-- **Do not chase the late tails or the mailbox spike.** Mailbox p99 on the settled 1.3e7 band was 22. The 53 ms mailbox line is the 12 000 step already late.
-
-One lever, then the short cliff (10 000 / 500 / max 12 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff's 12 000 passes. Revert if a full ramp's 11 000 fails. A start-at-10 000 cliff is a different hotspot minute than the full ramp.
-
-Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling (the 3/2 high-water slack already failed), `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
-
-The 8-core paired cliff (powersave, server CPUs 0-7, bot CPUs 8-15, `--threads 8`, Tidepool `--workers 8`) scored Fantasy **10 500**. 11 000 failed at tick p95/p99 37/170 and 12 000 did not run, so do not run `run-ramp.sh fantasy`. Settled pairs 1.22e7–1.32e7 stayed inside the budget (interest p99 22, pack p99 6, late 0). Tidepool passed through 12 000 on that pin. This cliff stops there, so the 16 500 full-ramp score stands, and the next lever still has to face a tick that breaks at 11 000 on eight cores.
-
-Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, a FarOwed middle bulk repay copy, a second far-debt sample inside the near walk, or a datagram high-water slack. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack on the 12 000 miss. Do not switch to the reference every-tick 155 scan or per-id far turn unless `Plan.md` changes.
-
-What is left:
-
-- **The join second is still over the budget after the resize is gone.** Step p50 stayed ~24, interest p99 went to 39, pack p99 to 16, late stuck near 284, and `slot_replace` stayed 0. Pairs spiked to ~2.07e7 and then the window remembered it. Bulk middle repay made that second worse. Paying the leftover alloc as datagram-slot slack also made it worse (bot 595/654, late ~613) even though that second's alloc fell to 14 MB then 12 MB.
-- **The steady pipe is unchanged.** At 1.22e7–1.32e7, interest p99 stayed 25 and far p50 stayed 75. Another distance list on the stripe spends the gain that got the short cliff to 11 500.
-- **Do not chase the late tails or the mailbox spike.** Mailbox p99 on the settled 11 500 band was 17. The 55 ms mailbox line is the 12 000 step already late.
-
-One lever, then the short cliff (10 000 / 500 / max 12 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff's 12 000 passes. Revert if a full ramp's 11 000 fails. A start-at-10 000 cliff is a different hotspot minute than the full ramp.
-
-Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling (the 3/2 high-water slack already failed), `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
+Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
 
 ## New-chat prompt
 
@@ -469,7 +487,7 @@ Logs and the long 2026-12-13 note are in submissions/fantasy-mmo-pilotMike/tmp/p
 Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
 Do not write a new regex for those lines.
 
-Current conclusion: full-ramp score is still 11 000. Keep the SIMD scanner
+Current conclusion: full-ramp score is 13 000. Keep the SIMD scanner
 (AVX-512, else AVX2, else SSE, else scalar; this laptop is AVX2). Keep the
 once-per-tick STATE encode. Keep the stripe hit record: each keep hit is
 stored once, already in near / stamp / middle / edge order, and that order
@@ -480,49 +498,35 @@ most 1 MB of new arrays on a tick whose interest wall is under 28 ms.
 Keep the stamp generation: gen and gen+1 isolate the observer, the next
 observer takes gen+2, and the stamp array is zeroed only when the generation
 would pass int.MaxValue-2. Do not put the per-observer zero or the touched
-list back.
+list back. Keep the quiet edge check: with nobody closing, the edge walk
+reads positions only and writes the kept ids in one count update. A distance
+past 155 still emits LEAVE. A closing tick still uses LeavesView. Do not put
+the session-row check back on that quiet edge.
 
-A start-at-10 000 cliff of the join-slack build scored 11 500. 12 000 failed
-at bot tick p95/p99 227/329. Dropping the per-observer stamp zero on that
-build scored the same 11 500 line. 10 000, 10 500, 11 000, and 11 500 passed.
-12 000 failed at 46/165 (input p95 100, visibility 100%). p95 is back in the
-passing band. p99 still fails. 11 000 did not fail (33/42). Do not full-ramp
-this build. At pairs 1.22e7–1.32e7 with late p99 ≤ 1 (n=59, slot_replace 0):
-interest p99 25, pack 6, cell 25, held 53/111, far 74/146. The wall did not
-move. Held p50 moved 58→53 and far p99 moved 157→146. On the 12 000 climb
-pairs went to ~2.08e7, step was 22/50 then 22/57, interest 30 then 33, pack
-14 then 15, and late went 38 then 121. It did not stick near 284.
-slot_replace stayed 0. The ratio-1 spike and slot_replace 144 are that
-failed step falling over.
+A start-at-10 000 cliff scored 12 000. 10 000, 10 500, 11 000, 11 500,
+and 12 000 passed. 12 000 was bot tick p95/p99 22/30 (input p95 86, visibility
+100%). The previous cliff failed 12 000 at 46/165. At pairs 1.22e7–1.32e7
+with late p99 ≤ 1 (n=41, slot_replace 0): interest p99 25, pack 6, cell 24,
+held 26/93, far 74/157. Held p50 moved 53→26. The wall stayed 25. The 2.02e7
+second stayed late 0, interest 16, pack 7, held 27/86.
 
-A FarOwed middle bulk repay (block-copy into Visible and StateIds when nobody
-is closing) scored the same 11 500 line but made 12 000 worse (647/718) and
-did not move the steady pipe. Reverted. Do not retry that copy.
-
-The reference server scans the keep circle every tick on 25-unit cells, one
-row span at a time, and sends far STATE by observed id `(tick + id) % 4`.
-It builds those bytes in the same fan-out and does not repay a snapshot.
-Plan.md keeps our stripe, our 50-unit grid, and the repay. Re-reading the
-egress claim at the start of each near walk, so a take during the tick skips
-FarOwed, scored the same 11 500 line and made 12 000 worse (332/456). The
-steady pipe stayed interest 25, pack 7, far 77/132. On that 12 000 climb
-state/pairs stayed ~0.42 and late stuck near 418. Reverted. Do not sample
-the claim again inside the near walk, and do not copy the reference schedule
-unless Plan.md changes.
-
-Prepaying the 12 000 second's leftover ~50 MB as pinned datagram slots
-(free batches reserved to 3/2 of the port's datagram high water, at most
-1 MB of new slots when interest was under 28 ms) scored the same 11 500
-line and made 12 000 worse (595/654). That second's alloc fell to 14 MB
-then 12 MB. The slack was paid on the 11 000 climb (109 MB then 97 MB,
-late 81, and 11 000 still passed). On the 12 000 climb interest p99 was
-43, pack p99 was 16, and late stuck near 613. Reverted. Do not retry a
-datagram high-water slack. The leftover alloc is not the budget miss.
-
-An 8-core paired short cliff of the join-slack binary (powersave, server CPUs 0-7, bot CPUs 8-15, bot --threads 8, tidepool --workers 8, source unchanged) scored Fantasy 10 500. 10 000 and 10 500 passed. 11 000 failed at tick p95/p99 37/170. 11 500 and 12 000 did not run. Settled pairs 1.22e7–1.32e7 (n=28, late 0, slot_replace 0): step 24/33, interest p99 22, pack 6, held 36/59, far 53/83. The 1.9e7 climb was empty. Tidepool on the same pin passed 10 000 through 12 000 and scored 12 000, the max of this cliff; its 16-wide full ramp scored 16 500 with a first fail at 17 000. That pin was not re-run on the stamp-generation build. Do not run run-ramp.sh fantasy.
+The full ramp then scored 13 000, tie-break 106 969 bytes/player/s.
+11 000 passed at 31/49. 12 000 passed at 28/38. 13 000 passed at 22/36.
+14 000 failed at 2001/2001 (input p95 153, visibility 100%, missed 9.22%).
+The 13 500 half-step failed at 2001/2001 (missed 7.42%). That half-step is
+the unrecovered cliff. Do not full-ramp again until a short cliff's 14 000
+passes. At pairs 1.22e7–1.32e7 with late p99 ≤ 1 (n=27, slot_replace 0):
+interest p99 19, pack 7, cell 23, held 24/89, far 69/135. On the 14 000
+climb the first late line was pairs ~2.01e7, step 22/58, interest 30, pack 16,
+held 30/102, far 82/150, late 7. The next was pairs ~2.43e7, step 22/72,
+interest 40, pack 24, late 275, and late stuck. slot_replace stayed 0 until
+the step fell over. The ratio-1 spike is that failed step. An earlier 317 MB
+second around 1.78e7 went late 42 and recovered; 11 000 through 13 000
+still passed. That alloc is not the 14 000 miss.
 
 Do not put the full held walk back on close. Do not put the per-observer
-stamp zero back. Do not partition pack below a port.
+stamp zero back. Do not put the session-row check back on the quiet edge.
+Do not partition pack below a port.
 Do not retry a per-id distance list, a keep-radius cell shell, another
 held-id scan of the middle band, a FarOwed middle bulk repay, a second
 far-debt sample inside the near walk, or a datagram high-water slack.
@@ -531,5 +535,5 @@ Do not undo the join slack. Do not widen the far-generation match unless
 state/pairs sits near 1 while slot_replace is still 0. Do not replace the
 scanner until a full ramp says the cell scan grew back. Do not switch to
 the reference every-tick 155 scan or per-id far turn unless Plan.md changes.
-Revert a lever that makes a full ramp's 11 000 fail.
+Revert a lever that makes a full ramp's 13 000 fail.
 ```

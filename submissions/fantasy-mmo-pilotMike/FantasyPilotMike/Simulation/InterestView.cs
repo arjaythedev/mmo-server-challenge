@@ -131,18 +131,26 @@ internal sealed class InterestView
             KeepBand(world, session, scratch, gen, oldSpan.Slice(oldStamp, middle), scan, onlyUnseen: false);
 
         var newCore = scan.Count;
-        for (var i = oldCore; i < oldSpan.Length; i++)
+        // The edge is the only held span a legal move can walk out of before the next stripe.
+        // With nobody closing, that test is positions only: the session row is the same check
+        // DropStamp already covers, and it does not change who leaves.
+        if (world.DropGeneration == 0)
+            KeepEdge(world, session, scratch, gen, oldSpan.Slice(oldCore), scan, sx, sy);
+        else
         {
-            var id = oldSpan[i];
-            if (scratch.Stamp[id] == gen + 1)
-                continue;
-            if (LeavesView(world, id, sx, sy))
-                session.PendingLeaveIds.Add(id);
-            else
+            for (var i = oldCore; i < oldSpan.Length; i++)
             {
-                scan.Add(id);
-                if (session.FarOwed)
-                    AppendState(session, id);
+                var id = oldSpan[i];
+                if (scratch.Stamp[id] == gen + 1)
+                    continue;
+                if (LeavesView(world, id, sx, sy))
+                    session.PendingLeaveIds.Add(id);
+                else
+                {
+                    scan.Add(id);
+                    if (session.FarOwed)
+                        AppendState(session, id);
+                }
             }
         }
 
@@ -311,6 +319,71 @@ internal sealed class InterestView
         }
 
         return scratch.Gen += 2;
+    }
+
+    /// <summary>
+    /// Keep-edge ids, in order. A near-scan hit is already in the new list. Everyone else
+    /// is a position test against 155. Kept ids are written into <paramref name="scan"/>
+    /// in one count update. Closing ids take <see cref="LeavesView"/> instead.
+    /// </summary>
+    private void KeepEdge(
+        World world,
+        SessionRow session,
+        PortScratch scratch,
+        int gen,
+        ReadOnlySpan<uint> edge,
+        List<uint> scan,
+        float sx,
+        float sy)
+    {
+        if (edge.Length == 0)
+            return;
+
+        var start = scan.Count;
+        var room = start + edge.Length;
+        if (scan.Capacity < room)
+            scan.EnsureCapacity(room);
+        CollectionsMarshal.SetCount(scan, room);
+        var dest = CollectionsMarshal.AsSpan(scan).Slice(start);
+        var slots = world.SlotOf;
+        var xs = world.Soa.X;
+        var ys = world.Soa.Y;
+        var stamp = scratch.Stamp;
+        var seen = gen + 1;
+        var owed = session.FarOwed;
+        var n = 0;
+        for (var i = 0; i < edge.Length; i++)
+        {
+            var id = edge[i];
+            if ((uint)id < (uint)stamp.Length && stamp[id] == seen)
+                continue;
+            if ((uint)id >= (uint)slots.Length)
+            {
+                session.PendingLeaveIds.Add(id);
+                continue;
+            }
+
+            var slot = slots[id];
+            if ((uint)slot >= (uint)xs.Length)
+            {
+                session.PendingLeaveIds.Add(id);
+                continue;
+            }
+
+            var dx = xs[slot] - sx;
+            var dy = ys[slot] - sy;
+            if (dx * dx + dy * dy > KeepR2)
+            {
+                session.PendingLeaveIds.Add(id);
+                continue;
+            }
+
+            dest[n++] = id;
+            if (owed)
+                AppendState(session, id);
+        }
+
+        CollectionsMarshal.SetCount(scan, start + n);
     }
 
     /// <summary>
