@@ -16,6 +16,7 @@ public sealed class PortBatchPool
     public const int PreallocatedPerPort = 3;
 
     private readonly Stack<PortBatch>[] _free;
+    private readonly List<PortBatch>[] _batches;
     private readonly ConcurrentStack<PortBatch>[] _released;
     private readonly List<PortBatch>[] _drain;
     private readonly PortBatch?[] _current;
@@ -33,6 +34,7 @@ public sealed class PortBatchPool
     {
         const int ports = ProtocolConstants.PortCount;
         _free = new Stack<PortBatch>[ports];
+        _batches = new List<PortBatch>[ports];
         _released = new ConcurrentStack<PortBatch>[ports];
         _drain = new List<PortBatch>[ports];
         _current = new PortBatch?[ports];
@@ -48,11 +50,16 @@ public sealed class PortBatchPool
         for (var port = 0; port < ports; port++)
         {
             _free[port] = new Stack<PortBatch>(PreallocatedPerPort);
+            _batches[port] = new List<PortBatch>(PreallocatedPerPort);
             _released[port] = new ConcurrentStack<PortBatch>();
             _drain[port] = new List<PortBatch>(PreallocatedPerPort);
             _allocated[port] = PreallocatedPerPort;
             for (var i = 0; i < PreallocatedPerPort; i++)
-                _free[port].Push(new PortBatch(port, this));
+            {
+                var batch = new PortBatch(port, this);
+                _batches[port].Add(batch);
+                _free[port].Push(batch);
+            }
         }
     }
 
@@ -96,6 +103,7 @@ public sealed class PortBatchPool
         {
             _allocated[port]++;
             batch = new PortBatch(port, this);
+            _batches[port].Add(batch);
         }
 
         batch.EnsureReusable();
@@ -186,4 +194,50 @@ public sealed class PortBatchPool
     }
 
     internal void PushReleased(PortBatch batch) => _released[batch.PortIndex].Push(batch);
+
+    internal int BatchCount(int port) => _batches[port].Count;
+
+    internal int BatchSlotCount(int port, int index) => _batches[port][index].SlotCount;
+
+    /// <summary>
+    /// Grow every batch on a port up to the most slots one of them already holds.
+    /// A high-water jump is otherwise paid again when the next batch is packed.
+    /// This does not retain a multiple of that high water. Returns the port cursor
+    /// through <paramref name="portCursor"/> when the budget runs out mid-port.
+    /// </summary>
+    internal void EqualizeSlots(ref int budget, ref int portCursor)
+    {
+        var bytes = ProtocolConstants.DatagramMaxBytes;
+        if (budget < bytes)
+            return;
+
+        var ports = _batches.Length;
+        var start = portCursor;
+        if ((uint)start >= (uint)ports)
+            start = 0;
+        for (var k = 0; k < ports; k++)
+        {
+            var port = start + k;
+            if (port >= ports)
+                port -= ports;
+            var batches = _batches[port];
+            var max = 0;
+            for (var i = 0; i < batches.Count; i++)
+            {
+                var n = batches[i].SlotCount;
+                if (n > max)
+                    max = n;
+            }
+
+            for (var i = 0; i < batches.Count; i++)
+            {
+                if (batches[i].GrowSlots(max, ref budget))
+                    continue;
+                portCursor = port;
+                return;
+            }
+        }
+
+        portCursor = 0;
+    }
 }

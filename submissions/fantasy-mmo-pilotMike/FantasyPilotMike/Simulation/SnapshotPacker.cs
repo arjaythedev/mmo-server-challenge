@@ -276,7 +276,34 @@ internal sealed class SnapshotPacker
         var cap = 16 << b;
         if (cap < length)
             cap = length;
+        // A shorter chunk keeps its own class. Borrowing a 2 048-byte body here would drain the
+        // join reserve on HOTSPOT and REJECT, and the shared-slab retry returned buffers to a
+        // class the next 1 300-byte rent does not look at.
+        if (cap == PortScratch.FullChunkCapacity)
+            scratch.ReliableRentMisses++;
         return new byte[cap];
+    }
+
+    /// <summary>
+    /// Add full-chunk bodies until <paramref name="targetBuffers"/> or <paramref name="budget"/> runs out.
+    /// Returns false when the target is still short. Does not change the bytes a later rent copies.
+    /// </summary>
+    internal bool TopUpReliableReserve(int port, int targetBuffers, ref int budget)
+    {
+        if (targetBuffers <= 0)
+            return true;
+
+        var cap = PortScratch.FullChunkCapacity;
+        var bucket = Scratch[port].Buckets[PortScratch.FullChunkClass];
+        while (bucket.Count < targetBuffers)
+        {
+            if (budget < cap)
+                return false;
+            bucket.Add(new byte[cap]);
+            budget -= cap;
+        }
+
+        return true;
     }
 
     internal void ReturnReliableBody(SessionRow row, byte[] body) =>

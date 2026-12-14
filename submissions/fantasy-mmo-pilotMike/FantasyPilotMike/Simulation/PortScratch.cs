@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Hosting;
 
 namespace FantasyPilotMike.Simulation;
@@ -41,6 +42,9 @@ internal sealed class PortScratch
     public int Records;
     public int MaxNseg;
     public int MaxReliable;
+
+    /// <summary>Full-chunk rents this pack that missed the bucket and allocated. Reset at pack start.</summary>
+    public int ReliableRentMisses;
 
     /// <summary>CPU time inside <c>BuildNearInterest</c> this phase, summed on this scratch.</summary>
     public long NearTicks;
@@ -141,6 +145,7 @@ internal sealed class PortScratch
 
     internal void BeginPackProbe()
     {
+        ReliableRentMisses = 0;
         DgramMax = 0;
         BytesHotCount = 0;
         BytesColdCount = 0;
@@ -245,4 +250,26 @@ internal sealed class PortScratch
 
         return b;
     }
+
+    /// <summary>Byte length of the array <see cref="ReliableClass"/> rents for <paramref name="length"/>.</summary>
+    internal static int CapacityFor(int length)
+    {
+        var cap = 16;
+        var b = 0;
+        while (cap < length && b < ReliableBucketCount - 1)
+        {
+            cap <<= 1;
+            b++;
+        }
+
+        if (cap < length)
+            cap = length;
+        return cap;
+    }
+
+    /// <summary>Bucket for a chunk that fills <see cref="ProtocolConstants.ReliableGroupMaxBytes"/>.</summary>
+    internal static readonly int FullChunkClass = ReliableClass(ProtocolConstants.ReliableGroupMaxBytes);
+
+    /// <summary>Array size of <see cref="FullChunkClass"/>. A 1 300-byte chunk rents this, not a shared slab.</summary>
+    internal static readonly int FullChunkCapacity = CapacityFor(ProtocolConstants.ReliableGroupMaxBytes);
 }

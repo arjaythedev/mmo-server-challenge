@@ -1,4 +1,5 @@
 using System.Net;
+using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Terrain;
 using FantasyPilotMike.Transport;
 
@@ -79,8 +80,34 @@ internal sealed class SessionRow
     /// <summary>
     /// New buffer bytes reserved on one healthy tick. The 12 000 miss doubled crowded lists in the
     /// same second. A megabyte a tick pays that during the previous step.
+    /// Join slack spends this first. Reliable bodies and datagram slots use what is left.
     /// </summary>
     internal const int JoinSlackBudgetBytes = 1024 * 1024;
+
+    /// <summary>
+    /// Longest <c>INFO</c> frame: <c>u16</c> length, opcode, <c>u32</c> id, <c>u8</c> count, 16-byte name.
+    /// </summary>
+    internal const int InfoFrameMaxBytes = 24;
+
+    /// <summary>Players a ramp step adds. A hotspot observer can be told about that whole wave.</summary>
+    internal const int RampJoinPlayers = 500;
+
+    /// <summary>
+    /// Fat seconds in one join before acks return the first wave's bodies.
+    /// The 13 500 cliff allocated on the late-0 second and again on the next.
+    /// </summary>
+    internal const int ReliableReserveWaves = 2;
+
+    /// <summary>
+    /// Free full-size reliable bodies kept per welcomed session.
+    /// One wave is <see cref="RampJoinPlayers"/> max-length <c>INFO</c> frames packed into 1 300-byte chunks.
+    /// </summary>
+    internal const int ReliableReserveChunksPerSession = 20;
+
+    /// <summary>Chunks needed to carry <paramref name="players"/> frames of <paramref name="frameBytes"/>.</summary>
+    internal static int ChunksPerWave(int players, int frameBytes) =>
+        (players * frameBytes + ProtocolConstants.ReliableGroupMaxBytes - 1)
+        / ProtocolConstants.ReliableGroupMaxBytes;
 
     /// <summary>
     /// Bytes of a new buffer that would leave <paramref name="count"/> plus one join of slack.

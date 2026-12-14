@@ -487,13 +487,46 @@ Steady pack did not move. Settled reliable bytes stayed ~17 MB. `INFO` is rare
 
 The 13 500 join, last late-0 second: pairs 1.95e7, step 21/43, interest 26, pack 10, reliable 135 MB, alloc 197 MB, gc 0, `slot_replace` 0, state/pairs 0.41, vis_max 5113. The next second: pairs 2.42e7, step 21/68, interest 39, pack 23, reliable 159 MB, alloc 300 MB, gc 11, late 259. Late then stuck. The full ramp's 14 000 climb was reliable 164 MB, then interest 40, pack 24, late 275. Same avalanche. The cached frame cut the first second's pack relative to that climb (pack 16, and that second was already late 7) and this first second stayed late 0. The density spike still fell over, and alloc was worse (197 then 300, against 115 then 135). Do not retry encoding `INFO` once per player. The bytes still have to be copied into cold reliable bodies. Do not pre-warm those bodies; that is the datagram high-water slack again.
 
+## Failed lever (reverted): shared reliable body
+
+A join's `INFO` is many 1 300-byte reliable chunks, each rented as its own ~2 KB array. When one enqueue split into more than one chunk, consecutive chunks that fit in 32 KB shared one rented buffer. A single chunk kept its own array, so a HOTSPOT frame could still be rewritten in place. The shared array returned to the port pool when the last chunk was acked. The wire bytes stayed the same. Short cliff, powersave, telemetry on, published binary (`fantasy-pilotmike-slab-*`). Start 12 000, step 500, max 14 000. Bot: **12 000 PASS** (tick p95/p99 39/49, input p95 86, visibility 100%), **12 500 PASS** (30/40, input p95 89, visibility 100%), **13 000 FAIL** (548/621, input p95 130, visibility 100%). Score line **12 500**, tie-break 106 887 bytes/player/s. 13 500 and 14 000 did not run. The INFO-cache cliff on this same start passed 13 000 at 20/27. This does not earn `run-ramp.sh fantasy`.
+
+Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.7e7–1.9e7 (n=50): step 22/31, interest p99 16, pack 7, cell 25, held 29/95, far 79/108, reliable ~24 MB, alloc ~3 MB. The steady pipe was inside the budget. Sharing chunks did not change that minute.
+
+The join's first fat second: pairs 1.96e7, step 22/61, interest 23, pack 20, reliable 158 MB, `dgram_rel` 327k, alloc 256 MB, gc 9, late 3, `slot_replace` 0, state/pairs 0.43, vis_max 5084. The next: pairs 2.38e7, step 23/68, interest 33, pack 27, reliable 176 MB, alloc 326 MB, gc 3, late 314, `slot_replace` 4. Late then stuck (524, then 580) and the 13 000 window inherited it. The INFO-cache join was alloc 197 MB then 300 MB, pack 10 then 23, and the first fat second stayed late 0. This first fat second was already late, pack was higher, and alloc was higher. Sharing the body did not shrink the cold copy. Do not retry a shared buffer across reliable chunks.
+
+## Burst reserve (kept)
+
+The join's explosive alloc is two buffers. A full `INFO` chunk is a fresh `byte[2048]` when that bucket is empty (197 MB then 300 MB on the INFO-cache cliff, 115 MB on the full ramp's first late second). The pinned 1 400-byte slots are the smaller second payment: each of the three batches grows on its own first use (51 MB then 58 MB after join slack).
+
+The shared slab's 500-point drop is a real regression on the same start. 13 000 at 548/621 against the INFO-cache cliff's 20/27, with alloc higher, is wider than run-to-run noise. The slab's arrays come back to a size class the next 1 300-byte rent does not look at. The datagram 3/2 slack kept the 11 500 score line. Its 12 000 tail (595/654 against join slack's 227/329) is a weak revert by itself: stamp generation moved that same fail from 227/329 to 46/165 with the steady pipe almost unchanged. The part that holds is the extra retention. It kept slots no batch had packed, and the 11 000 climb allocated 109 MB then 97 MB while late on the 12 000 climb stuck near 613.
+
+The reserve in the tree spends the same 1 MB join budget, after the lists, on a tick whose interest wall is under 28 ms. A port with at least 256 welcomed sessions fills its 2 048-byte bucket toward 20 bodies per session: one 500-player step of 24-byte `INFO` is 10 chunks, and the cliff's second fat second arrives before those acks return. A full chunk rents that body. A shorter chunk stays on its own class, so a `HOTSPOT` or `REJECT` does not empty the wave. Leftover budget grows the port's other batches up to the most slots one batch already holds. There is no 3/2 multiplier and no shared slab. Wire bytes are unchanged. `BurstReserveTests` covers the budget stops, the short-chunk refusal, the high-water cap, and a 280-player wave that adds full-chunk bodies with zero fresh 2 048-byte rents.
+
+Short cliff, powersave, telemetry on, published binary (`fantasy-pilotmike-burst-*`). Start 12 000, step 500, max 14 000. Bot: **12 000 PASS** (tick p95/p99 41/50), **12 500 PASS** (32/42), **13 000 PASS** (20/27), **13 500 PASS** (17/34, input p95 88, visibility 100%), **14 000 FAIL** (2001/2001, input p95 179, visibility 100%, missed 13.21%, chasers 0%). Score line **13 500**, tie-break 125 078 bytes/player/s. The bot printed no half-step. 14 000 did not pass, so this does not earn `run-ramp.sh fantasy`. The full-ramp score is still **13 000**. The INFO-cache cliff on this same start passed 13 000 at 20/27 and failed 13 500 at 1155/2001. The shared-body cliff failed 13 000 at 548/621. 13 000 did not fail.
+
+Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.7e7–1.9e7 (n=58), against the INFO-cache cliff in that band (n=55):
+
+| | INFO cache | Burst reserve |
+|---|---:|---:|
+| step p50 / p99 | 21 / 33 | 21 / 30 |
+| interest wall p99 | 20 | 18 |
+| pack p99 | 7 | 6 |
+| cell CPU p50 | 26 | 25 |
+| held CPU p50 / p99 | 30 / 96 | 31 / 102 |
+| far CPU p50 / p99 | 80 / 122 | 83 / 124 |
+
+The steady pipe did not move. State/pairs stayed 0.36. `gc_pause_ms` stayed 0. While the crowd was still connecting, alloc sat around 20–40 MB/s, which is the 1 MB budget. The join still allocated. The first fat second was pairs 1.92e7, step 21/53, interest 28, pack 19, reliable 124 MB, alloc 301 MB, gc 8, late 35, `slot_replace` 0. Late peaked at 140 and returned to 0 after 29 seconds (step 22/31, interest 18, pack 6). The next fat second was pairs 2.32e7, alloc 118 MB, reliable 165 MB, interest 37, pack 24, late 225, then 392. Late peaked at 427 and returned to 0 after 33 seconds. Those windows still passed. The reserve did not remove the 301 MB second. It did leave enough slack that those two seconds recovered inside the step.
+
+On the 14 000 climb the server was already settled: pairs 1.86e7–1.95e7, late 0, step 21/28, interest 14–16, pack 6, alloc 6–19 MB (n=31 in the 1.80e7–1.96e7 late-0 band: interest 15, pack 6, cell 26, held 32/104, far 83/118, alloc 0.8 MB). The next second was pairs 1.98e7, step 22/55, interest 34, pack 16, reliable 62 MB, alloc 4 MB, gc 0, late 76, `slot_replace` 0. Late then stuck (184, 298, 388, and on to the 2001 bot window). Mailbox p99 was 41 on that first late second, under a tick, and only later touched 60 while late was already climbing. This miss is interest and pack leaving the budget with the tick thread still near 22 ms p50. It is not an allocation spike. Do not sample it in Rider for this lever: the profiler moves the cliff, and the counters already name the miss. Do not revert the reserve on that 14 000. Do not add another pre-warm to chase it.
+
 ## Next phase
 
-The full-ramp score is **13 000**. A start-at-12 000 cliff also scored **13 000** and failed 13 500, so do not run `run-ramp.sh fantasy` again until a short cliff's 14 000 passes. The quiet edge no longer loads the session row. Settled 1.22e7–1.32e7 on the full ramp is inside the budget (interest p99 19, pack 7, held 24/89, far 69/135, late 0). On the start-at-12 000 cliff, settled 1.7e7–1.9e7 is also inside it (interest 20, pack 7, held 30/96, far 80/122, late 0). Cell p50 is 26 there and held p50 is 30. Cell has not overtaken held.
+The full-ramp score is **13 000**. A start-at-12 000 cliff with the burst reserve scored **13 500** and failed 14 000 at 2001/2001 (missed 13.21%). The same start with the INFO-frame cache scored **13 000** and failed 13 500. The shared-body start scored **12 500**. Both of those levers stay reverted. Do not run `run-ramp.sh fantasy` again until a short cliff's 14 000 passes. The quiet edge no longer loads the session row. Settled 1.22e7–1.32e7 on the full ramp is inside the budget (interest p99 19, pack 7, held 24/89, far 69/135, late 0). On the INFO-cache cliff, settled 1.7e7–1.9e7 is also inside it (interest 20, pack 7, held 30/96, far 80/122, late 0). Cell p50 is 26 there and held p50 is 30. Cell has not overtaken held.
 
-The 14 000 second on the full ramp is a join. Reliable bytes went 18 MB → 164 MB while STATE went 1773 MB → 2062 MB, and pack went 7 → 16. Interest p99 went 30 then 40, pack 16 then 24, step p50 stayed 22 while p99 went 58 then 72, and late went 7 then 275 and stuck. `slot_replace` stayed 0 until the step fell over. State/pairs was 0.43 then 0.55, not 1. The INFO-frame cache's start-at-12 000 cliff failed 13 500 the same way: first second pack 10 and late 0, next second pairs 2.42e7, interest 39, pack 23, late 259. That cache is reverted.
+The 14 000 second on the full ramp is a join. Reliable bytes went 18 MB → 164 MB while STATE went 1773 MB → 2062 MB, and pack went 7 → 16. Interest p99 went 30 then 40, pack 16 then 24, step p50 stayed 22 while p99 went 58 then 72, and late went 7 then 275 and stuck. `slot_replace` stayed 0 until the step fell over. State/pairs was 0.43 then 0.55, not 1. The INFO-frame cache's start-at-12 000 cliff failed 13 500 the same way: first second pack 10 and late 0, next second pairs 2.42e7, interest 39, pack 23, late 259. The shared-body cliff's first fat second was already late 3 at pack 20 and alloc 256 MB, and the next was late 314. Both levers are reverted.
 
-Do not put `ForceFullHeldWalk` back on close. Do not put the per-observer stamp zero back. Do not put the session-row check back on the quiet edge. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, a FarOwed middle bulk repay copy, a second far-debt sample inside the near walk, a datagram high-water slack, or encoding `INFO` once per player. Do not pre-warm the reliable-body buckets. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack. Do not switch to the reference every-tick 155 scan or per-id far turn unless `Plan.md` changes.
+Do not put `ForceFullHeldWalk` back on close. Do not put the per-observer stamp zero back. Do not put the session-row check back on the quiet edge. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, a FarOwed middle bulk repay copy, a second far-debt sample inside the near walk, a 3/2 datagram high-water slack, encoding `INFO` once per player, or a shared buffer across reliable chunks. Keep the burst reserve. The 14 000 miss allocated 4 MB with gc 0 while interest went 14 → 34 and pack 6 → 16. Do not pre-warm further for that second. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack. Do not switch to the reference every-tick 155 scan or per-id far turn unless `Plan.md` changes.
 
 One lever, then the short cliff (12 000 / 500 / max 14 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff's 14 000 passes. Revert if a full ramp's 13 000 fails. A start-at-12 000 cliff is a different hotspot minute than the full ramp.
 
@@ -522,7 +555,23 @@ would pass int.MaxValue-2. Do not put the per-observer zero or the touched
 list back. Keep the quiet edge check: with nobody closing, the edge walk
 reads positions only and writes the kept ids in one count update. A distance
 past 155 still emits LEAVE. A closing tick still uses LeavesView. Do not put
-the session-row check back on that quiet edge.
+the session-row check back on that quiet edge. Keep the burst reserve:
+after the lists, the same 1 MB budget fills the 2 048-byte reliable bucket
+(20 bodies per welcomed session once a port has 256) and then grows the
+port's other batches up to the slot high water already paid. A shorter
+chunk stays on its own class. The start-at-12 000 cliff scored 13 500,
+tie-break 125 078. 12 000 passed at 41/50, 12 500 at 32/42, 13 000 at 20/27,
+13 500 at 17/34 (input p95 88, visibility 100%). 14 000 failed at 2001/2001
+(input p95 179, visibility 100%, missed 13.21%, chasers 0%). No half-step
+was printed. 14 000 did not pass, so the full-ramp score is still 13 000.
+Do not full-ramp until a short cliff's 14 000 passes. The steady 1.7e7–1.9e7
+band (n=58, late 0, slot_replace 0) was interest 18, pack 6, cell 25,
+held 31/102, far 83/124. The join still allocated 301 MB (gc 8, late 35,
+then 140) and recovered in 29 seconds, then 118 MB (late 225, peak 427)
+and recovered in 33 seconds. 13 000 and 13 500 still passed. The 14 000
+climb started settled (interest 15, pack 6, alloc under 1 MB) and the next
+second was alloc 4 MB, gc 0, interest 34, pack 16, late 76, and late stuck.
+Do not sample that second. Do not add another pre-warm for it.
 
 A start-at-10 000 cliff scored 12 000. 10 000, 10 500, 11 000, 11 500,
 and 12 000 passed. 12 000 was bot tick p95/p99 22/30 (input p95 86, visibility
@@ -553,15 +602,28 @@ cell 26, held 30/96, far 80/122. The join's last late-0 second was pairs
 1.95e7, pack 10, reliable 135 MB, alloc 197 MB. The next was pairs 2.42e7,
 interest 39, pack 23, alloc 300 MB, late 259.
 
+A start-at-12 000 cliff that shared one reliable buffer across chunks
+scored 12 500, tie-break 106 887. 12 000 passed at 39/49. 12 500 passed at
+30/40. 13 000 failed at 548/621 (input p95 130, visibility 100%). 13 500
+and 14 000 did not run. The shared body is reverted. Settled 1.7e7–1.9e7,
+late 0 (n=50): interest 16, pack 7, cell 25, held 29/95, far 79/108.
+The first fat second was pairs 1.96e7, pack 20, reliable 158 MB, alloc
+256 MB, late 3. The next was pairs 2.38e7, interest 33, pack 27, alloc
+326 MB, late 314, and late stuck.
+
 Do not put the full held walk back on close. Do not put the per-observer
 stamp zero back. Do not put the session-row check back on the quiet edge.
 Do not partition pack below a port.
 Do not retry a per-id distance list, a keep-radius cell shell, another
 held-id scan of the middle band, a FarOwed middle bulk repay, a second
-far-debt sample inside the near walk, a datagram high-water slack, or
-encoding INFO once per player. The 13 500 join still copied ~135 MB of
-reliable bytes into cold bodies (alloc 197 MB, then 300 MB) and fell over
-the same way. Do not pre-warm those bodies.
+far-debt sample inside the near walk, a 3/2 datagram high-water slack,
+encoding INFO once per player, or a shared buffer across reliable chunks.
+The 13 500 join still copied ~135 MB of reliable bytes into cold bodies
+(alloc 197 MB, then 300 MB). The shared 32 KB slab failed that same
+start's 13 000 at 548/621. That drop is a real regression. The 3/2 slot
+slack kept its score line and retained slots no batch had packed.
+Keep the burst reserve. Its start-at-12 000 cliff is the 13 500 line
+above. The 14 000 miss allocated 4 MB. Do not pre-warm further for it.
 Do not undo the one-store stripe bands.
 Do not undo the join slack. Do not widen the far-generation match unless
 state/pairs sits near 1 while slot_replace is still 0. Do not replace the

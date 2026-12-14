@@ -85,6 +85,9 @@ public sealed class PortBatch
 
     public List<OutboundDatagram> Datagrams { get; } = new(64);
 
+    /// <summary>Retained MTU buffers. <see cref="TakeSlot"/> does not allocate while the cursor is inside this.</summary>
+    internal int SlotCount => _slots.Count;
+
     /// <summary>
     /// Next retained MTU buffer for packing. Grows once to high-water, then 0 alloc.
     /// Slots are allocated on the pinned object heap, so their address never moves and
@@ -93,17 +96,35 @@ public sealed class PortBatch
     /// </summary>
     public unsafe (byte[] Buffer, IntPtr Pinned) TakeSlot()
     {
-        if (_slotCursor < _slots.Count)
+        var buf = _slotCursor < _slots.Count ? _slots[_slotCursor] : AllocateSlot();
+        _slotCursor++;
+        return (buf, (IntPtr)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(buf)));
+    }
+
+    /// <summary>
+    /// Retain slots up to <paramref name="target"/> without moving the take cursor.
+    /// Returns false when the next slot does not fit in <paramref name="budget"/>.
+    /// Never grows past <paramref name="target"/>.
+    /// </summary>
+    internal bool GrowSlots(int target, ref int budget)
+    {
+        var bytes = ProtocolConstants.DatagramMaxBytes;
+        while (_slots.Count < target)
         {
-            var existing = _slots[_slotCursor++];
-            return (existing, (IntPtr)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(existing)));
+            if (budget < bytes)
+                return false;
+            AllocateSlot();
+            budget -= bytes;
         }
 
+        return true;
+    }
+
+    private byte[] AllocateSlot()
+    {
         var buf = GC.AllocateArray<byte>(ProtocolConstants.DatagramMaxBytes, pinned: true);
-        var pinned = (IntPtr)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(buf));
         _slots.Add(buf);
-        _slotCursor++;
-        return (buf, pinned);
+        return buf;
     }
 
     public void Clear()

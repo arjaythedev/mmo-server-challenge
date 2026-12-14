@@ -62,6 +62,12 @@ public sealed class World
     /// <summary>Next session to offer join slack. A full pass wraps to zero.</summary>
     private int _headroomCursor;
 
+    /// <summary>Next port to top up with full-chunk reliable bodies.</summary>
+    private int _reservePortCursor;
+
+    /// <summary>Next port whose batches still need to catch the slot high water.</summary>
+    private int _slotEqualizeCursor;
+
     /// <summary>
     /// Stop reserving once this tick's interest wall is already the slow kind.
     /// Settled interest p99 on the 11 500 band is about 22 ms. The join burst is about 40 ms.
@@ -665,9 +671,9 @@ public sealed class World
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
             Stats.AbsorbProbe(Packer.Scratch[port]);
 
-        // The cohort's first dense second doubles crowded visible lists and state arrays
-        // together. Pay one join of slack on ticks that still have interest budget, so
-        // that second copies into room it already has.
+        // The cohort's first dense second doubles crowded visible lists and then allocates
+        // the reliable bodies and the pinned slots. Pay that on ticks that still have
+        // interest budget, one megabyte at a time, so the dense second rents what it copies.
         var interestMs = Stats.InterestTicks * 1000.0 / Stopwatch.Frequency;
         if (interestMs < JoinSlackMaxInterestMs)
             ReserveJoinSlack();
@@ -679,14 +685,19 @@ public sealed class World
     /// <see cref="SessionRow.JoinSlackBudgetBytes"/> of new arrays. Both swapped
     /// lists and the state-id array share the larger count, because the next tick
     /// writes into the scratch list and a stripe emits the whole set.
+    /// Whatever budget the lists do not spend fills full-chunk reliable bodies,
+    /// then brings the port's other batches up to the slot high water already paid.
     /// </summary>
     private void ReserveJoinSlack()
     {
         var n = Sessions.Count;
-        if (n == 0)
-            return;
-
         var budget = SessionRow.JoinSlackBudgetBytes;
+        if (n == 0)
+        {
+            ReserveBurstCapacity(budget);
+            return;
+        }
+
         var start = _headroomCursor;
         if ((uint)start >= (uint)n)
             start = 0;
@@ -704,11 +715,67 @@ public sealed class World
                 || !SessionRow.TryReserveState(ref row.StateIds, count, ref budget))
             {
                 _headroomCursor = index;
+                ReserveBurstCapacity(budget);
                 return;
             }
         }
 
         _headroomCursor = 0;
+        ReserveBurstCapacity(budget);
+    }
+
+    /// <summary>
+    /// Spend leftover join budget on the two buffers the 13 500 join allocates in one second.
+    /// Full-chunk bodies come first: a 500-player wave of max-length INFO is 10 chunks, and
+    /// the next fat second arrives before those acks return, so each welcomed session keeps
+    /// two waves. Shorter chunks stay on their own size class. Datagram batches then catch
+    /// up to the most slots one batch on that port already holds, not to a multiple of it.
+    /// </summary>
+    private void ReserveBurstCapacity(int budget)
+    {
+        var n = Sessions.Count;
+        Span<int> welcomed = stackalloc int[ProtocolConstants.PortCount];
+        var total = 0;
+        for (var i = 0; i < n; i++)
+        {
+            var row = Sessions[i];
+            if (row.Phase != SessionPhase.Welcomed || row.Closing)
+                continue;
+            welcomed[row.PortIndex]++;
+            total++;
+        }
+
+        if (total >= SessionRow.JoinSlackMinCount)
+            budget = FillReliableReserve(welcomed, budget);
+
+        if (budget >= ProtocolConstants.DatagramMaxBytes)
+            Pool.EqualizeSlots(ref budget, ref _slotEqualizeCursor);
+    }
+
+    private int FillReliableReserve(ReadOnlySpan<int> welcomed, int budget)
+    {
+        var cap = PortScratch.FullChunkCapacity;
+        if (budget < cap)
+            return budget;
+
+        var ports = welcomed.Length;
+        var start = _reservePortCursor;
+        if ((uint)start >= (uint)ports)
+            start = 0;
+        for (var k = 0; k < ports; k++)
+        {
+            var port = start + k;
+            if (port >= ports)
+                port -= ports;
+            var target = welcomed[port] * SessionRow.ReliableReserveChunksPerSession;
+            if (Packer.TopUpReliableReserve(port, target, ref budget))
+                continue;
+            _reservePortCursor = port;
+            return budget;
+        }
+
+        _reservePortCursor = 0;
+        return budget;
     }
 
 
