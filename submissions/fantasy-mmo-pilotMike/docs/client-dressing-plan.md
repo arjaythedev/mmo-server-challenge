@@ -2,7 +2,7 @@
 
 Iterative plan to make the canvas read as a Christmas fantasy fight at **Tidepool-screenshot fidelity**: legible world, tokens that look like adventurers, boss figure when the frame exists. ADR-002 stands: plain ES modules in `web/`, no WebGL, no bundler, no npm on the scoring box. Boss path lists and HUD sizes stay in [`client.md`](client.md) and [`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasGame/docs/KagiPathLists.md). This file is the dressing backlog; it is not a second renderer ADR.
 
-Safe to run in a **separate worktree** while server measure/opt work continues, as long as merges do not draw the boss before the phase-2 gate or add a Node build step.
+Safe to run in a **separate worktree** while server measure/opt work continues, as long as merges do not draw the boss before the phase-2 gate or add a Node build step. The scene an agent screenshots is a client fixture (`?dress=1`), described under **Scene to photograph**. A terrain pass and the challenge’s Rust sample stack do not supply that scene.
 
 ## North star
 
@@ -88,20 +88,99 @@ Packing, Aseprite subscriptions, Rive/Spine, and asset MCPs stay off this plan u
 | Commit small PNGs only after E proves them | Draw boss before the frame gate |
 | Rebase often on the measure branch | Reopen height tiers unless sprites are chosen |
 
+## Scene to photograph
+
+Tokens on screen come from `STATE` rows in `ents` (and `me`). The draw loop paints them only after `me.id` is set, and `#join` covers the canvas until then. The fixture writes those same fields and skips the socket.
+
+`?dress=1` on `web/app.js`:
+
+- Hide `#join`. Do not open a WebSocket.
+- Set `me.id`, a name, a position near the camera, and a heading. Camera already follows `me` when `id` is set.
+- Put about 40 other actors in `ents` with `id`, `x`, `y`, `rx`, `ry`, `hx`, `hy`, `name`. Cluster them within a short walk of `me`, with mixed headings and a few shared `ry` values so the sort still matters. Leave `me` out of `ents`.
+- Set `hotspot` to `{ x, y, r: 200, tick: 0 }` on that same cluster (`P.HOTSPOT_R` is 200).
+- Keep the flag off the join path. A normal load still waits for the bridge.
+
+Serve the folder with any static file server (`python3 -m http.server` from `web/`). ES modules need HTTP. Open `http://127.0.0.1:<port>/?dress=1`.
+
+That page is the screenshot for every dressing slice. The IDE browser’s screenshot is the confirmation image. `window.__fpm` stays the state handle. No Playwright, no canvas package, no asset MCP. Nothing new is installed for pictures.
+
+### Why this scene, and what the other options are for
+
+| Option | Use it for |
+|---|---|
+| `?dress=1` in `web/app.js` | Every dressing screenshot. Fixed crowd, fixed headings, reload in a second. No UDP port. |
+| This entry’s server + `tide-bridge` + optional `tide-bot` | One live pass after the fixture looks right: move, free vs locked, hotspot, USE, toast. A real chaser pile only if you stand on the ring. |
+| `scripts/dev.sh` (`tide-server`, `tide-bot`, bridge default `--web web`) | The Tidepool reference game. Its client is `web/` at the repo root (boats and fish). It does not dress this canvas. |
+| `terrain.txt` / [`terrain-world-plan.md`](terrain-world-plan.md) | Walkability and, later, the B2 ground tint. The map does not load characters. Spawn stays uniform (Q7). Map redesign stays outside this window. |
+
+A bot process fills the viewport only at the hotspot. Spawn is uniform on `[0, 10000]²`. Keep-visible is 155, so a player standing at random sees under one peer per thousand bots. About 40% of bots chase; the pile is whoever reached the radius-200 ring, and it moves. That needs a game server, a bot process of at least 65 seconds, and a UDP port. The measure lane uses this entry’s server. The fixture is the drawing loop. The bot pile is the optional live check that the same `drawActor` still reads when the rows come from `STATE`.
+
+Do not add server-side mannequins. ADR-011 is one boss and no other NPCs. The fixture never leaves the browser.
+
+## Work split
+
+Three lanes. Dressing does not pick up the other two’s files.
+
+| Lane | Worktree | Touches | Waits on |
+|---|---|---|---|
+| Measure / boss bytes | Current server branch | C# under `FantasyPilotMike/`, `docs/phase-2.md` | Histograms, then the Dec 17 boss ADR |
+| Dressing | Separate branch, rebased onto the measure branch | `web/*.js`, `web/style.css`, `web/index.html`, this file | Boss draw (D) waits on the frame. C1 and C3 wait with it |
+| Terrain map | Later, after a score is locked | `terrain.txt`, terrain generator | [`terrain-world-plan.md`](terrain-world-plan.md). Not a source of tokens |
+
+One plan-mode session per slice, then implement that plan on the dressing worktree. Slice 1 includes the fixture; later slices reuse it.
+
+| Slice | Steps | Screenshot shows |
+|---|---|---|
+| 1. Token v1 | `?dress=1`, then A2–A4 | Cloaks, heads, local hat, names, crowd at zoom 2.4 |
+| 2. Winter clear + hotspot glow | B1, B3, B4 | Snow ground, warmer ring, one glow |
+| 3. Terrain tint | B2 from the current density square | Free interior vs locked cells. No new map |
+| 4. Snow | B5, cap chosen in that plan | Two particle layers, still cheap |
+| 5. USE flourish | C1 | After the boss frame, or with it |
+| 6. Boss | D1–D4 | After the frame is on the unreliable tail |
+
+## Setup
+
+Read `AGENTS.md`, this file, and `docs/client.md` before editing. `Plan.md` wins if a drawing idea disagrees with the server.
+
+**Screenshot loop (every slice)**
+
+```bash
+cd submissions/fantasy-mmo-pilotMike/web
+python3 -m http.server 8092
+```
+
+Open `http://127.0.0.1:8092/?dress=1` in the IDE browser and take a screenshot. Zoom is already `2.4`. Local color `#f0a060`, others `#7ec8e3`, hat `#8e1b1b`.
+
+**Live pass (once the screenshot looks right)**
+
+The launch profile binds `PORT=7200`. If the measure server already holds 7200, do not start a second process on it. Either skip the live pass or bind another port with `--no-launch-profile` (`dotnet run` would otherwise keep the profile’s 7200). Point `tide-bridge` at this entry’s `web/`, not the repo-root Tidepool client. On macOS, 7000 is AirPlay.
+
+```bash
+# repo root; server already listening on PORT
+TIDE_SERVER=127.0.0.1:7200 ./target/release/tide-bridge \
+  --listen 127.0.0.1:8091 \
+  --web submissions/fantasy-mmo-pilotMike/web \
+  --data submissions/fantasy-mmo-pilotMike/data
+```
+
+Optional crowd, same port and `HOTSPOT_SEED` as that server, then stand on the ring:
+
+```bash
+./target/release/tide-bot --port 7200 --seed 1 --transport udp \
+  --terrain submissions/fantasy-mmo-pilotMike/terrain.txt \
+  --mode hold --count 40 --secs 90 --warmup instant
+```
+
+Build `tide-bridge` / `tide-bot` from this challenge repo when the binaries are missing (`cargo build --release -p tide-bridge -p tide-bot`). Do not run `scripts/dev.sh` for this lane.
+
 ## Suggested iteration slices
 
-Each slice should be one PR-sized change, screenshotable:
-
-1. **Token v1** — A2–A4  
-2. **Winter clear + hotspot glow** — B1, B3, B4  
-3. **Terrain tint** — B2 (hook to map legend when ready)  
-4. **Snow** — B5  
-5. **USE flourish** — C1 (can wait for frame)  
-6. **Boss** — D1–D4 after gate  
+Each slice should be one PR-sized change, screenshotable. The table under **Work split** is the order. Slice 1 builds `?dress=1` before the cloak.
 
 ## Validation
 
-- Manual: join via bridge, move through free vs locked, stand on hotspot, USE, watch toast.
+- Screenshot: `?dress=1` at zoom 2.4. Crowd still reads, local player is obvious, names sit no worse than the circle baseline.
+- Live, after that shot: join via the bridge, move through free vs locked, stand on the hotspot, USE, watch the toast.
 - Perf: dressing must not tank the browser with thousands of peers — prefer shared path styles, capped particles, no per-entity Image decode.
 - Review: `ChristmasGame/Plan.md` pass/fail table — zero extra entities, no WebGL, no shops.
 
@@ -111,3 +190,39 @@ Each slice should be one PR-sized change, screenshotable:
 - World reads winter fantasy without a sprite atlas.
 - Boss draw checklist (D) is either waiting on the gate or implemented from paper.
 - No npm toolchain in `build.sh` / scoring path.
+
+## Next work prompt
+
+Plan this slice, then implement it on a dressing worktree. One slice only.
+
+```
+Dress the FantasyPilotMike canvas, slice 1 (token v1) from
+submissions/fantasy-mmo-pilotMike/docs/client-dressing-plan.md.
+
+Read first: AGENTS.md, docs/client-dressing-plan.md (Scene to photograph,
+Work split, Setup), docs/client.md. Plan.md wins over any drawing idea that
+touches the server. ADR-002 stands: plain ES modules in web/, no WebGL, no
+bundler, no package.json.
+
+Work on a separate worktree from the measure branch. Edit web/app.js (and
+web/style.css or web/index.html only if the join overlay needs a class).
+Do not edit C#, terrain.txt, or build.sh. Do not draw the boss. Do not add
+server-side mannequins.
+
+Build ?dress=1 before the new silhouette. It hides #join, does not open a
+WebSocket, sets me (id, name, x/y, rx/ry, heading) so the camera follows,
+puts ~40 other actors in ents (id, x, y, rx, ry, hx, hy, name; me not in
+the map), clusters them within a short walk with mixed headings and a few
+shared ry values, and sets hotspot to that cluster with r = P.HOTSPOT_R
+(200). A normal load with no query flag still shows the join form.
+
+Then A2–A4 in drawActor: cloak triangle behind the body (me #f0a060, others
+#7ec8e3), head disc slightly above center, optional hat triangle #8e1b1b on
+the local player. Keep the body circle, the facing stick, and the ry sort.
+Radii stay 7 (me) and 5.5 (others). Zoom stays 2.4.
+
+Done when a screenshot of http://127.0.0.1:8092/?dress=1 (static server from
+web/, IDE browser) shows a crowd that still reads, an obvious local player,
+and nameplates no worse than the circle baseline. Skip the tide-bridge live
+pass until that shot looks right. Do not run scripts/dev.sh.
+```
