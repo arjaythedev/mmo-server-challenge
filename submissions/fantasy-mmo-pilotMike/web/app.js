@@ -38,6 +38,8 @@ const me = {
 };
 const ents = new Map();
 let hotspot = null; // { x, y, r, tick }
+// Ring skin fade: restart when period floor identity or hotspot position jumps.
+let ringFade = { key: '', start: 0 };
 let balance = 0;
 let moveSeq = 0;
 let useSeq = 0;
@@ -331,6 +333,7 @@ function paintSnow(flakes, rx, ry, fill) {
 
 function drawGround() {
   // B1 + B2: locked cells cooler slate; free layer-0 interior keeps soft snow.
+  // Permanent tint until terrain.txt / biome swap (terrain-plan ring skin).
   ctx.fillStyle = '#9aafc2';
   ctx.fillRect(0, 0, CW, CH);
   const fx = sx(FREE_WORLD0);
@@ -341,6 +344,77 @@ function drawGround() {
   ctx.strokeStyle = 'rgba(196,163,90,0.35)';
   ctx.lineWidth = 2;
   ctx.strokeRect(sx(0), sy(0), P.WORLD_SIZE * zoom, P.WORLD_SIZE * zoom);
+}
+
+// Period floor (terrain-plan ring skin). Position from HOTSPOT; identity from
+// tick / 1200 % 5, Krampus after tick 600 of Santa's period. Not from walk mask.
+const RING_OUTER = P.HOTSPOT_R * 1.5; // chase checkpoint
+const RING_FADE_MS = 1500;
+const PERIOD_FLOOR = [
+  '#c4a574', // Goblin King
+  '#8a8078', // Arakokra
+  '#2a3e4e', // Medusa
+  '#2f6b45', // Tannenbaum
+  '#e0b050', // Santa
+];
+const KRAMPUS_FLOOR = '#2a2420';
+
+function hexRgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+function ringFloorColor(tick) {
+  const period = Math.floor(tick / P.HOTSPOT_PERIOD) % 5;
+  if (period === 4 && tick % P.HOTSPOT_PERIOD >= P.HOTSPOT_PERIOD / 2) {
+    return KRAMPUS_FLOOR;
+  }
+  return PERIOD_FLOOR[period];
+}
+
+function drawRingSkin(now) {
+  if (!hotspot) return;
+  const tick = me.tick || hotspot.tick;
+  const color = ringFloorColor(tick);
+  const key = `${color}@${hotspot.x.toFixed(1)},${hotspot.y.toFixed(1)}`;
+  if (key !== ringFade.key) {
+    ringFade = { key, start: now };
+  }
+  const fade = Math.min(1, Math.max(0, (now - ringFade.start) / RING_FADE_MS));
+  if (fade <= 0) return;
+
+  const x = sx(hotspot.x);
+  const y = sy(hotspot.y);
+  const rInner = P.HOTSPOT_R * zoom;
+  const rOuter = RING_OUTER * zoom;
+
+  ctx.save();
+  ctx.globalAlpha = fade;
+
+  // r ≤ 200: period floor, full strength
+  ctx.beginPath();
+  ctx.arc(x, y, rInner, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+
+  // 200 < r ≤ 300: blend back to permanent biome (already under this layer)
+  const grad = ctx.createRadialGradient(x, y, rInner, x, y, rOuter);
+  grad.addColorStop(0, hexRgba(color, 1));
+  grad.addColorStop(1, hexRgba(color, 0));
+  ctx.beginPath();
+  ctx.arc(x, y, rOuter, 0, Math.PI * 2);
+  ctx.arc(x, y, rInner, 0, Math.PI * 2, true);
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Faint track at the chase checkpoint
+  ctx.beginPath();
+  ctx.arc(x, y, rOuter, 0, Math.PI * 2);
+  ctx.strokeStyle = hexRgba(color, 0.4);
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.restore();
 }
 
 function drawHotspot() {
@@ -446,6 +520,7 @@ function frame(t) {
   for (const e of ents.values()) lerpEntity(e, k);
 
   drawGround();
+  drawRingSkin(t);
   stepSnow(snowFar, dt, t, 18, 12);
   paintSnow(snowFar, 1.05, 1.2, 'rgba(255,255,255,0.82)');
   drawHotspot();
@@ -474,11 +549,15 @@ function frame(t) {
 // Screenshot fixture. Same fields the draw loop already reads; no socket.
 function dressFixture() {
   $('#join').classList.add('hidden');
-  // Sit on the free/locked seam so B2 tint reads at zoom 2.4 (center is all free).
-  const ox = FREE_WORLD0 + 120;
-  const oy = 5000;
+  // Hotspot on free snow. Camera on the r=200 ring so zoom 2.4 frames
+  // period floor inward, the blend, and permanent tint past 300.
+  const hx = FREE_WORLD0 + 400;
+  const hy = 5000;
+  const ox = hx + P.HOTSPOT_R;
+  const oy = hy;
   const face = -Math.PI / 5;
   me.id = 1;
+  me.tick = 0;
   me.name = 'Mara';
   me.x = me.rx = ox;
   me.y = me.ry = oy;
@@ -514,7 +593,9 @@ function dressFixture() {
       hy: Math.sin(heading),
     });
   }
-  hotspot = { x: ox, y: oy, r: P.HOTSPOT_R, tick: 0 };
+  hotspot = { x: hx, y: hy, r: P.HOTSPOT_R, tick: 0 };
+  // Full strength for the dress shot (fade already elapsed).
+  ringFade = { key: `${ringFloorColor(0)}@${hx.toFixed(1)},${hy.toFixed(1)}`, start: performance.now() - RING_FADE_MS };
 }
 
 if (new URLSearchParams(location.search).get('dress') === '1') dressFixture();
