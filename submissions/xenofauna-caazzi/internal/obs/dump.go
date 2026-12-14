@@ -283,6 +283,22 @@ func subHist(a, b Histogram) Histogram {
 	if a.Sum > b.Sum {
 		h.Sum = a.Sum - b.Sum
 	}
+	// The exact maximum of a difference is not recoverable, but the highest
+	// occupied bucket still gives its upper bound, which matches how the
+	// percentiles are reported. The overflow bucket is labelled one
+	// microsecond above the last bound instead of borrowing a cumulative
+	// maximum from another window.
+	for i := len(h.Buckets) - 1; i >= 0; i-- {
+		if h.Buckets[i] == 0 {
+			continue
+		}
+		if i == len(bounds) {
+			h.Max = bounds[len(bounds)-1] + 1
+		} else {
+			h.Max = bounds[i]
+		}
+		break
+	}
 	return h
 }
 
