@@ -84,12 +84,9 @@ type pctTransport struct {
 
 func (t *pctTransport) Session(uint32) *net.Session { return nil }
 
-func (t *pctTransport) SendReliableTo(_ *net.Session, frames []byte) {
-	t.relBytes.Add(int64(len(frames)))
-}
-
-func (t *pctTransport) SendUnreliableTo(_ *net.Session, frames []byte) {
-	t.unrelBytes.Add(int64(len(frames)))
+func (t *pctTransport) SendTick(_ *net.Session, reliable, unreliable []byte) {
+	t.relBytes.Add(int64(len(reliable)))
+	t.unrelBytes.Add(int64(len(unreliable)))
 }
 
 func (t *pctTransport) BeginTick(uint32) {}

@@ -14,21 +14,20 @@
 // tick T it calls, in this order:
 //
 //	s.BeginTick(T)
-//	for every session: s.SendReliable(id, reliableFrames[T])
-//	for every session: s.SendUnreliable(id, stateFrames[T])
-//	for every session: s.SendUnreliable(id, tickEndFrame[T])
+//	for every session: s.SendTick(handle, reliableFrames[T], stateFrames[T]+tickEndFrame[T])
 //	s.EndTick()
 //
-// EndTick packs each session's queued reliable messages and unreliable frames
-// into one or more DATA segments whose header names T, with seg 0..nseg-1, so
-// the client can reassemble the snapshot. Reliable frames are packed before
-// unreliable frames, matching the contract (reliable, STATE, TICK_END).
+// SendTick builds each session's queued reliable messages and unreliable
+// frames directly into one or more DATA datagrams whose header names T, with
+// seg 0..nseg-1, so the client can reassemble the snapshot. Reliable frames
+// precede unreliable frames, matching the contract (reliable, STATE, TICK_END).
+// EndTick commits the staged datagrams in stable per-socket session order.
 //
 // SendReliable may be called outside a tick (for example WELCOME while handling
 // HELLO). Such messages are sent promptly as standalone DATA datagrams that
 // name the last completed tick and carry no unreliable frames, exactly as the
-// contract requires for traffic outside a snapshot. SendUnreliable outside
-// BeginTick/EndTick is ignored: unreliable frames may only travel inside a
+// contract requires for traffic outside a snapshot. Unreliable frames passed to
+// SendTick outside BeginTick/EndTick are ignored: they may only travel inside a
 // snapshot.
 //
 // Retransmits, standalone acks and standalone reliable frames never carry

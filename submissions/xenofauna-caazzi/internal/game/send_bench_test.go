@@ -19,11 +19,9 @@ type discardTransport struct {
 }
 
 func (d *discardTransport) Session(uint32) *net.Session { return nil }
-func (d *discardTransport) SendReliableTo(_ *net.Session, frames []byte) {
-	d.reliableBytes.Add(int64(len(frames)))
-}
-func (d *discardTransport) SendUnreliableTo(_ *net.Session, frames []byte) {
-	d.unreliableBytes.Add(int64(len(frames)))
+func (d *discardTransport) SendTick(_ *net.Session, reliable, unreliable []byte) {
+	d.reliableBytes.Add(int64(len(reliable)))
+	d.unreliableBytes.Add(int64(len(unreliable)))
 }
 func (d *discardTransport) BeginTick(uint32) {}
 func (d *discardTransport) EndTick()         {}

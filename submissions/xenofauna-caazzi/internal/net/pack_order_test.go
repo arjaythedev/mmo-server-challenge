@@ -7,21 +7,19 @@ import (
 )
 
 // TestEndTickStableSocketOrder checks that a socket's datagrams leave in the
-// session append order on every tick, regardless of map order or worker count,
-// and that closing a session does not reshuffle the survivors.
+// session append order on every tick, regardless of map order or how SendTick
+// callers are scheduled, and that closing a session does not reshuffle the
+// survivors.
 func TestEndTickStableSocketOrder(t *testing.T) {
 	s := newTestServer(nil)
-	s.packWorkers = 4
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
 	sock := &socket{server: s, out: make(chan outbound, 128)}
 	s.sockets = []*socket{sock}
-	s.packLists = make([][]*session, 1)
 
 	ids := []uint32{4, 1, 5, 2, 3}
 	sessions := make([]*session, 0, len(ids))
 	for _, id := range ids {
 		sess := newSession(id, testAddr("203.0.113.90", 47000+int(id)), sock, uint64(id), testNow)
-		sess.pendingUnrel = append(sess.pendingUnrel, stateFrame(16)...)
 		s.sessions[id] = sess
 		s.addSessionLocked(sess)
 		sessions = append(sessions, sess)
@@ -44,15 +42,13 @@ func TestEndTickStableSocketOrder(t *testing.T) {
 
 	check := func(want []uint32) {
 		t.Helper()
+		s.BeginTick(9)
 		for _, sess := range sessions {
 			if sess.closed {
 				continue
 			}
-			sess.mu.Lock()
-			sess.pendingUnrel = append(sess.pendingUnrel[:0], stateFrame(16)...)
-			sess.mu.Unlock()
+			s.SendTick(&Session{sess: sess}, nil, stateFrame(16))
 		}
-		s.BeginTick(9)
 		s.EndTick()
 		got := drain()
 		if len(got) != len(want) {

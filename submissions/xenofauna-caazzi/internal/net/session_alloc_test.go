@@ -2,101 +2,111 @@ package net
 
 import (
 	"testing"
+	"time"
 
 	"xenofauna/internal/obs"
 	"xenofauna/internal/proto"
 )
 
-func newPoolTestSession(tb testing.TB, id uint32) (*session, *Server) {
+func newPoolTestServer(tb testing.TB) (*Server, *session, *socket) {
 	tb.Helper()
-	srv := &Server{obs: obs.New(false)}
+	srv := &Server{
+		now:      func() time.Time { return testNow },
+		sessions: make(map[uint32]*session),
+		byAddr:   make(map[string]*session),
+		obs:      obs.New(false),
+	}
 	srv.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: srv}
-	sess := newSession(id, testAddr("203.0.113.70", 45000+int(id)), sock, uint64(id), testNow)
-	return sess, srv
+	sock := &socket{server: srv, out: make(chan outbound, 8)}
+	srv.sockets = []*socket{sock}
+	sess := newSession(1, testAddr("203.0.113.70", 45000), sock, 1, testNow)
+	srv.sessions[sess.id] = sess
+	srv.addSessionLocked(sess)
+	return srv, sess, sock
 }
 
-// TestFlushTickReusesScratch proves the tick packer keeps its segment, body,
-// chunk and outbound buffers between ticks instead of rebuilding them.
-func TestFlushTickReusesScratch(t *testing.T) {
-	sess, srv := newPoolTestSession(t, 1)
+// TestSendTickReusesStaged proves the staged datagram slice keeps its backing
+// storage between ticks instead of being rebuilt from scratch.
+func TestSendTickReusesStaged(t *testing.T) {
+	srv, sess, sock := newPoolTestServer(t)
+	h := &Session{sess: sess}
 	frames := stateFrame(1000)
-	sess.pendingUnrel = append(sess.pendingUnrel, frames...)
 
-	out := sess.flushTick(1, testNow)
-	if len(out) != 1 {
-		t.Fatalf("flushTick emitted %d datagrams, want 1", len(out))
+	run := func(tick uint32) []outbound {
+		srv.BeginTick(tick)
+		srv.SendTick(h, nil, frames)
+		srv.EndTick()
+		var out []outbound
+		for len(sock.out) > 0 {
+			out = append(out, <-sock.out)
+		}
+		return out
 	}
-	bodyPtr := &sess.tickBodies[0][:cap(sess.tickBodies[0])][0]
-	segPtr := &sess.tickSegs[:cap(sess.tickSegs)][0]
-	outPtr := &sess.tickOut[:cap(sess.tickOut)][0]
-	unrelPtr := &sess.pendingUnrel[:cap(sess.pendingUnrel)][0]
+
+	out := run(1)
+	if len(out) != 1 {
+		t.Fatalf("SendTick emitted %d datagrams, want 1", len(out))
+	}
+	stagedPtr := &sess.staged[:cap(sess.staged)][0]
 	for _, d := range out {
 		srv.release(d)
 	}
 
-	sess.pendingUnrel = append(sess.pendingUnrel[:0], frames...)
-	out = sess.flushTick(2, testNow)
+	out = run(2)
 	if len(out) != 1 {
-		t.Fatalf("second flushTick emitted %d datagrams, want 1", len(out))
+		t.Fatalf("second SendTick emitted %d datagrams, want 1", len(out))
 	}
-	if got := &sess.tickBodies[0][:cap(sess.tickBodies[0])][0]; got != bodyPtr {
-		t.Fatal("segment body buffer was reallocated")
-	}
-	if got := &sess.tickSegs[:cap(sess.tickSegs)][0]; got != segPtr {
-		t.Fatal("segment slice was reallocated")
-	}
-	if got := &sess.tickOut[:cap(sess.tickOut)][0]; got != outPtr {
-		t.Fatal("outbound slice was reallocated")
-	}
-	if got := &sess.pendingUnrel[:cap(sess.pendingUnrel)][0]; got != unrelPtr {
-		t.Fatal("unreliable frame buffer was reallocated")
+	if got := &sess.staged[:cap(sess.staged)][0]; got != stagedPtr {
+		t.Fatal("staged outbound slice was reallocated")
 	}
 	for _, d := range out {
 		srv.release(d)
 	}
 }
 
-// TestFlushTickNoAllocs keeps a single-segment tick on the steady-state path.
+// TestSendTickNoAllocs keeps a single-segment tick on the steady-state path.
 // A sync.Pool miss after the test harness GC costs at most one object on the
 // first iteration, so the average stays far below one.
-func TestFlushTickNoAllocs(t *testing.T) {
-	sess, srv := newPoolTestSession(t, 2)
+func TestSendTickNoAllocs(t *testing.T) {
+	srv, sess, sock := newPoolTestServer(t)
+	h := &Session{sess: sess}
 	frames := stateFrame(1000)
-	sess.pendingUnrel = append(sess.pendingUnrel, frames...)
-	for _, d := range sess.flushTick(1, testNow) {
-		srv.release(d)
+	run := func(tick uint32) {
+		srv.BeginTick(tick)
+		srv.SendTick(h, nil, frames)
+		srv.EndTick()
+		for len(sock.out) > 0 {
+			srv.release(<-sock.out)
+		}
 	}
-	sess.pendingUnrel = append(sess.pendingUnrel[:0], frames...)
-	for _, d := range sess.flushTick(2, testNow) {
-		srv.release(d)
-	}
+	run(1)
+	run(2)
 
 	allocs := testing.AllocsPerRun(200, func() {
-		sess.pendingUnrel = append(sess.pendingUnrel[:0], frames...)
-		for _, d := range sess.flushTick(3, testNow) {
-			srv.release(d)
-		}
+		run(3)
 	})
 	if allocs > 0.5 {
-		t.Fatalf("flushTick allocates %.2f objects per call, want ~0", allocs)
+		t.Fatalf("SendTick allocates %.2f objects per tick, want ~0", allocs)
 	}
 }
 
-func BenchmarkFlushTick(b *testing.B) {
-	sess, srv := newPoolTestSession(b, 3)
+func BenchmarkSendTick(b *testing.B) {
+	srv, sess, sock := newPoolTestServer(b)
+	h := &Session{sess: sess}
 	frames := stateFrame(1000)
-	sess.pendingUnrel = append(sess.pendingUnrel, frames...)
-	for _, d := range sess.flushTick(1, testNow) {
-		srv.release(d)
+	run := func(tick uint32) {
+		srv.BeginTick(tick)
+		srv.SendTick(h, nil, frames)
+		srv.EndTick()
+		for len(sock.out) > 0 {
+			srv.release(<-sock.out)
+		}
 	}
+	run(1)
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		sess.pendingUnrel = append(sess.pendingUnrel[:0], frames...)
-		for _, d := range sess.flushTick(uint32(i), testNow) {
-			srv.release(d)
-		}
+		run(uint32(i))
 	}
 }

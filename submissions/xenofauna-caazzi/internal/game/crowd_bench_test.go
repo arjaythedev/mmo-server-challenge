@@ -168,20 +168,15 @@ type crowdTransport struct {
 
 func (t *crowdTransport) Session(uint32) *net.Session { return nil }
 
-func (t *crowdTransport) SendReliableTo(_ *net.Session, frames []byte) {
-	if len(frames) == 0 {
-		return
+func (t *crowdTransport) SendTick(_ *net.Session, reliable, unreliable []byte) {
+	if len(reliable) > 0 {
+		t.relBytes += int64(len(reliable))
+		t.relCalls++
 	}
-	t.relBytes += int64(len(frames))
-	t.relCalls++
-}
-
-func (t *crowdTransport) SendUnreliableTo(_ *net.Session, frames []byte) {
-	if len(frames) == 0 {
-		return
+	if len(unreliable) > 0 {
+		t.unrelBytes += int64(len(unreliable))
+		t.unrelCalls++
 	}
-	t.unrelBytes += int64(len(frames))
-	t.unrelCalls++
 }
 
 func (t *crowdTransport) BeginTick(uint32) {}
@@ -240,28 +235,26 @@ func (m *meterTransport) Session(uint32) *net.Session {
 	return s
 }
 
-func (m *meterTransport) SendReliableTo(sess *net.Session, frames []byte) {
+func (m *meterTransport) SendTick(sess *net.Session, reliable, unreliable []byte) {
 	pm := m.bySess[sess]
-	if pm == nil || len(frames) == 0 {
+	if pm == nil {
 		return
 	}
-	pm.relBytes += int64(len(frames))
-	pm.relCalls++
-}
-
-func (m *meterTransport) SendUnreliableTo(sess *net.Session, frames []byte) {
-	pm := m.bySess[sess]
-	if pm == nil || len(frames) == 0 {
+	if len(reliable) > 0 {
+		pm.relBytes += int64(len(reliable))
+		pm.relCalls++
+	}
+	if len(unreliable) == 0 {
 		return
 	}
-	pm.unrelBytes += int64(len(frames))
+	pm.unrelBytes += int64(len(unreliable))
 	pm.unrelCalls++
 	if pm.cur != nil {
 		for k := range pm.cur {
 			delete(pm.cur, k)
 		}
 	}
-	proto.ForEachFrame(frames, func(op uint8, payload []byte) bool {
+	proto.ForEachFrame(unreliable, func(op uint8, payload []byte) bool {
 		if op != proto.SState || len(payload) < 6 {
 			return true
 		}

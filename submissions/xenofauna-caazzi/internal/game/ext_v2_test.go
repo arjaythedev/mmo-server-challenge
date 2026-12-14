@@ -25,18 +25,15 @@ type fakeTransport struct {
 
 func (f *fakeTransport) Session(uint32) *net.Session { return nil }
 
-func (f *fakeTransport) SendReliableTo(sess *net.Session, frames []byte) {
+func (f *fakeTransport) SendTick(sess *net.Session, reliable, unreliable []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.reliable = append(f.reliable, append([]byte(nil), frames...))
+	f.reliable = append(f.reliable, append([]byte(nil), reliable...))
 	f.relSess = append(f.relSess, sess)
-}
-
-func (f *fakeTransport) SendUnreliableTo(sess *net.Session, frames []byte) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.unreliable = append(f.unreliable, append([]byte(nil), frames...))
-	f.unrelSess = append(f.unrelSess, sess)
+	if unreliable != nil {
+		f.unreliable = append(f.unreliable, append([]byte(nil), unreliable...))
+		f.unrelSess = append(f.unrelSess, sess)
+	}
 }
 
 func (f *fakeTransport) BeginTick(uint32) {}

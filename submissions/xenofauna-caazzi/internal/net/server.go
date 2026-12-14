@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -53,7 +52,7 @@ type Config struct {
 
 // Handler is the engine side of the transport. All methods are called from the
 // socket reader goroutines, never while the transport holds a lock, so they may
-// call back into SendReliable and SendUnreliable.
+// call back into SendReliable.
 type Handler interface {
 	// Join is called when a HELLO frame arrives on an open session. It returns
 	// the player id, the tick to stamp in WELCOME, and the spawn position.
@@ -95,13 +94,6 @@ type Server struct {
 	nextID   uint32
 	sessBuf  []*session
 
-	// packLists holds one stable list per socket for EndTick. Sockets are
-	// processed serially by one worker each, so every datagram a socket
-	// receives keeps the same per-tick order. Both fields are owned by the
-	// EndTick caller under sendMu.
-	packLists [][]*session
-	packSocks []int
-
 	batching  atomic.Bool
 	batchTick atomic.Uint32
 	lastTick  atomic.Uint32
@@ -122,29 +114,10 @@ type Server struct {
 	// the serial WriteToUDP fallback for A/B comparison and debugging.
 	batchSend bool
 
-	// pool recycles DATA datagrams between the packer and the socket writer.
-	// Buffers are capped at DgramMax and owned by the writer until it returns
-	// them, so no pooling happens across a tick boundary.
+	// pool recycles DATA datagrams between the send fan-out and the socket
+	// writer. Buffers are capped at DgramMax and owned by the writer until it
+	// returns them.
 	pool sync.Pool
-
-	// packWorkers shards EndTick across cores. Session state is independent,
-	// so each worker owns a disjoint slice and only the per-session lock is
-	// shared. Set once by New; zero means serial for tests that build a
-	// Server directly.
-	packWorkers int
-}
-
-// defaultPackWorkers mirrors the engine send fan-out: one worker per P, capped
-// at 8 because the official box has 8 vCPUs.
-func defaultPackWorkers() int {
-	n := runtime.GOMAXPROCS(0)
-	if n > 8 {
-		n = 8
-	}
-	if n < 1 {
-		n = 1
-	}
-	return n
 }
 
 // socket owns one bound UDP socket, its writer queue and its reader state.
@@ -185,8 +158,8 @@ type dgramBuf struct {
 }
 
 // Session is an opaque handle to one connected client. Look it up once when a
-// player joins and pass it to SendReliableTo or SendUnreliableTo; the handle
-// avoids the global session map and its mutex on every frame.
+// player joins and pass it to SendTick; the handle avoids the global session
+// map and its mutex on every frame.
 type Session struct {
 	sess *session
 }
@@ -203,13 +176,12 @@ func New(cfg Config) (*Server, error) {
 		cfg.Obs = obs.New(false)
 	}
 	s := &Server{
-		cfg:         cfg,
-		now:         time.Now,
-		obs:         cfg.Obs,
-		sessions:    make(map[uint32]*session),
-		byAddr:      make(map[string]*session),
-		batchSend:   os.Getenv("XF_SEND_BATCH") != "0",
-		packWorkers: defaultPackWorkers(),
+		cfg:       cfg,
+		now:       time.Now,
+		obs:       cfg.Obs,
+		sessions:  make(map[uint32]*session),
+		byAddr:    make(map[string]*session),
+		batchSend: os.Getenv("XF_SEND_BATCH") != "0",
 	}
 	if _, err := rand.Read(s.key[:]); err != nil {
 		return nil, fmt.Errorf("net: cookie key: %w", err)
@@ -247,7 +219,6 @@ func New(cfg Config) (*Server, error) {
 		}
 		s.sockets = append(s.sockets, sock)
 	}
-	s.packLists = make([][]*session, len(s.sockets))
 	return s, nil
 }
 
@@ -573,16 +544,17 @@ func (s *Server) closeAll() {
 	}
 }
 
-// BeginTick starts the snapshot for tick T. Follow it with SendReliable and
-// SendUnreliable calls and finish with EndTick.
+// BeginTick starts the snapshot for tick T. Follow it with one SendTick per
+// session and finish with EndTick.
 func (s *Server) BeginTick(tick uint32) {
 	s.gathering.Store(true)
 	s.batchTick.Store(tick)
 	s.batching.Store(true)
 }
 
-// EndTick packs and sends every session's queued tick traffic and records T as
-// the last completed tick used by standalone traffic.
+// EndTick commits every session's staged tick datagrams in stable per-socket
+// session order and records T as the last completed tick used by standalone
+// traffic.
 func (s *Server) EndTick() {
 	lockStart := time.Now()
 	s.sendMu.Lock()
@@ -598,20 +570,7 @@ func (s *Server) EndTick() {
 	tick := s.batchTick.Load()
 	packStart := time.Now()
 	now := s.now()
-	if len(s.sockets) == 0 {
-		// A server built directly in tests has no bound sockets and no
-		// per-socket lists; fall back to the map snapshot.
-		s.mu.Lock()
-		sessions := s.sessBuf[:0]
-		for _, sess := range s.sessions {
-			sessions = append(sessions, sess)
-		}
-		s.sessBuf = sessions
-		s.mu.Unlock()
-		s.packSessions(tick, now, sessions)
-	} else {
-		s.packBySocket(tick, now)
-	}
+	s.commitTick(now)
 	packUs := time.Since(packStart).Microseconds()
 	s.obs.SetGauge(obs.GaugeSendPackMicros, packUs)
 	s.obs.ObserveSendPack(uint64(packUs))
@@ -627,118 +586,56 @@ func (s *Server) EndTick() {
 	s.lastTick.Store(tick)
 }
 
-// minSessionsPerPackWorker keeps small ticks serial. Spawning a worker costs
-// more than packing a few hundred sessions, so fan out only when each worker
-// has enough work to amortise the wakeup.
-const minSessionsPerPackWorker = 256
-
-// packBySocket packs each socket's sessions serially in stable append order, so
-// a player's position in its socket's tick burst is the same every tick unless
-// the roster changes. Sockets are spread across the pack workers; a socket is
-// never split across workers, because that would reintroduce the per-tick order
-// jitter this path exists to remove.
-func (s *Server) packBySocket(tick uint32, now time.Time) {
-	if len(s.packLists) != len(s.sockets) {
-		s.packLists = make([][]*session, len(s.sockets))
-	}
+// commitTick visits sessions in each socket's stable append order and enqueues
+// the datagrams SendTick already built. Sessions not attached to a bound
+// socket (direct test servers) fall back to the session map.
+func (s *Server) commitTick(now time.Time) {
+	at := now.UnixNano()
 	s.mu.Lock()
-	s.packSocks = s.packSocks[:0]
-	for i, sock := range s.sockets {
-		dst := s.packLists[i][:0]
+	defer s.mu.Unlock()
+	if len(s.sockets) == 0 {
+		for _, sess := range s.sessions {
+			s.commitSession(sess, at)
+		}
+		return
+	}
+	for _, sock := range s.sockets {
 		for _, sess := range sock.sessions {
 			if sess != nil {
-				dst = append(dst, sess)
+				s.commitSession(sess, at)
 			}
 		}
-		s.packLists[i] = dst
-		if len(dst) > 0 {
-			s.packSocks = append(s.packSocks, i)
-		}
 	}
-	s.mu.Unlock()
-
-	socks := s.packSocks
-	workers := s.packWorkers
-	if workers > len(socks) {
-		workers = len(socks)
-	}
-	if workers <= 1 {
-		for _, i := range socks {
-			for _, sess := range s.packLists[i] {
-				s.packSession(sess, tick, now)
-			}
-		}
-		return
-	}
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func(w int) {
-			defer wg.Done()
-			for k := w; k < len(socks); k += workers {
-				for _, sess := range s.packLists[socks[k]] {
-					s.packSession(sess, tick, now)
-				}
-			}
-		}(w)
-	}
-	wg.Wait()
 }
 
-// packSessions flushes every session's tick traffic, sharded across packWorkers.
-// Sessions are independent and each worker takes a disjoint slice, so the only
-// shared state is the per-session lock and the socket writer queue.
-func (s *Server) packSessions(tick uint32, now time.Time, sessions []*session) {
-	workers := s.packWorkers
-	if max := len(sessions) / minSessionsPerPackWorker; workers > max {
-		workers = max
-	}
-	if workers <= 1 {
-		for _, sess := range sessions {
-			s.packSession(sess, tick, now)
-		}
-		return
-	}
-	chunk := (len(sessions) + workers - 1) / workers
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		lo := w * chunk
-		if lo >= len(sessions) {
-			break
-		}
-		hi := lo + chunk
-		if hi > len(sessions) {
-			hi = len(sessions)
-		}
-		wg.Add(1)
-		go func(part []*session) {
-			defer wg.Done()
-			for _, sess := range part {
-				s.packSession(sess, tick, now)
-			}
-		}(sessions[lo:hi])
-	}
-	wg.Wait()
-}
-
-// packSession flushes one session and enqueues its datagrams. The caller holds
-// no session lock; this is safe because a session belongs to exactly one worker
-// per tick.
-func (s *Server) packSession(sess *session, tick uint32, now time.Time) {
+// commitSession enqueues one session's staged datagrams or releases them when
+// the session closed between SendTick and EndTick.
+func (s *Server) commitSession(sess *session, at int64) {
 	sess.mu.Lock()
-	if sess.closed {
+	out := sess.staged
+	if len(out) == 0 {
 		sess.mu.Unlock()
 		return
 	}
-	dgrams := sess.flushTick(tick, now)
+	if sess.closed || sess.sock == nil {
+		for i := range out {
+			s.release(out[i])
+		}
+		clear(out)
+		sess.staged = out[:0]
+		sess.mu.Unlock()
+		return
+	}
+	for i := range out {
+		out[i].at = at
+	}
+	sock := sess.sock
+	for _, d := range out {
+		sock.sendOut(d)
+	}
+	clear(out)
+	sess.staged = out[:0]
 	sess.mu.Unlock()
-	at := now.UnixNano()
-	for i := range dgrams {
-		dgrams[i].at = at
-	}
-	for _, d := range dgrams {
-		sess.sock.sendOut(d)
-	}
 }
 
 // Session returns an opaque handle for id, or nil if the session is gone.
@@ -761,14 +658,6 @@ func (s *Server) SendReliable(session uint32, frames []byte) {
 	s.sendReliable(s.lookup(session), frames)
 }
 
-// SendReliableTo is SendReliable without the global session lookup.
-func (s *Server) SendReliableTo(h *Session, frames []byte) {
-	if h == nil {
-		return
-	}
-	s.sendReliable(h.sess, frames)
-}
-
 func (s *Server) sendReliable(sess *session, frames []byte) {
 	if sess == nil || len(frames) == 0 {
 		return
@@ -783,29 +672,202 @@ func (s *Server) sendReliable(sess *session, frames []byte) {
 	}
 }
 
-// SendUnreliable queues frames for the tick currently open by BeginTick. It is
-// ignored outside a tick because unreliable frames may not travel outside a
-// snapshot.
-func (s *Server) SendUnreliable(session uint32, frames []byte) {
-	if len(frames) == 0 || !s.batching.Load() {
+// SendTick builds and stages one session's final DATA datagrams for the tick
+// opened by BeginTick. It is called at most once per session per tick from the
+// engine send fan-out workers. Reliable messages queued earlier (SendReliable,
+// e.g. WELCOME) come first, then this tick's reliable frame run, then the
+// unreliable frames in their exact order. Every segment of the tick carries the
+// same tick, rel_next, ack and nseg header fields.
+//
+// Outside an open tick it forwards reliable frames to the standalone lane and
+// ignores unreliable frames.
+func (s *Server) SendTick(h *Session, reliable, unreliable []byte) {
+	if h == nil || h.sess == nil {
 		return
 	}
-	s.sendUnreliable(s.lookup(session), frames)
+	sess := h.sess
+	if !s.batching.Load() {
+		if len(reliable) > 0 {
+			s.sendReliable(sess, reliable)
+		}
+		return
+	}
+	var bodies [][]byte
+	if len(reliable) > 0 {
+		bodies = splitReliableFrames(reliable)
+		if len(bodies) > 0 {
+			s.obs.Add(obs.CounterReliableFrames, 1)
+		}
+	}
+	tick := s.batchTick.Load()
+	now := s.now()
+	if s.stageTick(sess, bodies, unreliable, tick, now) {
+		s.closeSession(sess, true)
+	}
 }
 
-// SendUnreliableTo is SendUnreliable without the global session lookup.
-func (s *Server) SendUnreliableTo(h *Session, frames []byte) {
-	if h == nil {
-		return
+// stageTick encodes one session's tick snapshot directly into pooled DATA
+// buffers and leaves them staged for EndTick. It returns true on reliable
+// backlog overflow after releasing every staged buffer; the caller closes the
+// session once mu is unlocked.
+func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte, tick uint32, now time.Time) (overflow bool) {
+	sess.mu.Lock()
+	if sess.closed {
+		sess.mu.Unlock()
+		return false
 	}
-	s.sendUnreliable(h.sess, frames)
+	out := sess.staged[:0]
+	var cur outbound
+	curActive := false
+
+	// Reliable messages queued before this tick (WELCOME and other standalone
+	// producers) keep their sequence order ahead of the tick's reliable run.
+	pending := sess.pendingRel
+	sess.pendingRel = nil
+	for i := range pending {
+		body := pending[i]
+		pending[i] = nil
+		enc := encodedRelLen(body)
+		if enc > maxPayload {
+			sess.backlog -= len(body)
+			continue
+		}
+		if !curActive {
+			cur = s.newTickSegment(sess)
+			curActive = true
+		}
+		if len(cur.data)-proto.DataHdr+enc > maxPayload {
+			out = append(out, cur)
+			cur = s.newTickSegment(sess)
+		}
+		seq := sess.nextSeq
+		sess.nextSeq++
+		cur.data = proto.AppendRel(cur.data, seq, body)
+		n := binary.LittleEndian.Uint16(cur.data[proto.DataHdr-2:]) + 1
+		binary.LittleEndian.PutUint16(cur.data[proto.DataHdr-2:], n)
+		sess.inflight[seq] = &relMessage{seq: seq, body: body, sentAt: now}
+	}
+	sess.pendingRel = pending[:0]
+
+	for _, body := range relBodies {
+		if sess.backlog+len(body) > maxBacklog {
+			if curActive {
+				s.release(cur)
+			}
+			for i := range out {
+				s.release(out[i])
+			}
+			clear(out)
+			sess.staged = out[:0]
+			sess.mu.Unlock()
+			return true
+		}
+		sess.backlog += len(body)
+		enc := encodedRelLen(body)
+		if enc > maxPayload {
+			sess.backlog -= len(body)
+			continue
+		}
+		if !curActive {
+			cur = s.newTickSegment(sess)
+			curActive = true
+		}
+		if len(cur.data)-proto.DataHdr+enc > maxPayload {
+			out = append(out, cur)
+			cur = s.newTickSegment(sess)
+		}
+		seq := sess.nextSeq
+		sess.nextSeq++
+		cur.data = proto.AppendRel(cur.data, seq, body)
+		n := binary.LittleEndian.Uint16(cur.data[proto.DataHdr-2:]) + 1
+		binary.LittleEndian.PutUint16(cur.data[proto.DataHdr-2:], n)
+		sess.inflight[seq] = &relMessage{seq: seq, body: body, sentAt: now}
+	}
+
+	// Unreliable frames follow in their exact order, grouped at frame
+	// boundaries into chunks no larger than one payload budget.
+	start, end, p := 0, 0, 0
+	for {
+		for p+2 <= len(unreliable) {
+			n := int(binary.LittleEndian.Uint16(unreliable[p:]))
+			if n == 0 {
+				break
+			}
+			e := p + 2 + n
+			if e > len(unreliable) {
+				break
+			}
+			if end > start && e-start > maxPayload {
+				break
+			}
+			p = e
+			end = e
+		}
+		if end <= start {
+			break
+		}
+		chunk := unreliable[start:end]
+		if curActive && len(cur.data)-proto.DataHdr+len(chunk) > maxPayload {
+			out = append(out, cur)
+			cur = outbound{}
+			curActive = false
+		}
+		if !curActive {
+			cur = s.newTickSegment(sess)
+			curActive = true
+		}
+		cur.data = append(cur.data, chunk...)
+		start = end
+	}
+
+	if curActive {
+		out = append(out, cur)
+		cur = outbound{}
+		curActive = false
+	}
+	if len(out) == 0 {
+		if !sess.needAck {
+			sess.staged = out[:0]
+			sess.mu.Unlock()
+			return false
+		}
+		out = append(out, s.newTickSegment(sess))
+	}
+	if len(out) > 255 {
+		for i := 255; i < len(out); i++ {
+			s.release(out[i])
+		}
+		out = out[:255]
+	}
+	nseg := uint8(len(out))
+	for i := range out {
+		o := &out[i]
+		nrel := binary.LittleEndian.Uint16(o.data[proto.DataHdr-2:])
+		var hbuf [proto.DataHdr]byte
+		hb, at := proto.AppendDataHeader(hbuf[:0], sess.id, sess.inNext, tick, sess.nextSeq, uint8(i), nseg)
+		proto.SetNRel(hb, at, nrel)
+		copy(o.data[:proto.DataHdr], hb)
+	}
+	sess.needAck = false
+	sess.staged = out
+	sess.mu.Unlock()
+	return false
 }
 
-func (s *Server) sendUnreliable(sess *session, frames []byte) {
-	if sess == nil || len(frames) == 0 || !s.batching.Load() {
-		return
+// newTickSegment acquires one pooled datagram with its DATA header space
+// reserved and the per-segment reliable count cleared.
+func (s *Server) newTickSegment(sess *session) outbound {
+	var buf []byte
+	var ref *dgramBuf
+	if sess.sock != nil && sess.sock.server != nil {
+		ref = sess.sock.server.pool.Get().(*dgramBuf)
+		buf = ref.b[:0]
+	} else {
+		buf = make([]byte, 0, proto.DgramMax)
 	}
-	sess.queueUnreliable(frames)
+	buf = buf[:proto.DataHdr]
+	buf[proto.DataHdr-2], buf[proto.DataHdr-1] = 0, 0
+	return outbound{addr: sess.addr, data: buf, ref: ref}
 }
 
 // CloseSession closes a session, optionally sending BYE first. The Handler.Left

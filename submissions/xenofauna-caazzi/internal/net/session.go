@@ -20,14 +20,6 @@ const (
 	maxBacklog = 512 * 1024
 	// maxInboundBuffer caps buffered out-of-order reliable bytes.
 	maxInboundBuffer = 1 << 20
-	// maxPendingUnrel caps one tick's queued unreliable frames.
-	maxPendingUnrel = 256 * 1024
-	// maxTickBodies bounds per-session segment scratch kept between ticks. A
-	// normal tick emits one datagram; two cover a dense AOI. Extra segments are
-	// allocated for that tick only.
-	maxTickBodies = 2
-	// maxRetainUnrel caps the unreliable frame buffer kept between ticks.
-	maxRetainUnrel = 64 * 1024
 	// rateBytesPerSec and rateDgramsPerSec are the per-player inbound limits.
 	rateBytesPerSec  = 100 * 1024
 	rateDgramsPerSec = 100
@@ -74,15 +66,8 @@ type session struct {
 	inflight   map[uint32]*relMessage
 	backlog    int
 
-	// Unreliable frames waiting for the current tick to close.
-	pendingUnrel []byte
-
-	// Scratch reused by flushTick. A session is flushed by at most one worker
-	// per tick, so mu already covers it.
-	tickSegs   []segment
-	tickBodies [][]byte
-	tickChunks [][]byte
-	tickOut    []outbound
+	// Outbound tick datagrams built by SendTick and committed by EndTick.
+	staged []outbound
 
 	// Rolling one-second inbound limiter.
 	rateStart  time.Time
@@ -121,7 +106,9 @@ func (s *session) timedOut(now time.Time) bool {
 	return !s.closed && now.Sub(s.lastRecv) > sessionTimeout
 }
 
-// markClosed flips the closed flag exactly once.
+// markClosed flips the closed flag exactly once. Tick datagrams staged for
+// the open gather are returned to the server pool, since EndTick will no
+// longer find this session in its indexes.
 func (s *session) markClosed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -129,6 +116,19 @@ func (s *session) markClosed() bool {
 		return false
 	}
 	s.closed = true
+	if len(s.staged) > 0 {
+		if s.sock != nil && s.sock.server != nil {
+			srv := s.sock.server
+			for i := range s.staged {
+				if ref := s.staged[i].ref; ref != nil {
+					ref.b = s.staged[i].data[:0]
+					srv.pool.Put(ref)
+				}
+			}
+		}
+		clear(s.staged)
+		s.staged = s.staged[:0]
+	}
 	return true
 }
 
@@ -155,19 +155,6 @@ func (s *session) queueReliable(bodies [][]byte) (overflow bool) {
 		s.backlog += len(body)
 	}
 	return false
-}
-
-// queueUnreliable appends frames for the tick currently being assembled.
-func (s *session) queueUnreliable(frames []byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || len(frames) == 0 {
-		return
-	}
-	if len(s.pendingUnrel)+len(frames) > maxPendingUnrel {
-		return
-	}
-	s.pendingUnrel = append(s.pendingUnrel, frames...)
 }
 
 // receive updates the session from one valid DATA datagram and returns the
@@ -264,83 +251,6 @@ func (s *session) applyAck(ack uint32) {
 	if s.backlog < 0 {
 		s.backlog = 0
 	}
-}
-
-// flushTick packs the pending reliable messages and the tick's unreliable
-// frames into DATA segments for tick. Caller holds mu. It consumes the pending
-// queues and clears needAck because the header carries the ack.
-func (s *session) flushTick(tick uint32, now time.Time) []outbound {
-	if s.closed {
-		return nil
-	}
-	segs := s.tickSegs[:0]
-	cur := segment{body: s.tickBody(0)}
-	flush := func() {
-		if len(cur.body) > 0 || cur.nrel > 0 {
-			segs = append(segs, cur)
-			cur = segment{body: s.tickBody(len(segs))}
-		}
-	}
-
-	// Reliable messages first: this tick's frames must precede STATE and
-	// TICK_END.
-	for len(s.pendingRel) > 0 {
-		body := s.pendingRel[0]
-		s.pendingRel = s.pendingRel[1:]
-		enc := encodedRelLen(body)
-		if enc > maxPayload {
-			// A single reliable frame run that cannot fit is a protocol
-			// mistake; drop it rather than emit an oversized datagram.
-			s.backlog -= len(body)
-			continue
-		}
-		if len(cur.body)+enc > maxPayload {
-			flush()
-		}
-		seq := s.nextSeq
-		s.nextSeq++
-		cur.body = proto.AppendRel(cur.body, seq, body)
-		cur.nrel++
-		s.inflight[seq] = &relMessage{seq: seq, body: body, sentAt: now}
-	}
-
-	// Then the unreliable frame run, split at frame boundaries. The chunks are
-	// subslices of pendingUnrel, so the pack below copies them once into the
-	// datagram instead of building a second temporary buffer.
-	chunks := splitFrameRunAppend(s.tickChunks[:0], s.pendingUnrel, maxPayload)
-	for _, chunk := range chunks {
-		if len(chunk) == 0 {
-			continue
-		}
-		if len(cur.body)+len(chunk) > maxPayload {
-			flush()
-		}
-		cur.body = append(cur.body, chunk...)
-	}
-	flush()
-	s.tickChunks = chunks[:0]
-	if cap(s.pendingUnrel) > maxRetainUnrel {
-		// Drop both the oversized buffer and the chunk headers that alias it,
-		// so the cap actually bounds retained memory.
-		s.pendingUnrel = nil
-		s.tickChunks = nil
-	} else {
-		s.pendingUnrel = s.pendingUnrel[:0]
-	}
-
-	if len(segs) == 0 {
-		if !s.needAck {
-			s.tickSegs = segs[:0]
-			return nil
-		}
-		segs = append(segs, segment{})
-	}
-	if len(segs) > 255 {
-		segs = segs[:255]
-	}
-	s.needAck = false
-	s.tickSegs = segs[:0]
-	return s.pack(tick, segs)
 }
 
 // hasDueLocked reports whether flushStandalone has work that cannot wait for
@@ -450,32 +360,6 @@ func (s *session) flushStandaloneMode(now time.Time, tick uint32, includePending
 type segment struct {
 	body []byte
 	nrel int
-}
-
-// pack turns segment bodies into complete DATA datagrams for one tick.
-func (s *session) pack(tick uint32, segs []segment) []outbound {
-	nseg := uint8(len(segs))
-	out := s.tickOut[:0]
-	for i, seg := range segs {
-		out = append(out, s.wrap(tick, uint8(i), nseg, uint16(seg.nrel), seg.body))
-	}
-	s.tickOut = out[:0]
-	return out
-}
-
-// tickBody returns a reusable segment body. Bodies beyond maxTickBodies are
-// allocated for this tick only, so pathological segmentation cannot pin
-// unbounded memory per session.
-func (s *session) tickBody(i int) []byte {
-	if i < len(s.tickBodies) {
-		return s.tickBodies[i][:0]
-	}
-	if i < maxTickBodies {
-		b := make([]byte, 0, maxPayload)
-		s.tickBodies = append(s.tickBodies, b)
-		return b
-	}
-	return make([]byte, 0, maxPayload)
 }
 
 // wrap encodes one DATA segment, taking its datagram buffer from the server

@@ -50,8 +50,7 @@ type Config struct {
 // *net.Server implements it; tests substitute a frame recorder.
 type transport interface {
 	Session(id uint32) *net.Session
-	SendReliableTo(sess *net.Session, frames []byte)
-	SendUnreliableTo(sess *net.Session, frames []byte)
+	SendTick(sess *net.Session, reliable, unreliable []byte)
 	BeginTick(tick uint32)
 	EndTick()
 	Run(ctx context.Context) error
@@ -1032,13 +1031,13 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 
 	sc.unrelBuf = proto.AppendTickEnd(sc.unrelBuf, tick, p.MoveSeq, p.X, p.Y, p.Flags, p.Layer)
 
-	e.sendReliable(v.sess, sc.relBuf)
-	e.srv.SendUnreliableTo(v.sess, sc.unrelBuf)
+	e.srv.SendTick(v.sess, sc.relBuf, sc.unrelBuf)
 }
 
-// sendReliable forwards one reliable run to the transport handle.
+// sendReliable forwards one reliable run outside a tick to the transport
+// handle. The transport sends it as a standalone reliable message.
 func (e *Engine) sendReliable(sess *net.Session, frames []byte) {
-	e.srv.SendReliableTo(sess, frames)
+	e.srv.SendTick(sess, frames, nil)
 }
 
 func (e *Engine) appendRecord(sc *viewScratch, tick uint32, rec *[proto.StateRecord]byte) {

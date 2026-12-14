@@ -99,14 +99,12 @@ func TestSendQueueStallKeepsNewestTick(t *testing.T) {
 		sessions[i] = sess
 	}
 
+	frames := stateFrame(16)
+	frames = append(frames, tickEndFrame()...)
 	sendTick := func(tick uint32) {
 		s.BeginTick(tick)
 		for _, sess := range sessions {
-			frames := stateFrame(16)
-			frames = append(frames, tickEndFrame()...)
-			sess.mu.Lock()
-			sess.pendingUnrel = append(sess.pendingUnrel[:0], frames...)
-			sess.mu.Unlock()
+			s.SendTick(&Session{sess: sess}, nil, frames)
 		}
 		s.EndTick()
 	}
