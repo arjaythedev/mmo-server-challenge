@@ -207,7 +207,7 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 | Q3 | Visible-set structure | **Closed.** ADR-009 | — |
 | Q4 | Reliable lane: port Rust or reimplement? | Reimplement from PROTOCOL.md, golden frames beside it | M3 |
 | Q5 | SoA or AoS? | **Closed.** SoA for x, y, dx, dy, layer, flags, sequences. AoS for the cold row (name, endpoint) | — |
-| Q6 | Terrain map? | **Closed at M6.** `terrain.txt`: `free 1`, `hotspot 1`, layer 0 on cells `[160, 240)`, row 239 is `3`, every other cell is `2`. The validator runs before that file is trusted. No file is the open map | — |
+| Q6 | Terrain map? | **Closed.** Scoring `terrain.txt` is the Christmas valley (`CreateValley()`): `free 1`, `hotspot 1`, layer 0 in the basin, north trailhead cells `3`, crag outside locked layer 1 (`2`). Validator runs before the file is trusted. No file is the open map. `CreateDensity()` remains a test fixture only | — |
 | Q7 | Spawn policy | **Keep uniform spawn.** Disc microbench + live pairs track §6; wanderer thinning is not the local ceiling. Towns are scenery after a score is locked (ADR-011) | after a score is locked |
 | Q8 | Web rendering | **Closed at M4.** Canvas, `requestAnimationFrame`, interpolate, camera on the player. Phase 2 does not replace this with WebGL | — |
 | Q9 | Cluster.Sharding as a learning exercise? | No | after the entry is submitted |
@@ -547,11 +547,11 @@ submissions/fantasy-mmo-pilotMike/
   Plan.md
   data/core.json              copied contract
   FantasyPilotMike.slnx
-  terrain.txt                 density map (M6). Copied to the build output
+  terrain.txt                 Christmas valley walk mask. Copied to the build output
   FantasyPilotMike/           console exe, net11.0, server GC
     Program.cs
     Contracts/ProtocolConstants.cs
-    Terrain/                   parser, validator, density generator
+    Terrain/                   parser, validator, CreateValley / CreateDensity
     World/SpatialGrid.cs
     Simulation/World.cs
     Simulation/TickSchedule.cs

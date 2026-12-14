@@ -2,25 +2,19 @@ using FantasyPilotMike.Terrain;
 
 namespace FantasyPilotMikeTests;
 
-/// <summary>Validator accepts the committed density map and rejects each broken rule.</summary>
+/// <summary>Validator accepts CreateDensity fixtures and rejects each broken rule.</summary>
 public sealed class TerrainValidatorTests
 {
     [Test]
-    public void DensityMap_MatchesCommittedFile_AndValidates()
+    public void DensityMap_Validates()
     {
         var map = TerrainMap.CreateDensity();
-        var path = Path.Combine(AppContext.BaseDirectory, "terrain.txt");
-        var text = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
-        Assert.That(text, Is.EqualTo(map.ToFileText()));
-
-        var parsed = TerrainMap.Parse(text);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(TerrainValidator.Validate(parsed), Is.Empty);
-            Assert.That(parsed.FreeMask, Is.EqualTo((byte)1));
-            Assert.That(parsed.HotspotMask, Is.EqualTo((byte)1));
+            Assert.That(TerrainValidator.Validate(map), Is.Empty);
+            Assert.That(map.FreeMask, Is.EqualTo((byte)1));
+            Assert.That(map.HotspotMask, Is.EqualTo((byte)1));
         }
-
     }
 
     [Test]

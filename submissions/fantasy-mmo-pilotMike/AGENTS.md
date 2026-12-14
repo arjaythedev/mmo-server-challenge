@@ -20,7 +20,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 - Visibility uses a 50-unit grid. Every tick walks the 3×3 near window (`SpatialGrid.NearCellRing` is 1) and publishes ids inside 50. The 9×9 window (`CellRing` is 4) runs on the viewer's stripe, `(tick & 3) == (playerId & 3)`, and that is when far `STATE` and far enter go out. A far id already visible stays in the set on other ticks, with no `STATE` and no `LEAVE`, unless the session is closing, the distance is past 155, or that stripe's far `STATE` is still unclaimed. An unclaimed stripe is repaid from the visible set. A held batch does not change which walk runs.
 - Per-port `PortBatchPool`: three preallocated batches, LIFO, and one slot. The clock `Publish`es. A newer publish releases the previous unsent batch without claiming it. Egress takes the slot, claims that generation, sends the batch to completion, and `Release`s. `HandOff` is the fixture take. A batch nobody publishes or hands off is claimed when the next `Acquire` reclaims it. The pool grows only when takes are not released.
 - Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` (Q7).
-- Terrain is a separate 25-unit map in `terrain.txt` (M6). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 on cells `[160, 240)`, north edge `3`, everywhere else locked layer 1 (`2`). No map file means the open world. Layers are not a visibility split.
+- Terrain is a separate 25-unit map in `terrain.txt` (Christmas valley). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 in the basin, north trailhead `3`, crag outside locked layer 1 (`2`). No map file means the open world. Layers are not a visibility split.
 - ADR-011: one boss, position = hotspot, engagement 150, unreliable boss frame for observers within 150, ≤1 KB/tick extra on the worst observer only after histograms. No other NPCs, no WebGL, spawn stays uniform. The histograms exist. The frame is ADR-013. `ChristmasGame/docs/CharacterIdeas.md` is an unreviewed draft, not this decision.
 - ADR-013: `TICK_END` bit 0 is `Engaged` inside 150. `STATE` flags stay 0. `0xA0` `BOSS` is an 11-byte unreliable frame for observers within 150. `0xA1` `CAST` and `0xA2` `PERSONAL` are reserved and not sent. `0xA3–0xAF` must not be sent.
 - ADR-012: an actor is a consistency boundary, not a catalog noun. Ingress and egress stay the only actors. The five hotspot periods are one `BossSim` on `World` plus a static roster, not five entities and not a boss actor. Cluster, a player actor, a zone actor, and per-actor timers are not this entry. `CharacterIdeas.md` and a generic Akka taxonomy are not the actor model. `docs/game-layer-constraints.md` is the constraint note.
@@ -35,8 +35,8 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 | `FantasyPilotMike/Simulation/Movement.cs` | `UnitDir` / `StepPos` (f32, match core.rs) |
 | `FantasyPilotMike/Simulation/TickSchedule.cs` | Absolute 50 ms deadlines. The tick index never skips |
 | `FantasyPilotMike/World/SpatialGrid.cs` | Cell size and the 9×9 window |
-| `FantasyPilotMike/Terrain/` | 25-unit map, validator, density generator |
-| `terrain.txt` | Committed density map. Server loads it; bots get the same file via `--terrain` |
+| `FantasyPilotMike/Terrain/` | 25-unit map, validator, `CreateValley` / `CreateDensity` |
+| `terrain.txt` | Committed valley walk mask. Server loads it; bots get the same file via `--terrain` |
 | `FantasyPilotMike/Transport/PortChannels.cs` | Per-port move lane and reliable lane |
 | `FantasyPilotMike/Transport/PortBatchPool.cs` | Per-port batch checkout and one publish slot. `Publish` from the clock, `Release` after send |
 | `FantasyPilotMike/Contracts/ProtocolConstants.cs` | Frozen numbers |
@@ -87,7 +87,7 @@ ADR-013 is the boss frame. The catalog and the client may be edited on paper in 
 
 Linux CI proof is still open. `docker/rehearse-ci.sh` boots the binary and does not run `tide-bot`. The laptop sequence is `README.md`: `install.sh`, `build.sh`, `run.sh` on port 7000, then `tide-bot --mode check` with `terrain.txt`. Compare with `tide-server` only after `CONFORMANT`. A laptop ramp is not the official score.
 
-**Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`ChristmasGame/docs/terrain-plan.md`](ChristmasGame/docs/terrain-plan.md) is the valley map (generator and candidate files on `feat/terrain`; do not swap `terrain.txt` until its score gate). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) is that gate. Q7 spawn stays uniform.
+**Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`ChristmasGame/docs/terrain-plan.md`](ChristmasGame/docs/terrain-plan.md) is the valley map (scoring `terrain.txt` swapped on `feat/terrain`; ramp deferred). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) points at that gate. Q7 spawn stays uniform.
 
 **Deferred, not M7:** `Plan.md` §14 is a to-do list for a later session. It covers the 11 write-only members the sweep reports, one authoritative metrics flow (three paths exist, and `move_drop` / `pauses` are counted twice), and a metrics best-practice pass. Each item is a decision to record, not work to start. `dotnet run --project tools/WriteOnlyFieldSweep` produces the findings; FPM0001 is not wired into the build.
 An official benchmark is a pull request plus the `benchmark` label, after that check is green. It is not a rewrite of `install.sh`.

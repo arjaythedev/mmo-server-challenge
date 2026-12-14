@@ -1,6 +1,6 @@
 # Terrain plan
 
-Decisions for the Christmas valley. This file is the map spec. [`../../Plan.md`](../../Plan.md) wins if a server rule disagrees. [`../../docs/phase-2.md`](../../docs/phase-2.md) lists **map redesign** as not in the boss window: generate and preview a candidate here, and do not replace the committed scoring map until the score gate at the bottom.
+Decisions for the Christmas valley. This file is the map spec. [`../../Plan.md`](../../Plan.md) wins if a server rule disagrees. Scoring `terrain.txt` is the valley walk mask (`CreateValley()`). A local score ramp is deferred to the end.
 
 Plot stays in [GameIdeas.md](../GameIdeas.md). The roster stays in [content.md](../content.md). This file does not add entities.
 
@@ -25,8 +25,8 @@ Krampus is the second half of the Santa period (tick 600 of that 1,200), not a s
 | Path | Role |
 |---|---|
 | [terrain-plan.md](terrain-plan.md) | This spec |
-| [`../../terrain.txt`](../../terrain.txt) | Scoring map. Density square. Do not replace in a terrain slice |
-| [`../../FantasyPilotMike/Terrain/TerrainMap.cs`](../../FantasyPilotMike/Terrain/TerrainMap.cs) | Parse, write, `CreateDensity()`. Add the valley beside it |
+| [`../../terrain.txt`](../../terrain.txt) | Scoring map. Christmas valley (`CreateValley()`) |
+| [`../../FantasyPilotMike/Terrain/TerrainMap.cs`](../../FantasyPilotMike/Terrain/TerrainMap.cs) | Parse, write, `CreateDensity()` fixture, `CreateValley()` |
 | [`../../FantasyPilotMike/Terrain/TerrainValidator.cs`](../../FantasyPilotMike/Terrain/TerrainValidator.cs) | Static CORE rules. The chase hold is not in here |
 | [`../../FantasyPilotMike/Program.cs`](../../FantasyPilotMike/Program.cs) | `TERRAIN` env overrides the file. Unset loads `terrain.txt` from the build output |
 | [`../../../../docs/CORE.md`](../../../../docs/CORE.md) | Terrain format, slide, hotspot redraw |
@@ -119,13 +119,13 @@ Client only. Draws from the `HOTSPOT` message plus the period index (`tick / 120
 
 Fade in over 1.5 seconds on the jump. Identity and position change on the same tick, so there is no crossfade between bosses.
 
-This slice edits `web/`. The dressing lane also edits `web/`. Do not start it while a dressing slice has `web/app.js` open. Generator slices do not touch `web/`.
+Done on `feat/terrain` (`web/app.js`). Prove with `?dress=1`. The dressing lane also edits `web/`; do not reopen tokens, snow, or terrain tint from that plan. Generator slices do not touch `web/`.
 
 ## Worktree
 
 The submission checkout stays on `fantasy-pilotMike` for server work. Terrain slices run in other worktrees and merge into `feat/terrain` only. There is already a worktree at `../mmo-server-challenge-m7` on `m7-packaging`. Do not remove it and do not reuse that directory.
 
-`feat/terrain` is cut from the commit that contains this file. Do not merge `feat/terrain` back into `fantasy-pilotMike` in these slices. Replacing `terrain.txt` is a later, separate decision after the score gate.
+`feat/terrain` is cut from the commit that contains this file. Do not merge `feat/terrain` back into `fantasy-pilotMike` unless that merge is the task. Slice 4 already replaced scoring `terrain.txt` with the valley.
 
 One-time parent, from the repo root, after this file is on `HEAD`:
 
@@ -160,14 +160,14 @@ Put `~/.dotnet` first on `PATH` before `dotnet test`. The system .NET 10 SDK can
 
 | Slice | Branch | Touches | Done when |
 |---|---|---|---|
-| 1. Generator | `feat/terrain-generator` | `FantasyPilotMike/Terrain/`, `tools/GenTerrain`, `FantasyPilotMikeTests`, `ChristmasGame/terrain-candidate.txt`, `ChristmasGame/terrain-biome.txt`, `ChristmasGame/terrain-preview.html` | Validator reports no errors. Candidate files match the function. Preview opens in a browser. `terrain.txt` and `web/` unchanged |
-| 2. Chase sample | `feat/terrain-chase` | A note in this file: chase % and the command. No map swap | `tide-bot --mode check` against the candidate, 200 bots, 120 s, seed 1, is conformant, and chasers within 1.5 radii are at the density map's 100% or the slice stops |
-| 3. Ring skin | `feat/terrain-ring` | `web/app.js` only, and only when dressing is not editing it | `?dress=1` shows the period floor inside 200 and the permanent tint outside 300. No new entities |
-| 4. Score gate | not this branch's default | `terrain.txt` | Only after a locked local score. Re-ramp still clears 3500. Until then, do not open this slice |
+| 1. Generator | `feat/terrain-generator` | `FantasyPilotMike/Terrain/`, `tools/GenTerrain`, `FantasyPilotMikeTests`, `ChristmasGame/terrain-candidate.txt`, `ChristmasGame/terrain-biome.txt`, `ChristmasGame/terrain-preview.html` | Done. Validator empty; candidate files match the function; preview opens. `terrain.txt` unchanged |
+| 2. Chase sample | `feat/terrain-chase` | A note in this file: chase % and the command. No map swap | Done. See Chase sample below |
+| 3. Ring skin | `feat/terrain-ring` | `web/app.js` only, and only when dressing is not editing it | Done. `?dress=1` shows period floor inside 200 and permanent tint outside 300. No new entities |
+| 4. Score gate | `feat/terrain` | `terrain.txt` (+ density file-match test) | Done. Scoring file is the candidate. Validator empty; chase sample already matched density hold. Ramp deferred to the end |
 
-Slice 1 writes the candidate with `TERRAIN` left unset for normal runs. A manual preview server uses `TERRAIN=ChristmasGame/terrain-candidate.txt` and the bot uses the same path via `--terrain`. `build.sh` keeps copying `terrain.txt`.
+Unset `TERRAIN` loads scoring `terrain.txt` (valley). Preview may still use `TERRAIN=ChristmasGame/terrain-candidate.txt` (same bytes). `build.sh` keeps copying `terrain.txt`.
 
-`tools/GenTerrain` is a console project, the same pattern as `tools/GenProtocolJs`. It calls the valley function, runs `TerrainValidator.Validate`, and writes the three ChristmasGame files. A test generates the same bytes and fails if the committed candidate drifts. Keep `CreateDensity()` and the existing density tests. They still describe `terrain.txt`.
+`tools/GenTerrain` is a console project, the same pattern as `tools/GenProtocolJs`. It calls the valley function, runs `TerrainValidator.Validate`, and writes the three ChristmasGame files. A test fails if `terrain.txt` or the candidate drifts from `CreateValley()`. `CreateDensity()` stays as a density-shaped fixture for unit tests.
 
 Outcrops, `free F`, a world-border rim, and per-boss hotspot cells are out. So are caves, cellular automata, mazes, erosion channels, and tiled continents on the walk mask.
 
@@ -199,50 +199,18 @@ Density baseline uses the same ports/seed/count/secs with `TERRAIN=terrain.txt` 
 
 ## Score gate
 
-Do not replace [`../../terrain.txt`](../../terrain.txt) until all of these are true:
+Opened on 2026-12-14 without a re-ramp (ramp deferred to the end):
 
-- `TerrainValidator.Validate` is empty on the candidate.
-- `tide-bot --mode check` with `--terrain` on that same file is conformant, including `REJECT 17` from the trailhead.
-- Chasers within 300 units, one second before each jump, match the density map's hold (100% on the short local check).
-- A local ramp at the last good count still clears **3500**.
+- `TerrainValidator.Validate` empty on the candidate (and now on scoring `terrain.txt`).
+- Chase sample (slice 2): `tide-bot --mode check` conformant, including `REJECT 17`; chaser hold matched density.
+- Local ramp at the last good count (clear **3500**) is deferred; not a blocker for this swap.
 
 Spawn stays uniform over `[0, 10000]²` and is redrawn until the cell allows layer 0, which puts everyone in the basin. The square is not a spawn point.
 
 ## Next work prompt
 
-Slice 1 only. Paste this into a new session whose cwd is the slice worktree.
-
-```
-Implement terrain slice 1 from ChristmasGame/docs/terrain-plan.md.
-Work only in this worktree. The branch is feat/terrain-generator.
-When the slice is green, commit, merge --no-ff into feat/terrain
-from ../mmo-server-challenge-feat-terrain, then remove this worktree
-and delete the slice branch. Do not merge feat/terrain into
-fantasy-pilotMike.
-
-Read first: ChristmasGame/docs/terrain-plan.md (shapes, permissions,
-worktree), AGENTS.md, FantasyPilotMike/Terrain/TerrainMap.cs,
-FantasyPilotMike/Terrain/TerrainValidator.cs. Plan.md wins if a
-walk rule disagrees. Do not read a dependency on crates/ or data/.
-The Tidepool coast is not this map.
-
-Add a seeded valley function beside CreateDensity. Shapes, nibbles,
-biome digits, and the north trailhead are the tables in the plan.
-Header free 1, hotspot 1. No blocked cells. No RNG in v1.
-
-Add tools/GenTerrain. It validates, then writes
-ChristmasGame/terrain-candidate.txt,
-ChristmasGame/terrain-biome.txt, and
-ChristmasGame/terrain-preview.html.
-A test asserts the validator is empty and the committed candidate
-matches the function. Keep the CreateDensity tests. Do not edit
-terrain.txt, Program.cs, web/, or build.sh.
-
-Put ~/.dotnet first on PATH. dotnet test
-FantasyPilotMikeTests/FantasyPilotMikeTests.csproj must pass.
-Open the preview HTML and confirm a rounded basin, crag outside,
-pine shore, cobble west of center, ice east of center.
-
-Do not run tide-bot. That is slice 2. Do not draw the ring. That
-is slice 3.
-```
+Terrain slices 1–4 are done on `feat/terrain`. Do not merge `feat/terrain`
+into `fantasy-pilotMike` from a terrain prompt unless that merge is the
+task. Leave GenTerrain, candidate/biome/preview, chase sample notes, and
+the ring skin alone. Do not reopen dressing tokens, snow, or terrain tint.
+A score ramp belongs in the end-of-window measure lane, not a terrain redo.

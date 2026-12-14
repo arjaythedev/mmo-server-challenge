@@ -1,8 +1,8 @@
 using System.Text;
 using FantasyPilotMike.Terrain;
 
-// Dev-time only: emit ChristmasGame valley candidate files from CreateValley().
-// Scoring box does not run this — commit the output. Do not replace terrain.txt.
+// Dev-time only: emit ChristmasGame valley candidate/biome/preview from CreateValley().
+// Scoring box does not run this — commit the output. terrain.txt is the same walk mask.
 var root = FindSubmissionRoot();
 var christmas = Path.Combine(root, "ChristmasGame");
 Directory.CreateDirectory(christmas);
