@@ -171,6 +171,32 @@ Slice 1 writes the candidate with `TERRAIN` left unset for normal runs. A manual
 
 Outcrops, `free F`, a world-border rim, and per-boss hotspot cells are out. So are caves, cellular automata, mazes, erosion channels, and tiled continents on the walk mask.
 
+## Chase sample (slice 2)
+
+macOS, `PORT=7100`, `HOTSPOT_SEED=1`, 200 bots, 120 s, 2026-12-14. No map swap.
+
+| Map | Conformant | Within 1.5 radii (per period) | `REJECT 17` |
+|---|---|---|---|
+| Candidate `ChristmasGame/terrain-candidate.txt` | yes | 100%, 99% | PASS (31 probes) |
+| Density `terrain.txt` (baseline) | yes | 99%, 100% | PASS (33 probes) |
+
+Candidate matches the density hold. Commands (server in one shell, bot in another; put `~/.dotnet` first on `PATH`):
+
+```bash
+# server — candidate
+cd submissions/fantasy-mmo-pilotMike
+PORT=7100 HOTSPOT_SEED=1 ASPNETCORE_ENVIRONMENT=Production \
+  TERRAIN="$PWD/ChristmasGame/terrain-candidate.txt" \
+  dotnet run --project FantasyPilotMike/FantasyPilotMike.csproj -c Release --no-launch-profile
+
+# bot — from repo root
+./target/release/tide-bot --port 7100 --seed 1 --transport udp --mode check \
+  --count 200 --secs 120 \
+  --terrain submissions/fantasy-mmo-pilotMike/ChristmasGame/terrain-candidate.txt
+```
+
+Density baseline uses the same ports/seed/count/secs with `TERRAIN=terrain.txt` and `--terrain …/terrain.txt`.
+
 ## Score gate
 
 Do not replace [`../../terrain.txt`](../../terrain.txt) until all of these are true:
