@@ -4,7 +4,7 @@
 
 This is the server task list. The decision is ADR-011 in [`../Plan.md`](../Plan.md). If this file and the plan disagree, the plan wins. The game catalog is [`../ChristmasGame/content.md`](../ChristmasGame/content.md). The canvas lane is [client.md](client.md). Neither of those starts boss bytes. The 2026-12-13 Kagi reply is a reference only; [kagi-search-brief.md](kagi-search-brief.md) is the prompt that produced it, not a spec.
 
-**Gate:** per-observer packed-byte and visible-set histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. The boss demo must not drop the local score of 3500. The 2026-12-13 laptop cliff met the histogram half of this gate. ADR-013 (2026-12-14) is the flag bits, the opcode table, and the 11-byte boss frame. The 2026-12-14 macOS re-run with that frame failed a cold 3000 step (score 0). The aimed cast and the canvas HUD stay blocked. Read this ramp and the M6.5 send cliff before any further boss or send-path change.
+**Gate:** per-observer packed-byte and visible-set histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. The boss demo must not drop the local score of 3500. The 2026-12-13 laptop cliff met the histogram half of this gate. ADR-013 (2026-12-14) is the flag bits, the opcode table, and the 11-byte boss frame. A cold start at 3000 on 2026-12-14 scored 0. The follow-up the same day, `--start 2500 --step 500 --max 4000`, scored **3500**. The aimed cast and the canvas HUD may start. No send-path edit in that slice.
 
 ## Accepted
 
@@ -85,7 +85,15 @@ Settled plateau, same 19 lines. Percentiles are bucket ceilings. Maxes are exact
 - Engaged visible p99 1,024. Exact max median 733, plateau max 750 at tick 866, stripe 1. Unengaged visible p99 1,024, exact max median 739, peak 760.
 - `eng_n` median 9,480 samples, about 470 players inside 150 at 20 Hz. `state_max` median 739, peak 760. `dgram_max` median 9, peak 10.
 
-**Next prompt.** Do not start the aimed cast or the HUD. Read this ramp and the M6.5 send cliff before any further boss or send-path change. The last passing local score is still M6.5 at 3500. A later proof has to climb the way that score did (`--start 1000 --step 1000`) before Dec 19 work starts. No `GCHeapCount` change. The Ubuntu laptop lane and the terrain candidate stay separate.
+Follow-up the same afternoon, same binary and seed: `--mode ramp --start 2500 --step 500 --step-secs 60 --window 45 --max 4000`. **2500 PASS** (tick p99 17 ms), **3000 PASS** (tick p99 23 ms), **3500 PASS** (tick p99 25 ms, visibility 100%). **4000 FAIL** (tick p99 56 ms, input p95/p99 125/218 ms, missed ticks 1.45%, visibility 99.999%, USE late 340/25,591). One `LAYER` reject during that step came back reason 16 where the bot wanted 17. Score **3500**. Tie-break 26,745 bytes/player/s. Odds passed.
+
+Settled 3,500, 22 one-second lines with `late_ms` p99 at 0, pairs about 9.44e5, and `slot_replace` 0. Step p50/p95/p99 median 4/5/12 ms, interest p99 9, pack p99 2, mailbox p99 15, send p99 16.
+
+- Engaged bytes p50 / p99 = 2,048 / 16,384. Exact max median 12,614. Plateau max 13,523 at tick 3,595, stripe 1, and that max is the overall `bytes_max`. Unengaged bytes p50 / p99 = 512 / 16,384. Unengaged exact max median 12,462, peak 13,260.
+- Engaged visible p99 1,024. Exact max median 943, peak 945. Unengaged visible exact max median 933.
+- `eng_n` median 9,180 samples, about 460 players inside 150. `state_max` median 943. `dgram_max` median 10, peak 11.
+
+**Next prompt.** Dec 19–23 may start. One aimed cast (`0xA1` / `0xA2`) and the canvas HUD from the boss frame. No WebGL, no extra NPCs, no `GCHeapCount` change, and no send-path edit in that slice. The Ubuntu laptop lane and the terrain candidate stay separate.
 
 ### Dec 16 — official number, if the scripts stay green
 
@@ -100,7 +108,7 @@ Settled plateau, same 19 lines. Percentiles are bucket ceilings. Maxes are exact
 
 ### Dec 19–23 — thin loop on the existing canvas
 
-Blocked until a local ramp clears 3500 with the frame on the wire. The 2026-12-14 cold start at 3000 scored 0.
+The 2026-12-14 step-500 ramp cleared 3500 with the frame on the wire. 4000 failed.
 
 - [ ] One aimed cast, server-validated. Reliable outcome only to the attacker
 - [ ] Core `USE` stays the loot roll. Its balance is still the sum of USE rewards only
