@@ -2,7 +2,15 @@
 import { C, S, P } from './protocol.js';
 import { W, createSplitter } from './wire.js';
 
-const OUTCOMES = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
+// Gift labels on the six RESULT outcomes (paper 2026-12-13). Toast stays DOM.
+const OUTCOMES = [
+  'Coal in the Toe',
+  'A Satsuma',
+  'Tin of Cocoa',
+  'Frosted Snow Globe',
+  'Reindeer Bell',
+  'The Unopened Gift',
+];
 const PERSONAL = ['Hit', 'Miss', 'Out of range', 'Cast cooling down'];
 const BOSS_NAMES = ['Goblin King', 'Arakokra', 'Medusa', 'Interim', 'Santa', 'Krampus'];
 const REJECT = {
@@ -10,6 +18,15 @@ const REJECT = {
   16: 'Layer not allowed here',
   17: 'Layer locked',
 };
+
+// C1: locked USE box at the local dot only (client.md paper). Do not invent a new HUD box.
+const USE_BOX_BODY_W = 14;
+const USE_BOX_BODY_H = 11;
+const USE_BOX_LID_W = 15;
+const USE_BOX_LID_H = 4;
+const USE_BOX_RIBBON_W = 2;
+const USE_BOX_RIBBON_H = 15;
+const USE_FX_MS = 350;
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#scene');
@@ -53,6 +70,14 @@ let dir = [0, 0];
 const keys = new Set();
 let toastTimer = 0;
 let lastHud = 0;
+/** @type {{ kind: 'result' | 'reject', outcome: number, t0: number } | null} */
+let useFx = null;
+let dressMode = false;
+let dressOutcome = 1;
+
+function startUseFx(kind, outcome) {
+  useFx = { kind, outcome: outcome >>> 0, t0: performance.now() };
+}
 
 /** Aim units: 0 = +x, CCW, full circle = 65536 (ADR-013). */
 function aimOf(dx, dy) {
@@ -171,7 +196,8 @@ function handle(op, r) {
       r.u32();
       const outcome = r.u16();
       balance = r.u64();
-      toast(`Use: ${OUTCOMES[outcome] || outcome} · balance ${balance}`);
+      startUseFx('result', outcome);
+      toast(`${OUTCOMES[outcome] || outcome} · balance ${balance}`);
       break;
     }
     case S.HOTSPOT: {
@@ -200,6 +226,7 @@ function handle(op, r) {
     case S.REJECT: {
       const _rop = r.u8();
       const reason = r.u8();
+      if (reason === 15) startUseFx('reject', 0);
       toast(REJECT[reason] || `Rejected (${reason})`);
       break;
     }
@@ -240,6 +267,15 @@ function updateDir() {
 
 function sendUse() {
   if (!me.id) return;
+  if (dressMode) {
+    // Fixture: cycle outcomes so ?dress=1 can screenshot the flourish without a socket.
+    const outcome = dressOutcome % OUTCOMES.length;
+    dressOutcome += 1;
+    balance += [1, 5, 25, 100, 1000, 10000][outcome] || 1;
+    startUseFx('result', outcome);
+    toast(`${OUTCOMES[outcome]} · balance ${balance}`);
+    return;
+  }
   send(new W(C.USE).u32(++useSeq));
 }
 
@@ -534,6 +570,88 @@ function drawActor(e, isMe) {
   }
 }
 
+/** C1: three-rect gift box at the local player only. Sizes locked; toast stays DOM. */
+function drawUseFx() {
+  if (!useFx || !me.id) return;
+  const elapsed = performance.now() - useFx.t0;
+  if (elapsed >= USE_FX_MS) {
+    useFx = null;
+    return;
+  }
+  const u = elapsed / USE_FX_MS;
+  const x = sx(me.rx);
+  // Sit just above the local silhouette so the locked 14×11 box clears the hat.
+  const y = sy(me.ry) - 28;
+  const reject = useFx.kind === 'reject';
+  const outcome = useFx.outcome;
+  const lidOpen = !reject && outcome !== 5;
+  const shake = reject ? Math.sin(elapsed * 0.09) * 2.2 : 0;
+  const pop = u < 0.12 ? 0.55 + (u / 0.12) * 0.45 : 1;
+  const fade = u > 0.72 ? 1 - (u - 0.72) / 0.28 : 1;
+  const openT = lidOpen ? Math.min(1, Math.max(0, (u - 0.08) / 0.22)) : 0;
+  const lidAng = openT * -0.95;
+
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.translate(x + shake, y);
+  ctx.scale(pop, pop);
+
+  // Body (centred on feet of the box).
+  ctx.fillStyle = '#b02a2a';
+  ctx.fillRect(-USE_BOX_BODY_W / 2, -USE_BOX_BODY_H / 2, USE_BOX_BODY_W, USE_BOX_BODY_H);
+
+  // Vertical ribbon behind the lid hinge.
+  ctx.fillStyle = '#f0c84b';
+  ctx.fillRect(-USE_BOX_RIBBON_W / 2, -USE_BOX_RIBBON_H / 2, USE_BOX_RIBBON_W, USE_BOX_RIBBON_H);
+
+  // Contents after the lid starts to open.
+  if (lidOpen && openT > 0.15) {
+    const rise = (u - 0.2) * 28;
+    if (outcome === 0) {
+      // Coal lump: drop then bounce once.
+      const drop = Math.min(1, Math.max(0, (u - 0.18) / 0.35));
+      const bounce = drop < 0.7 ? drop * 14 : 14 - (drop - 0.7) * 10;
+      ctx.beginPath();
+      ctx.ellipse(0, -USE_BOX_BODY_H / 2 + bounce, 3.2, 2.4, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#1d1a18';
+      ctx.fill();
+    } else {
+      const bits = [
+        { dx: -4, dy: -rise * 0.85, w: 3.5, h: 3.5, c: '#f4f4f4' },
+        { dx: 1, dy: -rise, w: 3, h: 3, c: '#d4a017' },
+        { dx: 4.5, dy: -rise * 0.7, w: 2.8, h: 2.8, c: '#8e1b1b' },
+      ];
+      for (const b of bits) {
+        ctx.fillStyle = b.c;
+        ctx.fillRect(b.dx - b.w / 2, -USE_BOX_BODY_H / 2 + b.dy - b.h / 2, b.w, b.h);
+      }
+    }
+  }
+
+  // Rising name for gifts and the shut mythic (not coal, not reject).
+  if (!reject && outcome !== 0 && u > 0.2) {
+    const name = OUTCOMES[outcome] || '';
+    if (name) {
+      ctx.font = '10px "IBM Plex Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = `rgba(240, 208, 144, ${Math.min(1, (u - 0.2) / 0.25) * fade})`;
+      ctx.fillText(name, 0, -USE_BOX_BODY_H / 2 - 10 - (u - 0.2) * 22);
+    }
+  }
+
+  // Lid hinged at the top edge of the body.
+  ctx.save();
+  ctx.translate(0, -USE_BOX_BODY_H / 2);
+  ctx.rotate(lidAng);
+  ctx.fillStyle = '#8e1b1b';
+  ctx.fillRect(-USE_BOX_LID_W / 2, -USE_BOX_LID_H, USE_BOX_LID_W, USE_BOX_LID_H);
+  ctx.fillStyle = '#f0c84b';
+  ctx.fillRect(-USE_BOX_RIBBON_W / 2, -USE_BOX_LID_H, USE_BOX_RIBBON_W, USE_BOX_LID_H);
+  ctx.restore();
+
+  ctx.restore();
+}
+
 let lastFrame = performance.now();
 function frame(t) {
   requestAnimationFrame(frame);
@@ -566,6 +684,11 @@ function frame(t) {
 
   stepSnow(snowNear, dt, t, 46, 20);
   paintSnow(snowNear, 1.65, 2.3, 'rgba(255,255,255,0.94)');
+  // Dress fixture: re-pop the gift every ~0.9 s so a screenshot can catch C1.
+  if (dressMode && (!useFx || performance.now() - useFx.t0 > USE_FX_MS + 550)) {
+    startUseFx('result', 1);
+  }
+  drawUseFx();
 
   if (t - lastHud > 100) {
     lastHud = t;
@@ -579,6 +702,7 @@ function frame(t) {
 }
 // Screenshot fixture. Same fields the draw loop already reads; no socket.
 function dressFixture() {
+  dressMode = true;
   $('#join').classList.add('hidden');
   // Sit on the free/locked seam so B2 tint reads at zoom 2.4 (center is all free).
   const ox = FREE_WORLD0 + 120;
@@ -623,6 +747,11 @@ function dressFixture() {
   hotspot = { x: ox, y: oy, r: P.HOTSPOT_R, tick: 0 };
   me.flags = P.FLAG_ENGAGED;
   boss = { period: 0, phase: 0, castId: 0, aim: 8192, ticksLeft: 16, hpBand: 200 };
+  balance = 42;
+  // Gift burst visible on first paint; Space / E cycles RESULT branches.
+  startUseFx('result', 1);
+  dressOutcome = 2;
+  toast(`${OUTCOMES[1]} · balance ${balance}`);
   updateCombatHud();
 }
 
@@ -637,7 +766,10 @@ window.__fpm = {
   get hotspot() { return hotspot; },
   get boss() { return boss; },
   get balance() { return balance; },
+  get useFx() { return useFx; },
   get dir() { return dir; },
+  sendUse,
   sendCast,
   aimOf,
+  startUseFx,
 };

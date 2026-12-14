@@ -54,14 +54,14 @@ Depends on map legend from [`terrain-world-plan.md`](terrain-world-plan.md). Unt
 
 | Step | Draw | Notes |
 |---|---|---|
-| C1 | USE box flourish (sizes locked) | After or with boss frame; personal only |
+| C1 | USE box flourish (sizes locked) | Shipped. Body 14×11, lid 15×4, ribbon 2×15, ~350 ms at the local dot. RESULT branches; USE cooldown REJECT shakes. Toast stays DOM gift name + balance |
 | C2 | Short wake / foot dash on move | Optional; keep cheap |
-| C3 | Aim line or cast preview for player attack | Only when aimed cast exists on wire |
+| C3 | Aim line or cast preview for player attack | Aimed cast is on the wire; optional polish beyond the existing cast send |
 | C4 | Kenney / jsfxr one-shots | Optional; commit audio under `web/` if used |
 
-### D — Boss draw (blocked on gate)
+### D — Boss draw
 
-Do **not** start until `docs/phase-2.md` says histograms exist, 3500 still passes, and the boss frame is on the unreliable tail.
+Gate met in `docs/phase-2.md` (frame on the unreliable tail; 3500 still passes). Combat HUD + a simple boss disc already ship; D1–D4 is the paper silhouette pass.
 
 | Step | Draw | Notes |
 |---|---|---|
@@ -126,7 +126,7 @@ Three lanes. Dressing does not pick up the other two’s files.
 | Lane | Worktree | Touches | Waits on |
 |---|---|---|---|
 | Measure / boss bytes | Current server branch | C# under `FantasyPilotMike/`, `docs/phase-2.md` | Histograms, then the Dec 17 boss ADR |
-| Dressing | Separate branch, rebased onto the measure branch | `web/*.js`, `web/style.css`, `web/index.html`, this file | Boss draw (D) waits on the frame. C1 and C3 wait with it |
+| Dressing | Separate branch, rebased onto the measure branch | `web/*.js`, `web/style.css`, `web/index.html`, this file | C1 shipped. Boss silhouette (D1–D4) is next; B6 waits with it |
 | Terrain map | Later, after a score is locked | `terrain.txt`, terrain generator | [`../ChristmasGame/docs/terrain-plan.md`](../ChristmasGame/docs/terrain-plan.md). Not a source of tokens |
 
 One plan-mode session per slice, then implement that plan on the dressing worktree. Slice 1 added the fixture; later slices reuse it.
@@ -137,8 +137,8 @@ One plan-mode session per slice, then implement that plan on the dressing worktr
 | 2. Winter clear + hotspot glow | B1, B3, B4 | Done. Snow ground `#d4e0ec`, warmer ring, one glow |
 | 3. Terrain tint | B2 from the current density square | Done. Locked `#9aafc2`, free `#d4e0ec` square; fixture on seam |
 | 4. Snow | B5, cap 58 (40 far + 18 near) | Done. Two screen-space layers; crowd, ring, and seam still read |
-| 5. USE flourish | C1 | **Next, after the boss frame.** Do not start before that |
-| 6. Boss | D1–D4 | After the frame is on the unreliable tail |
+| 5. USE flourish | C1 | Done. Gift toast names restored; three-rect box on RESULT / USE REJECT; Space cycles on `?dress=1` |
+| 6. Boss | D1–D4 | **Next.** Gate met; replace the disc with paper paths + locked HUD sizes |
 
 ## Setup
 
@@ -177,7 +177,7 @@ Build `tide-bridge` / `tide-bot` from this challenge repo when the binaries are 
 
 ## Suggested iteration slices
 
-Each slice should be one PR-sized change, screenshotable. The table under **Work split** is the order. Slice 1–4 are on the dressing branch. Later slices reuse `?dress=1`.
+Each slice should be one PR-sized change, screenshotable. The table under **Work split** is the order. Slice 1–5 are on the dressing branch. Later slices reuse `?dress=1`.
 
 ## Validation
 
@@ -195,27 +195,22 @@ Each slice should be one PR-sized change, screenshotable. The table under **Work
 
 ## Next work prompt
 
-Place (B1–B5) is done. Do not start the next slice until the boss frame exists.
+Slices 1–5 (tokens, place through snow, USE flourish) are done. Gate for boss silhouette is met.
 
 ```
-Do not dress the FantasyPilotMike canvas further in this session.
+Read first: AGENTS.md, docs/client-dressing-plan.md (Work split, D — Boss
+draw), docs/client.md (paper geometry from 2026-12-13 if restored; else the
+locked sizes in the dressing plan / prior client.md review), docs/phase-2.md.
+Plan.md wins over any drawing idea that touches the server. ADR-002 stands:
+plain ES modules in web/, no WebGL, no bundler, no package.json.
 
-Read first: AGENTS.md, docs/client-dressing-plan.md (Work split, B — Place,
-C — Juice), docs/client.md, docs/phase-2.md. Plan.md wins over any drawing
-idea that touches the server. ADR-002 stands: plain ES modules in web/, no
-WebGL, no bundler, no package.json.
+Slice 5 (USE flourish, C1) is done. Do not redo tokens, ?dress=1, snow clear,
+hotspot ring/glow, terrain tint, snow cap 58, or the USE box (14×11 / 15×4 /
+2×15). Do not edit C#, terrain.txt, or build.sh. Do not add server-side
+mannequins. Do not run scripts/dev.sh.
 
-Slice 4 (snow) is done. web/app.js has two screen-space layers, cap 58
-(SNOW_FAR_N 40 behind the hotspot, SNOW_NEAR_N 18 in front of the tokens).
-Do not redo tokens, ?dress=1, snow clear, hotspot ring/glow, terrain tint,
-or that cap. Do not edit C#, terrain.txt, or build.sh. Do not draw the boss.
-Do not add server-side mannequins. Do not run scripts/dev.sh.
-
-The next slice is 5 (USE flourish, C1). It waits until docs/phase-2.md says
-the boss frame is on the unreliable tail and 3500 still passes (Dec 17 ADR).
-C1 is personal only and uses the RESULT the server already sends. Sizes stay
-whatever docs/client.md already locks; do not invent a new box. Slice 6
-(boss draw, D1–D4) waits on that same frame. B6 waits with the boss draw.
-
-Until that gate, leave web/ alone.
+The next slice is 6 (boss draw, D1–D4). A combat disc + aim telegraph already
+exist; replace them with ground ellipse + scale(k) paths, telegraph under
+dots, locked HP/cast bars, period-change beat, Krampus tongue. B6 (white
+caps) waits with that draw. Keep drawing in web/app.js — no bosses.js.
 ```
