@@ -5,7 +5,7 @@ namespace FantasyPilotMike.Simulation;
 
 /// <summary>
 /// Interest or pack buffers. Pack keeps one per port (frame bytes and reliable buckets).
-/// Interest keeps one per fan-out worker (stamp, distance list, touched ids).
+/// Interest keeps one per fan-out worker (stamp and distance list).
 /// A session is touched by only one interest scratch in a tick.
 /// </summary>
 internal sealed class PortScratch
@@ -14,7 +14,6 @@ internal sealed class PortScratch
     private const int ReliableBucketCount = 12;
 
     public List<float> Dist2 { get; } = new(64);
-    public List<uint> Touched { get; } = new(64);
 
     /// <summary>
     /// Stripe keep hits, split as they are found: near, the rest of the stamp band,
@@ -91,14 +90,6 @@ internal sealed class PortScratch
         BandEdgeCount = 0;
     }
 
-    internal void ClearBandStamps()
-    {
-        ClearStamps(BandNear, BandNearCount);
-        ClearStamps(BandStamp, BandStampCount);
-        ClearStamps(BandMiddle, BandMiddleCount);
-        ClearStamps(BandEdge, BandEdgeCount);
-    }
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Push(ref uint[] buf, ref int count, uint id)
     {
@@ -119,13 +110,6 @@ internal sealed class PortScratch
         var cap = buf.Length == 0 ? 16 : buf.Length * 2;
         Array.Resize(ref buf, cap);
         buf[count++] = id;
-    }
-
-    private void ClearStamps(uint[] ids, int count)
-    {
-        var stamp = Stamp;
-        for (var i = 0; i < count; i++)
-            stamp[ids[i]] = 0;
     }
 
     internal void BeginInterestProbe()

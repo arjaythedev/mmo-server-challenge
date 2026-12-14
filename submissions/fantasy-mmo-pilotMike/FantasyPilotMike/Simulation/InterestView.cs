@@ -103,11 +103,7 @@ internal sealed class InterestView
         var oldCore = session.HeldCoreCount;
         var heldStart = Stopwatch.GetTimestamp();
         for (var i = 0; i < oldStamp; i++)
-        {
-            var id = old[i];
-            scratch.Stamp[id] = gen;
-            scratch.Touched.Add(id);
-        }
+            scratch.Stamp[old[i]] = gen;
 
         scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
 
@@ -154,7 +150,6 @@ internal sealed class InterestView
         session.HeldCoreCount = newCore;
         scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
         scratch.Pairs += scan.Count;
-        EndStamps(scratch);
         (session.Visible, session.VisibleScratch) = (scan, session.Visible);
     }
 
@@ -163,11 +158,7 @@ internal sealed class InterestView
         Interlocked.Increment(ref world.NearFullWalks);
         var heldStart = Stopwatch.GetTimestamp();
         for (var index = 0; index < session.Visible.Count; index++)
-        {
-            var id = session.Visible[index];
-            scratch.Stamp[id] = gen;
-            scratch.Touched.Add(id);
-        }
+            scratch.Stamp[session.Visible[index]] = gen;
 
         scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
 
@@ -203,7 +194,6 @@ internal sealed class InterestView
         session.HeldCoreCount = coreCount;
         scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
         scratch.Pairs += scan.Count;
-        EndStamps(scratch);
         (session.Visible, session.VisibleScratch) = (scan, session.Visible);
     }
 
@@ -229,6 +219,7 @@ internal sealed class InterestView
         session.PendingLeaveIds.Clear();
         session.StateCount = 0;
 
+        // Same isolation as BeginGen: a stale mark cannot match this gen or gen + 1.
         if (scratch.Gen > int.MaxValue - 2)
         {
             Array.Clear(scratch.Stamp);
@@ -272,14 +263,6 @@ internal sealed class InterestView
         session.HeldCoreCount = coreCount;
         scratch.Pairs += total;
 
-        for (var index = 0; index < old.Count; index++)
-        {
-            var id = old[index];
-            scratch.Stamp[id] = 0;
-        }
-
-        scratch.ClearBandStamps();
-
         (session.Visible, session.VisibleScratch) = (scan, old);
     }
 
@@ -314,6 +297,11 @@ internal sealed class InterestView
         at += src.Length;
     }
 
+    /// <summary>
+    /// Next even generation. <c>gen</c> marks the previous set and <c>gen + 1</c> marks this
+    /// scan. Both stay unique on this scratch until wrap, so the next observer does not
+    /// need those slots zeroed.
+    /// </summary>
     private static int BeginGen(PortScratch scratch)
     {
         if (scratch.Gen > int.MaxValue - 2)
@@ -323,17 +311,6 @@ internal sealed class InterestView
         }
 
         return scratch.Gen += 2;
-    }
-
-    private static void EndStamps(PortScratch scratch)
-    {
-        for (var index = 0; index < scratch.Touched.Count; index++)
-        {
-            var id = scratch.Touched[index];
-            scratch.Stamp[id] = 0;
-        }
-
-        scratch.Touched.Clear();
     }
 
     /// <summary>

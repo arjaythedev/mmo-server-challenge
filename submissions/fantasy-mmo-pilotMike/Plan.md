@@ -112,7 +112,7 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 - A session is a row in `World`: slot, monotonic player id, port, stripe, position, direction, reliable cursors, visible-id list.
 - Sixteen ingress actors and sixteen egress actors, one pair per bound port. Clients stay on the port they picked.
 - Player ids are never reused. A slot is not recycled until the snapshot that emits its `LEAVE` has been packed.
-- Interest fans out across welcomed sessions. Worker count is `Environment.ProcessorCount` (the reference server's fan-out default). Each worker has private interest scratch (stamp, distance list, touched ids) and takes sessions in chunks of 64, so a crowded port does not hold one core for every session on that socket. Pack stays `Parallel.For` over the 16 ports: frame buffers, reliable-body buckets, and the batch stay per port. Still one `Step`, still one handoff per port. The 16 egress actors already send those sockets concurrently. Region actors are not the plan: a boundary exchange delays a neighbor who just walked inside 50 units, and that appearance has to be the same tick.
+- Interest fans out across welcomed sessions. Worker count is `Environment.ProcessorCount` (the reference server's fan-out default). Each worker has private interest scratch (stamp and distance list) and takes sessions in chunks of 64, so a crowded port does not hold one core for every session on that socket. Pack stays `Parallel.For` over the 16 ports: frame buffers, reliable-body buckets, and the batch stay per port. Still one `Step`, still one handoff per port. The 16 egress actors already send those sockets concurrently. Region actors are not the plan: a boundary exchange delays a neighbor who just walked inside 50 units, and that appearance has to be the same tick.
 
 ### ADR-005 — The clock calls `World.Step`
 **Status:** accepted.
@@ -142,7 +142,7 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 
 ### ADR-009 — Per-session visible ids, shared stamp scratch
 **Status:** accepted. Closes Q3.
-**Decision:** each session owns a `List<int>` of the player ids it could see last tick. A shared `stamp[]`, indexed by **player id** and grown to the high-water id, plus a `touched` list, is scratch for the observer currently being scanned and is cleared before the next observer. The stamp is not a substitute for the per-session list. One shared "who is visible" array cannot represent hysteresis, `INFO`, or `LEAVE`.
+**Decision:** each session owns a `List<int>` of the player ids it could see last tick. A shared `stamp[]`, indexed by **player id** and grown to the high-water id, is scratch for the observer currently being scanned. The generation increases by 2 per observer. `gen` marks the previous set and `gen + 1` marks this scan, so a previous observer's marks cannot match. The array is zeroed only when that generation would pass `int.MaxValue - 2`. The stamp is not a substitute for the per-session list. One shared "who is visible" array cannot represent hysteresis, `INFO`, or `LEAVE`.
 **Hysteresis:** id in the previous list → keep until 155²; otherwise enter at 150². Compare squared distance with `>`.
 **LEAVE** is "in the previous list, not in this scan," emitted the same tick they pass 155. Sooner than the four-tick allowance is legal. A record beyond 155 is not.
 **INFO** is queued for ids that pass the distance test and were not in the previous list. Both `INFO` and `LEAVE` are reliable and precede `STATE` in that tick.
@@ -266,7 +266,7 @@ for (int i = 0; i < _live; i++)
 
 ### 7.2 Snapshot, per observer
 
-Each session owns two `List<uint>` buffers, `Visible` and `VisibleScratch`, and swaps those two with itself at the end of its scan. A single scratch list handed from a small observer to a crowded one reallocates every tick (the 5k probe was ~400 KB/step, almost all of it in interest). `_stamp`, the distance list, and the touched list are per port, indexed by player id, and cleared from that port's touched list before the next observer on the same port. The generation increases by 2; if it would pass `int.MaxValue - 2`, zero that port's stamp and start again at 2.
+Each session owns two `List<uint>` buffers, `Visible` and `VisibleScratch`, and swaps those two with itself at the end of its scan. A single scratch list handed from a small observer to a crowded one reallocates every tick (the 5k probe was ~400 KB/step, almost all of it in interest). `_stamp` and the distance list are per interest worker, indexed by player id. The generation increases by 2 per observer on that worker. A stale mark cannot equal the next observer's `gen` or `gen + 1`, so the scratch is not zeroed between observers. If the generation would pass `int.MaxValue - 2`, zero that worker's stamp and start again at 2.
 
 The 9×9 window is the stripe scan. Each row is clipped to the keep-radius circle (one extra cell of slack) before the inner scan. The grid stores x, y, and id in cell order so that scan reads them sequentially. Pair counts on the settled disc did not change.
 
@@ -280,7 +280,7 @@ const float NearR2 = 50f * 50f;
 
 ```csharp
 int gen = _scratchGen += 2;
-foreach (var id in session.Visible) { _stamp[id] = gen; _touched.Add(id); }
+foreach (var id in session.Visible) _stamp[id] = gen;
 
 _current.Clear();
 _dist2.Clear();
@@ -307,7 +307,6 @@ foreach (var id in _current)
 {
     if (_stamp[id] != gen) QueueInfo(session, id);
     _stamp[id] = gen + 1;
-    _touched.Add(id);
 }
 foreach (var id in session.Visible)
     if (_stamp[id] == gen) QueueLeave(session, id);
@@ -319,9 +318,8 @@ for (int n = 0; n < _current.Count; n++)
     writer.Copy(_encoded[_current[n]]); // 13 bytes, encoded once this tick
 }
 
-foreach (var id in _touched) _stamp[id] = 0;
-_touched.Clear();
 // _current is this session's VisibleScratch. Do not reuse it for the next observer.
+// Do not zero _stamp here. The next observer takes gen + 2.
 (session.Visible, session.VisibleScratch) = (_current, session.Visible);
 ```
 

@@ -375,9 +375,78 @@ Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7, agains
 
 The steady pipe did not move. The 12 000 second did stop pinning those buffers (alloc 14 MB then 12 MB, not 51 MB then 58 MB). The slack itself was paid earlier: the 11 000 climb allocated 109 MB then 97 MB and went late 81, and that step still passed (bot tick p99 33). On the 12 000 climb, pairs went to ~2.07e7, interest p99 was 43, pack p99 was 16, and late stuck near 613 (join slack was interest 39, pack 16, late ~284). Held p99 rose to 194 and far p99 to 200. `slot_replace` stayed 0. Moving the alloc off that second did not keep the tick under budget, and the extra retained slots made the storm stick. Do not retry a datagram high-water slack.
 
+## 8-core paired cliff
+
+This is a measurement, not a code lever. Source was not changed. Fantasy ran the already published `FantasyPilotMike`. Tidepool ran `target/release/tide-server` from `cargo build --release -p tide-server`. Governor was `powersave`. The shell's hard nofile limit is 524 288, so `ulimit -n 1000000` did not raise it. Tidepool logged `fd limit: 524288`.
+
+Server `taskset -c 0-7`. Bot `taskset -c 8-15` with `--threads 8`. Tidepool also got `--workers 8`. Both servers reported `Cpus_allowed_list: 0-7`. Tidepool's startup line was `tidepool server on 0.0.0.0:7000-7015 (udp) | io threads 16 | fan-out threads 8 | frenzy seed 42`. Both bot logs say `tide-bot: 8 shards`. Seed 42, Fantasy telemetry on, start 10 000, step 500, 60 s steps, window 45, half 500, max 12 000. Artifacts: `tmp/perf/laptop-ci/fantasy-pilotmike-cpu8-*` and `tidepool-cpu8-*`. Fantasy's bot ran 180 s. Tidepool's bot ran 300 s.
+
+One ramp at a time. Fantasy: **10 000 PASS** (tick p95/p99 36/48), **10 500 PASS** (24/32), **11 000 FAIL** (37/170, input p95 93, visibility 100%). Score line **10 500**, tie-break 91 857 bytes/player/s. 11 500 and 12 000 did not run. Tidepool: **10 000 PASS** (33/39), **10 500 PASS** (40/46), **11 000 PASS** (48/56), **11 500 PASS** (43/52), **12 000 PASS** (46/53). Score line **12 000**, tie-break 64 986 bytes/player/s. No step failed. This cliff stops at 12 000, so the 16-wide full-ramp score stays **16 500** (first fail 17 000).
+
+| | FantasyPilotMike | Tidepool |
+|---|---:|---:|
+| Score | **10 500** | **12 000** |
+| First fail | 11 000 (37/170) | none (12 000 passed) |
+| 10 000 tick p95/p99 | 36/48 | 33/39 |
+| 10 500 tick p95/p99 | 24/32 | 40/46 |
+| 11 000 tick p95/p99 | 37/170 | 48/56 |
+| 11 500 tick p95/p99 | did not run | 43/52 |
+| 12 000 tick p95/p99 | did not run | 46/53 |
+
+Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7 (n=28), against the join-slack 16-wide cliff in that band:
+
+| | Join slack | 8-core pin |
+|---|---:|---:|
+| step p50 / p99 | 22 / 39 | 24 / 33 |
+| interest wall p99 | 25 | 22 |
+| pack p99 | 6 | 6 |
+| held CPU p50 / p99 | 58 / 112 | 36 / 59 |
+| far CPU p50 / p99 | 75 / 157 | 53 / 83 |
+
+Mailbox p99 was 13 and send p99 was 19. The 12 000 climb (`--pairs-min 1.9e7 --late-min 20`) printed `n=0`.
+
+Eight dedicated cores make the short cliff tighter than the shared 16-wide laptop. Fantasy scores 10 500 and fails 11 000 on tick p99 170, while that settled band stays inside the budget (interest p99 22, pack p99 6). The join-slack cliff scored 11 500 and first failed at 12 000 (227/329). Tidepool on this same pin passes 12 000 at tick p95/p99 46/53, ahead of Fantasy from 11 000 up, and still at the top of a cliff that ends before its 16 500 full-ramp score.
+
+## Stamp clear removed (kept)
+
+The per-observer stamp zero was redundant. Each observer on a worker takes `gen` and `gen + 1`, and the next observer takes `gen + 2`, so a stale mark cannot match. The array is zeroed only when the generation would pass `int.MaxValue - 2`. The touched list existed to walk those zeros, so it is gone. Membership writes stay. `Plan.md` ADR-009 records this. The SIMD scanner, the once-per-tick STATE encode, the one-store stripe bands, and the join slack stay.
+
+Short cliff, powersave, telemetry on, published binary (`fantasy-pilotmike-gen-*`). Start 10 000, step 500, max 12 000. Bot: **10 000 PASS** (tick p95/p99 38/46), **10 500 PASS** (32/39), **11 000 PASS** (33/42), **11 500 PASS** (26/35), **12 000 FAIL** (**46/165**, input p95 100, visibility 100%). Score line **11 500**, tie-break 101 074 bytes/player/s. 12 000 did not pass, so this does not earn `run-ramp.sh fantasy`. The full-ramp score is still **11 000**. 11 000 did not fail. The bot tail moved 227/329 → 46/165: p95 is back in the passing band, and p99 still fails the window.
+
+Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7 (n=59), against join slack:
+
+| | Join slack | Stamp gen |
+|---|---:|---:|
+| step p50 / p99 | 22 / 39 | **21 / 36** |
+| interest wall p99 | 25 | 25 |
+| pack p99 | 6 | 6 |
+| cell CPU p50 | 22 | 25 |
+| held CPU p50 / p99 | 58 / 112 | **53 / 111** |
+| far CPU p50 / p99 | 75 / 157 | **74 / 146** |
+
+The interest wall did not move. Held and far sums did: those passes were the extra zero. Cell p50 went 22 → 25. State/pairs stayed 0.37. `slot_replace` stayed 0.
+
+On the 12 000 climb, pairs went to ~2.08e7 with `slot_replace` still 0. The first late line was step 22/50, interest 30, pack 14, held 53/122, far 72/135, late 38, state/pairs 0.48. The next was pairs ~1.90e7, step 22/57, interest 33, pack 15, late 121. Late did not stick near 284. The ratio-1 spike and `slot_replace` 144 are that failed step falling over. Do not treat them as the steady pipe. Do not put the per-observer zero back on that 12 000.
+
 ## Next phase
 
-The full-ramp score is still **11 000**. The join-slack cliff's first fail is 12 000, and 12 000 did not pass, so do not run `run-ramp.sh fantasy`. The list doubling on the join second is paid. Prepaying the leftover ~50 MB as datagram slots moved that alloc off the 12 000 second and made the window worse, so that alloc is not the miss. What remains is that dense second: interest wall p99 39 and pack p99 16, step p99 59, late stuck near 284, `slot_replace` 0. Settled 11 500 is inside the budget (interest 21, pack 6). Far on the steady 1.3e7 band did not move (75/157).
+The full-ramp score is still **11 000**. This cliff's first fail is still 12 000 (bot tick p95/p99 46/165, was 227/329), so do not run `run-ramp.sh fantasy`. The per-observer stamp zero is gone. The dense second got cheaper (interest p99 39 → 30 then 33, pack 16 → 14 then 15, step p99 59 → 50 then 57, late 284 → 121) and still misses the window on p99. Settled 1.22e7–1.32e7 is inside the budget (interest 25, pack 6). Held p50 is 53 and far p99 is 146 there.
+
+The 8-core paired cliff was the join-slack binary, source unchanged, not this one. It scored Fantasy **10 500**. 11 000 failed at tick p95/p99 37/170 and 12 000 did not run. Do not treat that pin as a measurement of the stamp-generation build. Tidepool on that pin passed through 12 000. This cliff stops there, so the 16 500 full-ramp score stands.
+
+Do not put `ForceFullHeldWalk` back on close. Do not put the per-observer stamp zero back. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, a FarOwed middle bulk repay copy, a second far-debt sample inside the near walk, or a datagram high-water slack. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack on the 12 000 miss. Do not switch to the reference every-tick 155 scan or per-id far turn unless `Plan.md` changes.
+
+What is left:
+
+- **12 000 still fails, on a thinner tail.** p95 is 46. p99 is 165. The dense second's interest wall was 30 then 33 and pack was 14 then 15. Step p50 stayed 22. Late climbed to 121 and did not stick at 284. `slot_replace` stayed 0 until the step fell over.
+- **The steady interest wall is unchanged.** At 1.22e7–1.32e7, interest p99 stayed 25 and pack stayed 6. Held p50 moved 58 → 53 and far p99 moved 157 → 146. That was the zero. Another distance list on the stripe spends the gain that got the short cliff to 11 500.
+- **Do not chase the late tails or the mailbox spike.** Mailbox p99 on the settled 1.3e7 band was 22. The 53 ms mailbox line is the 12 000 step already late.
+
+One lever, then the short cliff (10 000 / 500 / max 12 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff's 12 000 passes. Revert if a full ramp's 11 000 fails. A start-at-10 000 cliff is a different hotspot minute than the full ramp.
+
+Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling (the 3/2 high-water slack already failed), `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
+
+The 8-core paired cliff (powersave, server CPUs 0-7, bot CPUs 8-15, `--threads 8`, Tidepool `--workers 8`) scored Fantasy **10 500**. 11 000 failed at tick p95/p99 37/170 and 12 000 did not run, so do not run `run-ramp.sh fantasy`. Settled pairs 1.22e7–1.32e7 stayed inside the budget (interest p99 22, pack p99 6, late 0). Tidepool passed through 12 000 on that pin. This cliff stops there, so the 16 500 full-ramp score stands, and the next lever still has to face a tick that breaks at 11 000 on eight cores.
 
 Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, a FarOwed middle bulk repay copy, a second far-debt sample inside the near walk, or a datagram high-water slack. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack on the 12 000 miss. Do not switch to the reference every-tick 155 scan or per-id far turn unless `Plan.md` changes.
 
@@ -408,17 +477,23 @@ is the near-then-far STATE list. Pack still copies the 13 bytes. The wire
 layout is unchanged. Keep the join slack: visible, scratch, and state-id
 buffers hold 1 024 ids of room once the view has at least 256 ids, paid at
 most 1 MB of new arrays on a tick whose interest wall is under 28 ms.
+Keep the stamp generation: gen and gen+1 isolate the observer, the next
+observer takes gen+2, and the stamp array is zeroed only when the generation
+would pass int.MaxValue-2. Do not put the per-observer zero or the touched
+list back.
 
-A start-at-10 000 cliff of that build scored 11 500. 10 000, 10 500, 11 000,
-and 11 500 passed. 12 000 failed at bot tick p95/p99 227/329 (the stripe
-cliff was 554/625). 11 000's p99 went 94→42. Do not full-ramp this build.
-At pairs 1.22e7–1.32e7 with late p99 ≤ 1 the steady pipe did not move:
-interest p99 25, pack 6, far 75/157. Settled ~1.55e7 (late 0): interest 21,
-pack 6, far 77/148, mailbox p99 17. The 12 000 second allocated 51 MB then
-58 MB, not 240 MB then 211 MB. Pairs still spiked to ~2.07e7, step p50 stayed
-24 while p99 sat at 59, interest p99 was 39, pack p99 was 16, and late stuck
-near 284. slot_replace stayed 0. The ratio-1 spike and slot_replace 272 are
-that failed step falling over.
+A start-at-10 000 cliff of the join-slack build scored 11 500. 12 000 failed
+at bot tick p95/p99 227/329. Dropping the per-observer stamp zero on that
+build scored the same 11 500 line. 10 000, 10 500, 11 000, and 11 500 passed.
+12 000 failed at 46/165 (input p95 100, visibility 100%). p95 is back in the
+passing band. p99 still fails. 11 000 did not fail (33/42). Do not full-ramp
+this build. At pairs 1.22e7–1.32e7 with late p99 ≤ 1 (n=59, slot_replace 0):
+interest p99 25, pack 6, cell 25, held 53/111, far 74/146. The wall did not
+move. Held p50 moved 58→53 and far p99 moved 157→146. On the 12 000 climb
+pairs went to ~2.08e7, step was 22/50 then 22/57, interest 30 then 33, pack
+14 then 15, and late went 38 then 121. It did not stick near 284.
+slot_replace stayed 0. The ratio-1 spike and slot_replace 144 are that
+failed step falling over.
 
 A FarOwed middle bulk repay (block-copy into Visible and StateIds when nobody
 is closing) scored the same 11 500 line but made 12 000 worse (647/718) and
@@ -444,7 +519,10 @@ late 81, and 11 000 still passed). On the 12 000 climb interest p99 was
 43, pack p99 was 16, and late stuck near 613. Reverted. Do not retry a
 datagram high-water slack. The leftover alloc is not the budget miss.
 
-Do not put the full held walk back on close. Do not partition pack below a port.
+An 8-core paired short cliff of the join-slack binary (powersave, server CPUs 0-7, bot CPUs 8-15, bot --threads 8, tidepool --workers 8, source unchanged) scored Fantasy 10 500. 10 000 and 10 500 passed. 11 000 failed at tick p95/p99 37/170. 11 500 and 12 000 did not run. Settled pairs 1.22e7–1.32e7 (n=28, late 0, slot_replace 0): step 24/33, interest p99 22, pack 6, held 36/59, far 53/83. The 1.9e7 climb was empty. Tidepool on the same pin passed 10 000 through 12 000 and scored 12 000, the max of this cliff; its 16-wide full ramp scored 16 500 with a first fail at 17 000. That pin was not re-run on the stamp-generation build. Do not run run-ramp.sh fantasy.
+
+Do not put the full held walk back on close. Do not put the per-observer
+stamp zero back. Do not partition pack below a port.
 Do not retry a per-id distance list, a keep-radius cell shell, another
 held-id scan of the middle band, a FarOwed middle bulk repay, a second
 far-debt sample inside the near walk, or a datagram high-water slack.

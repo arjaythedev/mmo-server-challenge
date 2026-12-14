@@ -303,10 +303,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
                 return;
             var id = World.Soa.GridId[index];
             if (Scratch.Stamp[id] != Gen)
-            {
                 Session.PendingInfoIds.Add(id);
-                Scratch.Touched.Add(id);
-            }
 
             Scratch.Stamp[id] = Gen + 1;
             if (CopyIds)
