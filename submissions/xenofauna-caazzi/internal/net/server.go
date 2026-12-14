@@ -84,8 +84,8 @@ type Server struct {
 
 	sockets []*socket
 
-	// sendMu serializes datagram generation so a tick snapshot and a
-	// standalone ack/resend never interleave for the same session.
+	// sendMu serializes EndTick commits with the scheduler's standalone
+	// ack/resend passes, so they do not interleave for the same session.
 	sendMu sync.Mutex
 
 	mu       sync.RWMutex
@@ -98,10 +98,10 @@ type Server struct {
 	batchTick atomic.Uint32
 	lastTick  atomic.Uint32
 
-	// gathering is true from BeginTick until EndTick has packed. The
-	// scheduler skips send work during that window so a viewer's reliable
-	// frames stay in the tick snapshot instead of racing out as an extra
-	// standalone datagram.
+	// gathering is true from BeginTick until EndTick has committed the staged
+	// snapshots. The scheduler skips send work during that window so a viewer's
+	// reliable frames stay in the tick snapshot instead of racing out as an
+	// extra standalone datagram.
 	gathering atomic.Bool
 
 	// schedDeferred records that the last scheduler pass was skipped because
@@ -460,10 +460,10 @@ func (s *Server) schedule(now time.Time) {
 		s.obs.ObserveSchedule(uint64(time.Since(passStart) / time.Microsecond))
 	}()
 
-	// The open gather owns this pass: its snapshot packs every queued reliable
-	// frame, so waking sessions now would only race a standalone datagram into
-	// the same tick. A second consecutive pass is let through to keep resends
-	// and timeouts live even if the 50 ms periods drift into phase.
+	// The open gather owns this pass: SendTick's snapshot includes every queued
+	// reliable frame, so waking sessions now would only race a standalone
+	// datagram into the same tick. A second consecutive pass is let through to
+	// keep resends and timeouts live even if the 50 ms periods drift into phase.
 	force := false
 	if s.gathering.Load() {
 		if !s.schedDeferred {
@@ -508,7 +508,8 @@ func (s *Server) schedule(now time.Time) {
 		// session for work that cannot wait: a due resend or reliable frames
 		// queued outside the gather window. This keeps an idle server from
 		// emitting a second datagram per player per tick. A forced pass during
-		// a gather only retransmits; EndTick still owns the pending queue.
+		// a gather only retransmits; the tick snapshot still owns the pending
+		// reliable queue.
 		if force {
 			if !sess.hasDueResendLocked(now) {
 				sess.mu.Unlock()
@@ -785,27 +786,59 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 	}
 
 	// Unreliable frames follow in their exact order, grouped at frame
-	// boundaries into chunks no larger than one payload budget.
+	// boundaries into chunks no larger than one payload budget. A single frame
+	// that cannot fit the budget is dropped rather than truncated, matching the
+	// reliable lane; the frames around it keep their relative order.
 	start, end, p := 0, 0, 0
-	for {
-		for p+2 <= len(unreliable) {
-			n := int(binary.LittleEndian.Uint16(unreliable[p:]))
-			if n == 0 {
-				break
-			}
-			e := p + 2 + n
-			if e > len(unreliable) {
-				break
-			}
-			if end > start && e-start > maxPayload {
-				break
-			}
-			p = e
-			end = e
-		}
-		if end <= start {
+	for p+2 <= len(unreliable) {
+		n := int(binary.LittleEndian.Uint16(unreliable[p:]))
+		if n == 0 {
 			break
 		}
+		e := p + 2 + n
+		if e > len(unreliable) {
+			break
+		}
+		if e-p > maxPayload {
+			// Flush the chunk before the oversized frame, then skip it so the
+			// next chunk does not slice across the dropped bytes.
+			if end > start {
+				chunk := unreliable[start:end]
+				if curActive && len(cur.data)-proto.DataHdr+len(chunk) > maxPayload {
+					out = append(out, cur)
+					cur = outbound{}
+					curActive = false
+				}
+				if !curActive {
+					cur = s.newTickSegment(sess)
+					curActive = true
+				}
+				cur.data = append(cur.data, chunk...)
+			}
+			p = e
+			start = p
+			end = p
+			continue
+		}
+		if end > start && e-start > maxPayload {
+			chunk := unreliable[start:end]
+			if curActive && len(cur.data)-proto.DataHdr+len(chunk) > maxPayload {
+				out = append(out, cur)
+				cur = outbound{}
+				curActive = false
+			}
+			if !curActive {
+				cur = s.newTickSegment(sess)
+				curActive = true
+			}
+			cur.data = append(cur.data, chunk...)
+			start = end
+			continue
+		}
+		p = e
+		end = e
+	}
+	if end > start {
 		chunk := unreliable[start:end]
 		if curActive && len(cur.data)-proto.DataHdr+len(chunk) > maxPayload {
 			out = append(out, cur)
@@ -817,9 +850,7 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 			curActive = true
 		}
 		cur.data = append(cur.data, chunk...)
-		start = end
 	}
-
 	if curActive {
 		out = append(out, cur)
 		cur = outbound{}
@@ -836,6 +867,7 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 	if len(out) > 255 {
 		for i := 255; i < len(out); i++ {
 			s.release(out[i])
+			out[i] = outbound{}
 		}
 		out = out[:255]
 	}
@@ -921,7 +953,7 @@ func (s *Server) closeSession(sess *session, sayBye bool) {
 	}
 }
 
-// addSessionLocked appends sess to its socket's stable pack order. Caller holds
+// addSessionLocked appends sess to its socket's stable tick commit order. Caller holds
 // s.mu.
 func (s *Server) addSessionLocked(sess *session) {
 	if sess.sock == nil {

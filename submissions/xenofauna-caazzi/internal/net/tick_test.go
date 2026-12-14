@@ -1,6 +1,8 @@
 package net
 
 import (
+	"bytes"
+	"encoding/binary"
 	"testing"
 	"time"
 
@@ -155,20 +157,25 @@ func TestSendTickParserOrdering(t *testing.T) {
 	s.byAddr[sess.addrKey] = sess
 
 	// Queue a reliable message before the tick, like WELCOME.
-	s.SendReliable(1, proto.AppendWelcome(nil, 1, 42, 0, 0, "p"))
+	welcome := proto.AppendWelcome(nil, 1, 42, 0, 0, "p")
+	s.SendReliable(1, welcome)
+	expectedRel := [][]byte{welcome}
 
 	// Four reliable frames of 700 payload bytes each split into four reliable
 	// bodies (each frame fits alone, two exceed REL_MAX), so seqs span segments.
 	var rel []byte
 	for i := 0; i < 4; i++ {
 		dst, at := proto.AppendFrame(nil, proto.SInfo)
-		dst = append(dst, make([]byte, 700)...)
+		dst = append(dst, bytes.Repeat([]byte{byte(i + 1)}, 700)...)
 		dst = proto.EndFrame(dst, at)
+		expectedRel = append(expectedRel, append([]byte(nil), dst...))
 		rel = append(rel, dst...)
 	}
-	unrel := append(stateFrame(1000), stateFrame(1000)...)
-	unrel = append(unrel, stateFrame(1000)...)
-	unrel = append(unrel, tickEndFrame()...)
+	records := make([]byte, proto.StateRecord*76)
+	unrel := proto.AppendState(nil, 42, records)
+	unrel = append(unrel, proto.AppendState(nil, 42, records)...)
+	unrel = append(unrel, proto.AppendState(nil, 42, records)...)
+	unrel = append(unrel, proto.AppendTickEnd(nil, 42, 7, 1, 2, 3, 4)...)
 
 	s.BeginTick(42)
 	s.SendTick(&Session{sess: sess}, rel, unrel)
@@ -215,6 +222,9 @@ func TestSendTickParserOrdering(t *testing.T) {
 		var segRel []uint32
 		if !proto.EachRel(pkt.data, h, func(seq uint32, body []byte) bool {
 			segRel = append(segRel, seq)
+			if seq == 0 || int(seq-1) >= len(expectedRel) || !bytes.Equal(body, expectedRel[seq-1]) {
+				t.Fatalf("datagram %d reliable seq %d body mismatch", i, seq)
+			}
 			return true
 		}) {
 			t.Fatalf("datagram %d has a truncated reliable region", i)
@@ -233,12 +243,21 @@ func TestSendTickParserOrdering(t *testing.T) {
 		unrel := proto.UnrelFrames(pkt.data, h)
 		if len(unrel) > 0 {
 			sawUnrel = true
-			consumed, err := proto.ForEachFrame(unrel, func(op uint8, _ []byte) bool {
-				if op == proto.SState {
+			consumed, err := proto.ForEachFrame(unrel, func(op uint8, payload []byte) bool {
+				switch op {
+				case proto.SState:
 					if lastOp == proto.STickEnd {
 						t.Fatalf("STATE frame after TICK_END in datagram %d", i)
 					}
+					if len(payload) < 6 || binary.LittleEndian.Uint32(payload) != 42 ||
+						binary.LittleEndian.Uint16(payload[4:]) != 76 {
+						t.Fatalf("datagram %d STATE payload does not carry tick 42 and 76 records", i)
+					}
 					seenUnrel++
+				case proto.STickEnd:
+					if len(payload) < 4 || binary.LittleEndian.Uint32(payload) != 42 {
+						t.Fatalf("datagram %d TICK_END payload does not carry tick 42", i)
+					}
 				}
 				lastOp = op
 				return true
@@ -296,6 +315,153 @@ func TestSendTickParserOrdering(t *testing.T) {
 		t.Fatal("ack-only datagram carried unreliable frames")
 	}
 	s.release(only)
+}
+
+// TestSendTickDropsOversizedUnreliableFrame checks that a single unreliable
+// frame larger than the DATA payload budget is dropped without truncation,
+// valid frames around it survive in order, and every emitted datagram parses
+// and stays within DgramMax.
+func TestSendTickDropsOversizedUnreliableFrame(t *testing.T) {
+	s := newTestServer(nil)
+	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
+	sock := &socket{server: s, out: make(chan outbound, 8)}
+	sess := newSession(1, testAddr("203.0.113.47", 43013), sock, 1, testNow)
+	s.sessions[1] = sess
+	s.byAddr[sess.addrKey] = sess
+
+	beforeRec := make([]byte, proto.StateRecord*2)
+	beforeRec[0] = 1
+	before := proto.AppendState(nil, 91, beforeRec)
+	afterRec := make([]byte, proto.StateRecord*3)
+	afterRec[0] = 2
+	after := proto.AppendState(nil, 91, afterRec)
+	big, at := proto.AppendFrame(nil, proto.SState)
+	big = append(big, make([]byte, maxPayload)...)
+	oversized := proto.EndFrame(big, at)
+	if len(oversized) <= maxPayload {
+		t.Fatalf("oversized frame is %d bytes, want over %d", len(oversized), maxPayload)
+	}
+	end := proto.AppendTickEnd(nil, 91, 3, 0, 0, 0, 0)
+
+	unrel := append(append(append(append([]byte{}, before...), oversized...), after...), end...)
+	s.BeginTick(91)
+	s.SendTick(&Session{sess: sess}, nil, unrel)
+	s.EndTick()
+
+	if got := len(sock.out); got != 1 {
+		t.Fatalf("emitted %d datagrams, want 1 with the oversized frame dropped", got)
+	}
+	pkt := <-sock.out
+	defer s.release(pkt)
+	if len(pkt.data) > proto.DgramMax {
+		t.Fatalf("datagram is %d bytes, over DgramMax %d", len(pkt.data), proto.DgramMax)
+	}
+	h, ok := proto.ParseDataHeader(pkt.data)
+	if !ok {
+		t.Fatal("datagram has an invalid DATA header")
+	}
+	if h.Tick != 91 || h.Seg != 0 || h.NSeg != 1 {
+		t.Fatalf("header tick/seg/nseg = %d/%d/%d, want 91/0/1", h.Tick, h.Seg, h.NSeg)
+	}
+	if h.NRel != 0 || !proto.EachRel(pkt.data, h, func(uint32, []byte) bool { return true }) {
+		t.Fatalf("unexpected reliable region: nrel=%d", h.NRel)
+	}
+	want := append(append(append([]byte{}, before...), after...), end...)
+	gotUnrel := proto.UnrelFrames(pkt.data, h)
+	if !bytes.Equal(gotUnrel, want) {
+		t.Fatalf("unreliable frames = %x, want valid frames %x", gotUnrel, want)
+	}
+	var ops []uint8
+	consumed, err := proto.ForEachFrame(gotUnrel, func(op uint8, _ []byte) bool {
+		ops = append(ops, op)
+		return true
+	})
+	if err != nil {
+		t.Fatalf("emitted unreliable frames: %v", err)
+	}
+	if consumed != len(gotUnrel) || len(ops) != 3 || ops[0] != proto.SState || ops[1] != proto.SState || ops[2] != proto.STickEnd {
+		t.Fatalf("ops = %v, consumed %d/%d, want [SState SState STickEnd]", ops, consumed, len(gotUnrel))
+	}
+}
+
+// TestSendTickCapsSegmentsAt255 drives 260 one-segment reliable messages so the
+// 255-segment cap drops five segments. It checks the public headers, every
+// datagram's size and parseability, and that dropped staging slots are cleared
+// rather than retaining pooled buffer references.
+func TestSendTickCapsSegmentsAt255(t *testing.T) {
+	s := newTestServer(nil)
+	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
+	sock := &socket{server: s, out: make(chan outbound, 300)}
+	sess := newSession(1, testAddr("203.0.113.48", 43014), sock, 1, testNow)
+	s.sessions[1] = sess
+	s.byAddr[sess.addrKey] = sess
+
+	payload := make([]byte, 1000)
+	var run []byte
+	for i := 0; i < 260; i++ {
+		dst, at := proto.AppendFrame(nil, proto.SInfo)
+		dst = append(dst, payload...)
+		run = append(run, proto.EndFrame(dst, at)...)
+	}
+	s.BeginTick(12)
+	s.SendTick(&Session{sess: sess}, run, nil)
+
+	sess.mu.Lock()
+	stagedLen, stagedCap := len(sess.staged), cap(sess.staged)
+	retained := 0
+	if stagedCap > stagedLen {
+		backing := sess.staged[:stagedCap]
+		for i := stagedLen; i < len(backing); i++ {
+			if backing[i].ref != nil || backing[i].data != nil {
+				retained++
+			}
+		}
+	}
+	sess.mu.Unlock()
+	if stagedLen != 255 {
+		t.Fatalf("staged %d segments, want 255", stagedLen)
+	}
+	if retained != 0 {
+		t.Fatalf("dropped staging tail retained %d buffer references", retained)
+	}
+
+	s.EndTick()
+	if got := len(sock.out); got != 255 {
+		t.Fatalf("EndTick queued %d datagrams, want 255", got)
+	}
+	for i := 0; i < 255; i++ {
+		d := <-sock.out
+		if len(d.data) > proto.DgramMax {
+			t.Fatalf("segment %d is %d bytes, over DgramMax %d", i, len(d.data), proto.DgramMax)
+		}
+		h, ok := proto.ParseDataHeader(d.data)
+		if !ok {
+			t.Fatalf("segment %d has an invalid DATA header", i)
+		}
+		if h.Tick != 12 || h.Seg != uint8(i) || h.NSeg != 255 || h.NRel != 1 {
+			t.Fatalf("segment %d header tick/seg/nseg/nrel = %d/%d/%d/%d, want 12/%d/255/1",
+				i, h.Tick, h.Seg, h.NSeg, h.NRel, i)
+		}
+		rels := 0
+		if !proto.EachRel(d.data, h, func(seq uint32, body []byte) bool {
+			if seq != uint32(i+1) || len(body) != len(payload)+3 {
+				t.Fatalf("segment %d reliable seq=%d body=%d, want seq %d body %d", i, seq, len(body), i+1, len(payload)+3)
+			}
+			rels++
+			return true
+		}) || rels != 1 {
+			t.Fatalf("segment %d reliable region rejected or had %d messages", i, rels)
+		}
+		if len(proto.UnrelFrames(d.data, h)) != 0 {
+			t.Fatalf("segment %d carried unreliable frames", i)
+		}
+		s.release(d)
+	}
+	sess.mu.Lock()
+	if len(sess.staged) != 0 {
+		t.Fatalf("EndTick retained %d staged datagrams", len(sess.staged))
+	}
+	sess.mu.Unlock()
 }
 
 // TestSendTickBacklogOverflowCloses checks that a reliable run over the 512 KB
