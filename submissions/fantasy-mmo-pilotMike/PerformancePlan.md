@@ -103,20 +103,45 @@ Start the published binary the same way `run-ramp.sh` does (`env -i`, `HOTSPOT_S
 
 Success for one lever: first fail past 10 000, and/or the 9 500 half-step passes, with tick p95 still in the pre-cliff band at 9 000. Tidepool parity is not the bar. Revert if 9 000 fails.
 
+## Near cell versus held ids
+
+Same cliff after splitting `BuildNearInterest` (`tmp/perf/laptop-ci/fantasy-pilotmike-cellheld-*` for the timers, `fantasy-pilotmike-heldlever-*` for the reverted lever). Timers only: score **8 500** (9 000 bot tick p95 80 ms) on a powersave governor; treat that as probe noise. The lever build, same timers, scored **9 000** / 9 500 fail (bot tick p95 43 ms at 9 000, 2001 ms at 9 500).
+
+Settled ~8.5e6 pairs, late still 0, median of the one-second lines:
+
+| | Timers only | Shell lever |
+|---|---:|---:|
+| near CPU p50 | 131 | 123 |
+| cell CPU p50 | 26 | 25 |
+| held CPU p50 | **94** | **87** |
+
+The held-id passes are about three times the 3×3 cell scan. Cell-skip is the smaller region.
+
+## Failed lever (reverted): shell walk
+
+Keep the visible list in place. Drop `LeavesView` for cells whose farthest corner is inside 155, and emit closing `LEAVE`s from a once-per-tick departed list. Still stamp every held id. Cliff ramp, telemetry on (`fantasy-pilotmike-heldlever-*`).
+
+| Step | Result | Tick p95 |
+|---|---|---:|
+| 8 000 | PASS | 42 ms |
+| 8 500 | PASS | 37 ms |
+| 9 000 | PASS | 43 ms |
+| 9 500 | **FAIL** | **2001 ms** |
+
+Score **9 000**. Held CPU p50 moved 94 → 87. The 50-unit cells that are not strictly inside 155 still hold most of the far set, so the shell walk replaces the leave loop with a similar number of visits. Do not retry a keep-radius cell shell, an in-place visible list, or a departed-id side list.
+
 ## Next phase
 
-Split the near walk, then delete work in whichever half owns the CPU. No new per-session storage.
+The held-id passes own the near CPU: stamp every visible id, then `LeavesView` for ids the 3×3 did not refresh. `near_cell_cpu_ms` and `near_held_cpu_ms` stay on the tick line. Delete iterations in that held walk without a new per-session store.
 
-`BuildNearInterest` does two kinds of work on every non-stripe tick: the 3×3 cell scan inside 50, and the passes over the held visible set (stamp, then `LeavesView` for ids the cell scan did not refresh). The reverted lever assumed the second one and made it heavier. Time those two regions with `Stopwatch` around the existing loops only. Add the pair to the tick line next to `near_cpu_ms`. Do not change who is visible.
+Do not retry:
 
-Then one short cliff ramp (8 000 / 500 / max 10 000, telemetry on).
+- a per-id distance list or an aging bound (score 8 500)
+- a keep-radius cell shell, an in-place visible list, or a departed-id side list (held p50 94 → 87, score still 9 000)
 
-Then one lever, only in the region the split names:
+The 3×3 cell-skip (skip a cell whose closest point is outside 50) stays on the shelf until a ramp shows cell CPU overtaking held.
 
-- Cell scan: skip a cell whose closest point is outside 50. No stored distances.
-- Held-id scan: remove iterations. Do not add a list, a stamp of distances, or a cache. The failed attempt already showed that shape loses.
-
-Full `run-ramp.sh fantasy` after that lever. Revert if 9 000 fails.
+One lever, then the short cliff (8 000 / 500 / max 10 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff moves. Revert if 9 000 fails.
 
 Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id.
 
@@ -128,8 +153,11 @@ Plan.md wins on architecture and the wire format.
 Logs and the long 2026-12-13 note are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
 
 Current conclusion: unprofiled cliff is the tick thread crossing 50 ms at 9 500.
-Interest is the base (near ~2/3 of interest CPU). Egress mailbox is not backed up.
-A per-id distance bound on LeavesView regressed the score from 9 000 to 8 500 and was reverted.
+Interest is the base. Inside the near walk, held-id passes are ~3× the 3×3 cell scan
+(held CPU p50 ~94 vs cell ~26 at settled 9 000). Egress mailbox is not backed up.
+A per-id distance bound regressed 9 000 → 8 500. A keep-radius cell shell left the
+score at 9 000 (held p50 94 → 87) and was reverted.
 
-Next: time the near cell scan vs the held-id scan, one short cliff ramp, then one lever that deletes work in the winner. Revert if 9 000 fails.
+Next: one lever that deletes held-id iterations. No per-id distance, no shell walk
+of the outer keep cells, no new per-session store. Revert if 9 000 fails.
 ```

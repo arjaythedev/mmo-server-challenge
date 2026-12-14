@@ -49,6 +49,12 @@ public sealed class StepStats
     /// <summary>Sum of per-session CPU time in <c>BuildNearInterest</c>. Not wall time.</summary>
     public long NearTicks { get; internal set; }
 
+    /// <summary>Sum of per-session CPU time in the near 3×3 cell scan. Not wall time. Subset of <see cref="NearTicks"/>.</summary>
+    public long NearCellTicks { get; internal set; }
+
+    /// <summary>Sum of per-session CPU time in the held-id stamp and leave passes. Not wall time. Subset of <see cref="NearTicks"/>.</summary>
+    public long NearHeldTicks { get; internal set; }
+
     /// <summary>Sum of per-session CPU time in <c>BuildInterest</c>. Not wall time.</summary>
     public long FarTicks { get; internal set; }
 
@@ -74,6 +80,8 @@ public sealed class StepStats
     internal void AbsorbProbe(PortScratch scratch)
     {
         NearTicks += scratch.NearTicks;
+        NearCellTicks += scratch.NearCellTicks;
+        NearHeldTicks += scratch.NearHeldTicks;
         FarTicks += scratch.FarTicks;
         if (scratch.StateMax > StateMax)
             StateMax = scratch.StateMax;
@@ -116,6 +124,8 @@ public sealed class StepStats
         MaxReliableChunks = 0;
         SnapshotOmit = 0;
         NearTicks = 0;
+        NearCellTicks = 0;
+        NearHeldTicks = 0;
         FarTicks = 0;
         StateMax = 0;
         DgramMax = 0;

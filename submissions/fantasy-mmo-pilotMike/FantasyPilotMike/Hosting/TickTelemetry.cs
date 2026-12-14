@@ -20,6 +20,8 @@ public sealed class TickTelemetry : IDisposable
     private readonly long[] _interestTicks = new long[Window];
     private readonly long[] _packTicks = new long[Window];
     private readonly long[] _nearTicks = new long[Window];
+    private readonly long[] _nearCellTicks = new long[Window];
+    private readonly long[] _nearHeldTicks = new long[Window];
     private readonly long[] _farTicks = new long[Window];
     private readonly long[] _mailboxTicks = new long[Window];
     private readonly long[] _sendTicks = new long[Window];
@@ -97,6 +99,8 @@ public sealed class TickTelemetry : IDisposable
                 _interestTicks[i] = interestTicks;
                 _packTicks[i] = packTicks;
                 _nearTicks[i] = stats.NearTicks;
+                _nearCellTicks[i] = stats.NearCellTicks;
+                _nearHeldTicks[i] = stats.NearHeldTicks;
                 _farTicks[i] = stats.FarTicks;
                 if (_stepCount < Window)
                     _stepCount++;
@@ -198,6 +202,8 @@ public sealed class TickTelemetry : IDisposable
         long[] interestCopy;
         long[] packCopy;
         long[] nearCopy;
+        long[] nearCellCopy;
+        long[] nearHeldCopy;
         long[] farCopy;
         int stepCount;
         long dgrams;
@@ -231,6 +237,8 @@ public sealed class TickTelemetry : IDisposable
             interestCopy = Copy(_interestTicks, stepCount);
             packCopy = Copy(_packTicks, stepCount);
             nearCopy = Copy(_nearTicks, stepCount);
+            nearCellCopy = Copy(_nearCellTicks, stepCount);
+            nearHeldCopy = Copy(_nearHeldTicks, stepCount);
             farCopy = Copy(_farTicks, stepCount);
             dgrams = _dgramsWindow;
             bytes = _bytesWindow;
@@ -294,6 +302,8 @@ public sealed class TickTelemetry : IDisposable
         var interestMs = ToSortedMs(interestCopy);
         var packMs = ToSortedMs(packCopy);
         var nearMs = ToSortedMs(nearCopy);
+        var nearCellMs = ToSortedMs(nearCellCopy);
+        var nearHeldMs = ToSortedMs(nearHeldCopy);
         var farMs = ToSortedMs(farCopy);
         var visN = visHotCount + visColdCount;
         var bytesN = bytesHotCount + bytesColdCount;
@@ -325,6 +335,8 @@ public sealed class TickTelemetry : IDisposable
             $"drain_ms p99={Pct(drainMs, 0.99):F2} grid_ms p99={Pct(gridMs, 0.99):F2} " +
             $"interest_ms p99={Pct(interestMs, 0.99):F2} pack_ms p99={Pct(packMs, 0.99):F2} " +
             $"near_cpu_ms p50={Pct(nearMs, 0.50):F2} p99={Pct(nearMs, 0.99):F2} " +
+            $"near_cell_cpu_ms p50={Pct(nearCellMs, 0.50):F2} p99={Pct(nearCellMs, 0.99):F2} " +
+            $"near_held_cpu_ms p50={Pct(nearHeldMs, 0.50):F2} p99={Pct(nearHeldMs, 0.99):F2} " +
             $"far_cpu_ms p50={Pct(farMs, 0.50):F2} p99={Pct(farMs, 0.99):F2} " +
             $"egress_mb_ms p50={Pct(mailboxMs, 0.50):F2} p99={Pct(mailboxMs, 0.99):F2} (n={mailboxCount}) " +
             $"send_ms p99={Pct(sendMs, 0.99):F2} (n={sendCount}) " +

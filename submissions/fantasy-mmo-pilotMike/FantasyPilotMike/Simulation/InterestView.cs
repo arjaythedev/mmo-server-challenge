@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.World;
 
@@ -70,17 +71,21 @@ internal sealed class InterestView
         }
 
         var gen = scratch.Gen += 2;
+        var heldStart = Stopwatch.GetTimestamp();
         foreach (var id in session.Visible)
         {
             scratch.Stamp[id] = gen;
             scratch.Touched.Add(id);
         }
 
+        scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
+
         var scan = session.VisibleScratch;
         scan.Clear();
         var sx = world.Soa.X[selfSlot];
         var sy = world.Soa.Y[selfSlot];
         var window = SpatialGrid.NearWindow(sx, sy);
+        var cellStart = Stopwatch.GetTimestamp();
         for (var r = window.R0; r <= window.R1; r++)
         {
             for (var c = window.C0; c <= window.C1; c++)
@@ -109,7 +114,10 @@ internal sealed class InterestView
             }
         }
 
+        scratch.NearCellTicks += Stopwatch.GetTimestamp() - cellStart;
+
         session.StateNearCount = session.StateCount;
+        heldStart = Stopwatch.GetTimestamp();
         foreach (var id in session.Visible)
         {
             if (scratch.Stamp[id] != gen)
@@ -123,6 +131,8 @@ internal sealed class InterestView
                     AppendState(world, session, id);
             }
         }
+
+        scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
 
         scratch.Pairs += scan.Count;
 
