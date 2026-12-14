@@ -43,12 +43,28 @@ internal sealed class PortScratch
     public int VisColdCount;
     public int VisHotMax;
     public int VisColdMax;
+    public uint VisHotMaxTick;
+    public uint VisColdMaxTick;
+    public bool VisHotMaxStripe;
+    public bool VisColdMaxStripe;
+    public int VisNearMax;
+    public int VisFarMax;
+    public int VisHotNearMax;
+    public int VisHotFarMax;
     public int BytesHotCount;
     public int BytesColdCount;
     public int BytesHotMax;
     public int BytesColdMax;
+    public uint BytesHotMaxTick;
+    public uint BytesColdMaxTick;
+    public bool BytesHotMaxStripe;
+    public bool BytesColdMaxStripe;
     public readonly int[] VisHot = new int[ObserverHist.VisUppers.Length];
     public readonly int[] VisCold = new int[ObserverHist.VisUppers.Length];
+    public readonly int[] VisNear = new int[ObserverHist.VisUppers.Length];
+    public readonly int[] VisFar = new int[ObserverHist.VisUppers.Length];
+    public readonly int[] VisHotNear = new int[ObserverHist.VisUppers.Length];
+    public readonly int[] VisHotFar = new int[ObserverHist.VisUppers.Length];
     public readonly int[] BytesHot = new int[ObserverHist.ByteUppers.Length];
     public readonly int[] BytesCold = new int[ObserverHist.ByteUppers.Length];
 
@@ -63,8 +79,20 @@ internal sealed class PortScratch
         VisColdCount = 0;
         VisHotMax = 0;
         VisColdMax = 0;
+        VisHotMaxTick = 0;
+        VisColdMaxTick = 0;
+        VisHotMaxStripe = false;
+        VisColdMaxStripe = false;
+        VisNearMax = 0;
+        VisFarMax = 0;
+        VisHotNearMax = 0;
+        VisHotFarMax = 0;
         Array.Clear(VisHot);
         Array.Clear(VisCold);
+        Array.Clear(VisNear);
+        Array.Clear(VisFar);
+        Array.Clear(VisHotNear);
+        Array.Clear(VisHotFar);
     }
 
     internal void BeginPackProbe()
@@ -74,49 +102,83 @@ internal sealed class PortScratch
         BytesColdCount = 0;
         BytesHotMax = 0;
         BytesColdMax = 0;
+        BytesHotMaxTick = 0;
+        BytesColdMaxTick = 0;
+        BytesHotMaxStripe = false;
+        BytesColdMaxStripe = false;
         Array.Clear(BytesHot);
         Array.Clear(BytesCold);
     }
 
-    internal void NoteVisible(bool hotspot, int count)
+    /// <summary>
+    /// <paramref name="near"/> is the ≤50 count already on the session.
+    /// Far is the rest of <paramref name="count"/>. <paramref name="stripe"/> is this observer's far tick.
+    /// </summary>
+    internal void NoteVisible(bool hotspot, int count, int near, uint tick, bool stripe)
     {
+        if (near < 0)
+            near = 0;
+        else if (near > count)
+            near = count;
+        var far = count - near;
+
         var bucket = ObserverHist.Bucket(count, ObserverHist.VisUppers);
+        var nearBucket = ObserverHist.Bucket(near, ObserverHist.VisUppers);
+        var farBucket = ObserverHist.Bucket(far, ObserverHist.VisUppers);
+        VisNear[nearBucket]++;
+        VisFar[farBucket]++;
+        if (near > VisNearMax)
+            VisNearMax = near;
+        if (far > VisFarMax)
+            VisFarMax = far;
+
         if (hotspot)
         {
             VisHot[bucket]++;
             VisHotCount++;
-            if (count > VisHotMax)
-                VisHotMax = count;
+            VisHotNear[nearBucket]++;
+            VisHotFar[farBucket]++;
+            if (near > VisHotNearMax)
+                VisHotNearMax = near;
+            if (far > VisHotFarMax)
+                VisHotFarMax = far;
+            Raise(ref VisHotMax, ref VisHotMaxTick, ref VisHotMaxStripe, count, tick, stripe);
         }
         else
         {
             VisCold[bucket]++;
             VisColdCount++;
-            if (count > VisColdMax)
-                VisColdMax = count;
+            Raise(ref VisColdMax, ref VisColdMaxTick, ref VisColdMaxStripe, count, tick, stripe);
         }
     }
 
-    internal void NotePacked(bool hotspot, int bytes, int nseg)
+    internal void NotePacked(bool hotspot, int bytes, int nseg, uint tick, bool stripe)
     {
         var bucket = ObserverHist.Bucket(bytes, ObserverHist.ByteUppers);
         if (hotspot)
         {
             BytesHot[bucket]++;
             BytesHotCount++;
-            if (bytes > BytesHotMax)
-                BytesHotMax = bytes;
+            Raise(ref BytesHotMax, ref BytesHotMaxTick, ref BytesHotMaxStripe, bytes, tick, stripe);
         }
         else
         {
             BytesCold[bucket]++;
             BytesColdCount++;
-            if (bytes > BytesColdMax)
-                BytesColdMax = bytes;
+            Raise(ref BytesColdMax, ref BytesColdMaxTick, ref BytesColdMaxStripe, bytes, tick, stripe);
         }
 
         if (nseg > DgramMax)
             DgramMax = nseg;
+    }
+
+    private static void Raise(ref int max, ref uint tick, ref bool stripe, int value, uint atTick, bool atStripe)
+    {
+        if (value <= max)
+            return;
+        max = value;
+        tick = atTick;
+        stripe = atStripe;
     }
 
     internal static List<byte[]>[] CreateReliableBuckets()

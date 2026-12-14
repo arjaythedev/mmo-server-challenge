@@ -343,6 +343,183 @@ public sealed class InterestTests
         }
     }
 
+    [Test]
+    public void NoteVisible_NearFarBuckets_MaxKeepsTheRaiser()
+    {
+        var scratch = new PortScratch();
+        scratch.BeginInterestProbe();
+        scratch.NoteVisible(hotspot: true, count: 10, near: 9, tick: 3, stripe: true);
+        scratch.NoteVisible(hotspot: true, count: 10, near: 1, tick: 9, stripe: false);
+        scratch.NoteVisible(hotspot: false, count: 4, near: 0, tick: 7, stripe: false);
+        scratch.NoteVisible(hotspot: true, count: 2, near: -1, tick: 1, stripe: false);
+        scratch.NoteVisible(hotspot: true, count: 2, near: 5, tick: 1, stripe: true);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(scratch.VisHotMax, Is.EqualTo(10));
+            Assert.That(scratch.VisHotMaxTick, Is.EqualTo(3u));
+            Assert.That(scratch.VisHotMaxStripe, Is.True);
+            Assert.That(scratch.VisColdMax, Is.EqualTo(4));
+            Assert.That(scratch.VisColdMaxTick, Is.EqualTo(7u));
+            Assert.That(scratch.VisColdMaxStripe, Is.False);
+            Assert.That(scratch.VisNearMax, Is.EqualTo(9));
+            Assert.That(scratch.VisFarMax, Is.EqualTo(9));
+            Assert.That(scratch.VisHotNearMax, Is.EqualTo(9));
+            Assert.That(scratch.VisHotFarMax, Is.EqualTo(9));
+            Assert.That(scratch.VisHot[1], Is.EqualTo(2));
+            Assert.That(scratch.VisCold[0], Is.EqualTo(1));
+            Assert.That(scratch.VisNear[1], Is.EqualTo(1));
+            Assert.That(scratch.VisFar[1], Is.EqualTo(1));
+            Assert.That(scratch.VisHotNear[1], Is.EqualTo(1));
+            Assert.That(scratch.VisHotNear[0], Is.EqualTo(3));
+            Assert.That(scratch.VisHotFar[0], Is.EqualTo(3));
+            Assert.That(scratch.VisHotFar[1], Is.EqualTo(1));
+        }
+    }
+
+    [Test]
+    public void NotePacked_LowerCount_DoesNotReplaceMaxTick()
+    {
+        var scratch = new PortScratch();
+        scratch.BeginPackProbe();
+        scratch.NotePacked(hotspot: true, bytes: 100, nseg: 1, tick: 4, stripe: false);
+        scratch.NotePacked(hotspot: true, bytes: 50, nseg: 1, tick: 5, stripe: true);
+        scratch.NotePacked(hotspot: false, bytes: 40, nseg: 1, tick: 6, stripe: true);
+        scratch.NotePacked(hotspot: true, bytes: 200, nseg: 2, tick: 8, stripe: true);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(scratch.BytesHotMax, Is.EqualTo(200));
+            Assert.That(scratch.BytesHotMaxTick, Is.EqualTo(8u));
+            Assert.That(scratch.BytesHotMaxStripe, Is.True);
+            Assert.That(scratch.BytesColdMax, Is.EqualTo(40));
+            Assert.That(scratch.BytesColdMaxTick, Is.EqualTo(6u));
+            Assert.That(scratch.BytesColdMaxStripe, Is.True);
+            Assert.That(scratch.DgramMax, Is.EqualTo(2));
+        }
+    }
+
+    [Test]
+    public void AbsorbProbe_EqualMax_KeepsEarlierTick()
+    {
+        var stats = new StepStats();
+        var first = new PortScratch();
+        first.BeginInterestProbe();
+        first.BeginPackProbe();
+        first.NoteVisible(hotspot: true, count: 10, near: 4, tick: 3, stripe: true);
+        first.NotePacked(hotspot: true, bytes: 80, nseg: 1, tick: 3, stripe: true);
+        stats.AbsorbProbe(first);
+
+        var tied = new PortScratch();
+        tied.BeginInterestProbe();
+        tied.BeginPackProbe();
+        tied.NoteVisible(hotspot: true, count: 10, near: 1, tick: 9, stripe: false);
+        tied.NotePacked(hotspot: true, bytes: 80, nseg: 1, tick: 9, stripe: false);
+        stats.AbsorbProbe(tied);
+
+        var raised = new PortScratch();
+        raised.BeginInterestProbe();
+        raised.NoteVisible(hotspot: false, count: 11, near: 0, tick: 12, stripe: false);
+        stats.AbsorbProbe(raised);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(stats.VisHotMax, Is.EqualTo(10));
+            Assert.That(stats.VisHotMaxTick, Is.EqualTo(3u));
+            Assert.That(stats.VisHotMaxStripe, Is.True);
+            Assert.That(stats.BytesHotMaxTick, Is.EqualTo(3u));
+            Assert.That(stats.BytesHotMaxStripe, Is.True);
+            Assert.That(stats.VisNearMax, Is.EqualTo(4));
+            Assert.That(stats.VisFarMax, Is.EqualTo(11));
+            Assert.That(stats.VisColdMax, Is.EqualTo(11));
+            Assert.That(stats.VisColdMaxTick, Is.EqualTo(12u));
+            Assert.That(stats.VisColdMaxStripe, Is.False);
+        }
+    }
+
+    [Test]
+    public void NearFarCounts_StripeAndFollowingNearTick_MatchVisibleMinusStateNear()
+    {
+        var ctx = new WorldTestContext();
+        uint tick = 0;
+        const uint observer = 90;
+        const uint nearSession = 91;
+        const uint farSession = 92;
+        foreach (var id in new uint[] { observer, nearSession, farSession })
+        {
+            ctx.Connect(id);
+            ctx.Step(tick++);
+            ctx.GameHello(id, "P" + id);
+            ctx.Step(tick++);
+            ctx.Ack(id, ack: 2);
+            ctx.Step(tick++);
+        }
+
+        Assert.That(ctx.World.TryGetSession(observer, out var obs), Is.True);
+        var hx = (float)ctx.World.Hotspot.X;
+        var hy = (float)ctx.World.Hotspot.Y;
+        ctx.World.TrySetPosition(observer, 100f, 100f);
+        ctx.World.TrySetPosition(nearSession, 9000f, 9000f);
+        ctx.World.TrySetPosition(farSession, 9100f, 9000f);
+        tick = AlignStripe(ctx, observer, tick, obs.PlayerId, emitFar: true);
+        ctx.World.TrySetPosition(observer, hx, hy);
+        ctx.World.TrySetPosition(nearSession, hx + 20f, hy);
+        ctx.World.TrySetPosition(farSession, hx + 100f, hy);
+
+        void AckAll()
+        {
+            ctx.Ack(observer, ack: 2);
+            ctx.Ack(nearSession, ack: 2);
+            ctx.Ack(farSession, ack: 2);
+        }
+
+        AckAll();
+        var stripeTick = tick;
+        var stripeFrames = FramesFor(ctx.Step(tick++), observer);
+        var nearId = TargetPlayerId(ctx, nearSession);
+        var farId = TargetPlayerId(ctx, farSession);
+        var stripeRow = Row(ctx, observer);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(StateIds(stripeFrames), Does.Contain(nearId));
+            Assert.That(StateIds(stripeFrames), Does.Contain(farId));
+            Assert.That(stripeRow.StateNearCount, Is.EqualTo(1));
+            Assert.That(stripeRow.Visible.Count - stripeRow.StateNearCount, Is.EqualTo(1));
+            Assert.That(ctx.World.LastStep.VisNearMax, Is.EqualTo(1));
+            Assert.That(ctx.World.LastStep.VisFarMax, Is.EqualTo(1));
+            Assert.That(ctx.World.LastStep.VisHotNearMax, Is.EqualTo(1));
+            Assert.That(ctx.World.LastStep.VisHotFarMax, Is.EqualTo(1));
+            Assert.That(ctx.World.LastStep.VisHotMax, Is.EqualTo(2));
+            Assert.That(ctx.World.LastStep.VisColdMax, Is.Zero);
+            Assert.That(ctx.World.LastStep.VisHotMaxTick, Is.EqualTo(stripeTick));
+            Assert.That(ctx.World.LastStep.VisHotMaxStripe, Is.True);
+            Assert.That(ctx.World.LastStep.BytesHotMaxTick, Is.EqualTo(stripeTick));
+            Assert.That(ctx.World.LastStep.BytesHotMaxStripe, Is.True);
+        }
+
+        tick = AlignStripe(ctx, observer, tick, obs.PlayerId, emitFar: false);
+        AckAll();
+        var nearTick = tick;
+        ctx.Step(tick);
+        var nearRow = Row(ctx, observer);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(nearRow.StateNearCount, Is.EqualTo(1));
+            Assert.That(nearRow.Visible.Count - nearRow.StateNearCount, Is.EqualTo(1));
+            Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
+            Assert.That(visible, Does.Contain(nearId));
+            Assert.That(visible, Does.Contain(farId));
+            Assert.That(ctx.World.LastStep.VisHotMaxTick, Is.EqualTo(nearTick));
+            Assert.That(ctx.World.LastStep.VisHotMaxStripe, Is.False);
+        }
+    }
+
+    private static SessionRow Row(WorldTestContext ctx, uint sessionId)
+    {
+        Assert.That(ctx.World.BySession.TryGetValue(sessionId, out var slot), Is.True);
+        return ctx.World.Sessions[slot];
+    }
+
     private static (WorldTestContext Ctx, uint Observer, uint Target, uint TargetId, uint NextTick) StripeApart(
         float distance)
     {

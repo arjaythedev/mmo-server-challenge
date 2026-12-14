@@ -45,6 +45,10 @@ public sealed class TickTelemetry : IDisposable
 
     private readonly int[] _visHot = new int[ObserverHist.VisUppers.Length];
     private readonly int[] _visCold = new int[ObserverHist.VisUppers.Length];
+    private readonly int[] _visNear = new int[ObserverHist.VisUppers.Length];
+    private readonly int[] _visFar = new int[ObserverHist.VisUppers.Length];
+    private readonly int[] _visHotNear = new int[ObserverHist.VisUppers.Length];
+    private readonly int[] _visHotFar = new int[ObserverHist.VisUppers.Length];
     private readonly int[] _bytesHot = new int[ObserverHist.ByteUppers.Length];
     private readonly int[] _bytesCold = new int[ObserverHist.ByteUppers.Length];
     private int _visHotCount;
@@ -53,8 +57,20 @@ public sealed class TickTelemetry : IDisposable
     private int _bytesColdCount;
     private int _visHotMax;
     private int _visColdMax;
+    private uint _visHotMaxTick;
+    private uint _visColdMaxTick;
+    private bool _visHotMaxStripe;
+    private bool _visColdMaxStripe;
+    private int _visNearMax;
+    private int _visFarMax;
+    private int _visHotNearMax;
+    private int _visHotFarMax;
     private int _bytesHotMax;
     private int _bytesColdMax;
+    private uint _bytesHotMaxTick;
+    private uint _bytesColdMaxTick;
+    private bool _bytesHotMaxStripe;
+    private bool _bytesColdMaxStripe;
     private int _stateMax;
     private int _dgramMax;
 
@@ -113,6 +129,10 @@ public sealed class TickTelemetry : IDisposable
 
                 ObserverHist.Add(_visHot, stats.VisHot);
                 ObserverHist.Add(_visCold, stats.VisCold);
+                ObserverHist.Add(_visNear, stats.VisNear);
+                ObserverHist.Add(_visFar, stats.VisFar);
+                ObserverHist.Add(_visHotNear, stats.VisHotNear);
+                ObserverHist.Add(_visHotFar, stats.VisHotFar);
                 ObserverHist.Add(_bytesHot, stats.BytesHot);
                 ObserverHist.Add(_bytesCold, stats.BytesCold);
                 _visHotCount += stats.VisHotCount;
@@ -120,13 +140,40 @@ public sealed class TickTelemetry : IDisposable
                 _bytesHotCount += stats.BytesHotCount;
                 _bytesColdCount += stats.BytesColdCount;
                 if (stats.VisHotMax > _visHotMax)
+                {
                     _visHotMax = stats.VisHotMax;
+                    _visHotMaxTick = stats.VisHotMaxTick;
+                    _visHotMaxStripe = stats.VisHotMaxStripe;
+                }
+
                 if (stats.VisColdMax > _visColdMax)
+                {
                     _visColdMax = stats.VisColdMax;
+                    _visColdMaxTick = stats.VisColdMaxTick;
+                    _visColdMaxStripe = stats.VisColdMaxStripe;
+                }
+
+                if (stats.VisNearMax > _visNearMax)
+                    _visNearMax = stats.VisNearMax;
+                if (stats.VisFarMax > _visFarMax)
+                    _visFarMax = stats.VisFarMax;
+                if (stats.VisHotNearMax > _visHotNearMax)
+                    _visHotNearMax = stats.VisHotNearMax;
+                if (stats.VisHotFarMax > _visHotFarMax)
+                    _visHotFarMax = stats.VisHotFarMax;
                 if (stats.BytesHotMax > _bytesHotMax)
+                {
                     _bytesHotMax = stats.BytesHotMax;
+                    _bytesHotMaxTick = stats.BytesHotMaxTick;
+                    _bytesHotMaxStripe = stats.BytesHotMaxStripe;
+                }
+
                 if (stats.BytesColdMax > _bytesColdMax)
+                {
                     _bytesColdMax = stats.BytesColdMax;
+                    _bytesColdMaxTick = stats.BytesColdMaxTick;
+                    _bytesColdMaxStripe = stats.BytesColdMaxStripe;
+                }
                 if (stats.StateMax > _stateMax)
                     _stateMax = stats.StateMax;
                 if (stats.DgramMax > _dgramMax)
@@ -214,6 +261,10 @@ public sealed class TickTelemetry : IDisposable
         long elapsedTicks;
         int[] visHotCopy;
         int[] visColdCopy;
+        int[] visNearCopy;
+        int[] visFarCopy;
+        int[] visHotNearCopy;
+        int[] visHotFarCopy;
         int[] bytesHotCopy;
         int[] bytesColdCopy;
         int visHotCount;
@@ -222,8 +273,20 @@ public sealed class TickTelemetry : IDisposable
         int bytesColdCount;
         int visHotMax;
         int visColdMax;
+        uint visHotMaxTick;
+        uint visColdMaxTick;
+        bool visHotMaxStripe;
+        bool visColdMaxStripe;
+        int visNearMax;
+        int visFarMax;
+        int visHotNearMax;
+        int visHotFarMax;
         int bytesHotMax;
         int bytesColdMax;
+        uint bytesHotMaxTick;
+        uint bytesColdMaxTick;
+        bool bytesHotMaxStripe;
+        bool bytesColdMaxStripe;
         int stateMax;
         int dgramMax;
 
@@ -252,10 +315,18 @@ public sealed class TickTelemetry : IDisposable
             _pairsSamples = 0;
             visHotCopy = (int[])_visHot.Clone();
             visColdCopy = (int[])_visCold.Clone();
+            visNearCopy = (int[])_visNear.Clone();
+            visFarCopy = (int[])_visFar.Clone();
+            visHotNearCopy = (int[])_visHotNear.Clone();
+            visHotFarCopy = (int[])_visHotFar.Clone();
             bytesHotCopy = (int[])_bytesHot.Clone();
             bytesColdCopy = (int[])_bytesCold.Clone();
             Array.Clear(_visHot);
             Array.Clear(_visCold);
+            Array.Clear(_visNear);
+            Array.Clear(_visFar);
+            Array.Clear(_visHotNear);
+            Array.Clear(_visHotFar);
             Array.Clear(_bytesHot);
             Array.Clear(_bytesCold);
             visHotCount = _visHotCount;
@@ -264,8 +335,20 @@ public sealed class TickTelemetry : IDisposable
             bytesColdCount = _bytesColdCount;
             visHotMax = _visHotMax;
             visColdMax = _visColdMax;
+            visHotMaxTick = _visHotMaxTick;
+            visColdMaxTick = _visColdMaxTick;
+            visHotMaxStripe = _visHotMaxStripe;
+            visColdMaxStripe = _visColdMaxStripe;
+            visNearMax = _visNearMax;
+            visFarMax = _visFarMax;
+            visHotNearMax = _visHotNearMax;
+            visHotFarMax = _visHotFarMax;
             bytesHotMax = _bytesHotMax;
             bytesColdMax = _bytesColdMax;
+            bytesHotMaxTick = _bytesHotMaxTick;
+            bytesColdMaxTick = _bytesColdMaxTick;
+            bytesHotMaxStripe = _bytesHotMaxStripe;
+            bytesColdMaxStripe = _bytesColdMaxStripe;
             stateMax = _stateMax;
             dgramMax = _dgramMax;
             _visHotCount = 0;
@@ -274,8 +357,20 @@ public sealed class TickTelemetry : IDisposable
             _bytesColdCount = 0;
             _visHotMax = 0;
             _visColdMax = 0;
+            _visHotMaxTick = 0;
+            _visColdMaxTick = 0;
+            _visHotMaxStripe = false;
+            _visColdMaxStripe = false;
+            _visNearMax = 0;
+            _visFarMax = 0;
+            _visHotNearMax = 0;
+            _visHotFarMax = 0;
             _bytesHotMax = 0;
             _bytesColdMax = 0;
+            _bytesHotMaxTick = 0;
+            _bytesColdMaxTick = 0;
+            _bytesHotMaxStripe = false;
+            _bytesColdMaxStripe = false;
             _stateMax = 0;
             _dgramMax = 0;
             var now = Stopwatch.GetTimestamp();
@@ -328,6 +423,10 @@ public sealed class TickTelemetry : IDisposable
         _lastGen2 = GC.CollectionCount(2);
 
         var w = GameMetrics.ConsumeWindow();
+        WinningMax(visHotMax, visHotMaxTick, visHotMaxStripe, visColdMax, visColdMaxTick, visColdMaxStripe,
+            out var visMaxTick, out var visMaxStripe);
+        WinningMax(bytesHotMax, bytesHotMaxTick, bytesHotMaxStripe, bytesColdMax, bytesColdMaxTick, bytesColdMaxStripe,
+            out var bytesMaxTick, out var bytesMaxStripe);
 
         Console.WriteLine(
             $"tick stats step_ms p50={Pct(stepMs, 0.50):F2} p95={Pct(stepMs, 0.95):F2} p99={Pct(stepMs, 0.99):F2} " +
@@ -355,16 +454,21 @@ public sealed class TickTelemetry : IDisposable
             $"vis_n={visN} vis_p50={ObserverHist.PercentileSum(visHotCopy, visColdCopy, ObserverHist.VisUppers, 0.50)} " +
             $"vis_p95={ObserverHist.PercentileSum(visHotCopy, visColdCopy, ObserverHist.VisUppers, 0.95)} " +
             $"vis_p99={ObserverHist.PercentileSum(visHotCopy, visColdCopy, ObserverHist.VisUppers, 0.99)} " +
-            $"vis_max={Math.Max(visHotMax, visColdMax)} " +
+            $"vis_max={Math.Max(visHotMax, visColdMax)} vis_max_tick={visMaxTick} vis_max_stripe={visMaxStripe} " +
             $"vis_hot_n={visHotCount} vis_hot_p99={ObserverHist.Percentile(visHotCopy, ObserverHist.VisUppers, visHotCount, 0.99)} " +
             $"vis_hot_max={visHotMax} vis_cold_n={visColdCount} " +
             $"vis_cold_p99={ObserverHist.Percentile(visColdCopy, ObserverHist.VisUppers, visColdCount, 0.99)} vis_cold_max={visColdMax} " +
+            $"vis_near_p99={ObserverHist.Percentile(visNearCopy, ObserverHist.VisUppers, visN, 0.99)} vis_near_max={visNearMax} " +
+            $"vis_far_p99={ObserverHist.Percentile(visFarCopy, ObserverHist.VisUppers, visN, 0.99)} vis_far_max={visFarMax} " +
+            $"vis_hot_near_p99={ObserverHist.Percentile(visHotNearCopy, ObserverHist.VisUppers, visHotCount, 0.99)} vis_hot_near_max={visHotNearMax} " +
+            $"vis_hot_far_p99={ObserverHist.Percentile(visHotFarCopy, ObserverHist.VisUppers, visHotCount, 0.99)} vis_hot_far_max={visHotFarMax} " +
             $"bytes_n={bytesN} bytes_p50={ObserverHist.PercentileSum(bytesHotCopy, bytesColdCopy, ObserverHist.ByteUppers, 0.50)} " +
             $"bytes_p95={ObserverHist.PercentileSum(bytesHotCopy, bytesColdCopy, ObserverHist.ByteUppers, 0.95)} " +
             $"bytes_p99={ObserverHist.PercentileSum(bytesHotCopy, bytesColdCopy, ObserverHist.ByteUppers, 0.99)} " +
-            $"bytes_max={Math.Max(bytesHotMax, bytesColdMax)} " +
+            $"bytes_max={Math.Max(bytesHotMax, bytesColdMax)} bytes_max_tick={bytesMaxTick} bytes_max_stripe={bytesMaxStripe} " +
             $"bytes_hot_n={bytesHotCount} bytes_hot_p99={ObserverHist.Percentile(bytesHotCopy, ObserverHist.ByteUppers, bytesHotCount, 0.99)} " +
-            $"bytes_hot_max={bytesHotMax} bytes_cold_n={bytesColdCount} " +
+            $"bytes_hot_max={bytesHotMax} bytes_hot_max_tick={bytesHotMaxTick} bytes_hot_max_stripe={(bytesHotMaxStripe ? 1 : 0)} " +
+            $"bytes_cold_n={bytesColdCount} " +
             $"bytes_cold_p99={ObserverHist.Percentile(bytesColdCopy, ObserverHist.ByteUppers, bytesColdCount, 0.99)} bytes_cold_max={bytesColdMax} " +
             $"state_max={stateMax} dgram_max={dgramMax}");
 
@@ -373,6 +477,28 @@ public sealed class TickTelemetry : IDisposable
             Console.WriteLine(
                 $"layer_reject player={probe.PlayerId} seq={probe.Sequence} created={probe.CreatedTick} " +
                 $"ahead={probe.ChunksAhead} ack={probe.AckTick} trimmed={(probe.Trimmed ? 1 : 0)}");
+        }
+    }
+
+    private static void WinningMax(
+        int hot,
+        uint hotTick,
+        bool hotStripe,
+        int cold,
+        uint coldTick,
+        bool coldStripe,
+        out uint tick,
+        out int stripe)
+    {
+        if (hot >= cold)
+        {
+            tick = hotTick;
+            stripe = hotStripe ? 1 : 0;
+        }
+        else
+        {
+            tick = coldTick;
+            stripe = coldStripe ? 1 : 0;
         }
     }
 

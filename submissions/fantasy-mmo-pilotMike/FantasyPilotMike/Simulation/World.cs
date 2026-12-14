@@ -539,7 +539,13 @@ public sealed class World
 
                 var dx = Soa.X[slot] - hotX;
                 var dy = Soa.Y[slot] - hotY;
-                scratch.NoteVisible(dx * dx + dy * dy <= hotR2, session.Visible.Count);
+                var stripe = (tick & 3) == (session.PlayerId & 3);
+                scratch.NoteVisible(
+                    dx * dx + dy * dy <= hotR2,
+                    session.Visible.Count,
+                    session.StateNearCount,
+                    tick,
+                    stripe);
                 if (session.StateCount > scratch.StateMax)
                     scratch.StateMax = session.StateCount;
                 scratch.Records += session.StateCount;
@@ -572,12 +578,18 @@ public sealed class World
             var slots = Packer.PortSlots[port];
             foreach (var slot in slots)
             {
+                var session = Sessions[slot];
                 var before = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes;
-                Packer.PackSession(this, batch, slot, Sessions[slot], tick, scratch);
+                Packer.PackSession(this, batch, slot, session, tick, scratch);
                 var packed = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes - before;
                 var dx = Soa.X[slot] - hotX;
                 var dy = Soa.Y[slot] - hotY;
-                scratch.NotePacked(dx * dx + dy * dy <= hotR2, packed, scratch.LastPackedNseg);
+                scratch.NotePacked(
+                    dx * dx + dy * dy <= hotR2,
+                    packed,
+                    scratch.LastPackedNseg,
+                    tick,
+                    (tick & 3) == (session.PlayerId & 3));
             }
         });
 

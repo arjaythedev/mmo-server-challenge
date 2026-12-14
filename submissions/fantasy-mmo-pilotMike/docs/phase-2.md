@@ -4,7 +4,7 @@
 
 This is the server task list. The decision is ADR-011 in [`../Plan.md`](../Plan.md). If this file and the plan disagree, the plan wins. The game catalog is [`../ChristmasGame/content.md`](../ChristmasGame/content.md). The canvas lane is [client.md](client.md). Neither of those starts boss bytes. The 2026-12-13 Kagi reply is a reference only; [kagi-search-brief.md](kagi-search-brief.md) is the prompt that produced it, not a spec.
 
-**Gate:** per-observer packed-byte and visible-set histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. The boss demo must not drop the local score of 3500.
+**Gate:** per-observer packed-byte and visible-set histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. The boss demo must not drop the local score of 3500. The 2026-12-13 laptop cliff met this gate. Boss bytes still wait on the Dec 17 ADR.
 
 ## Accepted
 
@@ -44,11 +44,30 @@ Kept from that review, and already checked against the referee: bots discard `ST
 
 ### Dec 13–16 — measure, no game bytes
 
-- [ ] Per-observer packed bytes: p50 / p95 / p99 / max, and the tick of the max
-- [ ] Visible-set size: p99 / max, split hotspot vs not, and near vs far
-- [ ] Worst-observer datagrams and `STATE` records per tick, if the existing line (`nseg_max`, `slot_replace`, `send_ms`) does not already show them
-- [ ] Linux tick-thread evidence: `late_ms` against interest and pack, and whether the clock thread is competing. No `GCHeapCount` change in this window
-- [ ] Read [egress-timeline-findings.md](egress-timeline-findings.md), [../PerformancePlan.md](../PerformancePlan.md), and the M6.5 ramp before any send-path code
+- [x] Per-observer packed bytes: p50 / p95 / p99 / max, and the tick of the max
+- [x] Visible-set size: p99 / max, split hotspot vs not, and near vs far
+- [x] Worst-observer datagrams and `STATE` records per tick. `state_max` and `dgram_max` are on the tick line with `nseg_max`, `slot_replace`, and `send_ms`
+- [x] Linux tick-thread evidence: `late_ms` against interest and pack. The clock is the tick thread. No `GCHeapCount` change in this window
+- [x] Read [egress-timeline-findings.md](egress-timeline-findings.md), [../PerformancePlan.md](../PerformancePlan.md), and the M6.5 ramp before any send-path code
+
+Powersave governor, seed 42, `Features__LogTickTelemetry=true`, cliff `--start 8000 --step 500 --step-secs 60 --window 45 --half 500 --max 10000`. Log: `tmp/perf/laptop-ci/fantasy-pilotmike-hist-server.txt`. Percentiles are bucket ceilings. Maxes are exact. Figures are the median of the one-second lines while `late_ms` p99 was 0.
+
+Settled 9,000 (pairs about 8.40e6, step p95 26 ms, interest p99 16, pack p99 9, mailbox p99 12, send p99 14, `slot_replace` 0):
+
+- Bytes p50 / p95 / p99 = 2,048 / 32,768 / 65,536. Exact max 45,001 at tick 3,320, stripe 1. That observer is inside the hotspot. Cold max 42,379.
+- Visible p99 4,096. Exact max 3,169 at tick 3,002, stripe 1. Hot max 3,169. Cold max 3,034.
+- Near (≤50) p99 512, exact max 501. Far (the rest of the kept set) p99 4,096, exact max 2,696. Hot near and hot far match those maxes.
+- `state_max` 3,169, the whole visible set. `dgram_max` 34. The 255 cap is not binding.
+
+Settled 9,500 (pairs about 9.03e6, step p95 28, interest p99 16, pack p99 9, mailbox p99 12, send p99 14, `slot_replace` 0):
+
+- Same byte bucket ceilings. The per-second exact max sits near 43,739. The window max is 58,711 at tick 4,581, stripe 1, and it is a hotspot observer. Cold max 48,227.
+- Visible exact max 3,285 at tick 4,458, stripe 1. Near max 490. Far max 2,853. Hot far matches that far max.
+- `state_max` 3,285. `dgram_max` median 33, peak 45.
+
+`ClockLoop` is the tick thread. Settled steps have late 0 while step stays under 30 ms. At 10,000, interest p99 is about 42 and pack about 16, step p95 about 56, and late p99 climbs past 1,300 (peak about 1,409). The step overruns its own deadline. Mailbox p99 stays about 20 ms. M6.5, already in `Plan.md`, was a different cliff: at 4,000, mailbox p99 55 ms and send p99 236 ms while interest p99 stayed about 13 ms. No `GCHeapCount` change.
+
+The bot on this ramp passed 9,500 and failed 10,000 (tick p95/p99 1,402/1,444, visibility 100%). That is the measurement pass, not a new score.
 
 ### Dec 16 — official number, if the scripts stay green
 
