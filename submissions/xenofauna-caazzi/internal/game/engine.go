@@ -293,7 +293,9 @@ func (e *Engine) Run(ctx context.Context) error {
 			case <-ctx.Done():
 			case <-timer.C:
 			}
-		} else if now.Sub(next) > time.Second {
+		} else if lag := now.Sub(next); lag > time.Second {
+			e.obs.Add(obs.CounterCatchupTicks, uint64(lag/tickEvery))
+			e.obs.Add(obs.CounterResyncs, 1)
 			next = now
 		}
 	}

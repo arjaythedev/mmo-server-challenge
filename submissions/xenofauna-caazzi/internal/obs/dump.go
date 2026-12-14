@@ -50,6 +50,9 @@ type dumpView struct {
 	Phases         map[string]histView `json:"phases"`
 	SendLockWaitUS histView            `json:"send_lock_wait_us"`
 	SendPackUS     histView            `json:"send_pack_us"`
+	ScheduleUS     histView            `json:"schedule_us"`
+	ScheduleWaitUS histView            `json:"schedule_wait_us"`
+	QueueAgeUS     histView            `json:"queue_age_us"`
 	Counters       map[string]uint64   `json:"counters"`
 	Gauges         map[string]int64    `json:"gauges"`
 	Runtime        runtimeView         `json:"runtime"`
@@ -74,6 +77,9 @@ func (r *Recorder) DumpJSON(w io.Writer) error {
 		Phases:         make(map[string]histView, NumPhases),
 		SendLockWaitUS: viewOf(s.SendLockWait),
 		SendPackUS:     viewOf(s.SendPack),
+		ScheduleUS:     viewOf(s.Schedule),
+		ScheduleWaitUS: viewOf(s.ScheduleWait),
+		QueueAgeUS:     viewOf(s.QueueAge),
 		Counters:       make(map[string]uint64, NumCounters),
 		Gauges:         make(map[string]int64, NumGauges),
 		Runtime: runtimeView{
@@ -111,24 +117,31 @@ func (r *Recorder) DumpJSON(w io.Writer) error {
 // still happening, so every heartbeat also reports the last interval's
 // distribution.
 type windowView struct {
-	Seconds    float64             `json:"seconds"`
-	Ticks      uint64              `json:"ticks"`
-	Tick       histView            `json:"tick_us"`
-	Phases     map[string]histView `json:"phases"`
-	Interval   histView            `json:"interval_us"`
-	Lateness   histView            `json:"lateness_us"`
-	StartLag   histView            `json:"start_lag_us"`
-	LockWait   histView            `json:"send_lock_wait_us"`
-	Pack       histView            `json:"send_pack_us"`
-	Late       uint64              `json:"late"`
-	Missed     uint64              `json:"missed"`
-	Slow       uint64              `json:"slow"`
-	GCCycles   uint32              `json:"gc_cycles"`
-	CPUSeconds float64             `json:"cpu_seconds"`
-	CPUCores   float64             `json:"cpu_cores"`
-	InputDrops uint64              `json:"input_drops"`
-	QueueDrops uint64              `json:"queue_evictions"`
-	SendDrops  uint64              `json:"send_drops"`
+	Seconds        float64             `json:"seconds"`
+	Ticks          uint64              `json:"ticks"`
+	RateHz         float64             `json:"rate_hz"`
+	Tick           histView            `json:"tick_us"`
+	Phases         map[string]histView `json:"phases"`
+	Interval       histView            `json:"interval_us"`
+	Lateness       histView            `json:"lateness_us"`
+	StartLag       histView            `json:"start_lag_us"`
+	LockWait       histView            `json:"send_lock_wait_us"`
+	Pack           histView            `json:"send_pack_us"`
+	Schedule       histView            `json:"schedule_us"`
+	ScheduleWait   histView            `json:"schedule_wait_us"`
+	QueueAge       histView            `json:"queue_age_us"`
+	QueueHighWater int64               `json:"queue_high_water"`
+	Late           uint64              `json:"late"`
+	Missed         uint64              `json:"missed"`
+	Slow           uint64              `json:"slow"`
+	Catchup        uint64              `json:"catchup"`
+	Resyncs        uint64              `json:"resyncs"`
+	GCCycles       uint32              `json:"gc_cycles"`
+	CPUSeconds     float64             `json:"cpu_seconds"`
+	CPUCores       float64             `json:"cpu_cores"`
+	InputDrops     uint64              `json:"input_drops"`
+	QueueDrops     uint64              `json:"queue_evictions"`
+	SendDrops      uint64              `json:"send_drops"`
 }
 
 type heartbeatView struct {
@@ -136,6 +149,7 @@ type heartbeatView struct {
 	Players             int64               `json:"players"`
 	Sessions            int64               `json:"sessions"`
 	TicksTotal          uint64              `json:"ticks_total"`
+	TickRateHz          float64             `json:"tick_rate_hz"`
 	TickP50US           uint64              `json:"tick_p50_us"`
 	TickP95US           uint64              `json:"tick_p95_us"`
 	TickP99US           uint64              `json:"tick_p99_us"`
@@ -160,6 +174,11 @@ type heartbeatView struct {
 	GOMAXPROCS          int                 `json:"gomaxprocs"`
 	SendLockWait        histView            `json:"send_lock_wait_us"`
 	SendPack            histView            `json:"send_pack_us"`
+	Schedule            histView            `json:"schedule_us"`
+	ScheduleWait        histView            `json:"schedule_wait_us"`
+	QueueAge            histView            `json:"queue_age_us"`
+	CatchupTotal        uint64              `json:"catchup_total"`
+	ResyncTotal         uint64              `json:"resync_total"`
 	SendQueueHighWater  int64               `json:"send_queue_high_water"`
 	InputQueueHighWater int64               `json:"input_queue_high_water"`
 	BacklogBytes        int64               `json:"backlog_bytes"`
@@ -186,6 +205,10 @@ func (r *Recorder) HeartbeatLine() []byte {
 func (r *Recorder) heartbeatLine(s Snapshot, prev *Snapshot, seconds float64) []byte {
 	heapMB := math.Round(float64(s.HeapAlloc)/(1<<20)*100) / 100
 	heapSysMB := math.Round(float64(s.HeapSys)/(1<<20)*100) / 100
+	rateHz := 0.0
+	if s.UptimeSeconds > 0 {
+		rateHz = math.Round(float64(s.Counters[CounterTicks])/s.UptimeSeconds*1000) / 1000
+	}
 	phases := make(map[string]histView, NumPhases)
 	for i := 0; i < int(NumPhases); i++ {
 		phases[phaseNames[i]] = viewOf(s.Phases[i])
@@ -197,25 +220,37 @@ func (r *Recorder) heartbeatLine(s Snapshot, prev *Snapshot, seconds float64) []
 		if seconds > 0 {
 			cores = cpuSeconds / seconds
 		}
+		ticks := s.Counters[CounterTicks] - prev.Counters[CounterTicks]
+		winRate := 0.0
+		if seconds > 0 {
+			winRate = math.Round(float64(ticks)/seconds*1000) / 1000
+		}
 		win = &windowView{
-			Seconds:    math.Round(seconds*1000) / 1000,
-			Ticks:      s.Counters[CounterTicks] - prev.Counters[CounterTicks],
-			Tick:       viewOf(subHist(s.Tick, prev.Tick)),
-			Phases:     make(map[string]histView, NumPhases),
-			Interval:   viewOf(subHist(s.Interval, prev.Interval)),
-			Lateness:   viewOf(subHist(s.Lateness, prev.Lateness)),
-			StartLag:   viewOf(subHist(s.StartLag, prev.StartLag)),
-			LockWait:   viewOf(subHist(s.SendLockWait, prev.SendLockWait)),
-			Pack:       viewOf(subHist(s.SendPack, prev.SendPack)),
-			Late:       s.Counters[CounterLateTicks] - prev.Counters[CounterLateTicks],
-			Missed:     s.Counters[CounterMissedTicks] - prev.Counters[CounterMissedTicks],
-			Slow:       s.Counters[CounterSlowTicks] - prev.Counters[CounterSlowTicks],
-			GCCycles:   s.GCCycles - prev.GCCycles,
-			CPUSeconds: math.Round(cpuSeconds*1000) / 1000,
-			CPUCores:   math.Round(cores*100) / 100,
-			InputDrops: s.Counters[CounterInputDrops] - prev.Counters[CounterInputDrops],
-			QueueDrops: s.Counters[CounterQueueEvictions] - prev.Counters[CounterQueueEvictions],
-			SendDrops:  s.Counters[CounterSendDrops] - prev.Counters[CounterSendDrops],
+			Seconds:        math.Round(seconds*1000) / 1000,
+			Ticks:          ticks,
+			RateHz:         winRate,
+			Tick:           viewOf(subHist(s.Tick, prev.Tick)),
+			Phases:         make(map[string]histView, NumPhases),
+			Interval:       viewOf(subHist(s.Interval, prev.Interval)),
+			Lateness:       viewOf(subHist(s.Lateness, prev.Lateness)),
+			StartLag:       viewOf(subHist(s.StartLag, prev.StartLag)),
+			LockWait:       viewOf(subHist(s.SendLockWait, prev.SendLockWait)),
+			Pack:           viewOf(subHist(s.SendPack, prev.SendPack)),
+			Schedule:       viewOf(subHist(s.Schedule, prev.Schedule)),
+			ScheduleWait:   viewOf(subHist(s.ScheduleWait, prev.ScheduleWait)),
+			QueueAge:       viewOf(subHist(s.QueueAge, prev.QueueAge)),
+			QueueHighWater: s.Gauges[GaugeSendQueueHighWater],
+			Late:           s.Counters[CounterLateTicks] - prev.Counters[CounterLateTicks],
+			Missed:         s.Counters[CounterMissedTicks] - prev.Counters[CounterMissedTicks],
+			Slow:           s.Counters[CounterSlowTicks] - prev.Counters[CounterSlowTicks],
+			Catchup:        s.Counters[CounterCatchupTicks] - prev.Counters[CounterCatchupTicks],
+			Resyncs:        s.Counters[CounterResyncs] - prev.Counters[CounterResyncs],
+			GCCycles:       s.GCCycles - prev.GCCycles,
+			CPUSeconds:     math.Round(cpuSeconds*1000) / 1000,
+			CPUCores:       math.Round(cores*100) / 100,
+			InputDrops:     s.Counters[CounterInputDrops] - prev.Counters[CounterInputDrops],
+			QueueDrops:     s.Counters[CounterQueueEvictions] - prev.Counters[CounterQueueEvictions],
+			SendDrops:      s.Counters[CounterSendDrops] - prev.Counters[CounterSendDrops],
 		}
 		for i := 0; i < int(NumPhases); i++ {
 			win.Phases[phaseNames[i]] = viewOf(subHist(s.Phases[i], prev.Phases[i]))
@@ -227,6 +262,7 @@ func (r *Recorder) heartbeatLine(s Snapshot, prev *Snapshot, seconds float64) []
 		Players:             s.Players,
 		Sessions:            s.Sessions,
 		TicksTotal:          s.Counters[CounterTicks],
+		TickRateHz:          rateHz,
 		TickP50US:           s.Tick.Percentile(0.50),
 		TickP95US:           s.Tick.Percentile(0.95),
 		TickP99US:           s.Tick.Percentile(0.99),
@@ -251,6 +287,11 @@ func (r *Recorder) heartbeatLine(s Snapshot, prev *Snapshot, seconds float64) []
 		GOMAXPROCS:          s.GOMAXPROCS,
 		SendLockWait:        viewOf(s.SendLockWait),
 		SendPack:            viewOf(s.SendPack),
+		Schedule:            viewOf(s.Schedule),
+		ScheduleWait:        viewOf(s.ScheduleWait),
+		QueueAge:            viewOf(s.QueueAge),
+		CatchupTotal:        s.Counters[CounterCatchupTicks],
+		ResyncTotal:         s.Counters[CounterResyncs],
 		SendQueueHighWater:  s.Gauges[GaugeSendQueueHighWater],
 		InputQueueHighWater: s.Gauges[GaugeInputQueueHighWater],
 		BacklogBytes:        s.Gauges[GaugeReliableBacklogBytes],
@@ -269,7 +310,8 @@ func (r *Recorder) heartbeatLine(s Snapshot, prev *Snapshot, seconds float64) []
 }
 
 // subHist returns a minus b over the same fixed buckets, saturating at zero.
-// Max is not meaningful for a difference and is left zero.
+// The exact maximum of a difference is not recoverable, so Max is the upper
+// bound of the highest occupied bucket.
 func subHist(a, b Histogram) Histogram {
 	var h Histogram
 	for i := range h.Buckets {

@@ -27,7 +27,10 @@ func TestDumpJSON(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &top); err != nil {
 		t.Fatalf("dump is not JSON: %v\n%s", err, buf.String())
 	}
-	for _, key := range []string{"players", "sessions", "tick_us", "phases", "counters", "runtime"} {
+	for _, key := range []string{
+		"players", "sessions", "tick_us", "phases", "counters", "runtime",
+		"schedule_us", "schedule_wait_us", "queue_age_us",
+	} {
 		if _, ok := top[key]; !ok {
 			t.Errorf("dump missing top-level %q", key)
 		}

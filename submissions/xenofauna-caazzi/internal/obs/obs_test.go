@@ -226,6 +226,47 @@ func TestConcurrentAdd(t *testing.T) {
 	}
 }
 
+func TestConcurrentSchedulerHistograms(t *testing.T) {
+	r := New(true)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				r.ObserveScheduleWait(uint64(100 + i))
+				r.ObserveSchedule(uint64(200 + i))
+				r.ObserveQueueAge(uint64(300 + i))
+			}
+		}(i)
+	}
+
+	for i := 0; i < 50; i++ {
+		r.BeginTick(time.Now())
+		r.lastPublish = time.Now().Add(-2 * time.Second)
+		r.EndTick()
+		_ = r.Latest()
+	}
+	close(stop)
+	wg.Wait()
+
+	s := r.Latest()
+	if s.ScheduleWait.Count == 0 || s.Schedule.Count == 0 || s.QueueAge.Count == 0 {
+		t.Fatalf("histograms not published: wait %d schedule %d age %d",
+			s.ScheduleWait.Count, s.Schedule.Count, s.QueueAge.Count)
+	}
+	if s.ScheduleWait.Max < 100 || s.Schedule.Max < 200 || s.QueueAge.Max < 300 {
+		t.Fatalf("unexpected maxima: wait %d schedule %d age %d",
+			s.ScheduleWait.Max, s.Schedule.Max, s.QueueAge.Max)
+	}
+}
+
 func TestHeartbeatLineEnabled(t *testing.T) {
 	r := New(true)
 	r.SetGauge(GaugePlayers, 2)
@@ -244,8 +285,9 @@ func TestHeartbeatLineEnabled(t *testing.T) {
 	}
 	for _, key := range []string{
 		"ts", "players", "sessions", "tick_p50_us", "tick_p95_us", "tick_p99_us",
-		"tick_max_us", "late_total", "missed_total", "heap_mb", "goroutines",
-		"backlog_bytes", "oldest_ms",
+		"tick_max_us", "tick_rate_hz", "late_total", "missed_total", "heap_mb",
+		"goroutines", "backlog_bytes", "oldest_ms", "schedule_us",
+		"schedule_wait_us", "queue_age_us", "catchup_total", "resync_total",
 	} {
 		if _, ok := v[key]; !ok {
 			t.Errorf("heartbeat missing %q", key)

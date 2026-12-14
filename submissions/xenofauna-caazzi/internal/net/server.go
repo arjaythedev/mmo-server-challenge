@@ -175,6 +175,7 @@ type outbound struct {
 	addr *net.UDPAddr
 	data []byte
 	ref  *dgramBuf // non-nil when data came from Server.pool
+	at   int64     // enqueue time in Unix nanoseconds; zero means stamp on send
 }
 
 // dgramBuf is the pooled unit. Storing a pointer instead of a []byte keeps
@@ -389,6 +390,11 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 					break drain
 				}
 			}
+			if at := batch[0].at; at > 0 {
+				if age := (time.Now().UnixNano() - at) / 1000; age > 0 {
+					s.obs.ObserveQueueAge(uint64(age))
+				}
+			}
 			s.writeBatch(sock, batch)
 			for _, p := range batch {
 				s.release(p)
@@ -473,8 +479,15 @@ func (s *Server) scheduler(ctx context.Context) {
 }
 
 func (s *Server) schedule(now time.Time) {
+	lockStart := time.Now()
 	s.sendMu.Lock()
+	s.obs.ObserveScheduleWait(uint64(time.Since(lockStart) / time.Microsecond))
 	defer s.sendMu.Unlock()
+
+	passStart := time.Now()
+	defer func() {
+		s.obs.ObserveSchedule(uint64(time.Since(passStart) / time.Microsecond))
+	}()
 
 	// The open gather owns this pass: its snapshot packs every queued reliable
 	// frame, so waking sessions now would only race a standalone datagram into
@@ -536,6 +549,10 @@ func (s *Server) schedule(now time.Time) {
 		}
 		dgrams := sess.flushStandaloneMode(now, tick, !force)
 		sess.mu.Unlock()
+		at := now.UnixNano()
+		for i := range dgrams {
+			dgrams[i].at = at
+		}
 		for _, d := range dgrams {
 			sess.sock.sendOut(d)
 		}
@@ -715,6 +732,10 @@ func (s *Server) packSession(sess *session, tick uint32, now time.Time) {
 	}
 	dgrams := sess.flushTick(tick, now)
 	sess.mu.Unlock()
+	at := now.UnixNano()
+	for i := range dgrams {
+		dgrams[i].at = at
+	}
 	for _, d := range dgrams {
 		sess.sock.sendOut(d)
 	}
@@ -1114,6 +1135,9 @@ func (s *socket) send(addr *net.UDPAddr, data []byte) {
 func (s *socket) sendOut(d outbound) {
 	if s == nil || len(d.data) == 0 {
 		return
+	}
+	if d.at == 0 {
+		d.at = time.Now().UnixNano()
 	}
 	select {
 	case s.out <- d:

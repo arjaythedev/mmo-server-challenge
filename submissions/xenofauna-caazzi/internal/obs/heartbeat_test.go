@@ -35,10 +35,12 @@ func TestRunHeartbeat(t *testing.T) {
 			t.Fatalf("heartbeat line missing players: %q", line)
 		}
 		for _, key := range []string{
-			"ticks_total", "phases", "gc_cycles", "gc_pause_max_us",
+			"ticks_total", "tick_rate_hz", "phases", "gc_cycles", "gc_pause_max_us",
 			"gomaxprocs", "send_lock_wait_us", "send_pack_us",
-			"send_queue_high_water", "reliable_resends", "interval_p95_us",
-			"lateness_us", "slow_total", "start_lag_us", "process_cpu_seconds",
+			"schedule_us", "schedule_wait_us", "queue_age_us",
+			"catchup_total", "resync_total", "send_queue_high_water",
+			"reliable_resends", "interval_p95_us", "lateness_us", "slow_total",
+			"start_lag_us", "process_cpu_seconds",
 		} {
 			if _, ok := v[key]; !ok {
 				t.Fatalf("heartbeat line missing %q: %q", key, line)
@@ -50,7 +52,12 @@ func TestRunHeartbeat(t *testing.T) {
 			if !ok {
 				t.Fatalf("heartbeat line %d missing window: %q", seen, line)
 			}
-			for _, key := range []string{"seconds", "ticks", "tick_us", "phases", "interval_us", "lateness_us", "start_lag_us", "slow", "gc_cycles", "cpu_cores"} {
+			for _, key := range []string{
+				"seconds", "ticks", "rate_hz", "tick_us", "phases", "interval_us",
+				"lateness_us", "start_lag_us", "schedule_us", "schedule_wait_us",
+				"queue_age_us", "queue_high_water", "catchup", "resyncs", "slow",
+				"gc_cycles", "cpu_cores",
+			} {
 				if _, ok := win[key]; !ok {
 					t.Fatalf("heartbeat window missing %q: %q", key, line)
 				}

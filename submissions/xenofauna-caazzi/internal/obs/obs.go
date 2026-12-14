@@ -12,6 +12,7 @@ package obs
 
 import (
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -70,6 +71,8 @@ const (
 	CounterGameAcks
 	CounterBeaconFrames
 	CounterCodexFrames
+	CounterCatchupTicks
+	CounterResyncs
 	NumCounters
 )
 
@@ -114,6 +117,9 @@ type Snapshot struct {
 	Phases            [NumPhases]Histogram
 	SendLockWait      Histogram
 	SendPack          Histogram
+	ScheduleWait      Histogram
+	Schedule          Histogram
+	QueueAge          Histogram
 }
 
 // Recorder owns the telemetry state. The zero value is a disabled recorder.
@@ -139,6 +145,13 @@ type Recorder struct {
 	// Send-phase detail, written by the tick goroutine from net.EndTick.
 	lockWait Histogram
 	pack     Histogram
+
+	// Scheduler and writer detail. These are written outside the tick
+	// goroutine, so they need their own mutex around the plain histograms.
+	schedMu      sync.Mutex
+	scheduleWait Histogram
+	schedulePass Histogram
+	queueAge     Histogram
 
 	counters [NumCounters]atomic.Uint64
 	gauges   [NumGauges]atomic.Int64
@@ -258,6 +271,12 @@ func (r *Recorder) EndTick() {
 // publication. Gauges are also copied here so DumpJSON has a consistent view,
 // but Latest refreshes them from the atomics.
 func (r *Recorder) publish() {
+	r.schedMu.Lock()
+	scheduleWait := r.scheduleWait
+	schedulePass := r.schedulePass
+	queueAge := r.queueAge
+	r.schedMu.Unlock()
+
 	s := &Snapshot{
 		Enabled:      true,
 		Counters:     [NumCounters]uint64{},
@@ -269,6 +288,9 @@ func (r *Recorder) publish() {
 		Phases:       r.phases,
 		SendLockWait: r.lockWait,
 		SendPack:     r.pack,
+		ScheduleWait: scheduleWait,
+		Schedule:     schedulePass,
+		QueueAge:     queueAge,
 	}
 	for i := 0; i < int(NumCounters); i++ {
 		s.Counters[i] = r.counters[i].Load()
@@ -324,6 +346,39 @@ func (r *Recorder) ObserveSendPack(us uint64) {
 		return
 	}
 	r.pack.Observe(us)
+}
+
+// ObserveScheduleWait records how long the scheduler waited for sendMu, in
+// microseconds. Safe from the scheduler goroutine.
+func (r *Recorder) ObserveScheduleWait(us uint64) {
+	if r == nil || !r.enabled {
+		return
+	}
+	r.schedMu.Lock()
+	r.scheduleWait.Observe(us)
+	r.schedMu.Unlock()
+}
+
+// ObserveSchedule records how long one scheduler pass held sendMu, in
+// microseconds. Safe from the scheduler goroutine.
+func (r *Recorder) ObserveSchedule(us uint64) {
+	if r == nil || !r.enabled {
+		return
+	}
+	r.schedMu.Lock()
+	r.schedulePass.Observe(us)
+	r.schedMu.Unlock()
+}
+
+// ObserveQueueAge records the age of the oldest datagram in a writer batch, in
+// microseconds. Safe from the socket writer goroutines.
+func (r *Recorder) ObserveQueueAge(us uint64) {
+	if r == nil || !r.enabled {
+		return
+	}
+	r.schedMu.Lock()
+	r.queueAge.Observe(us)
+	r.schedMu.Unlock()
 }
 
 // Latest returns the published snapshot with current runtime fields filled in.

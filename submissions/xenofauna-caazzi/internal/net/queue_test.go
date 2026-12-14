@@ -62,6 +62,24 @@ func TestSendQueueEvictsOldest(t *testing.T) {
 	}
 }
 
+// TestSendOutStampsAt checks the fallback stamp used by handshake and
+// between-tick traffic, and that a tick-stamped datagram keeps its value.
+func TestSendOutStampsAt(t *testing.T) {
+	sock := &socket{out: make(chan outbound, 2)}
+	sock.sendOut(outbound{data: []byte{1}})
+	d := <-sock.out
+	if d.at == 0 {
+		t.Fatal("sendOut left at at zero")
+	}
+
+	fixed := time.Now().Add(-time.Second).UnixNano()
+	sock.sendOut(outbound{data: []byte{2}, at: fixed})
+	d = <-sock.out
+	if d.at != fixed {
+		t.Fatalf("sendOut changed at: got %d, want %d", d.at, fixed)
+	}
+}
+
 // TestSendQueueStallKeepsNewestTick simulates a writer that never runs for two
 // ticks. The first tick must be evicted whole and the second one preserved,
 // including the TICK_END that closes each player's snapshot.

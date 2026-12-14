@@ -49,6 +49,8 @@ var counterNames = [NumCounters]string{
 	"game_acks",
 	"beacon_frames",
 	"codex_frames",
+	"catchup_ticks",
+	"resyncs",
 }
 
 // gaugeNames is indexed by Gauge.
