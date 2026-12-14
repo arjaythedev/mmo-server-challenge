@@ -167,9 +167,12 @@ public sealed class InterestTests
         Assert.That(infoIdx, Is.LessThan(stateIdx), "INFO must precede STATE");
 
         var infoId = BinaryPrimitives.ReadUInt32LittleEndian(frames[infoIdx].Payload);
+        var expectedInfo = new List<byte>();
+        Wire.AppendInfo(expectedInfo, targetId, "Tgt");
         using (Assert.EnterMultipleScope())
         {
             Assert.That(infoId, Is.EqualTo(targetId));
+            Assert.That(frames[infoIdx].Payload, Is.EqualTo(expectedInfo.Skip(3).ToArray()));
             Assert.That(StateIds(frames), Does.Contain(targetId));
         }
 
