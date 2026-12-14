@@ -2,6 +2,7 @@
 using System.Net;
 using System.Threading.Channels;
 using FantasyPilotMike.Contracts;
+using FantasyPilotMike.Game;
 using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Net;
 using FantasyPilotMike.Terrain;
@@ -29,6 +30,7 @@ public sealed class World
     private readonly Channel<ReliableInput>[] _reliableLanes;
     private readonly TerrainMap? _terrain;
     internal HotspotPath Hotspot { get; }
+    internal BossSim Boss;
     private SplitMix64 _spawnRng;
     private SplitMix64 _useRng;
     internal SessionTable Sessions { get; } = new();
@@ -249,6 +251,7 @@ public sealed class World
             var gridStart = Stopwatch.GetTimestamp();
             RebuildGrid();
             AdvanceHotspot(tick);
+            Boss.Sync(tick, Hotspot.Period);
             var gridEnd = Stopwatch.GetTimestamp();
             return SnapshotAndPack(tick, gridStart - drainStart, gridEnd - gridStart);
         }

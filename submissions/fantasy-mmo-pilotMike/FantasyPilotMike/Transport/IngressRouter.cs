@@ -161,6 +161,7 @@ internal sealed class IngressRouter
         var reader = new Wire.FrameReader(body);
         while (reader.MoveNext())
         {
+            // ADR-013 extensions are not core frames. 0xA1 CAST is ignored until the aimed-cast loop.
             if (reader.Opcode >= Opcodes.ExtFirst)
                 continue;
 

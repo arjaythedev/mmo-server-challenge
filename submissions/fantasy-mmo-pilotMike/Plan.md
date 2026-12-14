@@ -158,15 +158,15 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 - **Hotspot.** `f64` for the whole path, cast to `f32` only when writing the frame. Period `k = tick / 1200`. Period 0 draws `u` then `v`: `x = 500 + 9000u`, same for `y`. Later periods draw one `u`, `angle = 2πu`, step 3000, and reflect into `[500, 9500]` with the formula in CORE.md (`rem_euclid` into `[0, 18000]`, fold above 9000). Advance the generator one period at a time so the draw count stays aligned with the seed. On a terrain map, a draw whose cell (f64 `floor(x / 25)`, clamped) allows no hotspot layer is drawn again, up to 1,000 tries, then snapped to the centre of the nearest hotspot cell (ties: lower `r * 400 + c`). The open map accepts the first draw. Queue `HOTSPOT` to every welcomed player on the tick the period changes, and to a player on the tick they are welcomed. Radius 200.
 
 ### ADR-011 — One hotspot boss, engagement 150
-**Status:** accepted. No boss bytes until the Phase 2 histograms exist.
+**Status:** accepted. The Phase 2 histograms exist (2026-12-13). The frame, flag bits, and opcodes are ADR-013.
 **Decision:** one boss entity. Its position is the hotspot position. A new identity on each period boundary (`tick / 1200`). No other NPCs until a score is locked. Engagement range is 150 (the enter radius). An id kept visible out to 155 cannot hit. Casts are a direction; the server checks range. At most one cast per 10 ticks.
 **Wire:** the per-tick boss frame is an extension on the unreliable tail of that tick's snapshot (after `STATE`, before `TICK_END`), only for observers within 150, same path for bots. Target ≤25 bytes per such observer per tick. If it does not fit the current datagram it is another datagram in the **same** snapshot, with the same `nseg`. Nothing is sent between ticks. A personal outcome is reliable and goes only to the attacker, like `RESULT`.
-**Budget:** ≤1 KB/tick of extra bytes on the worst observer, and only after per-observer histograms exist. That is a ceiling. Steady state is the boss frame plus rare personal events. Eight `flags` bits are free for the client; bots discard them. The bit layout is Q11, not code before that ADR.
+**Budget:** ≤1 KB/tick of extra bytes on the worst observer, and only after per-observer histograms exist. That is a ceiling. Steady state is the boss frame plus rare personal events. Eight `flags` bits are free for the client; bots discard them. The bit layout and the opcode numbers are ADR-013.
 **Not this decision:** layer-based fan-out (visibility stays x/y), a melee ring, scattered NPCs, WebGL (ADR-002 stands), town spawns (Q7 stands), or a second USE balance. Core `USE` may be the diegetic loot roll; the balance is still the sum of USE rewards only.
 **Consequences:** boss identity, cast checks, and the frame are methods on `World` inside `Step`, after the hotspot point is known and before pack. Tasks and the rejected Kagi items are `docs/phase-2.md`. Which noun lives where is ADR-012.
 
 ### ADR-012 — Game nouns are not actors
-**Status:** accepted. No `Game/` types and no boss bytes until the Phase 2 histograms exist. ADR-011's wire and budget are unchanged.
+**Status:** accepted. `Game/` landed with ADR-013 after the histograms. ADR-011's wire and budget are unchanged.
 **Decision:** an actor is a consistency boundary, not a noun in the catalog. The only actors are `IngressActor` and `EgressActor`, sixteen of each. They own sockets and the UDP cookie. They do not own game state. The tick thread calling `World.Step` is the single writer for every fact that has to appear in one snapshot.
 - **Player.** A cold `SessionRow` plus hot SoA. `playerId` is a row id. Balance changes only in `ApplyParkedUses`. A cast cooldown, when it exists, is one `uint` beside `NextUseTick`.
 - **Boss.** One `BossSim` struct on `World`, not one struct per period and not a mailbox. Position is `HotspotPath.X/Y`. Period index is `Hotspot.Period % 5`. Phase is 0, or 1 when that index is 4 and `tick % 1200 >= 600`. The struct also holds cast phase, cast start tick, aim angle, and a scalar HP when the frame needs a band.
@@ -177,7 +177,24 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 - **USE.** Stays `UseTable`. Reward names are client strings. No second balance.
 - **Camps, townsfolk, shops, the wizard, adds.** Paper in `ChristmasGame/GameIdeas.md`. A later score-locked world that spawns them steps them as structs in one array inside `World`, on this same tick.
 **Not this decision:** Cluster, Sharding, a player actor, a zone actor, a boss actor, an inventory or shopkeeper actor, per-actor timers in place of `TickSchedule`, persistence, journals, content-version stamps, Lua or Roslyn, and a YAML content pack. A generic Akka taxonomy that recommends those describes a different program. A new actor appears only for a consistency boundary this process does not have: another process, or a durable account. Gameplay that must be true in the same snapshot as positions stays inside `Step`. `Ask` during `Step` stays forbidden.
-**Consequences:** when the histogram gate opens, the code lands in `FantasyPilotMike/Game/BossRoster.cs`, `BossSim.cs`, and `CastGeometry.cs`. `World.Step` calls them after `AdvanceHotspot` and before snapshot/pack. It does not `Tell`. Those files do not exist before the gate. The frame carries period, phase, cast id, aim, ticks left in the phase, and an HP band. Byte layout and the eight `flags` bits stay Q11. `ChristmasGame/` is the review surface, not a runtime assembly. P2-1 telemetry does not add `Game/`, opcodes `0xA0–0xAF`, flag bits, or catalog rows. The constraint note is `docs/game-layer-constraints.md`. If that note and this ADR disagree, this ADR wins.
+**Consequences:** the code is `FantasyPilotMike/Game/BossRoster.cs`, `BossSim.cs`, and `CastGeometry.cs`. `World.Step` calls `Boss.Sync` after `AdvanceHotspot` and before snapshot/pack. It does not `Tell`. The frame carries period, phase, cast id, aim, ticks left in the phase, and an HP band. Byte layout and the eight `flags` bits are ADR-013. `ChristmasGame/` is the review surface, not a runtime assembly. The constraint note is `docs/game-layer-constraints.md`. If that note and this ADR disagree, this ADR wins.
+
+### ADR-013 — Flag bits and opcodes `0xA0–0xAF`
+**Status:** accepted 2026-12-14. Closes Q11. The per-observer histograms and the M6.5 send cliff were already recorded, so this ADR landed before the Dec 17 date on the task list. The aimed cast, the personal result, and the canvas HUD stay the Dec 19–23 loop. This change does not re-run the local score of 3500.
+**Flags.** The same eight bits sit on `STATE` records and on `TICK_END`. Bots discard the byte. Bit 0 is `Engaged` (`PlayerFlags.Engaged = 1`): this phase writes it on `TICK_END` when that observer's distance to the hotspot is ≤ 150, and leaves every `STATE` flags byte at 0. Copying the bit onto each visible id would be a write per visible record; the histograms do not ask for that. Bits 1–7 are reserved and must be 0.
+**Opcodes.** No chat.
+
+| Opcode | Name | Lane | This ADR |
+|---|---|---|---|
+| `0xA0` | `BOSS` | Server → client, unreliable tail, after `STATE` and before `TICK_END` | Sent each tick to observers within 150, bots included |
+| `0xA1` | `CAST` | Client → server, reliable | Number reserved. Ingress ignores it until the aimed-cast loop. A client that sends it is not malformed |
+| `0xA2` | `PERSONAL` | Server → client, reliable, attacker only, same class as `RESULT` | Number reserved. Not sent until that loop |
+| `0xA3–0xAF` | reserved | — | Must not be sent |
+
+**`BOSS` layout.** 11 bytes on the wire (`u16` length, opcode, 8-byte payload), under the 25-byte target. Payload, little-endian: `u8 periodIndex` (`Hotspot.Period % 5`), `u8 phase` (0, or 1 when the index is 4 and `tick % 1200 >= 600`), `u8 castId`, `i16 aim` (0 while idle; 0 is +x, positive is counterclockwise, a full circle is 65536), `u16 ticksLeft` (0 while idle), `u8 hpBand` (255 until combat writes a band). The snapshot tick is the datagram tick. The frame does not repeat x/y; the boss position is the hotspot.
+**Cast ids.** 0 Goblin King, 1 Arakokra, 2 Medusa, 3 Interim, 4 Santa, 5 Krampus. Krampus is phase 1 of period 4, not a sixth row. The interim's proper name is still open.
+**Pack.** For an observer inside 150 the packer reserves those 11 bytes with `TICK_END` on the last segment, so the frame fits and `STATE` records are not dropped to make room. If the reservation needs another datagram, that datagram is part of the same snapshot and `nseg` includes it before the first datagram is sent. An observer kept out to 155 gets neither the frame nor bit 0. `0xA1` and `0xA2` are not on this path.
+**Not this decision:** aimed-cast validation, personal results, canvas drawing, HP changes, and any write of `STATE` flags.
 
 ---
 
@@ -195,7 +212,7 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 | Q8 | Web rendering | **Closed at M4.** Canvas, `requestAnimationFrame`, interpolate, camera on the player. Phase 2 does not replace this with WebGL | — |
 | Q9 | Cluster.Sharding as a learning exercise? | No | after the entry is submitted |
 | Q10 | Persistence | None. The USE balance lives in the row for the run | never in v1 |
-| Q11 | `STATE` / `TICK_END` flag bits, and `0xA0–0xAF` opcodes | **Open.** Eight bits and the opcode table are an ADR on Dec 17, after the Phase 2 histograms. No flag or opcode code before that | Dec 17 |
+| Q11 | `STATE` / `TICK_END` flag bits, and `0xA0–0xAF` opcodes | **Closed.** ADR-013. Bit 0 is `Engaged` on `TICK_END` inside 150. `0xA0` is the boss frame. `0xA1` / `0xA2` are reserved for the cast loop | — |
 
 ---
 
@@ -244,13 +261,16 @@ So at 2,000–5,000 the conformance risk is a gen-2 pause, a drifting clock, or 
    When tick / 1200 increases, advance exactly one period. On a terrain map,
    redraw a miss up to 1,000 times, then snap (ADR-010). Queue HOTSPOT
    to every welcomed player on that tick, and to a player on the tick they
-   are welcomed.
+   are welcomed. Then `BossSim.Sync`: period index is `Hotspot.Period % 5`.
+   Phase is 1 only for index 4 once `tick % 1200 >= 600` (ADR-013).
 6. Snapshot. Near 3×3 every tick. Full 9×9 on that viewer's stripe
    (`(tick & 3) == (playerId & 3)`). Hysteresis, INFO, LEAVE, STATE bytes.
    Near records are packed ahead of far records.
 7. Pack one snapshot per welcomed session: reliable frames (WELCOME, HOTSPOT,
    INFO, LEAVE, RESULT, REJECT, resends that are at least 5 ticks old),
-   then STATE if any records, then TICK_END.
+   then STATE if any records, then BOSS (`0xA0`) when that observer is within
+   150, then TICK_END. TICK_END flags bit 0 matches that same range. STATE
+   flags stay 0.
    Return the 16 port batches. The clock publishes each batch into that port's slot.
    Egress takes the slot when the previous send returns. Step does not send.
 ```
@@ -507,11 +527,11 @@ Far `STATE` packed on a stripe stays owed until a batch that contains it is clai
 ### Phase 2 — Measure, then one boss
 Window 2026-12-13 through 2026-12-26. Feature freeze 2026-12-24. ADR-011 is the game. `docs/phase-2.md` is the task list.
 
-Through Dec 16 the work is measurement: per-observer packed bytes (p50/p95/p99/max and the tick of the max), visible-set size (p99/max, hotspot vs not, near vs far), and Linux evidence that `late_ms` is or is not the clock thread competing. No `GCHeapCount` change, and no boss bytes, in that window. Read `docs/egress-timeline-findings.md` and the M6.5 ramp before any send-path code. An official benchmark is a human step once those histograms exist. Packaging is not reopened unless that box disagrees with the 93 s rehearsal.
+Through Dec 16 the work was measurement: per-observer packed bytes (p50/p95/p99/max and the tick of the max), visible-set size (p99/max, hotspot vs not, near vs far), and Linux evidence that `late_ms` is or is not the clock thread competing. No `GCHeapCount` change. Read `docs/egress-timeline-findings.md` and the M6.5 ramp before any send-path code. An official benchmark is a human step once those histograms exist. Packaging is not reopened unless that box disagrees with the 93 s rehearsal.
 
-Dec 17–23, only if the gate below is met: flag-bit and opcode ADR (Q11), then the boss frame and one aimed cast on the existing canvas. The local score of 3500 must still pass.
+The histogram gate was met on the 2026-12-13 laptop cliff. ADR-013 (2026-12-14) is the flag bits, the opcode table, and the boss frame on the unreliable tail. Dec 19–23 is still the aimed cast and the canvas HUD, and only if the local score of 3500 still passes. That score has not been re-run with the frame.
 
-**Gate:** the histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed.
+**Gate:** the histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. Met. The bytes on the wire are the ADR-013 frame only.
 
 ---
 

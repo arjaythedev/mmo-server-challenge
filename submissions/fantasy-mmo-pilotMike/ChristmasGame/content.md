@@ -10,11 +10,11 @@ One row per hotspot period. Only the current row exists at runtime. Santa/Krampu
 
 | Period | Name | Phases | Cast id | Notes |
 |---|---|---|---|---|
-| 0 | Goblin King | 1 | — | Fill cast id when the opcode ADR exists (Q11) |
-| 1 | Arakokra | 1 | — | |
-| 2 | Medusa | 1 | — | |
-| 3 | Interim | 1 | — | Name still open. See GameIdeas.md |
-| 4 | Santa | 2 | — | Second phase is Krampus. Same entity |
+| 0 | Goblin King | 1 | 0 | ADR-013 |
+| 1 | Arakokra | 1 | 1 | |
+| 2 | Medusa | 1 | 2 | |
+| 3 | Interim | 1 | 3 | Name still open. See GameIdeas.md |
+| 4 | Santa | 2 | 4 | Second phase is Krampus, cast id 5. Same entity |
 
 Next step when this table is filled in: the server reads the period index and copies that row onto the one boss. Do not add a row that is not a hotspot period.
 
@@ -22,7 +22,7 @@ Next step when this table is filled in: the server reads the period index and co
 
 Direction only. The client does not send a position. The server checks range 150 against the boss. Cooldown is 10 ticks. At most one cast per player per cooldown.
 
-Next step: one cast id in the opcode table `0xA0–0xAF`, then a reliable outcome to the attacker only.
+Cast ids are ADR-013. The client opcode is `0xA1` and the attacker-only result is `0xA2`. Neither is accepted or sent until the aimed-cast loop.
 
 ## Item
 

@@ -18,14 +18,14 @@ flowchart LR
   core --> measure --> boss
 ```
 
-No boss bytes until the per-observer histograms in phase-2 exist. The demo must not drop the local score of 3500.
+The per-observer histograms exist, and ADR-013 puts the boss frame on the unreliable tail. The aimed cast and the canvas HUD still have to keep the local score of 3500.
 
 ## Wire
 
 | Seam | Use in this phase | Bound |
 |---|---|---|
-| `flags` on `STATE` and `TICK_END` | Continuous client-only state. Bots discard the byte | 8 bits. Layout is a Dec 17 ADR, not code before that |
-| Boss frame `0xA0–0xAF` | Unreliable tail of that tick's snapshot, after `STATE` and before `TICK_END` | Only observers within 150. Target ≤25 bytes each. Another datagram is allowed **inside the same snapshot** when the tail does not fit. `nseg` still covers every datagram of the tick |
+| `flags` on `STATE` and `TICK_END` | Continuous client-only state. Bots discard the byte | ADR-013. Bit 0 is `Engaged` on `TICK_END` inside 150. `STATE` flags stay 0. Bits 1–7 stay 0 |
+| Boss frame `0xA0` | Unreliable tail of that tick's snapshot, after `STATE` and before `TICK_END` | Observers within 150. 11 bytes. The packer reserves that tail with `TICK_END`. `0xA1` and `0xA2` are reserved. `0xA3–0xAF` must not be sent |
 | Personal result | Reliable, attacker only, same class as `RESULT` | Not broadcast. Not every tick |
 | `USE` / `RESULT` / `REJECT` | The loot roll. Balance stays the sum of USE rewards only | Cooldown 20 ticks. Do not add a second USE protocol |
 | `LAYER` and `terrain.txt` | Terrain variety and legal hotspot cells | Not a visibility split. Two players on the same point see each other |
@@ -84,11 +84,11 @@ One struct. Not one struct per period.
 | Aim angle | Server-owned |
 | HP | Scalar, present when the frame needs a band |
 
-The frame that eventually rides the unreliable tail carries period, phase, cast id, aim, ticks left in the phase, and the HP band. Those are field names. Opcode numbers and the eight `flags` bits stay the Dec 17 ADR (Q11).
+The frame on the unreliable tail carries period, phase, cast id, aim, ticks left in the phase, and the HP band. Opcode numbers and the eight `flags` bits are ADR-013.
 
-## Where the files go, after the histograms
+## Where the files are
 
-Nothing in `FantasyPilotMike/Game/` exists before that gate. When it opens, and only if 3500 still holds:
+`FantasyPilotMike/Game/` is the ADR-013 boss. The aimed cast is still the Dec 19–23 loop, and only if 3500 still holds:
 
 | File | Role |
 |---|---|
@@ -102,10 +102,10 @@ Nothing in `FantasyPilotMike/Game/` exists before that gate. When it opens, and 
 
 | Lane | Owns | Leaves alone |
 |---|---|---|
-| Ubuntu, P2-1, through Dec 16 | `Hosting/TickTelemetry.cs`, `Hosting/GameMetrics.cs`, egress evidence, `docs/egress-timeline-findings.md` | `Game/`, opcodes `0xA0–0xAF`, flag bits, catalog rows |
-| This architecture | ADR-012 and this note | Boss bytes, content fill |
+| Measurement, through Dec 16 | Histograms in `Hosting/TickTelemetry.cs`. Done | A second send-path change without a new ramp |
+| This architecture | ADR-012, ADR-013, and this note | Aimed casts, canvas drawing |
 | Catalog and client, on paper | Review `CharacterIdeas.md` into `ChristmasGame/content.md` and silhouette notes into `docs/client.md` | `World.Step` |
-| Server game code, Dec 17–23 | The three `Game/` files and the frame, after the histograms and only if 3500 still passes | Feature work after Dec 24 |
+| Server game code, Dec 19–23 | The aimed cast and the canvas HUD, only if 3500 still passes | Feature work after Dec 24 |
 
 ## What does not fit
 
