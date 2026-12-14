@@ -3,6 +3,8 @@ import { C, S, P } from './protocol.js';
 import { W, createSplitter } from './wire.js';
 
 const OUTCOMES = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
+const PERSONAL = ['Hit', 'Miss', 'Out of range', 'Cast cooling down'];
+const BOSS_NAMES = ['Goblin King', 'Arakokra', 'Medusa', 'Interim', 'Santa', 'Krampus'];
 const REJECT = {
   15: 'Use needs a second to cool down',
   16: 'Layer not allowed here',
@@ -16,6 +18,10 @@ const posEl = $('#pos');
 const balEl = $('#bal');
 const tickEl = $('#tick');
 const toastEl = $('#toast');
+const combatEl = $('#combat');
+const bossNameEl = $('#boss-name');
+const hpFillEl = $('#hp-fill');
+const castFillEl = $('#cast-fill');
 
 let ws = null;
 let CW = 0;
@@ -38,6 +44,8 @@ const me = {
 };
 const ents = new Map();
 let hotspot = null; // { x, y, r, tick }
+/** @type {{ period: number, phase: number, castId: number, aim: number, ticksLeft: number, hpBand: number } | null} */
+let boss = null;
 let balance = 0;
 let moveSeq = 0;
 let useSeq = 0;
@@ -45,6 +53,20 @@ let dir = [0, 0];
 const keys = new Set();
 let toastTimer = 0;
 let lastHud = 0;
+
+/** Aim units: 0 = +x, CCW, full circle = 65536 (ADR-013). */
+function aimOf(dx, dy) {
+  let units = (Math.atan2(dy, dx) * P.AIM_CIRCLE) / (Math.PI * 2);
+  units %= P.AIM_CIRCLE;
+  if (units < 0) units += P.AIM_CIRCLE;
+  if (units >= P.AIM_CIRCLE / 2) units -= P.AIM_CIRCLE;
+  return Math.round(units);
+}
+
+function aimUnit(aim) {
+  const rad = ((aim >>> 0) % P.AIM_CIRCLE) * ((Math.PI * 2) / P.AIM_CIRCLE);
+  return [Math.cos(rad), Math.sin(rad)];
+}
 
 function send(w) {
   if (ws && ws.readyState === 1) ws.send(w.bytes());
@@ -181,9 +203,24 @@ function handle(op, r) {
       toast(REJECT[reason] || `Rejected (${reason})`);
       break;
     }
+    case S.BOSS: {
+      const period = r.u8();
+      const phase = r.u8();
+      const castId = r.u8();
+      const aim = r.i16();
+      const ticksLeft = r.u16();
+      const hpBand = r.u8();
+      boss = { period, phase, castId, aim, ticksLeft, hpBand };
+      break;
+    }
+    case S.PERSONAL: {
+      const outcome = r.u8();
+      const hpBand = r.u8();
+      if (boss) boss.hpBand = hpBand;
+      toast(`Cast: ${PERSONAL[outcome] || outcome}`);
+      break;
+    }
     default:
-      // ADR-013 extensions. This reader is one frame, so skipping the payload is safe.
-      // Drawing BOSS is the Dec 19 canvas task.
       break;
   }
 }
@@ -206,12 +243,40 @@ function sendUse() {
   send(new W(C.USE).u32(++useSeq));
 }
 
+function sendCast() {
+  if (!me.id) return;
+  const aim = aimOf(me.hx || 1, me.hy || 0);
+  send(new W(C.CAST).i16(aim));
+}
+
+function updateCombatHud() {
+  if (!boss || !(me.flags & P.FLAG_ENGAGED)) {
+    combatEl.classList.add('hidden');
+    combatEl.setAttribute('aria-hidden', 'true');
+    return;
+  }
+  combatEl.classList.remove('hidden');
+  combatEl.setAttribute('aria-hidden', 'false');
+  bossNameEl.textContent = BOSS_NAMES[boss.castId] || `Boss ${boss.castId}`;
+  hpFillEl.style.width = `${(boss.hpBand / 255) * 100}%`;
+  // Cast bar: fill while telegraph/resolve/recovery has ticks left; idle empties.
+  const phaseMax = boss.ticksLeft > 0 ? Math.max(boss.ticksLeft, 1) : 1;
+  const castPct = boss.ticksLeft > 0 ? Math.min(100, (boss.ticksLeft / 40) * 100) : 0;
+  castFillEl.style.width = `${castPct}%`;
+  void phaseMax;
+}
+
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || !me.id) return;
   const k = e.key.toLowerCase();
   if (e.code === 'Space' || k === 'e') {
     e.preventDefault();
     if (!e.repeat) sendUse();
+    return;
+  }
+  if (k === 'f') {
+    e.preventDefault();
+    if (!e.repeat) sendCast();
     return;
   }
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
@@ -371,6 +436,45 @@ function drawHotspot() {
   ctx.fill();
 }
 
+function drawBoss() {
+  if (!boss || !hotspot) return;
+  if (!(me.flags & P.FLAG_ENGAGED) && me.id) return;
+  const x = sx(hotspot.x);
+  const y = sy(hotspot.y);
+  const bodyR = 14;
+  ctx.beginPath();
+  ctx.arc(x, y, bodyR, 0, Math.PI * 2);
+  ctx.fillStyle = '#5c1f2a';
+  ctx.fill();
+  ctx.strokeStyle = '#c4a35a';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // Telegraph aim line while ticks remain (idle is ticksLeft>0 too; still readable).
+  if (boss.ticksLeft > 0) {
+    const [ax, ay] = aimUnit(boss.aim);
+    const len = P.ENTER_R * zoom;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + ax * len, y + ay * len);
+    ctx.strokeStyle = 'rgba(240, 208, 144, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // Wedge hint for the boss telegraph
+    const half = (4096 / P.AIM_CIRCLE) * Math.PI * 2;
+    const base = ((boss.aim >>> 0) % P.AIM_CIRCLE) * ((Math.PI * 2) / P.AIM_CIRCLE);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.arc(x, y, len * 0.55, base - half, base + half);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(196, 163, 90, 0.18)';
+    ctx.fill();
+  }
+  ctx.font = '12px "IBM Plex Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f0d090';
+  ctx.fillText(BOSS_NAMES[boss.castId] || 'Boss', x, y - bodyR - 8);
+}
+
 function drawCloak(x, y, e, r, color) {
   const hx = e.hx || 1;
   const hy = e.hy || 0;
@@ -449,6 +553,7 @@ function frame(t) {
   stepSnow(snowFar, dt, t, 18, 12);
   paintSnow(snowFar, 1.05, 1.2, 'rgba(255,255,255,0.82)');
   drawHotspot();
+  drawBoss();
 
   const list = [];
   for (const e of ents.values()) {
@@ -469,6 +574,7 @@ function frame(t) {
       balEl.textContent = String(balance);
       tickEl.textContent = String(me.tick);
     }
+    updateCombatHud();
   }
 }
 // Screenshot fixture. Same fields the draw loop already reads; no socket.
@@ -515,6 +621,9 @@ function dressFixture() {
     });
   }
   hotspot = { x: ox, y: oy, r: P.HOTSPOT_R, tick: 0 };
+  me.flags = P.FLAG_ENGAGED;
+  boss = { period: 0, phase: 0, castId: 0, aim: 8192, ticksLeft: 16, hpBand: 200 };
+  updateCombatHud();
 }
 
 if (new URLSearchParams(location.search).get('dress') === '1') dressFixture();
@@ -522,4 +631,13 @@ if (new URLSearchParams(location.search).get('dress') === '1') dressFixture();
 requestAnimationFrame(frame);
 
 // Debug handle for manual / automated checks.
-window.__fpm = { me, ents, get hotspot() { return hotspot; }, get balance() { return balance; }, get dir() { return dir; } };
+window.__fpm = {
+  me,
+  ents,
+  get hotspot() { return hotspot; },
+  get boss() { return boss; },
+  get balance() { return balance; },
+  get dir() { return dir; },
+  sendCast,
+  aimOf,
+};

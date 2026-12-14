@@ -161,8 +161,9 @@ public sealed class BossFrameTests
             Assert.That(frames[bossAt].Payload[0], Is.EqualTo(0));
             Assert.That(frames[bossAt].Payload[1], Is.EqualTo(0));
             Assert.That(frames[bossAt].Payload[2], Is.EqualTo(castId));
+            // Early idle: aim stays 0; ticksLeft is the idle countdown, not forever-zero.
             Assert.That(BinaryPrimitives.ReadInt16LittleEndian(frames[bossAt].Payload.AsSpan(3)), Is.EqualTo(0));
-            Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[bossAt].Payload.AsSpan(5)), Is.EqualTo(0));
+            Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[bossAt].Payload.AsSpan(5)), Is.GreaterThan(0));
             Assert.That(frames[bossAt].Payload[7], Is.EqualTo(BossRoster.FullHpBand));
         }
 

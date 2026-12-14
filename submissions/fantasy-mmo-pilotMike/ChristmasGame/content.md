@@ -20,9 +20,9 @@ Next step when this table is filled in: the server reads the period index and co
 
 ## Cast
 
-Direction only. The client does not send a position. The server checks range 150 against the boss. Cooldown is 10 ticks. At most one cast per player per cooldown.
+Direction only. The client does not send a position. The server checks range 150 against the boss. Cooldown is 10 ticks. At most one cast per player per cooldown. Hit test is a wedge from the player (`CastGeometry`); shapes also cover lane, band, circle, and annulus for later boss/monster casts.
 
-Cast ids are ADR-013. The client opcode is `0xA1` and the attacker-only result is `0xA2`. Neither is accepted or sent until the aimed-cast loop.
+Cast ids are ADR-013. Client opcode `0xA1` (`i16 aim`). Attacker-only `0xA2` (`u8 outcome`, `u8 hpBandAfter`). Boss telegraph advances on the one `BossSim`; fan-out of boss hits to every observer in 150 is still deferred.
 
 ## Item
 

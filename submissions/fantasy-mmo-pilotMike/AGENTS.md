@@ -22,7 +22,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 - Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` (Q7).
 - Terrain is a separate 25-unit map in `terrain.txt` (M6). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 on cells `[160, 240)`, north edge `3`, everywhere else locked layer 1 (`2`). No map file means the open world. Layers are not a visibility split.
 - ADR-011: one boss, position = hotspot, engagement 150, unreliable boss frame for observers within 150, ≤1 KB/tick extra on the worst observer only after histograms. No other NPCs, no WebGL, spawn stays uniform. The histograms exist. The frame is ADR-013. `ChristmasGame/docs/CharacterIdeas.md` is an unreviewed draft, not this decision.
-- ADR-013: `TICK_END` bit 0 is `Engaged` inside 150. `STATE` flags stay 0. `0xA0` `BOSS` is an 11-byte unreliable frame for observers within 150. `0xA1` `CAST` and `0xA2` `PERSONAL` are reserved and not sent. `0xA3–0xAF` must not be sent.
+- ADR-013: `TICK_END` bit 0 is `Engaged` inside 150. `STATE` flags stay 0. `0xA0` `BOSS` is an 11-byte unreliable frame for observers within 150. `0xA1` `CAST` is the aimed player bolt (`i16 aim`). `0xA2` `PERSONAL` is the attacker-only outcome (`u8 outcome`, `u8 hpBandAfter`). `0xA3–0xAF` must not be sent.
 - ADR-012: an actor is a consistency boundary, not a catalog noun. Ingress and egress stay the only actors. The five hotspot periods are one `BossSim` on `World` plus a static roster, not five entities and not a boss actor. Cluster, a player actor, a zone actor, and per-actor timers are not this entry. `CharacterIdeas.md` and a generic Akka taxonomy are not the actor model. `docs/game-layer-constraints.md` is the constraint note.
 
 ## Where the code is
@@ -31,7 +31,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 |---|---|
 | `FantasyPilotMike/Program.cs` | Process entry. M0 wires Akka.Hosting and the clock here |
 | `FantasyPilotMike/Simulation/World.cs` | `Step`. SoA hot state + cold rows. Phase order is fixed; later milestone bodies stay stubs |
-| `FantasyPilotMike/Game/` | ADR-013 boss roster, sim, and range check. Not an actor |
+| `FantasyPilotMike/Game/` | Boss roster, sim, cast shapes, personal outcomes. Not an actor |
 | `FantasyPilotMike/Simulation/Movement.cs` | `UnitDir` / `StepPos` (f32, match core.rs) |
 | `FantasyPilotMike/Simulation/TickSchedule.cs` | Absolute 50 ms deadlines. The tick index never skips |
 | `FantasyPilotMike/World/SpatialGrid.cs` | Cell size and the 9×9 window |
@@ -98,15 +98,15 @@ An official benchmark is a pull request plus the `benchmark` label, after that c
 
 `ChristmasGame` is not on the tick. No camps, adds, shops, or a second boss. Loot stays the core USE balance.
 
-### Client — paper until the canvas task draws the frame
+### Client — canvas draws the boss frame
 
-`docs/client.md`. `web/` stays the canvas client (move, USE, hotspot ring). The boss frame is on the wire (ADR-013). Drawing it is the Dec 19–23 canvas task. The 3500 ramp has passed. Do not add WebGL or an npm build. `build.sh` does not compile JavaScript.
+`docs/client.md`. `web/` draws the boss, HP band, and cast bar from `0xA0`, sends `0xA1` with `F`, and toasts `0xA2`. No WebGL or npm build. `build.sh` does not compile JavaScript. Dress smoke: `web/?dress=1`.
 
-### After ADR-013
+### After the aimed-cast slice
 
-The 2026-12-14 Mac ramps are in `docs/phase-2.md`. The cold start at 3000 scored 0. The step-500 ramp scored **3500** (2500, 3000, and 3500 passed; 4000 failed) with tie-break 26,745 bytes/player/s. Settled 3,500 had `late_ms` p99 0 and an engaged packed-byte max of 13,523, the same observer as the overall max.
+The 2026-12-14 Mac ramps are in `docs/phase-2.md`. Aimed cast (`0xA1` / `0xA2`), boss telegraph, and canvas HUD are on the main entry. Boss-offense `PERSONAL` fan-out stays deferred (ADR-012). No send-path edit in that slice.
 
-**Next prompt.** One aimed cast (`0xA1` / `0xA2`) and the canvas HUD from the boss frame. No WebGL, no extra NPCs, no `GCHeapCount` change, and no send-path edit in that slice. The Ubuntu laptop lane and the terrain candidate stay separate. Dec 24 is still the feature freeze. Dec 25–26 is conformance, a local ramp at the last good count, and PR updates.
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at 3500, and PR updates. The Ubuntu laptop lane and the terrain candidate stay separate.
 
 ### Deferred
 

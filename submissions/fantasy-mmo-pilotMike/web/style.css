@@ -82,6 +82,50 @@ body {
   margin-left: 6px;
 }
 
+#combat {
+  position: absolute;
+  left: 50%;
+  top: 18px;
+  transform: translateX(-50%);
+  width: min(22rem, 70vw);
+  pointer-events: none;
+  text-align: center;
+}
+
+#combat.hidden {
+  display: none;
+}
+
+.combat-name {
+  font-family: var(--display);
+  font-size: 0.95rem;
+  color: var(--accent);
+  margin-bottom: 6px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.bar {
+  height: 8px;
+  background: rgba(10, 14, 20, 0.55);
+  border: 1px solid var(--line);
+  margin-bottom: 5px;
+  overflow: hidden;
+}
+
+.bar > div {
+  height: 100%;
+  width: 0%;
+  transform-origin: left center;
+}
+
+.bar.hp > div {
+  background: linear-gradient(90deg, #8e1b1b, #e85d5d);
+}
+
+.bar.cast > div {
+  background: linear-gradient(90deg, #c4a35a, #f0d090);
+}
+
 #hud-bottom {
   display: flex;
   justify-content: space-between;

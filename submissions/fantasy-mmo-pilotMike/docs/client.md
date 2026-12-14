@@ -12,14 +12,15 @@ The browser client is the committed canvas in `web/`. ADR-002 stands: no WebGL, 
 
 ## Next screen
 
-The boss frame is on the wire (ADR-013, opcode `0xA0` in `web/protocol.js`). Drawing it is the Dec 19–23 canvas task in [phase-2.md](phase-2.md). Until that task, `web/` stays the core client (move, USE, hotspot ring).
+The boss frame is on the wire (ADR-013, opcode `0xA0` in `web/protocol.js`). The Dec 19–23 canvas task in [phase-2.md](phase-2.md) draws it.
 
 - Local player, already on the canvas
 - The one boss at the hotspot position from that frame
 - An HP band and a cast bar from the same frame
+- `F` sends `0xA1` aimed with the facing direction
 - Shapes are enough. No icon atlas and no asset pipeline in this phase
 
-A personal hit result, when the server sends one, is shown only to the attacker.
+A personal hit result (`0xA2`) is shown only to the attacker. Dress smoke: `web/?dress=1`.
 
 ## Not this lane
 
