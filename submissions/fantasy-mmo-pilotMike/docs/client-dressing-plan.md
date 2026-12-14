@@ -12,8 +12,10 @@ Match the challenge creator’s bar: simple tokens, strong place, nameplates, a 
 
 | Item | Where |
 |---|---|
-| Move, USE, hotspot ring, dots + facing | `web/app.js` |
+| Move, USE, hotspot ring, facing stick | `web/app.js` |
 | USE toast gift names | `web/app.js` |
+| `?dress=1` fixture: Mara + 40 actors, no socket | `web/app.js` |
+| Token v1: cloak, head `#f3e0c8`, local hat `#8e1b1b` | `web/app.js` (`drawActor`) |
 | Boss paper (paths, `k`, bars, period beat, tongue) | `docs/client.md` |
 | No asset pipeline in this phase | `docs/client.md` / ADR-002 |
 
@@ -25,13 +27,13 @@ Replace the plain circle with a **3–5 path** adventurer token.
 
 | Step | Draw | Notes |
 |---|---|---|
-| A1 | Body circle + facing stick (keep) | Baseline |
-| A2 | Cloak / cape triangle behind body | Color: me warm, others cool |
-| A3 | Head disc slightly above center | Reads as a person at 5.5–7 px radius |
-| A4 | Optional `#8e1b1b` hat triangle | Already the “elf” substitute in `client.md` |
-| A5 | Sort by `ry` (already) + cloak under head | Depth without z-buffer |
+| A1 | Body circle + facing stick (keep) | Kept. Radii 7 and 5.5 |
+| A2 | Cloak / cape triangle behind body | Shipped. Me `#f0a060`, others `#7ec8e3` |
+| A3 | Head disc slightly above center | Shipped. `#f3e0c8` |
+| A4 | Optional `#8e1b1b` hat triangle | Shipped on the local player only |
+| A5 | Sort by `ry` (already) + cloak under head | Shipped. Cloak is drawn before the head |
 
-**Done when:** at zoom 2.4, a crowd still reads; local player is obvious; names do not collide worse than today.
+**Done when:** at zoom 2.4, a crowd still reads; local player is obvious; names do not collide worse than today. Met on `?dress=1` (2026-12-14). Names sit 6 px above the silhouette so the hat stays clear.
 
 ### B — Place (terrain tint + atmosphere)
 
@@ -127,12 +129,12 @@ Three lanes. Dressing does not pick up the other two’s files.
 | Dressing | Separate branch, rebased onto the measure branch | `web/*.js`, `web/style.css`, `web/index.html`, this file | Boss draw (D) waits on the frame. C1 and C3 wait with it |
 | Terrain map | Later, after a score is locked | `terrain.txt`, terrain generator | [`terrain-world-plan.md`](terrain-world-plan.md). Not a source of tokens |
 
-One plan-mode session per slice, then implement that plan on the dressing worktree. Slice 1 includes the fixture; later slices reuse it.
+One plan-mode session per slice, then implement that plan on the dressing worktree. Slice 1 added the fixture; later slices reuse it.
 
 | Slice | Steps | Screenshot shows |
 |---|---|---|
-| 1. Token v1 | `?dress=1`, then A2–A4 | Cloaks, heads, local hat, names, crowd at zoom 2.4 |
-| 2. Winter clear + hotspot glow | B1, B3, B4 | Snow ground, warmer ring, one glow |
+| 1. Token v1 | `?dress=1`, then A2–A4 | Done. Cloaks, heads, local hat, names, crowd at zoom 2.4 |
+| 2. Winter clear + hotspot glow | B1, B3, B4 | **Next.** Snow ground, warmer ring, one glow |
 | 3. Terrain tint | B2 from the current density square | Free interior vs locked cells. No new map |
 | 4. Snow | B5, cap chosen in that plan | Two particle layers, still cheap |
 | 5. USE flourish | C1 | After the boss frame, or with it |
@@ -175,7 +177,7 @@ Build `tide-bridge` / `tide-bot` from this challenge repo when the binaries are 
 
 ## Suggested iteration slices
 
-Each slice should be one PR-sized change, screenshotable. The table under **Work split** is the order. Slice 1 builds `?dress=1` before the cloak.
+Each slice should be one PR-sized change, screenshotable. The table under **Work split** is the order. Slice 1 is on `client-dressings`. Slice 2 reuses `?dress=1`.
 
 ## Validation
 
@@ -196,7 +198,7 @@ Each slice should be one PR-sized change, screenshotable. The table under **Work
 Plan this slice, then implement it on a dressing worktree. One slice only.
 
 ```
-Dress the FantasyPilotMike canvas, slice 1 (token v1) from
+Dress the FantasyPilotMike canvas, slice 2 (winter clear + hotspot glow) from
 submissions/fantasy-mmo-pilotMike/docs/client-dressing-plan.md.
 
 Read first: AGENTS.md, docs/client-dressing-plan.md (Scene to photograph,
@@ -204,25 +206,21 @@ Work split, Setup), docs/client.md. Plan.md wins over any drawing idea that
 touches the server. ADR-002 stands: plain ES modules in web/, no WebGL, no
 bundler, no package.json.
 
-Work on a separate worktree from the measure branch. Edit web/app.js (and
-web/style.css or web/index.html only if the join overlay needs a class).
-Do not edit C#, terrain.txt, or build.sh. Do not draw the boss. Do not add
-server-side mannequins.
+Work on a separate worktree from the measure branch, rebased onto
+client-dressings. Edit web/app.js (and web/style.css only if a color needs a
+class). Do not edit C#, terrain.txt, or build.sh. Do not draw the boss. Do
+not add server-side mannequins. Do not redo the tokens or the ?dress=1
+fixture.
 
-Build ?dress=1 before the new silhouette. It hides #join, does not open a
-WebSocket, sets me (id, name, x/y, rx/ry, heading) so the camera follows,
-puts ~40 other actors in ents (id, x, y, rx, ry, hx, hy, name; me not in
-the map), clusters them within a short walk with mixed headings and a few
-shared ry values, and sets hotspot to that cluster with r = P.HOTSPOT_R
-(200). A normal load with no query flag still shows the join form.
-
-Then A2–A4 in drawActor: cloak triangle behind the body (me #f0a060, others
-#7ec8e3), head disc slightly above center, optional hat triangle #8e1b1b on
-the local player. Keep the body circle, the facing stick, and the ry sort.
-Radii stay 7 (me) and 5.5 (others). Zoom stays 2.4.
+B1, B3, and B4 only. Replace the gray grid clear with a soft snow ground
+color across the viewport, and keep the world border. Warm the hotspot fill
+and keep the radius-200 ring (P.HOTSPOT_R). Add one warm glow at the hotspot
+center. Leave B2 terrain tint and B5 snow particles for later slices. Tokens
+stay as shipped: cloak, head #f3e0c8, local hat #8e1b1b, radii 7 and 5.5,
+zoom 2.4. Names stay 6 px above the silhouette.
 
 Done when a screenshot of http://127.0.0.1:8092/?dress=1 (static server from
-web/, IDE browser) shows a crowd that still reads, an obvious local player,
-and nameplates no worse than the circle baseline. Skip the tide-bridge live
-pass until that shot looks right. Do not run scripts/dev.sh.
+web/, IDE browser) shows snow ground, a warmer ring, and one glow, and the
+slice 1 crowd still reads. Skip the tide-bridge live pass until that shot
+looks right. Do not run scripts/dev.sh.
 ```

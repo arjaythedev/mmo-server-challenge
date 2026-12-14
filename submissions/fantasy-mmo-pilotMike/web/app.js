@@ -309,26 +309,62 @@ function drawHotspot() {
   ctx.fill();
 }
 
+function drawCloak(x, y, e, r, color) {
+  const hx = e.hx || 1;
+  const hy = e.hy || 0;
+  const px = -hy;
+  const py = hx;
+  const half = r * 0.95;
+  const tail = r * 1.9;
+  ctx.beginPath();
+  ctx.moveTo(x + px * half + hx * r * 0.2, y + py * half + hy * r * 0.2);
+  ctx.lineTo(x - px * half + hx * r * 0.2, y - py * half + hy * r * 0.2);
+  ctx.lineTo(x - hx * tail, y - hy * tail);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
 function drawActor(e, isMe) {
   const x = sx(e.rx);
   const y = sy(e.ry);
   const r = isMe ? 7 : 5.5;
+  const color = isMe ? '#f0a060' : '#7ec8e3';
+  drawCloak(x, y, e, r, color);
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fillStyle = isMe ? '#f0a060' : '#7ec8e3';
+  ctx.fillStyle = color;
   ctx.fill();
-  // facing tick
   ctx.beginPath();
   ctx.moveTo(x, y);
   ctx.lineTo(x + e.hx * (r + 6), y + e.hy * (r + 6));
   ctx.strokeStyle = isMe ? '#ffe0c0' : '#c8e8f4';
   ctx.lineWidth = 2;
   ctx.stroke();
+  const headR = r * 0.46;
+  const headY = y - r * 0.58;
+  ctx.beginPath();
+  ctx.arc(x, headY, headR, 0, Math.PI * 2);
+  ctx.fillStyle = '#f3e0c8';
+  ctx.fill();
+  let top = headY - headR;
+  if (isMe) {
+    const brim = headY - headR * 0.15;
+    const peak = brim - r * 0.85;
+    ctx.beginPath();
+    ctx.moveTo(x - headR, brim);
+    ctx.lineTo(x + headR, brim);
+    ctx.lineTo(x, peak);
+    ctx.closePath();
+    ctx.fillStyle = '#8e1b1b';
+    ctx.fill();
+    top = peak;
+  }
   if (e.name) {
     ctx.font = '11px "IBM Plex Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = isMe ? '#f0a060' : 'rgba(232,238,246,0.75)';
-    ctx.fillText(e.name, x, y - r - 6);
+    ctx.fillText(e.name, x, top - 6);
   }
 }
 
@@ -369,6 +405,53 @@ function frame(t) {
     }
   }
 }
+// Screenshot fixture. Same fields the draw loop already reads; no socket.
+function dressFixture() {
+  $('#join').classList.add('hidden');
+  const ox = 5000;
+  const oy = 5000;
+  const face = -Math.PI / 5;
+  me.id = 1;
+  me.name = 'Mara';
+  me.x = me.rx = ox;
+  me.y = me.ry = oy;
+  me.hx = Math.cos(face);
+  me.hy = Math.sin(face);
+  cam.x = ox;
+  cam.y = oy;
+
+  const names = [
+    'Bram', 'Nia', 'Holt', 'Wren', 'Ivo', 'Sable', 'Quinn', 'Tess',
+    'Lark', 'Owen', 'Pia', 'Jory', 'Nell', 'Cal', 'Vesper', 'Rhys',
+    'Anwen', 'Tor', 'Kest', 'Brin', 'Moss', 'Pip', 'Hester', 'Colm',
+    'Ysolde', 'Fen', 'Audra', 'Leif', 'Soren', 'Tam', 'Ewan', 'Greer',
+    'Ned', 'Cora', 'Flint', 'Maren', 'Ash', 'Bree', 'Torin', 'Willa',
+  ];
+  const bands = [-36, -18, 0, 18, 36];
+  for (let i = 0; i < 40; i++) {
+    const band = i % bands.length;
+    const slot = Math.floor(i / bands.length);
+    let x = ox + (slot - 3.5) * 26 + (band % 2 ? 8 : 0);
+    const ry = oy + bands[band];
+    if (band === 2 && Math.abs(x - ox) < 20) x += Math.sign(x - ox || 1) * 12;
+    const heading = ((i * 47) % 360) * Math.PI / 180;
+    const id = i + 2;
+    ents.set(id, {
+      id,
+      name: names[i],
+      x,
+      y: ry,
+      rx: x,
+      ry,
+      hx: Math.cos(heading),
+      hy: Math.sin(heading),
+    });
+  }
+  hotspot = { x: ox, y: oy, r: P.HOTSPOT_R, tick: 0 };
+}
+
+if (new URLSearchParams(location.search).get('dress') === '1') dressFixture();
+
 requestAnimationFrame(frame);
 
 // Debug handle for manual / automated checks.
