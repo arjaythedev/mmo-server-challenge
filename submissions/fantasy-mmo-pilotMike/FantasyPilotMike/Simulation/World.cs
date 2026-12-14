@@ -59,6 +59,14 @@ public sealed class World
     internal int[] DropStamp = new int[InitialCapacity];
     private readonly List<uint> _pendingDropIds = new(4);
     private readonly List<uint> _removedIds = new(4);
+    /// <summary>Next session to offer join slack. A full pass wraps to zero.</summary>
+    private int _headroomCursor;
+
+    /// <summary>
+    /// Stop reserving once this tick's interest wall is already the slow kind.
+    /// Settled interest p99 on the 11 500 band is about 22 ms. The join burst is about 40 ms.
+    /// </summary>
+    private const double JoinSlackMaxInterestMs = 28;
 
     // Hot SoA — index matches session slots. Struct bag: no container null check.
     internal HotSoA Soa = HotSoA.Create(InitialCapacity);
@@ -645,7 +653,51 @@ public sealed class World
             Stats.AbsorbProbe(workers[worker]);
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
             Stats.AbsorbProbe(Packer.Scratch[port]);
+
+        // The cohort's first dense second doubles crowded visible lists and state arrays
+        // together. Pay one join of slack on ticks that still have interest budget, so
+        // that second copies into room it already has.
+        var interestMs = Stats.InterestTicks * 1000.0 / Stopwatch.Frequency;
+        if (interestMs < JoinSlackMaxInterestMs)
+            ReserveJoinSlack();
         return Packer.Packed;
+    }
+
+    /// <summary>
+    /// Grow visible buffers that are within one join of their capacity, up to
+    /// <see cref="SessionRow.JoinSlackBudgetBytes"/> of new arrays. Both swapped
+    /// lists and the state-id array share the larger count, because the next tick
+    /// writes into the scratch list and a stripe emits the whole set.
+    /// </summary>
+    private void ReserveJoinSlack()
+    {
+        var n = Sessions.Count;
+        if (n == 0)
+            return;
+
+        var budget = SessionRow.JoinSlackBudgetBytes;
+        var start = _headroomCursor;
+        if ((uint)start >= (uint)n)
+            start = 0;
+        for (var k = 0; k < n; k++)
+        {
+            var index = start + k;
+            if (index >= n)
+                index -= n;
+            var row = Sessions[index];
+            if (row.Phase != SessionPhase.Welcomed)
+                continue;
+            var count = Math.Max(row.Visible.Count, row.VisibleScratch.Count);
+            if (!SessionRow.TryReserve(row.Visible, count, ref budget)
+                || !SessionRow.TryReserve(row.VisibleScratch, count, ref budget)
+                || !SessionRow.TryReserveState(ref row.StateIds, count, ref budget))
+            {
+                _headroomCursor = index;
+                return;
+            }
+        }
+
+        _headroomCursor = 0;
     }
 
 

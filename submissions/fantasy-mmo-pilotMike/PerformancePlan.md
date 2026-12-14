@@ -302,18 +302,40 @@ Far is the move. Pack stayed at 7. State/pairs stayed 0.37. Held did not fall. S
 
 On the 11 000 climb, late p99 stuck near 60 while step p50 stayed 21 and pack p99 stayed 11. That window still passed (bot tick p99 94). On the 12 000 climb, pairs went to ~2.14e7, step p50 stayed 23 while p99 sat at 66, interest p99 went to 43, and late stuck near 588. Mailbox p99 touched 63 only after late was already climbing. `slot_replace` stayed 0. The ratio-1 spike, pack p99 37, and `slot_replace` 144 are that failed step falling over. Do not treat them as the steady pipe. Do not revert this on that 12 000.
 
+## Join slack (kept)
+
+Crowded visible lists, the scratch twin, and the state-id array double when a cohort arrives and many observers cross the same power of two. The stripe cliff's 12 000 second allocated 240 MB and then 211 MB. Those buffers now keep 1 024 ids of slack once the view holds at least 256 ids. A healthy tick (interest wall under 28 ms) reserves at most 1 MB of new arrays, so the doubling is paid during the previous step. Sparse views are left alone. The SIMD scanner, the once-per-tick STATE encode, and the one-store stripe bands stay. Indexed `for` loops over `Visible` and `Touched` were already in the tree and are in this publish; they were not in the stripe 11 500 binary.
+
+Short cliff, powersave, telemetry on, published binary (`fantasy-pilotmike-headroom-*`). Start 10 000, step 500, max 12 000. Bot: **10 000 PASS** (tick p95/p99 39/46), **10 500 PASS** (33/41), **11 000 PASS** (31/42), **11 500 PASS** (26/34), **12 000 FAIL** (227/329, input p95 110, visibility 100%). Score line **11 500**, tie-break 99 517 bytes/player/s. 12 000 did not pass, so this does not earn `run-ramp.sh fantasy`. The full-ramp score is still **11 000**. 11 000's tail improved (stripe cliff p99 94 → 42) and did not fail.
+
+The 12 000 second no longer doubles the lists. Alloc on that climb was 51 MB then 58 MB, against 240 MB then 211 MB. An earlier second, around 1.44e7 pairs, still allocated 262 MB while late stayed 0; the following window remembered late 60 and the 11 000 bot still passed.
+
+Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7, against the stripe cliff in that band:
+
+| | Stripe bands | Join slack |
+|---|---:|---:|
+| step p50 / p99 | 21 / 38 | 22 / 39 |
+| interest wall p99 | 25 | 25 |
+| pack p99 | 7 | 6 |
+| cell CPU p50 | 22 | 22 |
+| held CPU p50 | 59 | 58 |
+| far CPU p50 / p99 | 74 / 154 | 75 / 157 |
+
+The steady pipe did not move. Settled ~1.55e7, late 0, `slot_replace` 0 (7 seconds): interest 21, pack 6, far 77/148, mailbox p99 17.
+
+On the 12 000 climb, pairs went to ~2.07e7, step p50 stayed 24 while p99 sat at 59, interest p99 went to 39, pack p99 to 16, and late stuck near 284. `slot_replace` stayed 0. Mailbox p99 touched 55 only while late was already climbing. The ratio-1 spike and `slot_replace` 272 are that failed step falling over. Do not treat them as the steady pipe. Do not revert this on that 12 000. The bot tail moved 554/625 → 227/329 and still fails the window.
+
 ## Next phase
 
-The full-ramp score is still **11 000**. This cliff's first fail is 12 000, and 12 000 did not pass, so do not run `run-ramp.sh fantasy`. Interest is still the base at the fail (wall p99 43) and is inside the budget when 11 500 is settled (wall p99 22). Pack is not the base: p99 is 6 while late is 0. Far p99 came down (178 → 154 at ~1.3e7, 143 at the settled 1.54e7) and is still the crowded stripe.
+The full-ramp score is still **11 000**. This cliff's first fail is 12 000, and 12 000 did not pass, so do not run `run-ramp.sh fantasy`. The list doubling on the join second is paid. What remains is that dense second: interest wall p99 39 and pack p99 16, step p99 59, late stuck near 284, `slot_replace` 0. Settled 11 500 is inside the budget (interest 21, pack 6). Far on the steady 1.3e7 band did not move (75/157).
 
-Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands on the 12 000 miss.
+Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack on the 12 000 miss.
 
 What is left:
 
-- **The stripe stores each hit once.** That is what moved far CPU and the short-cliff score from 10 500 to 11 500. Another distance list on that walk spends the gain.
-- **12 000 still slips while the median step is inside the budget.** Step p50 stayed ~23, interest p99 went to 43, late stuck near 588, and `slot_replace` stayed 0. The join is the miss.
-- **The fan-out still makes each session cost more CPU** when many workers read the same grid lines. Far p50 at the settled 1.54e7 is 79, down from 92 at 1.28e7 on the encode cliff.
-- **Do not chase the late tails or the mailbox spike.** Mailbox p99 on the settled 11 500 band was 18. The 63 ms mailbox line is the 12 000 step already late.
+- **The join second is still over the budget after the resize is gone.** Step p50 stayed ~24, interest p99 went to 39, pack p99 to 16, late stuck near 284, and `slot_replace` stayed 0. Pairs spiked to ~2.07e7 and then the window remembered it.
+- **The steady pipe is unchanged.** At 1.22e7–1.32e7, interest p99 stayed 25 and far p50 stayed 75. Another distance list on the stripe spends the gain that got the short cliff to 11 500.
+- **Do not chase the late tails or the mailbox spike.** Mailbox p99 on the settled 11 500 band was 17. The 55 ms mailbox line is the 12 000 step already late.
 
 One lever, then the short cliff (10 000 / 500 / max 12 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff's 12 000 passes. Revert if a full ramp's 11 000 fails. A start-at-10 000 cliff is a different hotspot minute than the full ramp.
 
@@ -333,24 +355,29 @@ Current conclusion: full-ramp score is still 11 000. Keep the SIMD scanner
 once-per-tick STATE encode. Keep the stripe hit record: each keep hit is
 stored once, already in near / stamp / middle / edge order, and that order
 is the near-then-far STATE list. Pack still copies the 13 bytes. The wire
-layout is unchanged. A start-at-10 000 cliff of that build scored 11 500.
-10 000, 10 500, 11 000, and 11 500 passed. 12 000 failed at bot tick
-p95/p99 554/625. Do not full-ramp this build. At pairs 1.22e7–1.32e7 with
-late p99 ≤ 1: far CPU p50 92→74, far p99 178→154, interest p99 27→25, pack
-p99 stayed 7, held p50 51→59. Settled 11 500 (pairs ~1.54e7, late 0):
-interest 22, pack 6, far 79/143, mailbox p99 18. The 12 000 climb stuck
-late near 588 while step p50 stayed 23, interest p99 was 43, and
-slot_replace stayed 0. The ratio-1 spike and slot_replace 144 are that
-failed step falling over.
+layout is unchanged. Keep the join slack: visible, scratch, and state-id
+buffers hold 1 024 ids of room once the view has at least 256 ids, paid at
+most 1 MB of new arrays on a tick whose interest wall is under 28 ms.
 
-Indexed for-loops over Visible and Touched are in the tree and were not
-in the 11 500 publish. Do not count them as part of that score.
+A start-at-10 000 cliff of that build scored 11 500. 10 000, 10 500, 11 000,
+and 11 500 passed. 12 000 failed at bot tick p95/p99 227/329 (the stripe
+cliff was 554/625). 11 000's p99 went 94→42. Do not full-ramp this build.
+At pairs 1.22e7–1.32e7 with late p99 ≤ 1 the steady pipe did not move:
+interest p99 25, pack 6, far 75/157. Settled ~1.55e7 (late 0): interest 21,
+pack 6, far 77/148, mailbox p99 17. The 12 000 second allocated 51 MB then
+58 MB, not 240 MB then 211 MB. Pairs still spiked to ~2.07e7, step p50 stayed
+24 while p99 sat at 59, interest p99 was 39, pack p99 was 16, and late stuck
+near 284. slot_replace stayed 0. The ratio-1 spike and slot_replace 272 are
+that failed step falling over.
+
+Indexed for-loops over Visible and Touched are in this publish. They were
+not in the stripe 11 500 binary. Do not count them as that score.
 
 Do not put the full held walk back on close. Do not partition pack below a port.
 Do not retry a per-id distance list, a keep-radius cell shell, or another
 held-id scan of the middle band. Do not undo the one-store stripe bands.
-Do not widen the far-generation match unless state/pairs sits near 1 while
-slot_replace is still 0. Do not replace the scanner until a full ramp says
-the cell scan grew back.
+Do not undo the join slack. Do not widen the far-generation match unless
+state/pairs sits near 1 while slot_replace is still 0. Do not replace the
+scanner until a full ramp says the cell scan grew back.
 Revert a lever that makes a full ramp's 11 000 fail.
 ```

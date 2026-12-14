@@ -66,4 +66,71 @@ internal sealed class SessionRow
     public List<OutboundReliable> Outbound { get; } = new();
     /// <summary>Index of the HOTSPOT-only outbound slot for coalesce, or -1.</summary>
     public int HotspotOutboundIndex = -1;
+
+    /// <summary>
+    /// Ids a later cohort can add before these buffers have to double on the tick that admits them.
+    /// A ramp step adds 500 players, and a hotspot observer can see most of that wave.
+    /// </summary>
+    internal const int JoinSlack = 1024;
+
+    /// <summary>Sparse views stay small. They never meet a join of <see cref="JoinSlack"/> ids.</summary>
+    internal const int JoinSlackMinCount = 256;
+
+    /// <summary>
+    /// New buffer bytes reserved on one healthy tick. The 12 000 miss doubled crowded lists in the
+    /// same second. A megabyte a tick pays that during the previous step.
+    /// </summary>
+    internal const int JoinSlackBudgetBytes = 1024 * 1024;
+
+    /// <summary>
+    /// Bytes of a new buffer that would leave <paramref name="count"/> plus one join of slack.
+    /// Zero when the view is sparse or the slack is already there.
+    /// </summary>
+    internal static int JoinSlackBytes(int count, int capacity)
+    {
+        if (count < JoinSlackMinCount)
+            return 0;
+        var need = count + JoinSlack;
+        if (capacity >= need)
+            return 0;
+        var cap = capacity < 16 ? 16 : capacity;
+        while (cap < need)
+        {
+            if (cap > int.MaxValue / 2)
+                return 0;
+            cap *= 2;
+        }
+
+        return cap * sizeof(uint);
+    }
+
+    /// <summary>
+    /// Reserve join slack on <paramref name="ids"/> for <paramref name="count"/> ids.
+    /// Returns false when the new buffer does not fit in <paramref name="budget"/>;
+    /// the list is unchanged and the caller should retry this session next tick.
+    /// </summary>
+    internal static bool TryReserve(List<uint> ids, int count, ref int budget)
+    {
+        var bytes = JoinSlackBytes(count, ids.Capacity);
+        if (bytes == 0)
+            return true;
+        if (bytes > budget)
+            return false;
+        ids.Capacity = bytes / sizeof(uint);
+        budget -= bytes;
+        return true;
+    }
+
+    /// <inheritdoc cref="TryReserve(List{uint}, int, ref int)"/>
+    internal static bool TryReserveState(ref uint[] ids, int count, ref int budget)
+    {
+        var bytes = JoinSlackBytes(count, ids.Length);
+        if (bytes == 0)
+            return true;
+        if (bytes > budget)
+            return false;
+        Array.Resize(ref ids, bytes / sizeof(uint));
+        budget -= bytes;
+        return true;
+    }
 }
