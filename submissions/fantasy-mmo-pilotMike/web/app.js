@@ -273,6 +273,61 @@ const FREE_CELL1 = 240;
 const FREE_WORLD0 = FREE_CELL0 * TERRAIN_CELL;
 const FREE_WORLD1 = FREE_CELL1 * TERRAIN_CELL;
 
+// B5: two screen-space layers, no sprites. The cap is the array length (58).
+// Far flakes stay about 1px; near flakes stay under a token head so the crowd,
+// names, ring, and free/locked seam still read at zoom 2.4.
+const SNOW_FAR_N = 40;
+const SNOW_NEAR_N = 18;
+
+function makeSnow(n) {
+  const flakes = new Array(n);
+  const w = Math.max(CW, 1);
+  const h = Math.max(CH, 1);
+  for (let i = 0; i < n; i++) {
+    flakes[i] = {
+      x: Math.random() * w,
+      y: Math.random() * h,
+      s: 0.72 + Math.random() * 0.56,
+      phase: Math.random() * Math.PI * 2,
+    };
+  }
+  return flakes;
+}
+
+const snowFar = makeSnow(SNOW_FAR_N);
+const snowNear = makeSnow(SNOW_NEAR_N);
+
+function stepSnow(flakes, dt, t, vy, sway) {
+  const wob = t * 0.001;
+  const spanX = CW + 16;
+  for (let i = 0; i < flakes.length; i++) {
+    const f = flakes[i];
+    f.y += vy * f.s * dt;
+    f.x += Math.sin(wob * (0.6 + f.s) + f.phase) * sway * dt;
+    if (f.y > CH + 8) {
+      f.y = -8;
+      f.x = Math.random() * Math.max(CW, 1);
+    }
+    if (f.x > CW + 8) f.x -= spanX;
+    else if (f.x < -8) f.x += spanX;
+  }
+}
+
+function paintSnow(flakes, rx, ry, fill) {
+  ctx.save();
+  ctx.shadowColor = 'rgba(48, 68, 88, 0.55)';
+  ctx.shadowOffsetY = 1;
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  for (let i = 0; i < flakes.length; i++) {
+    const f = flakes[i];
+    ctx.moveTo(f.x + rx, f.y);
+    ctx.ellipse(f.x, f.y, rx, ry, 0, 0, Math.PI * 2);
+  }
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawGround() {
   // B1 + B2: locked cells cooler slate; free layer-0 interior keeps soft snow.
   ctx.fillStyle = '#9aafc2';
@@ -390,6 +445,8 @@ function frame(t) {
   for (const e of ents.values()) lerpEntity(e, k);
 
   drawGround();
+  stepSnow(snowFar, dt, t, 18, 12);
+  paintSnow(snowFar, 1.05, 1.2, 'rgba(255,255,255,0.82)');
   drawHotspot();
 
   const list = [];
@@ -400,6 +457,9 @@ function frame(t) {
   if (me.id) list.push(me);
   list.sort((a, b) => a.ry - b.ry);
   for (const e of list) drawActor(e, e === me);
+
+  stepSnow(snowNear, dt, t, 46, 20);
+  paintSnow(snowNear, 1.65, 2.3, 'rgba(255,255,255,0.94)');
 
   if (t - lastHud > 100) {
     lastHud = t;

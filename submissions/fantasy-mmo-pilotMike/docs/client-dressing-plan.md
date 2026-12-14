@@ -45,10 +45,10 @@ Depends on map legend from [`terrain-world-plan.md`](terrain-world-plan.md). Unt
 | B2 | Tint free layer-0 interior differently from locked cells | No entity list |
 | B3 | Hotspot fill warmer; keep radius 200 ring | Ritual circle |
 | B4 | One warm glow at hotspot center | Accepted “later” in `client.md` |
-| B5 | Snow particles (two screen-space layers) | No PNG; cap particle count |
+| B5 | Snow particles (two screen-space layers) | Shipped. Cap 58: 40 far (~1 px, behind the ring), 18 near (~1.7×2.3 px, in front). No PNG |
 | B6 | Optional white cap on local player / boss later | After boss draw |
 
-**Done when:** first viewport feels like a winter place, not a debug grid. Still no cobble town props as entities.
+**Done when:** first viewport feels like a winter place, not a debug grid. Still no cobble town props as entities. Met on `?dress=1` (2026-12-14) through B5. B6 waits with the boss draw.
 
 ### C — Juice on existing verbs
 
@@ -136,8 +136,8 @@ One plan-mode session per slice, then implement that plan on the dressing worktr
 | 1. Token v1 | `?dress=1`, then A2–A4 | Done. Cloaks, heads, local hat, names, crowd at zoom 2.4 |
 | 2. Winter clear + hotspot glow | B1, B3, B4 | Done. Snow ground `#d4e0ec`, warmer ring, one glow |
 | 3. Terrain tint | B2 from the current density square | Done. Locked `#9aafc2`, free `#d4e0ec` square; fixture on seam |
-| 4. Snow | B5, cap chosen in that plan | **Next.** Two particle layers, still cheap |
-| 5. USE flourish | C1 | After the boss frame, or with it |
+| 4. Snow | B5, cap 58 (40 far + 18 near) | Done. Two screen-space layers; crowd, ring, and seam still read |
+| 5. USE flourish | C1 | **Next, after the boss frame.** Do not start before that |
 | 6. Boss | D1–D4 | After the frame is on the unreliable tail |
 
 ## Setup
@@ -177,7 +177,7 @@ Build `tide-bridge` / `tide-bot` from this challenge repo when the binaries are 
 
 ## Suggested iteration slices
 
-Each slice should be one PR-sized change, screenshotable. The table under **Work split** is the order. Slice 1–3 are on the dressing branch. Later slices reuse `?dress=1`.
+Each slice should be one PR-sized change, screenshotable. The table under **Work split** is the order. Slice 1–4 are on the dressing branch. Later slices reuse `?dress=1`.
 
 ## Validation
 
@@ -195,29 +195,27 @@ Each slice should be one PR-sized change, screenshotable. The table under **Work
 
 ## Next work prompt
 
-Plan this slice, then implement it on a dressing worktree. One slice only.
+Place (B1–B5) is done. Do not start the next slice until the boss frame exists.
 
 ```
-Dress the FantasyPilotMike canvas, slice 4 (snow particles) from
-submissions/fantasy-mmo-pilotMike/docs/client-dressing-plan.md.
+Do not dress the FantasyPilotMike canvas further in this session.
 
-Read first: AGENTS.md, docs/client-dressing-plan.md (Scene to photograph,
-Work split, Setup, B — Place), docs/client.md. Plan.md wins over any drawing
+Read first: AGENTS.md, docs/client-dressing-plan.md (Work split, B — Place,
+C — Juice), docs/client.md, docs/phase-2.md. Plan.md wins over any drawing
 idea that touches the server. ADR-002 stands: plain ES modules in web/, no
 WebGL, no bundler, no package.json.
 
-Work on a separate worktree rebased onto the dressing branch that has slice 3.
-Edit web/app.js (and web/style.css only if needed). Do not edit C#,
-terrain.txt, or build.sh. Do not draw the boss. Do not add server-side
-mannequins. Do not redo tokens, ?dress=1, snow clear, hotspot ring/glow, or
-terrain tint.
+Slice 4 (snow) is done. web/app.js has two screen-space layers, cap 58
+(SNOW_FAR_N 40 behind the hotspot, SNOW_NEAR_N 18 in front of the tokens).
+Do not redo tokens, ?dress=1, snow clear, hotspot ring/glow, terrain tint,
+or that cap. Do not edit C#, terrain.txt, or build.sh. Do not draw the boss.
+Do not add server-side mannequins. Do not run scripts/dev.sh.
 
-B5 only. Two screen-space snow particle layers; no PNG. Cap the particle
-count in that plan so the crowd still reads at zoom 2.4. Keep free/locked
-tint, warmer hotspot ring, glow, and slice 1 tokens as shipped.
+The next slice is 5 (USE flourish, C1). It waits until docs/phase-2.md says
+the boss frame is on the unreliable tail and 3500 still passes (Dec 17 ADR).
+C1 is personal only and uses the RESULT the server already sends. Sizes stay
+whatever docs/client.md already locks; do not invent a new box. Slice 6
+(boss draw, D1–D4) waits on that same frame. B6 waits with the boss draw.
 
-Done when a screenshot of http://127.0.0.1:8092/?dress=1 (static server from
-web/, IDE browser) shows falling snow over the winter ground, and the crowd /
-ring / free-vs-locked seam still read. Skip the tide-bridge live pass until
-that shot looks right. Do not run scripts/dev.sh.
+Until that gate, leave web/ alone.
 ```
