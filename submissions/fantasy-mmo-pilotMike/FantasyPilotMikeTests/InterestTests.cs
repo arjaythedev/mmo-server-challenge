@@ -256,9 +256,10 @@ public sealed class InterestTests
     {
         var middle = (MathF.Sqrt(InterestView.StampR2) + MathF.Sqrt(InterestView.CoreR2)) * 0.5f;
         var (ctx, observer, target, targetId, tick) = StripeApart(middle);
+        var fullWalks = ctx.World.NearFullWalks;
 
         ctx.Bye(target);
-        var frames = FramesFor(ctx.Step(tick), observer);
+        var frames = FramesFor(ctx.Step(tick++), observer);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(LeaveIds(frames), Does.Contain(targetId));
@@ -266,6 +267,79 @@ public sealed class InterestTests
             Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
             Assert.That(CountOf(visible, targetId), Is.Zero);
             Assert.That(ctx.World.TryGetSession(target, out _), Is.False);
+            Assert.That(ctx.World.NearFullWalks, Is.EqualTo(fullWalks));
+        }
+
+        // The removal used to force a full held walk on the following tick.
+        ctx.Ack(observer, ack: 2);
+        var after = FramesFor(ctx.Step(tick), observer);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(LeaveIds(after), Does.Not.Contain(targetId));
+            Assert.That(ctx.World.NearFullWalks, Is.EqualTo(fullWalks));
+        }
+    }
+
+    [Test]
+    public void NearBand_ClosingStampAndMiddle_LeaveTogether_OtherMiddleStays()
+    {
+        var stampDist = MathF.Min(80f, MathF.Sqrt(InterestView.StampR2));
+        var middle = (MathF.Sqrt(InterestView.StampR2) + MathF.Sqrt(InterestView.CoreR2)) * 0.5f;
+        var ctx = new WorldTestContext();
+        var (observer, tick) = WelcomeOne(ctx, 80, 0);
+        tick = WelcomeOne(ctx, 81, tick).NextTick;
+        tick = WelcomeOne(ctx, 82, tick).NextTick;
+        tick = WelcomeOne(ctx, 83, tick).NextTick;
+        Assert.That(ctx.World.TryGetSession(observer, out var obs), Is.True);
+
+        ctx.World.TrySetPosition(observer, 100f, 100f);
+        ctx.World.TrySetPosition(81, 9000f, 9000f);
+        ctx.World.TrySetPosition(82, 9000f, 9100f);
+        ctx.World.TrySetPosition(83, 9000f, 9200f);
+        tick = AlignStripe(ctx, observer, tick, obs.PlayerId, emitFar: true);
+        ctx.World.TrySetPosition(observer, 5000f, 5000f);
+        ctx.World.TrySetPosition(81, 5000f + stampDist, 5000f);
+        ctx.World.TrySetPosition(82, 5000f + middle, 5000f);
+        ctx.World.TrySetPosition(83, 5000f, 5000f + middle);
+        var enter = FramesFor(ctx.Step(tick++), observer);
+        var stampId = TargetPlayerId(ctx, 81);
+        var closingMiddleId = TargetPlayerId(ctx, 82);
+        var stayingId = TargetPlayerId(ctx, 83);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(StateIds(enter), Does.Contain(stampId));
+            Assert.That(StateIds(enter), Does.Contain(closingMiddleId));
+            Assert.That(StateIds(enter), Does.Contain(stayingId));
+        }
+
+        var fullWalks = ctx.World.NearFullWalks;
+        ctx.Bye(81);
+        ctx.Bye(82);
+        var frames = FramesFor(ctx.Step(tick++), observer);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(LeaveIds(frames), Does.Contain(stampId));
+            Assert.That(LeaveIds(frames), Does.Contain(closingMiddleId));
+            Assert.That(LeaveIds(frames), Does.Not.Contain(stayingId));
+            Assert.That(StateIds(frames), Does.Not.Contain(stampId));
+            Assert.That(StateIds(frames), Does.Not.Contain(closingMiddleId));
+            Assert.That(StateIds(frames), Does.Not.Contain(stayingId));
+            Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
+            Assert.That(CountOf(visible, stampId), Is.Zero);
+            Assert.That(CountOf(visible, closingMiddleId), Is.Zero);
+            Assert.That(CountOf(visible, stayingId), Is.EqualTo(1));
+            Assert.That(ctx.World.NearFullWalks, Is.EqualTo(fullWalks));
+        }
+
+        ctx.Ack(observer, ack: 2);
+        ctx.Ack(83, ack: 2);
+        var next = FramesFor(ctx.Step(tick), observer);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(LeaveIds(next), Does.Not.Contain(stayingId));
+            Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
+            Assert.That(CountOf(visible, stayingId), Is.EqualTo(1));
+            Assert.That(ctx.World.NearFullWalks, Is.EqualTo(fullWalks));
         }
     }
 
@@ -340,6 +414,17 @@ public sealed class InterestTests
         }
 
         return ids;
+    }
+
+    private static (uint Session, uint NextTick) WelcomeOne(WorldTestContext ctx, uint session, uint tick)
+    {
+        ctx.Connect(session);
+        ctx.Step(tick++);
+        ctx.GameHello(session, "P" + session);
+        ctx.Step(tick++);
+        ctx.Ack(session, ack: 2);
+        ctx.Step(tick++);
+        return (session, tick);
     }
 
     private static (uint Observer, uint Target, uint NextTick) WelcomePair(

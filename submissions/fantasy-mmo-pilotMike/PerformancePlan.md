@@ -176,9 +176,29 @@ Full ramp, same governor (`fantasy-pilotmike-debtfull-*`). Score **9 500**, ti
 
 On the 10 000 cliff the state/pairs ratio stayed ~0.47 while late p99 climbed to ~1 200 ms and step p95 sat at ~64 ms (interest p99 ~53, pack p99 ~17). The debt was not stuck. Lateness then fell and step p50 returned to the high 20s. The bot window still fails. The ratio-1 spike at the end is teardown (`slot_replace` and `aged_sent`), not the steady step.
 
+## Closing-id drop (kept)
+
+A disconnect used to set `ForceFullHeldWalk` for every observer, twice: on the closing tick and again after the slot was freed. That distance-checked the whole visible set, including the middle band, and rebuilt the bands. Held CPU p99 sat near 128 while p50 stayed ~37. The reference server drops only the ids that left.
+
+Closing ids are stamped once on the tick thread. The banded near walk removes them from the stamp and middle bands and emits `LEAVE`. The edge still uses `LeavesView`. A player closed during pack (reliable backlog), after interest has already run, is stamped on the next tick. Teleports still force the full walk. The hot path is still a block copy when nobody is closing.
+
+Short cliff, powersave, telemetry on (`fantasy-pilotmike-drop-*`). **9 500 PASS** (bot tick p95/p99 14/19, input p95 85, visibility 100%). **10 000 FAIL** (p50 9, p95/p99 **607/670**, input p95 115, visibility 100%). Same governor as the debt cliff, where 10 000 was p50 163 and p95/p99 1149/1234. Settled seconds with pairs 9.0–10.2e6 and late 0:
+
+| | Debt cliff | Closing-id drop |
+|---|---:|---:|
+| step p50 / p95 | 25 / 33 | **26 / 29** |
+| interest wall p99 | 24 | **18** |
+| held CPU p50 / p99 | 37 / **128** | 38 / **52** |
+| cell CPU p99 | 34 | 31 |
+| far CPU p50 / p99 | 75 / 86 | 77 / 88 |
+
+The full ramp score is still the debt-fix ramp (**9 500**, 10 000 at 274/643). This cliff did not move the first fail, so it did not earn a full ramp.
+
+At the 10 000 spike, pairs hit ~13.7e6, step p99 crossed to 66, and late climbed to ~639 before the window slid off. Held p50 stayed ~40. Far p99 and cell p99 rose with the crowd. State/pairs peaked ~0.51, not 1. The miss is that density spike, not a stuck full walk.
+
 ## Next phase
 
-10 000 still misses the bot's 100 ms tick gate. Interest is still the base: at that fail, interest p99 ~53 and pack p99 ~17, with the far debt already clearing. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0.
+10 000 still misses the bot's 100 ms tick gate when the crowd compresses (pairs ~1.3e7). Interest is still the base. The disconnect full-walk is no longer the held tail. Do not put `ForceFullHeldWalk` back on close. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0.
 
 One lever, then the short cliff (8 000 / 500 / max 10 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff moves. Revert if 9 500 fails.
 
@@ -191,14 +211,19 @@ Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it.
 Plan.md wins on architecture and the wire format.
 Logs and the long 2026-12-13 note are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
 
-Current conclusion: score is 9 500. Full ramp first fail is 10 000
+Current conclusion: full-ramp score is 9 500. That ramp's first fail is 10 000
 (bot tick p95/p99 274/643, visibility 100%) and the 9 500 half-step passes
 (tick p95 20). Interest is still the base. The near walk still partitions held
-ids on the stripe. A one-tick-late claim of a far stripe now clears the debt,
-so 9 500 no longer repacks the far set on every tick. At settled 9 500, step
-p95 is ~34, held CPU p50 ~37, cell ~24, far ~75. Egress mailbox is not backed up.
+ids on the stripe. A one-tick-late claim of a far stripe clears the debt.
+A closing id is dropped from the stamp and middle bands; a disconnect no longer
+forces a full held walk. On the short cliff that change cut settled held CPU p99
+from 128 to 52 and interest p99 from 24 to 18. 9 500 still passes (tick p95 14).
+10 000 still fails when pairs spike to ~1.3e7 (bot tick p50 9, p95/p99 607/670).
+Far and the 3×3 rise with that crowd. Held p50 stays ~40. Egress mailbox is not
+backed up.
 
-Do not retry a per-id distance list, a keep-radius cell shell, or another held-id
-scan of the middle band. Do not widen the far-generation match unless state/pairs
-sits near 1 while slot_replace is still 0. Revert a lever that makes 9 500 fail.
+Do not put the full held walk back on close. Do not retry a per-id distance list,
+a keep-radius cell shell, or another held-id scan of the middle band. Do not widen
+the far-generation match unless state/pairs sits near 1 while slot_replace is still 0.
+Revert a lever that makes 9 500 fail.
 ```

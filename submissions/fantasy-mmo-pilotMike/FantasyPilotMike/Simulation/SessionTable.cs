@@ -71,16 +71,15 @@ internal sealed class SessionTable : IEnumerable<SessionRow>
                     LeavingPlayer = true;
             }
         }
-        // Disconnect LEAVE is emitted by interest: Closing slots are off-grid.
-        // The stripe walk misses them and queues LEAVE. A non-stripe tick checks
-        // the held id and queues LEAVE without walking the far ring. A closing
-        // player forces that full check so a banded near walk cannot skip them.
+        // Disconnect LEAVE is emitted by interest. Closing slots are off the grid,
+        // so the stripe walk misses them and queues LEAVE. A banded near walk drops
+        // ids World stamped in DropStamp; it does not distance-check the middle band.
     }
 
     /// <summary>
     /// Swap-remove closed rows after leave snapshots packed. Mutates matching SoA slots.
     /// </summary>
-    internal bool RemoveClosing(HotSoA soa, Action<SessionRow> returnOutbound)
+    internal bool RemoveClosing(HotSoA soa, Action<SessionRow> returnOutbound, List<uint>? removedPlayerIds = null)
     {
         var removedPlayer = false;
         for (var i = Rows.Count - 1; i >= 0; i--)
@@ -89,7 +88,10 @@ internal sealed class SessionTable : IEnumerable<SessionRow>
             if (row.Phase != SessionPhase.Closing)
                 continue;
             if (row.PlayerId != 0)
+            {
                 removedPlayer = true;
+                removedPlayerIds?.Add(row.PlayerId);
+            }
             BySession.Remove(row.SessionId);
             if (row.PlayerId != 0 && row.PlayerId < SlotOf.Length)
                 SlotOf[row.PlayerId] = -1;

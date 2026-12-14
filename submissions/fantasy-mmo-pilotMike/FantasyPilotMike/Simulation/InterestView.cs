@@ -75,7 +75,8 @@ internal sealed class InterestView
     /// Non-stripe tick: 50-unit walk only. Far ids already visible stay, with no STATE and no
     /// LEAVE, unless the session is gone, past 155, or a stripe's far STATE is still unclaimed.
     /// After a distance partition, ids that cannot reach 50 or 155 before the next stripe are
-    /// copied as a block. The edge tail, a closing player, and a teleport still walk ids.
+    /// copied as a block. The edge tail and a teleport still walk ids. A closing player is
+    /// dropped from the stamp and middle bands by id, without a distance test.
     /// </summary>
     internal void BuildNearInterest(World world, int selfSlot, SessionRow session, PortScratch scratch)
     {
@@ -119,18 +120,9 @@ internal sealed class InterestView
         var sx = world.Soa.X[selfSlot];
         var sy = world.Soa.Y[selfSlot];
         var oldSpan = CollectionsMarshal.AsSpan(old);
-        if (!session.FarOwed)
-            scan.AddRange(oldSpan.Slice(0, oldStamp));
-        else
-        {
-            for (var i = 0; i < oldStamp; i++)
-            {
-                var id = oldSpan[i];
-                scan.Add(id);
-                if (scratch.Stamp[id] == gen)
-                    AppendState(world, session, id);
-            }
-        }
+        // Stamp-band ids the near scan did not see are still outside 50. Repay those
+        // only. A dropped id leaves here; the middle is not distance-tested.
+        KeepBand(world, session, scratch, gen, oldSpan.Slice(0, oldStamp), scan, onlyUnseen: true);
 
         if (session.PendingInfoIds.Count > 0)
             scan.AddRange(CollectionsMarshal.AsSpan(session.PendingInfoIds));
@@ -138,20 +130,7 @@ internal sealed class InterestView
 
         var middle = oldCore - oldStamp;
         if (middle > 0)
-        {
-            var mid = oldSpan.Slice(oldStamp, middle);
-            if (!session.FarOwed)
-                scan.AddRange(mid);
-            else
-            {
-                for (var i = 0; i < mid.Length; i++)
-                {
-                    var id = mid[i];
-                    scan.Add(id);
-                    AppendState(world, session, id);
-                }
-            }
-        }
+            KeepBand(world, session, scratch, gen, oldSpan.Slice(oldStamp, middle), scan, onlyUnseen: false);
 
         var newCore = scan.Count;
         for (var i = oldCore; i < oldSpan.Length; i++)
@@ -179,6 +158,7 @@ internal sealed class InterestView
 
     private void BuildNearFull(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen)
     {
+        world.NearFullWalks++;
         var heldStart = Stopwatch.GetTimestamp();
         foreach (var id in session.Visible)
         {
@@ -398,6 +378,43 @@ internal sealed class InterestView
         foreach (var id in scratch.Touched)
             scratch.Stamp[id] = 0;
         scratch.Touched.Clear();
+    }
+
+    /// <summary>
+    /// Copy a keep band. The hot path is a block copy. A far repay or a dropped id
+    /// walks the span once: dropped ids leave, and repay appends STATE for the rest
+    /// (stamp band: only ids the near scan did not already emit).
+    /// </summary>
+    private void KeepBand(
+        World world,
+        SessionRow session,
+        PortScratch scratch,
+        int gen,
+        ReadOnlySpan<uint> ids,
+        List<uint> scan,
+        bool onlyUnseen)
+    {
+        if (world.DropGeneration == 0 && !session.FarOwed)
+        {
+            scan.AddRange(ids);
+            return;
+        }
+
+        var dropGen = world.DropGeneration;
+        var drop = world.DropStamp;
+        for (var i = 0; i < ids.Length; i++)
+        {
+            var id = ids[i];
+            if (dropGen != 0 && (uint)id < (uint)drop.Length && drop[id] == dropGen)
+            {
+                session.PendingLeaveIds.Add(id);
+                continue;
+            }
+
+            scan.Add(id);
+            if (session.FarOwed && (!onlyUnseen || scratch.Stamp[id] == gen))
+                AppendState(world, session, id);
+        }
     }
 
     /// <summary>

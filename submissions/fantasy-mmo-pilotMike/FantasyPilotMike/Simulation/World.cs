@@ -40,10 +40,25 @@ public sealed class World
     internal StepStats Stats { get; } = new();
 
     /// <summary>
-    /// This tick's near walk must visit every held id. A teleport, a closing player,
-    /// or a player removed after interest already ran invalidates the keep bands.
+    /// This tick's near walk must visit every held id. A teleport
+    /// (<see cref="TrySetPosition"/>) invalidates the keep bands. A closing player
+    /// does not: interest drops those ids out of the bands instead.
     /// </summary>
     internal bool ForceFullHeldWalk;
+
+    /// <summary>Near walks that rebuilt bands by visiting every held id. Tests use this.</summary>
+    internal int NearFullWalks;
+
+    /// <summary>
+    /// Player ids interest must drop from keep bands this tick. Zero means none.
+    /// Closing players are stamped before interest. A player removed after interest
+    /// (reliable backlog) is stamped on the next tick.
+    /// </summary>
+    internal int DropGeneration;
+
+    internal int[] DropStamp = new int[InitialCapacity];
+    private readonly List<uint> _pendingDropIds = new(4);
+    private readonly List<uint> _removedIds = new(4);
 
     // Hot SoA — index matches session slots. Struct bag: no container null check.
     internal HotSoA Soa = HotSoA.Create(InitialCapacity);
@@ -115,6 +130,60 @@ public sealed class World
         return false;
     }
 
+    internal bool IsDropped(uint id) =>
+        DropGeneration != 0
+        && id < (uint)DropStamp.Length
+        && DropStamp[id] == DropGeneration;
+
+    /// <summary>
+    /// Stamp player ids the banded near walk must remove without a distance test.
+    /// </summary>
+    private void PrepareDrops()
+    {
+        var any = Sessions.LeavingPlayer || _pendingDropIds.Count > 0;
+        if (!any)
+        {
+            DropGeneration = 0;
+            return;
+        }
+
+        var gen = DropGeneration + 1;
+        if (gen == int.MaxValue)
+        {
+            Array.Clear(DropStamp);
+            gen = 1;
+        }
+
+        if (Sessions.LeavingPlayer)
+        {
+            foreach (var row in Sessions)
+            {
+                if (row.Phase != SessionPhase.Closing || row.PlayerId == 0)
+                    continue;
+                StampDrop(row.PlayerId, gen);
+            }
+        }
+
+        foreach (var id in _pendingDropIds)
+            StampDrop(id, gen);
+        _pendingDropIds.Clear();
+        DropGeneration = gen;
+    }
+
+    private void StampDrop(uint id, int gen)
+    {
+        var needed = (int)id + 1;
+        if (needed > DropStamp.Length)
+        {
+            var cap = DropStamp.Length;
+            while (cap < needed)
+                cap *= 2;
+            Array.Resize(ref DropStamp, cap);
+        }
+
+        DropStamp[id] = gen;
+    }
+
     /// <summary>Test seam: place a welcomed session at an absolute position.</summary>
     internal bool TrySetPosition(uint sessionId, float x, float y)
     {
@@ -175,8 +244,7 @@ public sealed class World
         {
             DrainIngress(tick);
             Sessions.CloseExpired(tick, TimeoutTicks);
-            if (Sessions.LeavingPlayer)
-                ForceFullHeldWalk = true;
+            PrepareDrops();
             ApplyInputsThenMove(tick);
             var gridStart = Stopwatch.GetTimestamp();
             RebuildGrid();
@@ -531,11 +599,15 @@ public sealed class World
         Stats.TickEndBytes = Stats.TickCounts.TickEndBytes;
         Stats.SnapshotOmit = Stats.TickCounts.SnapshotOmit;
 
-        // Free closed slots after the leave snapshot has been packed for observers.
-        // A player removed here was not in this tick's interest, so the next near walk
-        // cannot trust keep bands that still name them.
-        if (Sessions.RemoveClosing(Soa, Packer.ReturnOutbound))
-            ForceFullHeldWalk = true;
+        // Free closed slots after the leave snapshot has been packed. Ids interest
+        // was not told to drop (closed during pack) are repaired on the next tick.
+        _removedIds.Clear();
+        Sessions.RemoveClosing(Soa, Packer.ReturnOutbound, _removedIds);
+        foreach (var id in _removedIds)
+        {
+            if (!IsDropped(id))
+                _pendingDropIds.Add(id);
+        }
 
         Stats.DrainTicks = drainTicks;
         Stats.GridTicks = gridTicks;
