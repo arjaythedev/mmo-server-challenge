@@ -8,6 +8,10 @@ package game
 //	GOMAXPROCS=2 XF_TICK_PCT=1 go test ./internal/game -run TestTickPercentiles -v
 //
 // XF_TICK_PCT_N overrides the default 200 measured ticks.
+// XF_TICK_PCT_SHAPES overrides the default shapes, comma-separated size:workers
+// pairs such as 8000:2 or 2000:2,8000:2.
+// XF_TICK_PCT_ALLOC_RUNS sets the ticks per allocation measurement (default 20,
+// 0 skips it).
 
 import (
 	"context"
@@ -16,12 +20,60 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"xenofauna/internal/net"
 )
+
+const defaultPctShapes = "2000:1,2000:2,2000:8,8000:1,8000:2,8000:8"
+
+type pctShape struct {
+	size    int
+	workers int
+}
+
+func parsePctShapes(raw string) ([]pctShape, error) {
+	var shapes []pctShape
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, fmt.Errorf("empty shape in %q", raw)
+		}
+		sizeText, workersText, ok := strings.Cut(part, ":")
+		if !ok {
+			return nil, fmt.Errorf("shape %q must be size:workers", part)
+		}
+		size, err := strconv.Atoi(sizeText)
+		if err != nil || size <= 0 {
+			return nil, fmt.Errorf("shape %q has invalid size", part)
+		}
+		workers, err := strconv.Atoi(workersText)
+		if err != nil || workers < 1 || workers > 8 {
+			return nil, fmt.Errorf("shape %q must use 1 to 8 workers", part)
+		}
+		shapes = append(shapes, pctShape{size: size, workers: workers})
+	}
+	return shapes, nil
+}
+
+func TestParsePctShapes(t *testing.T) {
+	got, err := parsePctShapes(" 8000:2, 2000:1 ")
+	if err != nil {
+		t.Fatalf("parsePctShapes valid input: %v", err)
+	}
+	want := []pctShape{{size: 8000, workers: 2}, {size: 2000, workers: 1}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("parsePctShapes = %+v, want %+v", got, want)
+	}
+	for _, raw := range []string{"", "8000", "8000:0", "8000:9", "0:2", "a:2", "8000:2,"} {
+		if _, err := parsePctShapes(raw); err == nil {
+			t.Errorf("parsePctShapes(%q) succeeded, want error", raw)
+		}
+	}
+}
 
 // pctTransport is safe with parallel send workers, unlike crowdTransport,
 // because the worker shards update an atomic rather than a plain field.
@@ -105,38 +157,64 @@ func TestTickPercentiles(t *testing.T) {
 		ticks = n
 	}
 
-	for _, size := range []int{2000, 8000} {
-		for _, workers := range []int{1, 2, 8} {
-			name := fmt.Sprintf("%dk/w%d", size/1000, workers)
-			t.Run(name, func(t *testing.T) {
-				tr := &pctTransport{}
-				e, _, _ := newCrowdEngine(crowdConfig{players: size, mode: crowdBot, seed: crowdSeed}, tr)
-				setWorkers(e, workers)
-				for i := 0; i < crowdWarmup; i++ {
-					e.tick()
-				}
+	shapeSpec := os.Getenv("XF_TICK_PCT_SHAPES")
+	if shapeSpec == "" {
+		shapeSpec = defaultPctShapes
+	}
+	shapes, err := parsePctShapes(shapeSpec)
+	if err != nil {
+		t.Fatalf("XF_TICK_PCT_SHAPES: %v", err)
+	}
 
-				durations := make([]time.Duration, ticks)
-				var total time.Duration
-				for i := range durations {
-					start := time.Now()
-					e.tick()
-					durations[i] = time.Since(start)
-					total += durations[i]
-				}
-				sort.Slice(durations, func(i, j int) bool {
-					return durations[i] < durations[j]
-				})
-				allocs := testing.AllocsPerRun(20, func() { e.tick() })
+	allocRuns := 20
+	if v := os.Getenv("XF_TICK_PCT_ALLOC_RUNS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			t.Fatalf("XF_TICK_PCT_ALLOC_RUNS=%q is not a non-negative integer", v)
+		}
+		allocRuns = n
+	}
+
+	for _, shape := range shapes {
+		name := fmt.Sprintf("%dk/w%d", shape.size/1000, shape.workers)
+		t.Run(name, func(t *testing.T) {
+			tr := &pctTransport{}
+			e, _, _ := newCrowdEngine(crowdConfig{players: shape.size, mode: crowdBot, seed: crowdSeed}, tr)
+			setWorkers(e, shape.workers)
+			for i := 0; i < crowdWarmup; i++ {
+				e.tick()
+			}
+
+			durations := make([]time.Duration, ticks)
+			var total time.Duration
+			for i := range durations {
+				start := time.Now()
+				e.tick()
+				durations[i] = time.Since(start)
+				total += durations[i]
+			}
+			sort.Slice(durations, func(i, j int) bool {
+				return durations[i] < durations[j]
+			})
+			if allocRuns > 0 {
+				allocs := testing.AllocsPerRun(allocRuns, func() { e.tick() })
 				t.Logf("tick_pct size=%d workers=%d p50_us=%d p95_us=%d p99_us=%d max_us=%d ns_per_tick=%d allocs_per_tick=%.1f",
-					size, workers,
+					shape.size, shape.workers,
 					pctDuration(durations, 0.50).Microseconds(),
 					pctDuration(durations, 0.95).Microseconds(),
 					pctDuration(durations, 0.99).Microseconds(),
 					durations[len(durations)-1].Microseconds(),
 					total.Nanoseconds()/int64(ticks),
 					allocs)
-			})
-		}
+			} else {
+				t.Logf("tick_pct size=%d workers=%d p50_us=%d p95_us=%d p99_us=%d max_us=%d ns_per_tick=%d allocs_per_tick=skipped",
+					shape.size, shape.workers,
+					pctDuration(durations, 0.50).Microseconds(),
+					pctDuration(durations, 0.95).Microseconds(),
+					pctDuration(durations, 0.99).Microseconds(),
+					durations[len(durations)-1].Microseconds(),
+					total.Nanoseconds()/int64(ticks))
+			}
+		})
 	}
 }

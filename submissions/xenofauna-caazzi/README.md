@@ -84,6 +84,24 @@ The server must bind UDP ports 7000 through 7015 within 30 seconds.
 make check
 ```
 
+Use the smallest gate that matches the change:
+
+- Fast loop: `go test -count=1 ./internal/sim ./internal/game` and the same
+  packages with `-race`. Add `./internal/net ./internal/obs` when touched.
+- Focused 8k scan probe:
+  `GOMAXPROCS=2 XF_TICK_PCT=1 XF_TICK_PCT_SHAPES=8000:2 XF_TICK_PCT_ALLOC_RUNS=1 go test ./internal/game -run TestTickPercentiles -v -count=1`.
+- Paired 8k tick A/B:
+  `./scripts/bench-ab.sh <base-submission-dir> <candidate-submission-dir>`
+  precompiles both trees and alternates base/candidate order for three pairs.
+- Stage gate: `make check`, full 200-bot 120 s conformance, full 1k hold,
+  all six percentile shapes, paired 8k tick A/B and a CPU profile only when
+  choosing the next lever.
+
+`scripts/conformance.sh` accepts `PORT`, `SEED`, `BOT_SEED`, `COUNT`, `SECS`,
+`THREADS`, `FAST=1` and `SKIP_BUILD=1`, or matching flags. `FAST=1` is a
+short smoke only: time-window rows remain `NOT RUN` and the bot exits nonzero.
+Pin `BOT_SEED` when comparing server revisions locally.
+
 ## Measurement
 
 The server and client both expose local telemetry; neither changes the wire
