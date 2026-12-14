@@ -1,0 +1,491 @@
+#ringInk {
+  z-index: 2;
+  pointer-events: none;
+}
+body.in-ring #scene {
+  z-index: 0;
+}
+body.in-ring .lantern-glass {
+  z-index: 1;
+}
+body.in-ring
+  :is(
+    .world-labels,
+    .top-tools,
+    .notices,
+    .foot-hud,
+    .edge,
+    .hud,
+    #passengerChat,
+    #passageState,
+    #inspect,
+    #popStatus,
+    .revue-ledger,
+    .revue-state,
+    #revueBill,
+    #revuePlaybill,
+    #tableDoors,
+    #seat,
+    #pokerFelt
+  ) {
+  display: none !important;
+}
+#ringSign {
+  position: absolute;
+  z-index: 7;
+  left: 50%;
+  bottom: 20%;
+  transform: translateX(-50%);
+  border: 1px solid #e4ab66;
+  background: #241914ed;
+  color: #ffdda8;
+  padding: 0.75em 1.2em;
+  border-radius: 0.2em;
+  font:
+    bold 1rem Georgia,
+    serif;
+}
+#ringBill {
+  width: min(27rem, 94vw);
+  max-height: 92dvh;
+  overflow: auto;
+  padding: clamp(16px, 3vw, 28px);
+  background: linear-gradient(154deg, #313d3a, #192726 50%, #30201f);
+  color: #f9ebd0;
+  border: 1px solid #bd9d70;
+  border-radius: 3px;
+  box-shadow:
+    inset 0 0 0 5px #14201c,
+    inset 0 0 0 6px #bb94554a,
+    0 20px 80px #070f0ecc;
+}
+#ringBill::backdrop {
+  background: #070e10ae;
+}
+#ringBill header,
+#ringHud header,
+#ringHud footer,
+.ring-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75em;
+}
+#ringBill header {
+  padding-bottom: 1em;
+  border-bottom: 1px solid #b1956459;
+}
+#ringTitle {
+  font:
+    normal clamp(1.7rem, 5vw, 2.35rem) / 1.1 Georgia,
+    serif;
+  margin: 0.17em 0 0;
+}
+#ringBill small,
+#ringVenue,
+#ringPot {
+  display: block;
+  color: #e3be81;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.71rem;
+  font-weight: 650;
+}
+#ringBill button,
+#ringHud button {
+  border: 1px solid #c3a27283;
+  background: #233330;
+  color: #fff1d2;
+  padding: 0.48em 0.76em;
+  border-radius: 3px;
+}
+#ringBill #ringClose {
+  background: transparent;
+  font-size: 1.15rem;
+}
+#ringGear {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.7rem;
+}
+#ringGear label {
+  display: grid;
+  gap: 0.25em;
+  color: #e2d1b4;
+  font-size: 0.85em;
+}
+#ringGear select {
+  width: 100%;
+  color: #fff1d2;
+  background: #0d1c1b;
+  border: 1px solid #af9166a3;
+  font: inherit;
+  padding: 0.65em 0.45em;
+}
+.ring-wide {
+  grid-column: span 2;
+}
+#ringControls {
+  font-size: 0.85em;
+  color: #d2c9b8;
+}
+#ringBill p {
+  line-height: 1.45;
+}
+.ring-actions {
+  margin-top: 1.1em;
+}
+#ringBill #ringEnter {
+  background: #e2bd81;
+  color: #211a13;
+  font-weight: bold;
+  flex: 1;
+}
+#ringHud {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+#ringHud header,
+#ringHud footer {
+  position: absolute;
+  gap: 1em;
+  left: clamp(8px, 2vw, 28px);
+  padding: 0.65em 0.9em;
+  border: 1px solid #d4b58178;
+  background: linear-gradient(110deg, #162724ed, #17232bf0);
+  box-shadow: 0 3px 16px #15161977;
+}
+#ringHud header {
+  top: clamp(8px, 2vw, 22px);
+}
+#ringHud footer {
+  bottom: clamp(8px, 2vw, 22px);
+}
+#ringHud strong {
+  display: block;
+  font:
+    normal 1.15rem Georgia,
+    serif;
+}
+#ringClock {
+  margin-top: 0.25em;
+}
+.ring-life {
+  display: grid;
+  grid-template-columns: auto minmax(50px, 8vw) max-content;
+  gap: 0.15em 0.5em;
+  align-items: center;
+  font-size: 0.78rem;
+}
+.ring-life meter {
+  width: 100%;
+  height: 0.75em;
+  accent-color: #95cbb0;
+}
+#ringHud button {
+  pointer-events: auto;
+  font-size: 0.81em;
+}
+#ringHud #ringFire {
+  display: none;
+  position: absolute;
+  bottom: 8%;
+  right: 4%;
+  width: 4.6em;
+  height: 4.6em;
+  border-radius: 50%;
+  background: #54362be8;
+  touch-action: none;
+}
+@media (pointer: coarse), (max-width: 680px) {
+  body.in-ring #pad {
+    display: grid;
+    z-index: 6;
+  }
+  #ringHud #ringFire {
+    display: block;
+  }
+  #ringHud header {
+    left: 0.4rem;
+    right: 0.4rem;
+    top: 0.4rem;
+    font-size: 0.8em;
+    padding: 0.5rem;
+  }
+  #ringHud footer {
+    left: auto;
+    right: 0.4rem;
+    bottom: 0.4rem;
+    padding: 0.35rem;
+    font-size: 0.75em;
+  }
+  #ringHud footer kbd {
+    display: none;
+  }
+  #ringHud strong {
+    font-size: 1em;
+  }
+}
+
+#crewSign {
+  position: absolute;
+  bottom: 9.8rem;
+  right: clamp(8px, 2vw, 28px);
+  z-index: 6;
+  color: #fff0d3;
+  background: #1a302bec;
+  border: 1px solid #b29462;
+  border-radius: 3px;
+  padding: 0.57rem 0.85rem;
+  font: inherit;
+  box-shadow: 0 2px 12px #08161280;
+}
+body.in-ring #crewSign {
+  display: none;
+}
+#crewTalk {
+  width: min(35rem, 92vw);
+  padding: 0;
+  overflow: auto;
+  max-height: 90dvh;
+  background: linear-gradient(115deg, #162e2b, #263531 58%, #242326);
+  border: 1px solid #b89a68;
+  color: #ffefd1;
+  border-radius: 3px;
+  box-shadow: 0 15px 65px #060f10bb;
+}
+#crewTalk[open] {
+  display: grid;
+  grid-template-columns: clamp(88px, 19vw, 148px) 1fr;
+  align-items: center;
+}
+#crewTalk::backdrop {
+  background: #09150fb0;
+}
+.crew-face {
+  aspect-ratio: 1;
+  background: url(../art/packet-crew.webp) no-repeat;
+  background-size: 400% 300%;
+  margin: 0 -0.5rem 0 0.1rem;
+}
+.crew-lines {
+  padding: clamp(0.9rem, 3vw, 1.6rem);
+}
+.crew-lines small {
+  color: #dfba78;
+  text-transform: uppercase;
+  letter-spacing: 0.13em;
+}
+.crew-lines h2 {
+  font:
+    normal clamp(1.45rem, 4vw, 2rem) / 1.1 Georgia,
+    serif;
+  margin: 0.3em 0;
+}
+.crew-lines p {
+  font:
+    1.08rem/1.45 Georgia,
+    serif;
+  color: #f5e3c5;
+}
+.crew-lines button,
+#crewRoute {
+  border: 1px solid #a58f67;
+  background: #263c35;
+  color: #fff0d2;
+  padding: 0.45em 0.65em;
+  border-radius: 2px;
+  margin: 0.15rem 0.2rem 0.15rem 0;
+}
+#crewBye {
+  background: transparent;
+  color: #dbc9aa;
+}
+#crewDirectory {
+  margin: 1rem 0;
+}
+#crewDirectory summary {
+  cursor: pointer;
+  color: #e8ce9f;
+}
+#crewDirectory label {
+  display: block;
+  margin: 0.6rem 0 0.3rem;
+}
+#crewDestination {
+  max-width: 100%;
+  padding: 0.4rem;
+  background: #152921;
+  color: #fff0d2;
+}
+@media (max-width: 600px) {
+  #crewSign {
+    bottom: clamp(6.8rem, 26vh, 8.3rem);
+    font-size: 0.82rem;
+  }
+}
+#ringArt {
+  margin-top: 0.65rem;
+  color: #dec9a7;
+  font-size: 0.85rem;
+}
+#ringArt summary {
+  cursor: pointer;
+}
+#ringArt label,
+#ringArt input,
+#monsterArtState {
+  display: block;
+  margin-top: 0.45rem;
+  max-width: 100%;
+}
+
+#ringTarget {
+  position: absolute;
+  top: calc(50% + 1.25rem);
+  left: 50%;
+  transform: translateX(-50%);
+  font:
+    600 0.74rem/1.4 system-ui,
+    sans-serif;
+  letter-spacing: 0.03em;
+  color: #fff1ca;
+  background: #122023d9;
+  padding: 0.12rem 0.5rem;
+  border-bottom: 2px solid #bb9967;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.top-tools #dukeShortcut {
+  background: #14352fee;
+  color: #ffdfa4;
+  border: 1px solid #d2a258;
+  border-radius: 3px;
+  font-weight: 650;
+}
+.duke-pin {
+  pointer-events: none;
+  --portal-label-clearance: max(160px, calc(env(safe-area-inset-top) + 150px));
+  font:
+    600 clamp(12px, 1.3vw, 17px) / 1.15 "STIX Two Text",
+    Georgia,
+    serif;
+  padding: 0.32em 0.65em 0.4em;
+  border: 1px solid #e7ad6f;
+  background: linear-gradient(#53322afa, #2b1b18f7);
+  color: #fff1d7;
+  border-radius: 3px;
+}
+#portalNotice {
+  position: absolute;
+  z-index: 8;
+  left: 50%;
+  bottom: 17%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 85%;
+  padding: .5rem .85rem;
+  background: #192d2cf2;
+  color: #ffedc8;
+  border: 1px solid #b99b68;
+  text-align: center;
+  pointer-events: none;
+}
+.duke-pin small {
+  display: block;
+  font:
+    650 0.59rem/1.35 system-ui,
+    sans-serif;
+  letter-spacing: 0.05em;
+  color: #f7cb97;
+}
+.duke-pin[aria-busy="true"] small::after {
+  content: " · Boarding…";
+}
+@media (max-height: 530px) {
+  .duke-pin {
+    --portal-label-clearance: 126px;
+  }
+}
+.duke-pin[data-duke="lantern"] {
+  border-color: #91d4ce;
+  background: linear-gradient(#1b4547fa, #122729f7);
+}
+.duke-pin[data-duke="lantern"] small {
+  color: #a6ece0;
+}
+#dukeRoutes {
+  border-bottom: 1px solid #ac8c5c;
+  padding-bottom: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+#dukeRoutes h3 {
+  margin: 0.8rem 0 0.45rem;
+}
+.duke-routes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+#dukeRoutes .duke-routes button {
+  display: grid;
+  grid-template-columns: 1fr;
+  column-gap: 0.4rem;
+  align-items: center;
+  padding: 0.45rem;
+  text-align: left;
+  border: 1px solid #c3925c;
+  border-radius: 3px;
+  background: linear-gradient(110deg, #4d2d20, #2e2520);
+  color: #ffead0;
+}
+#dukeRoutes .duke-routes [data-duke="lantern"] {
+  background: linear-gradient(110deg, #204749, #172e30);
+  border-color: #6bada4;
+}
+.duke-routes b {
+  align-self: end;
+  font:
+    600 1rem/1.15 Georgia,
+    serif;
+}
+.duke-routes small {
+  align-self: start;
+  color: #efdbb7;
+  line-height: 1.25;
+  margin-top: 0.23em;
+}
+#buildRoute {
+  margin-top: 0.5rem;
+}
+@media (max-width: 540px) {
+  .top-tools:has(#dukeShortcut:not([hidden])) {
+    max-width: calc(100% - 14px);
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .duke-routes {
+    gap: 0.32rem;
+  }
+  .duke-routes b {
+    font-size: 0.9rem;
+  }
+  .duke-pin small {
+    font-size: 0.51rem;
+  }
+}
+
+#parlorSign { position:absolute; left:50%; bottom:24%; transform:translateX(-50%); z-index:5;
+  color:#fff1cb; background:#24201b; border:1px solid #c69b61; padding:.55rem 1rem; border-radius:3px; }
+#parlorSeat { width:min(26rem,90vw); color:#f3e5c4; border:1px solid #c4a576; background:#17282a; padding:1.3rem; }
+#parlorSeat header, #parlorSeat footer { display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+#parlorSeat small { color:#ddb67d; }
+#parlorSeat h2 { margin:.15em 0; }
+#parlorResult { display:block; min-height:2.4rem; margin:1rem 0; padding:.8rem; border-block:1px solid #665d4b; }
+#parlorRoutes h4 { margin:.65rem 0 .3rem; }
+#parlorRoutes button { margin:.12rem; }

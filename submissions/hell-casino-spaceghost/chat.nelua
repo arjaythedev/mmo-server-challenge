@@ -1,0 +1,34 @@
+local chat = @record{}
+
+-- Printable UTF-8 on both transports. Reject truncated, overlong and surrogate
+-- encodings before the bytes can enter a recipient's reliable queue.
+function chat.valid(b: *[0]uint8, n: cint): boolean
+  if n < 1 or n > 120 then return false end
+  local i: cint = 0
+  local printable = false
+  while i < n do
+    local a = b[i]
+    i = i + 1
+    if a < 128 then
+      if a < 32 or a == 127 then return false end
+      if a ~= 32 then printable = true end
+    else
+      if a < 194 or a > 244 then return false end
+      local count: cint = 1
+      if a >= 240 then count = 3 elseif a >= 224 then count = 2 end
+      if i + count > n then return false end
+      local second = b[i]
+      if (a == 194 and second < 160) or (a == 224 and second < 160) or
+         (a == 237 and second >= 160) or (a == 240 and second < 144) or
+         (a == 244 and second >= 144) then return false end
+      for _j: cint = 1, count do
+        if b[i] < 128 or b[i] > 191 then return false end
+        i = i + 1
+      end
+      printable = true
+    end
+  end
+  return printable
+end
+
+return chat

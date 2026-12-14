@@ -1,0 +1,176 @@
+-- The Widow's Twenty-One. One shoe and one locked stake belong to each seated passenger.
+local widow = @record{}
+global widow.Hand = @record{cards: [12]uint8, n: uint8}
+global widow.Run = @record{
+  rev: uint32, rng: uint32, shoe: [52]uint8, cursor: uint8,
+  guest: widow.Hand, house: widow.Hand, round: uint8, phase: uint8, purse: uint8,
+  relics: uint8, offers: uint8, used: uint8, fork: boolean, result: uint8
+}
+local PLAY, OFFER, LOST, PAID <comptime> = 1, 2, 3, 4
+local SHEARS, MIRROR, LACE <comptime> = 2, 4, 8
+
+function widow.seated(r: *widow.Run): boolean
+  return r.phase == PLAY or r.phase == OFFER
+end
+
+-- Xorshift32 produces the nonzero unsigned values. Reject the incomplete last interval.
+local function roll(r: *widow.Run, n: uint32): uint32
+  local limit = 0xffffffff_u32 - 0xffffffff_u32 % n
+  local v = r.rng
+  repeat
+    v = v ~ (v << 13)
+    v = v ~ (v >> 17)
+    v = v ~ (v << 5)
+  until v <= limit
+  r.rng = v
+  return (v - 1) % n
+end
+
+local function draw(r: *widow.Run): uint8
+  local card = r.shoe[r.cursor]
+  r.cursor = r.cursor + 1
+  return card
+end
+
+local function add(hand: *widow.Hand, card: uint8)
+  hand.cards[hand.n] = card
+  hand.n = hand.n + 1
+end
+
+function widow.value(hand: *widow.Hand): uint8
+  local total: uint8 = 0
+  local ace = false
+  for i: cint = 0, cint(hand.n) - 1 do
+    local rank = hand.cards[i] % 13
+    if rank == 12 then
+      ace = true
+      total = total + 1
+    elseif rank >= 8 then
+      total = total + 10
+    else
+      total = total + rank + 2
+    end
+  end
+  if ace and total <= 11 then total = total + 10 end
+  return total
+end
+
+local function deal(r: *widow.Run)
+  for i: uint8 = 0, 51 do r.shoe[i] = i end
+  for i: cint = 51, 1, -1 do
+    local j = roll(r, uint32(i + 1))
+    r.shoe[i], r.shoe[j] = r.shoe[j], r.shoe[i]
+  end
+  r.round = r.round + 1
+  r.guest.n, r.house.n, r.cursor = 0, 0, 0
+  r.used, r.fork, r.result, r.phase = 0, false, 0, PLAY
+  for i: cint = 1, 2 do
+    add(&r.guest, draw(r))
+    add(&r.house, draw(r))
+  end
+end
+
+local function invite(r: *widow.Run)
+  r.offers = 0
+  local available: [4]uint8
+  local count: uint32 = 0
+  for i: cint = 0, 3 do
+    local bit = uint8(1 << i)
+    if (r.relics & bit) == 0 then
+      available[count] = bit
+      count = count + 1
+    end
+  end
+  for i: cint = 1, 2 do
+    if count == 0 then return end
+    local choice = roll(r, count)
+    r.offers = r.offers | available[choice]
+    count = count - 1
+    available[choice] = available[count]
+  end
+end
+
+function widow.start(r: *widow.Run, seed: uint32)
+  local revision = r.rev + 1
+  $r = (@widow.Run){}
+  r.rev, r.rng, r.purse = revision, seed, 5
+  if r.rng == 0 then r.rng = 1777 end
+  deal(r)
+  invite(r)
+end
+
+local function settle(r: *widow.Run)
+  local guest = widow.value(&r.guest)
+  if guest > 21 then
+    r.phase, r.result, r.purse = LOST, 3, 0
+    return
+  end
+  local limit = 17
+  if r.round == 2 then limit = 18 end
+  while widow.value(&r.house) < limit do add(&r.house, draw(r)) end
+  local house = widow.value(&r.house)
+  if house > 21 or guest > house then
+    r.result, r.purse = 1, r.purse * 2
+    if r.round == 3 then
+      r.phase = PAID
+    else
+      r.phase = OFFER
+      invite(r)
+    end
+  elseif guest == house and r.round < 3 then
+    r.result, r.phase = 2, PAID
+  else
+    r.result, r.phase, r.purse = 4, LOST, 0
+  end
+end
+
+local function hit(r: *widow.Run, card: uint8)
+  add(&r.guest, card)
+  if widow.value(&r.guest) <= 21 then return end
+  if (r.relics & LACE) ~= 0 and (r.used & LACE) == 0 then
+    r.used = r.used | LACE
+    r.guest.n = r.guest.n - 1
+  end
+  settle(r)
+end
+
+-- The public actions are hit, stand, bank, take a relic, snip, keep a reflection, and leave.
+function widow.play(r: *widow.Run, rev: uint32, action: uint8, choice: uint8): boolean
+  if r.rev ~= rev or not widow.seated(r) then return false end
+  if action == 7 then
+    r.purse, r.result, r.phase = 0, 5, LOST
+  elseif action == 3 and r.phase == OFFER then
+    r.phase = PAID
+  elseif action == 4 then
+    if choice > 3 then return false end
+    local bit = uint8(1 << choice)
+    if (r.offers & bit) == 0 then return false end
+    r.relics, r.offers = r.relics | bit, 0
+    if r.phase == OFFER then deal(r) end
+  elseif r.phase ~= PLAY or r.offers ~= 0 then
+    return false
+  elseif r.fork then
+    if action ~= 6 or choice > 1 then return false end
+    local first = draw(r)
+    local second = draw(r)
+    r.fork = false
+    if choice == 0 then hit(r, first) else hit(r, second) end
+  elseif action == 1 then
+    if (r.relics & MIRROR) ~= 0 and (r.used & MIRROR) == 0 then
+      r.fork = true
+      r.used = r.used | MIRROR
+    else
+      hit(r, draw(r))
+    end
+  elseif action == 2 then
+    settle(r)
+  elseif action == 5 and (r.relics & SHEARS) ~= 0 and (r.used & SHEARS) == 0 and r.guest.n >= 2 then
+    r.guest.n = r.guest.n - 1
+    r.used = r.used | SHEARS
+  else
+    return false
+  end
+  r.rev = r.rev + 1
+  return true
+end
+return widow

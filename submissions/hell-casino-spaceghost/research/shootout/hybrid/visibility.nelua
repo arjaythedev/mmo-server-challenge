@@ -1,0 +1,19 @@
+local visibility = @record{}
+local function relay_bend_band(dx: float32, dy: float32): uint8 <cimport> end
+
+function visibility.band(dx: float32, dy: float32): uint8
+  return relay_bend_band(dx, dy)
+end
+
+function visibility.mask(xs: *float32, ys: *float32, count: cint, x: float32, y: float32, radius: float32): uint32
+  local px, py = (@*[0]float32)(xs), (@*[0]float32)(ys)
+  local threshold: uint8 = 2
+  if radius == 50 then threshold = 3 end
+  local mask: uint32 = 0
+  for i: cint = 0, count-1 do
+    if visibility.band(px[i]-x, py[i]-y) >= threshold then mask = mask | (1_u32 << i) end
+  end
+  return mask
+end
+
+return visibility

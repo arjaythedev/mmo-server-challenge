@@ -1,0 +1,9 @@
+// "Build Engine & Tools" Copyright (c) 1993-1997 Ken Silverman
+// Ken Silverman's official web site: "http://www.advsys.net/ken"
+// See the included license file "BUILDLIC.TXT" for license info.
+
+This optional browser renderer uses Jonathon Fowler's JFBuild port at
+https://github.com/jonof/jfbuild/tree/6400c341be24e227dfffd0fa6b32ddcf3c6f22ff .
+The BUILD license covers the engine and its free Internet distribution.
+The packet is Hell Casino's original level, with the palette and some materials
+from Freedoom (see ../doom/freedoom-LICENSE.txt). No Duke Nukem game data is used.

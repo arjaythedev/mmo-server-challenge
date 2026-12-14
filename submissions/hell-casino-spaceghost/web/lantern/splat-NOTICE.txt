@@ -1,0 +1,24 @@
+Gaussian Splat Lite
+Copyright 2026 William Liu <lyz15972107087@gmail.com>
+
+This product includes software derived from SparkJS,
+Copyright © 2025 WORLD LABS TECHNOLOGIES, INC., licensed under the MIT
+License. See THIRD_PARTY_LICENSES.md for the complete license notice.
+
+This product includes software adapted from SuperSplat,
+Copyright (c) 2011-2026 PlayCanvas Ltd., licensed under the MIT License.
+See THIRD_PARTY_LICENSES.md for the complete license notice.
+
+This product includes ruzstd,
+Copyright © 2019 Moritz Borcherding, licensed under the MIT License.
+See THIRD_PARTY_LICENSES.md for the complete license notice.
+
+This product includes flate2,
+Copyright (c) 2014-2026 Alex Crichton, licensed under the MIT License.
+See THIRD_PARTY_LICENSES.md for the complete license notice.
+
+This product includes zlib-rs,
+(C) 2024 Trifecta Tech Foundation, licensed under the zlib License.
+See THIRD_PARTY_LICENSES.md for the complete license notice.
+Hell Casino adapts the model URL base to globalThis.location for use in a dedicated worker.
+The Bubble Portals example inspired the paired viewpoints. The Hellboat uses planar doorways in its native sector maps.

@@ -1,0 +1,165 @@
+local poker = require 'poker'
+local tables = @record{}
+global tables.Side = @record{
+  cards: poker.Five, chips: uint16, structures: [3]uint8, lane: uint8,
+  action: uint8, perk: uint8, oath: uint8, rank: uint32
+}
+global tables.Match = @record{
+  sides: [2]tables.Side, board: poker.Five, rng: uint64, kind: uint8,
+  phase: uint8, hand: uint8, street: uint8, turn: uint8, acted: uint8, ready: uint8,
+  raised: boolean, pot: uint16, winner: uint8, raid_lane: uint8, raid: uint8,
+  rev: uint32, deadline: uint32, players: [2]uint32, active_index: cint, paid: boolean,
+  folded: boolean
+}
+-- phase 1 plays a hand, 2 offers an upgrade, 3 ends the run. Winner 2 means split.
+local function random(m: *tables.Match): uint32
+  m.rng = m.rng + 0x9e3779b97f4a7c15_u64
+  local v = m.rng
+  v = (v ~ (v >> 30)) * 0xbf58476d1ce4e5b9_u64
+  v = (v ~ (v >> 27)) * 0x94d049bb133111eb_u64
+  return uint32((v ~ (v >> 31)) >> 32)
+end
+local function below(m: *tables.Match, n: uint32): uint32
+  local cut=0xffffffff_u32-(0xffffffff_u32%n)
+  local v=random(m)
+  while v>=cut do v=random(m) end
+  return v%n
+end
+local function forecast(m: *tables.Match)
+  m.raid_lane=uint8(below(m,3))
+  m.raid=1 + m.hand//2 + uint8(below(m,2))
+end
+local function deal(m: *tables.Match)
+  local deck: [52]uint8
+  for i: cint=0,51 do deck[i]=uint8(i) end
+  for i: cint=51,1,-1 do
+    local j=cint(below(m,uint32(i+1)))
+    local tmp=deck[i]; deck[i]=deck[j]; deck[j]=tmp
+  end
+  for i: cint=0,4 do
+    m.sides[0].cards[i],m.sides[1].cards[i],m.board[i]=deck[i*2],deck[i*2+1],deck[10+i]
+  end
+  m.hand=m.hand+1; m.phase=1; m.street=0; m.acted=0; m.ready=0
+  m.raised=false; m.folded=false; m.winner=2; m.turn=m.hand%2; m.pot=2
+  for i: cint=0,1 do m.sides[i].chips=m.sides[i].chips-1; m.sides[i].rank=0; end
+  forecast(m)
+end
+function tables.start(m: *tables.Match, kind: uint8, a: uint32, b: uint32, seed: uint64)
+  local at=m.active_index
+  $m=(@tables.Match){}
+  m.active_index=at; m.kind=kind; m.players[0],m.players[1]=a,b; m.rng=seed
+  for i: cint=0,1 do
+    m.sides[i].chips=25
+    if kind==1 then m.sides[i].structures=(@[3]uint8){3,3,3} end
+  end
+  deal(m); m.rev=1
+end
+local function harm(p: *tables.Side, amount: uint16)
+  if amount>p.chips then amount=p.chips end
+  p.chips=p.chips-amount
+end
+local function strike(p: *tables.Side, lane: uint8, damage: uint8)
+  local armor=p.structures[lane]
+  if armor>=damage then p.structures[lane]=armor-damage
+  else p.structures[lane]=0; harm(p,uint16(damage-armor)*2) end
+end
+local function end_hand(m: *tables.Match, winner: uint8)
+  m.winner=winner
+  if winner==2 then
+    m.sides[0].chips=m.sides[0].chips+m.pot//2
+    m.sides[1].chips=m.sides[1].chips+m.pot-m.pot//2
+  else
+    m.sides[winner].chips=m.sides[winner].chips+m.pot
+    if m.kind==1 then strike(&m.sides[1-winner],m.sides[winner].lane,2) end
+  end
+  m.pot=0; m.phase=2; m.ready=0
+  if m.hand>=5 or m.sides[0].chips<=1 or m.sides[1].chips<=1 then
+    m.phase=3
+    local a,b=m.sides[0].chips,m.sides[1].chips
+    if a>b then m.winner=0 elseif b>a then m.winner=1 else m.winner=2 end
+  end
+end
+local function resolve(m: *tables.Match)
+  for i: cint=0,1 do
+    local p=&m.sides[i]
+    if m.kind==0 then
+      local defense=p.structures[m.raid_lane]+p.perk
+      if p.action==0 and (p.lane==m.raid_lane or p.oath==1) then defense=defense+2 end
+      if p.oath==2 and p.action==1 and p.lane==m.raid_lane then harm(&m.sides[1-i],2) end
+      if defense<m.raid then harm(p,m.raid-defense) end
+    else
+      local foe=&m.sides[1-i]
+      local force: uint8=1+p.perk
+      if p.action==1 then force=force+1 end
+      if foe.action==0 and (foe.lane==p.lane or foe.oath==1) then force=force//3 end
+      if force>0 then strike(foe,p.lane,force) end
+      if p.action==1 and p.oath==2 then strike(foe,(p.lane+1)%3,1) end
+    end
+  end
+  if m.street==3 or m.sides[0].chips==0 or m.sides[1].chips==0 then
+    local a=poker.rank(&m.sides[0].cards,&m.board,m.kind==1)
+    local b=poker.rank(&m.sides[1].cards,&m.board,m.kind==1)
+    m.sides[0].rank,m.sides[1].rank=a,b
+    local winner: uint8=2
+    if a>b then winner=0 elseif b>a then winner=1 end
+    end_hand(m,winner)
+  else
+    m.street=m.street+1; m.acted=0; m.raised=false; m.turn=(m.hand+m.street)%2
+    forecast(m)
+  end
+end
+-- Guard/check, construct/push, raise two, fold, or call two.
+function tables.act(m: *tables.Match, who: uint8, action: uint8, lane: uint8): boolean
+  if m.phase~=1 or who~=m.turn or lane>2 or action>4 then return false end
+  local p,foe=&m.sides[who],&m.sides[1-who]
+  if action==3 then
+    m.folded=true; end_hand(m,1-who)
+  elseif m.raised then
+    if action~=4 or p.chips<2 then return false end
+    p.chips=p.chips-2; m.pot=m.pot+2
+    if (m.acted & (1 << who))==0 then p.action,p.lane=0,lane end
+    resolve(m)
+  else
+    if action==4 then return false end
+    if action==1 and (p.chips<3 or (m.kind==0 and p.structures[lane]>=9)) then return false end
+    if action==2 and (p.chips<3 or foe.chips<3) then return false end
+    p.action,p.lane=action,lane
+    if action==1 then
+      p.chips=p.chips-2
+      if m.kind==0 then p.structures[lane]=p.structures[lane]+1 end
+    elseif action==2 then p.chips=p.chips-2; m.pot=m.pot+2; m.raised=true end
+    m.acted=m.acted | uint8(1 << who)
+    if m.acted==3 and not m.raised then resolve(m) else m.turn=1-who end
+  end
+  m.rev=m.rev+1; return true
+end
+function tables.upgrade(m: *tables.Match, who: uint8, pick: uint8, lane: uint8): boolean
+  local bit=uint8(1 << who)
+  if m.phase~=2 or (m.ready & bit)~=0 or pick>4 or lane>2 then return false end
+  local p=&m.sides[who]
+  if pick==0 then p.chips=p.chips+4
+  elseif pick==1 then
+    if p.structures[lane]>=9 then return false end
+    p.structures[lane]=p.structures[lane]+1
+  elseif pick==2 then
+    if p.perk>=2 then return false end
+    p.perk=p.perk+1
+  else
+    if p.oath~=0 then return false end
+    p.oath=pick-2
+  end
+  m.ready=m.ready|bit; m.rev=m.rev+1
+  if m.ready==3 then deal(m) end
+  return true
+end
+function tables.automate(m: *tables.Match, who: uint8): boolean
+  if m.phase==2 then return tables.upgrade(m,who,0,0) end
+  if m.phase~=1 or m.turn~=who then return false end
+  if m.raised then return tables.act(m,who,4,m.raid_lane) end
+  local action=uint8(below(m,3))
+  local lane=m.raid_lane
+  if m.kind==1 then lane=uint8(below(m,3)) end
+  if tables.act(m,who,action,lane) then return true end
+  return tables.act(m,who,0,lane)
+end
+return tables
