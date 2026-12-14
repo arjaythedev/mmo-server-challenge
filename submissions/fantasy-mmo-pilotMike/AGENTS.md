@@ -50,6 +50,8 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 
 Launch profile `FantasyPilotMike` sets `PORT=7000` and `HOTSPOT_SEED=1`. The server must answer UDP on `PORT` through `PORT+15`. Scoring uses `install.sh` / `build.sh` / `run.sh` on Ubuntu. Debug on the host with `dotnet run`; `docker/Dockerfile` is a prebuilt Linux smoke image, not the debugger.
 
+Before an upstream (GitHub) submission PR: revert the home-Gitea `docker rm -f box` line in `.github/workflows/ci.yml` (see `README.md` → **Before submitting upstream**). Do not ship that workflow change upstream.
+
 Tests:
 
 ```
