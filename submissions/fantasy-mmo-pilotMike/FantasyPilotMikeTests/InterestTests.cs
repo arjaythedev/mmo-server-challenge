@@ -231,6 +231,55 @@ public sealed class InterestTests
     }
 
     [Test]
+    public void NearBand_FarOwedMiddle_RepaysIntoStateIds()
+    {
+        var middle = (MathF.Sqrt(InterestView.StampR2) + MathF.Sqrt(InterestView.CoreR2)) * 0.5f;
+        var (ctx, observer, target, targetId, tick) = StripeApart(middle);
+        Assert.That(ctx.World.TryGetSession(observer, out var obs), Is.True);
+        var observerId = obs.PlayerId;
+
+        // Next stripe: publish and leave unclaimed so FarOwed sticks into the near tick.
+        while ((tick & 3) != (observerId & 3))
+        {
+            ctx.Ack(observer, ack: 2);
+            ctx.Step(tick++);
+        }
+
+        var stripe = ctx.Step(tick++);
+        Assert.That(StateIds(FramesFor(stripe, observer)), Does.Contain(targetId));
+        Assert.That(stripe[0].Publish(), Is.True);
+
+        var row = Row(ctx, observer);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(row.FarOwed, Is.True);
+            Assert.That(row.HeldCoreCount, Is.GreaterThan(row.HeldStampCount));
+            Assert.That(
+                row.Visible.Skip(row.HeldStampCount).Take(row.HeldCoreCount - row.HeldStampCount),
+                Does.Contain(targetId));
+        }
+
+        var middleLen = row.HeldCoreCount - row.HeldStampCount;
+        while ((tick & 3) == (observerId & 3))
+        {
+            ctx.Ack(observer, ack: 2);
+            ctx.Step(tick++);
+        }
+
+        var repay = ctx.Step(tick);
+        row = Row(ctx, observer);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(StateIds(FramesFor(repay, observer)), Does.Contain(targetId));
+            Assert.That(row.StateCount, Is.GreaterThanOrEqualTo(middleLen));
+            Assert.That(row.StateIds.AsSpan(0, row.StateCount).ToArray(), Does.Contain(targetId));
+            Assert.That(LeaveIds(FramesFor(repay, observer)), Does.Not.Contain(targetId));
+            Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
+            Assert.That(CountOf(visible, targetId), Is.EqualTo(1));
+        }
+    }
+
+    [Test]
     public void NearBand_EdgeId_LeavesOnTheNonStripeItCrossesKeep()
     {
         var edge = MathF.Max(MathF.Sqrt(InterestView.CoreR2) + 1f, ProtocolConstants.KeepRadius - 19f);

@@ -325,15 +325,31 @@ The steady pipe did not move. Settled ~1.55e7, late 0, `slot_replace` 0 (7 secon
 
 On the 12 000 climb, pairs went to ~2.07e7, step p50 stayed 24 while p99 sat at 59, interest p99 went to 39, pack p99 to 16, and late stuck near 284. `slot_replace` stayed 0. Mailbox p99 touched 55 only while late was already climbing. The ratio-1 spike and `slot_replace` 272 are that failed step falling over. Do not treat them as the steady pipe. Do not revert this on that 12 000. The bot tail moved 554/625 → 227/329 and still fails the window.
 
+## Failed lever (reverted): FarOwed middle bulk repay
+
+When `FarOwed` and nobody is closing, the middle band repay copied into `Visible` and `StateIds` as blocks instead of walking id-by-id with `AppendState`. Wire outcome unchanged (`NearBand_FarOwedMiddle_RepaysIntoStateIds`). Short cliff, powersave, telemetry on, published binary (`fantasy-pilotmike-repay-*`). Start 10 000, step 500, max 12 000. Bot: **10 000 PASS** (45/54), **10 500 PASS** (33/42), **11 000 PASS** (28/38), **11 500 PASS** (25/34), **12 000 FAIL** (**647/718**, input p95 127, visibility 100%). Score line **11 500**. The join second got worse than join slack (227/329), so this is reverted.
+
+Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7, against join slack:
+
+| | Join slack | Bulk repay |
+|---|---:|---:|
+| step p50 / p99 | 22 / 39 | 23 / 39 |
+| interest wall p99 | 25 | **26** |
+| pack p99 | 6 | 7 |
+| held CPU p50 / p99 | 58 / 112 | 59 / 111 |
+| far CPU p50 / p99 | 75 / 157 | 76 / 145 |
+
+The steady pipe did not improve. On the 12 000 climb, pairs ~2.06e7, interest p99 41, pack p99 18, held p99 173, late stuck near 675 (join slack was interest 39, pack 16, late ~284). Do not retry a middle-band bulk repay copy, and do not treat `state/pairs` ~0.5 on that climb as a reason to widen the generation match (`slot_replace` stayed 0).
+
 ## Next phase
 
-The full-ramp score is still **11 000**. This cliff's first fail is 12 000, and 12 000 did not pass, so do not run `run-ramp.sh fantasy`. The list doubling on the join second is paid. What remains is that dense second: interest wall p99 39 and pack p99 16, step p99 59, late stuck near 284, `slot_replace` 0. Settled 11 500 is inside the budget (interest 21, pack 6). Far on the steady 1.3e7 band did not move (75/157).
+The full-ramp score is still **11 000**. The join-slack cliff's first fail is 12 000, and 12 000 did not pass, so do not run `run-ramp.sh fantasy`. The list doubling on the join second is paid. What remains is that dense second: interest wall p99 39 and pack p99 16, step p99 59, late stuck near 284, `slot_replace` 0. Settled 11 500 is inside the budget (interest 21, pack 6). Far on the steady 1.3e7 band did not move (75/157).
 
-Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack on the 12 000 miss.
+Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, or a FarOwed middle bulk repay copy. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack on the 12 000 miss.
 
 What is left:
 
-- **The join second is still over the budget after the resize is gone.** Step p50 stayed ~24, interest p99 went to 39, pack p99 to 16, late stuck near 284, and `slot_replace` stayed 0. Pairs spiked to ~2.07e7 and then the window remembered it.
+- **The join second is still over the budget after the resize is gone.** Step p50 stayed ~24, interest p99 went to 39, pack p99 to 16, late stuck near 284, and `slot_replace` stayed 0. Pairs spiked to ~2.07e7 and then the window remembered it. Bulk middle repay made that second worse.
 - **The steady pipe is unchanged.** At 1.22e7–1.32e7, interest p99 stayed 25 and far p50 stayed 75. Another distance list on the stripe spends the gain that got the short cliff to 11 500.
 - **Do not chase the late tails or the mailbox spike.** Mailbox p99 on the settled 11 500 band was 17. The 55 ms mailbox line is the 12 000 step already late.
 
@@ -370,14 +386,19 @@ pack 6, far 77/148, mailbox p99 17. The 12 000 second allocated 51 MB then
 near 284. slot_replace stayed 0. The ratio-1 spike and slot_replace 272 are
 that failed step falling over.
 
+A FarOwed middle bulk repay (block-copy into Visible and StateIds when nobody
+is closing) scored the same 11 500 line but made 12 000 worse (647/718) and
+did not move the steady pipe. Reverted. Do not retry that copy.
+
 Indexed for-loops over Visible and Touched are in this publish. They were
 not in the stripe 11 500 binary. Do not count them as that score.
 
 Do not put the full held walk back on close. Do not partition pack below a port.
-Do not retry a per-id distance list, a keep-radius cell shell, or another
-held-id scan of the middle band. Do not undo the one-store stripe bands.
-Do not undo the join slack. Do not widen the far-generation match unless
-state/pairs sits near 1 while slot_replace is still 0. Do not replace the
-scanner until a full ramp says the cell scan grew back.
+Do not retry a per-id distance list, a keep-radius cell shell, another
+held-id scan of the middle band, or a FarOwed middle bulk repay. Do not undo
+the one-store stripe bands. Do not undo the join slack. Do not widen the
+far-generation match unless state/pairs sits near 1 while slot_replace is
+still 0. Do not replace the scanner until a full ramp says the cell scan
+grew back.
 Revert a lever that makes a full ramp's 11 000 fail.
 ```
