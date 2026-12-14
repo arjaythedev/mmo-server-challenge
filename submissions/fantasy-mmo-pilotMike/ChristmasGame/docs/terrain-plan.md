@@ -210,39 +210,41 @@ Spawn stays uniform over `[0, 10000]²` and is redrawn until the cell allows lay
 
 ## Next work prompt
 
-Slice 1 only. Paste this into a new session whose cwd is the slice worktree.
+Slices 1–2 are done. Slice 3 only. If `../mmo-server-challenge-feat-terrain`
+is missing, recreate it from the repo root (`git worktree add
+../mmo-server-challenge-feat-terrain feat/terrain`), then cut the slice
+worktree as in Worktree. Do not start while a dressing slice has
+`web/app.js` open. Paste this into a new session whose cwd is the slice
+worktree.
 
 ```
-Implement terrain slice 1 from ChristmasGame/docs/terrain-plan.md.
-Work only in this worktree. The branch is feat/terrain-generator.
+Implement terrain slice 3 (ring skin) from
+ChristmasGame/docs/terrain-plan.md.
+Work only in this worktree. The branch is feat/terrain-ring.
 When the slice is green, commit, merge --no-ff into feat/terrain
 from ../mmo-server-challenge-feat-terrain, then remove this worktree
 and delete the slice branch. Do not merge feat/terrain into
 fantasy-pilotMike.
 
-Read first: ChristmasGame/docs/terrain-plan.md (shapes, permissions,
-worktree), AGENTS.md, FantasyPilotMike/Terrain/TerrainMap.cs,
-FantasyPilotMike/Terrain/TerrainValidator.cs. Plan.md wins if a
-walk rule disagrees. Do not read a dependency on crates/ or data/.
-The Tidepool coast is not this map.
+Read first: ChristmasGame/docs/terrain-plan.md (Ring skin, Worktree,
+Slices), AGENTS.md, docs/client.md, web/app.js. Plan.md wins if a
+wire or tick rule disagrees. Do not read a dependency on crates/ or
+data/. Dressing's next prompt leaves web/ alone until its juice/boss
+gate; do not reopen tokens, snow, or terrain tint from that plan.
 
-Add a seeded valley function beside CreateDensity. Shapes, nibbles,
-biome digits, and the north trailhead are the tables in the plan.
-Header free 1, hotspot 1. No blocked cells. No RNG in v1.
+Edit web/app.js only. Draw the period floor from the HOTSPOT message
+plus the period index (tick / 1200 % 5, Santa's second half at tick
+600 of that period). Bands and floor colors are the Ring skin tables:
+full strength for r ≤ 200, blend to the permanent biome for
+200 < r ≤ 300, faint track at 300. Fade in over 1.5 seconds on the
+jump. Identity and position change on the same tick — no crossfade
+between bosses. The ring does not read the walk mask for boss color.
+The biome file supplies the ground outside the blend; until
+terrain.txt is swapped, keep today's locked density tint for normal
+play and prove the skin on ?dress=1.
 
-Add tools/GenTerrain. It validates, then writes
-ChristmasGame/terrain-candidate.txt,
-ChristmasGame/terrain-biome.txt, and
-ChristmasGame/terrain-preview.html.
-A test asserts the validator is empty and the committed candidate
-matches the function. Keep the CreateDensity tests. Do not edit
-terrain.txt, Program.cs, web/, or build.sh.
-
-Put ~/.dotnet first on PATH. dotnet test
-FantasyPilotMikeTests/FantasyPilotMikeTests.csproj must pass.
-Open the preview HTML and confirm a rounded basin, crag outside,
-pine shore, cobble west of center, ice east of center.
-
-Do not run tide-bot. That is slice 2. Do not draw the ring. That
-is slice 3.
+Done when ?dress=1 shows the period floor inside 200 and the
+permanent tint outside 300. No new entities. Do not edit terrain.txt,
+Program.cs, C#, tools/, build.sh, or ChristmasGame candidate files.
+Do not open the score gate. Do not run tide-bot.
 ```
