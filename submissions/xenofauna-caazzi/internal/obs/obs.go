@@ -38,6 +38,7 @@ const (
 	CounterTicks Counter = iota
 	CounterLateTicks
 	CounterMissedTicks
+	CounterSlowTicks
 	CounterMoves
 	CounterUses
 	CounterUsesRejected
@@ -96,18 +97,23 @@ type Snapshot struct {
 	Players           int64
 	Sessions          int64
 	Goroutines        int
+	GOMAXPROCS        int
 	HeapAlloc         uint64
 	HeapInuse         uint64
 	HeapSys           uint64
 	GCCycles          uint32
 	GCPauseLastMicros uint64
+	GCPauseMaxMicros  uint64
 	ProcessCPUSeconds float64
 	Counters          [NumCounters]uint64
 	Gauges            [NumGauges]int64
 	Tick              Histogram
 	Interval          Histogram
 	Lateness          Histogram
+	StartLag          Histogram
 	Phases            [NumPhases]Histogram
+	SendLockWait      Histogram
+	SendPack          Histogram
 }
 
 // Recorder owns the telemetry state. The zero value is a disabled recorder.
@@ -127,7 +133,12 @@ type Recorder struct {
 	tick     Histogram
 	interval Histogram
 	lateness Histogram
+	startLag Histogram
 	phases   [NumPhases]Histogram
+
+	// Send-phase detail, written by the tick goroutine from net.EndTick.
+	lockWait Histogram
+	pack     Histogram
 
 	counters [NumCounters]atomic.Uint64
 	gauges   [NumGauges]atomic.Int64
@@ -230,6 +241,9 @@ func (r *Recorder) EndTick() {
 		total = 0
 	}
 	r.tick.Observe(uint64(total / time.Microsecond))
+	if total > 50*time.Millisecond {
+		r.counters[CounterSlowTicks].Add(1)
+	}
 	r.tickOpen = false
 
 	if r.lastPublish.IsZero() || now.Sub(r.lastPublish) >= time.Second {
@@ -245,13 +259,16 @@ func (r *Recorder) EndTick() {
 // but Latest refreshes them from the atomics.
 func (r *Recorder) publish() {
 	s := &Snapshot{
-		Enabled:  true,
-		Counters: [NumCounters]uint64{},
-		Gauges:   [NumGauges]int64{},
-		Tick:     r.tick,
-		Interval: r.interval,
-		Lateness: r.lateness,
-		Phases:   r.phases,
+		Enabled:      true,
+		Counters:     [NumCounters]uint64{},
+		Gauges:       [NumGauges]int64{},
+		Tick:         r.tick,
+		Interval:     r.interval,
+		Lateness:     r.lateness,
+		StartLag:     r.startLag,
+		Phases:       r.phases,
+		SendLockWait: r.lockWait,
+		SendPack:     r.pack,
 	}
 	for i := 0; i < int(NumCounters); i++ {
 		s.Counters[i] = r.counters[i].Load()
@@ -280,6 +297,35 @@ func (r *Recorder) SetGauge(g Gauge, v int64) {
 	r.gauges[g].Store(v)
 }
 
+// ObserveStartLag records how late a tick started relative to its 50 ms
+// deadline, in microseconds. A run can only lose tick rate by accumulating
+// this lag, so the interval delta shows whether a slow window is scheduling
+// delay or real work. Only the tick goroutine may call it.
+func (r *Recorder) ObserveStartLag(us uint64) {
+	if r == nil || !r.enabled {
+		return
+	}
+	r.startLag.Observe(us)
+}
+
+// ObserveSendLockWait records how long EndTick waited for sendMu, in
+// microseconds. Only the tick goroutine may call it.
+func (r *Recorder) ObserveSendLockWait(us uint64) {
+	if r == nil || !r.enabled {
+		return
+	}
+	r.lockWait.Observe(us)
+}
+
+// ObserveSendPack records how long EndTick spent packing one tick, in
+// microseconds. Only the tick goroutine may call it.
+func (r *Recorder) ObserveSendPack(us uint64) {
+	if r == nil || !r.enabled {
+		return
+	}
+	r.pack.Observe(us)
+}
+
 // Latest returns the published snapshot with current runtime fields filled in.
 // It is safe from the HTTP and heartbeat goroutines but must not be called from
 // the tick goroutine.
@@ -306,12 +352,24 @@ func (r *Recorder) Latest() Snapshot {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	s.Goroutines = runtime.NumGoroutine()
+	s.GOMAXPROCS = runtime.GOMAXPROCS(0)
 	s.HeapAlloc = m.HeapAlloc
 	s.HeapInuse = m.HeapInuse
 	s.HeapSys = m.HeapSys
 	s.GCCycles = m.NumGC
 	if m.NumGC > 0 {
 		s.GCPauseLastMicros = m.PauseNs[(m.NumGC+255)%256] / 1000
+		n := m.NumGC
+		if n > uint32(len(m.PauseNs)) {
+			n = uint32(len(m.PauseNs))
+		}
+		var maxPause uint64
+		for _, p := range m.PauseNs[:n] {
+			if p > maxPause {
+				maxPause = p
+			}
+		}
+		s.GCPauseMaxMicros = maxPause / 1000
 	}
 	s.ProcessCPUSeconds = processCPUSeconds()
 	return s

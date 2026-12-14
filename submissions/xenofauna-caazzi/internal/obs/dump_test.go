@@ -82,6 +82,41 @@ func TestDumpJSON(t *testing.T) {
 	}
 }
 
+// TestSendDetailHistograms covers the EndTick lock-wait and pack measurements
+// that the heartbeat reports.
+// TestSubHist covers the interval delta behind the windowed heartbeat.
+func TestSubHist(t *testing.T) {
+	var a, b Histogram
+	b.Observe(20_000)
+	a.Observe(20_000)
+	a.Observe(60_000)
+
+	h := subHist(a, b)
+	if h.Count != 1 || h.Sum != 60_000 || h.Buckets[10] != 1 {
+		t.Fatalf("delta = count %d sum %d bucket10 %d, want 1/60000/1", h.Count, h.Sum, h.Buckets[10])
+	}
+	if h.Max != 0 {
+		t.Fatalf("delta max = %d, want 0 (not meaningful)", h.Max)
+	}
+}
+
+func TestSendDetailHistograms(t *testing.T) {
+	r := New(true)
+	r.ObserveSendLockWait(120)
+	r.ObserveSendLockWait(700)
+	r.ObserveSendPack(3000)
+	r.BeginTick(time.Now())
+	r.EndTick()
+
+	s := r.Latest()
+	if s.SendLockWait.Count != 2 || s.SendLockWait.Max != 700 {
+		t.Fatalf("lock wait = count %d max %d, want 2/700", s.SendLockWait.Count, s.SendLockWait.Max)
+	}
+	if s.SendPack.Count != 1 || s.SendPack.Max != 3000 {
+		t.Fatalf("pack = count %d max %d, want 1/3000", s.SendPack.Count, s.SendPack.Max)
+	}
+}
+
 func TestDumpJSONNilRecorder(t *testing.T) {
 	var r *Recorder
 	var buf bytes.Buffer

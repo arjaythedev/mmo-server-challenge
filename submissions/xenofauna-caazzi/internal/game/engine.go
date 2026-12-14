@@ -271,6 +271,12 @@ func (e *Engine) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
+		// How far past its deadline this tick starts. The loop anchors to a
+		// fixed grid, so this lag is the time lost before the work even
+		// begins; a rising lag is what turns a busy tick into a lower rate.
+		if lag := time.Since(next); lag > 0 {
+			e.obs.ObserveStartLag(uint64(lag / time.Microsecond))
+		}
 		e.tick()
 
 		next = next.Add(tickEvery)

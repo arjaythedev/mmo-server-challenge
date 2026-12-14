@@ -571,7 +571,9 @@ func (s *Server) EndTick() {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
 	s.gathering.Store(false)
-	s.obs.SetGauge(obs.GaugeSendLockWaitMicros, time.Since(lockStart).Microseconds())
+	lockWait := time.Since(lockStart).Microseconds()
+	s.obs.SetGauge(obs.GaugeSendLockWaitMicros, lockWait)
+	s.obs.ObserveSendLockWait(uint64(lockWait))
 
 	if !s.batching.Swap(false) {
 		return
@@ -593,7 +595,9 @@ func (s *Server) EndTick() {
 	} else {
 		s.packBySocket(tick, now)
 	}
-	s.obs.SetGauge(obs.GaugeSendPackMicros, time.Since(packStart).Microseconds())
+	packUs := time.Since(packStart).Microseconds()
+	s.obs.SetGauge(obs.GaugeSendPackMicros, packUs)
+	s.obs.ObserveSendPack(uint64(packUs))
 
 	var highWater int64
 	for _, sock := range s.sockets {

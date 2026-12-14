@@ -27,7 +27,6 @@ func TestRunHeartbeat(t *testing.T) {
 		if len(line) == 0 {
 			continue
 		}
-		seen++
 		var v map[string]any
 		if err := json.Unmarshal(line, &v); err != nil {
 			t.Fatalf("heartbeat line is not JSON: %v (%q)", err, line)
@@ -35,6 +34,29 @@ func TestRunHeartbeat(t *testing.T) {
 		if _, ok := v["players"]; !ok {
 			t.Fatalf("heartbeat line missing players: %q", line)
 		}
+		for _, key := range []string{
+			"ticks_total", "phases", "gc_cycles", "gc_pause_max_us",
+			"gomaxprocs", "send_lock_wait_us", "send_pack_us",
+			"send_queue_high_water", "reliable_resends", "interval_p95_us",
+			"lateness_us", "slow_total", "start_lag_us", "process_cpu_seconds",
+		} {
+			if _, ok := v[key]; !ok {
+				t.Fatalf("heartbeat line missing %q: %q", key, line)
+			}
+		}
+		// Every line after the first reports the interval since the last one.
+		if seen > 0 {
+			win, ok := v["window"].(map[string]any)
+			if !ok {
+				t.Fatalf("heartbeat line %d missing window: %q", seen, line)
+			}
+			for _, key := range []string{"seconds", "ticks", "tick_us", "phases", "interval_us", "lateness_us", "start_lag_us", "slow", "gc_cycles", "cpu_cores"} {
+				if _, ok := win[key]; !ok {
+					t.Fatalf("heartbeat window missing %q: %q", key, line)
+				}
+			}
+		}
+		seen++
 	}
 	if seen == 0 {
 		t.Fatal("no non-empty heartbeat lines")

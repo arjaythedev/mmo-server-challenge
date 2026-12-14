@@ -17,6 +17,7 @@ var counterNames = [NumCounters]string{
 	"ticks",
 	"late_ticks",
 	"missed_ticks",
+	"slow_ticks",
 	"moves",
 	"uses",
 	"uses_rejected",

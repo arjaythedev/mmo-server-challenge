@@ -139,6 +139,36 @@ func TestBeginTickLatenessAndMissed(t *testing.T) {
 	}
 }
 
+func TestStartLagHistogram(t *testing.T) {
+	r := New(true)
+	r.ObserveStartLag(0)
+	r.ObserveStartLag(3_000)
+	r.BeginTick(time.Now())
+	r.EndTick()
+	s := r.Latest()
+	if s.StartLag.Count != 2 || s.StartLag.Percentile(0.99) != 5000 {
+		t.Fatalf("start lag = count %d p99 %d, want 2/5000", s.StartLag.Count, s.StartLag.Percentile(0.99))
+	}
+}
+
+func TestSlowTickCounter(t *testing.T) {
+	r := New(true)
+	r.BeginTick(time.Now().Add(-60 * time.Millisecond))
+	r.EndTick()
+	s := r.Latest()
+	if s.Counters[CounterSlowTicks] != 1 {
+		t.Fatalf("slow ticks = %d, want 1", s.Counters[CounterSlowTicks])
+	}
+
+	r.BeginTick(time.Now())
+	r.lastPublish = time.Now().Add(-2 * time.Second)
+	r.EndTick()
+	s = r.Latest()
+	if s.Counters[CounterSlowTicks] != 1 {
+		t.Fatalf("slow ticks after fast tick = %d, want 1", s.Counters[CounterSlowTicks])
+	}
+}
+
 func TestPublishAtMostOncePerSecond(t *testing.T) {
 	r := New(true)
 	r.BeginTick(time.Now())
