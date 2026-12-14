@@ -4,7 +4,7 @@
 
 This is the server task list. The decision is ADR-011 in [`../Plan.md`](../Plan.md). If this file and the plan disagree, the plan wins. The game catalog is [`../ChristmasGame/content.md`](../ChristmasGame/content.md). The canvas lane is [client.md](client.md). Neither of those starts boss bytes. The 2026-12-13 Kagi reply is a reference only; [kagi-search-brief.md](kagi-search-brief.md) is the prompt that produced it, not a spec.
 
-**Gate:** per-observer packed-byte and visible-set histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. The boss demo must not drop the local score of 3500. The 2026-12-13 laptop cliff met this gate. ADR-013 (2026-12-14) is the flag bits, the opcode table, and the 11-byte boss frame. The aimed cast and the canvas HUD are still Dec 19–23. The 3500 score has not been re-run with the frame.
+**Gate:** per-observer packed-byte and visible-set histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. The boss demo must not drop the local score of 3500. The 2026-12-13 laptop cliff met the histogram half of this gate. ADR-013 (2026-12-14) is the flag bits, the opcode table, and the 11-byte boss frame. The 2026-12-14 macOS re-run with that frame failed a cold 3000 step (score 0). The aimed cast and the canvas HUD stay blocked. Read this ramp and the M6.5 send cliff before any further boss or send-path change.
 
 ## Accepted
 
@@ -69,6 +69,24 @@ Settled 9,500 (pairs about 9.03e6, step p95 28, interest p99 16, pack p99 9, mai
 
 The bot on this ramp passed 9,500 and failed 10,000 (tick p95/p99 1,402/1,444, visibility 100%). That is the measurement pass, not a new score.
 
+### 2026-12-14 — Mac re-run with the frame
+
+Release, this Mac, seed 1, `terrain.txt`, port 7200, `Features__LogTickTelemetry=true`. Logs: `tmp/perf/mac-boss-frame/` (gitignored). Engagement is `EnterRadius` 150, the set that receives the 11-byte frame. Hot remains `HotspotRadius` 200. `eng_n` on a one-second line is observer-samples in that second, not a player count.
+
+Check, 200 bots, 120 s: **CONFORMANT**. Visibility 0 missed of 726,578. Jitter p99 57 ms.
+
+Ramp: `--mode ramp --start 3000 --step 1000 --step-secs 60 --window 45 --half 500 --max 4000`. **3000 FAIL** (tick p50/p95/p99 8/19/141 ms, input p95/p99 76/285 ms, missed ticks 2.95%, visibility 100%, USE late 235/19,053). Score **0**. Tie-break 19,500 bytes/player/s. The ramp stops on that fail, so 4000 and the 3500 half-step did not run. Odds passed. The run is valid.
+
+The judged 45 s includes the cold login of all 3,000. After the crowd is up, the one-second lines with `late_ms` p99 at 0 and pairs about 6.78e5 (19 lines) are quiet: step p50/p95/p99 median 3/4/9 ms, interest p99 4, pack p99 5, mailbox p99 12, send p99 13, `slot_replace` 0. Do not read the bot's 141 ms tick p99 as the M6.5 send cliff. That cliff was send p99 about 236 ms at 4,000 while interest p99 stayed about 13 ms.
+
+Settled plateau, same 19 lines. Percentiles are bucket ceilings. Maxes are exact. Medians are of the one-second lines.
+
+- Engaged bytes p50 / p99 = 2,048 / 16,384. Per-second exact max sits near 10,172. Plateau max 12,412 at tick 903, stripe 1. That max equals the overall `bytes_max` on the plateau, so the worst observer is engaged. Unengaged bytes p50 / p99 = 256 / 16,384. Unengaged exact max median 9,953, peak 10,751. The 11-byte frame is inside those totals. It is the same band as the other hotspot observers, and it is the reserved tail, not an extra kilobyte.
+- Engaged visible p99 1,024. Exact max median 733, plateau max 750 at tick 866, stripe 1. Unengaged visible p99 1,024, exact max median 739, peak 760.
+- `eng_n` median 9,480 samples, about 470 players inside 150 at 20 Hz. `state_max` median 739, peak 760. `dgram_max` median 9, peak 10.
+
+**Next prompt.** Do not start the aimed cast or the HUD. Read this ramp and the M6.5 send cliff before any further boss or send-path change. The last passing local score is still M6.5 at 3500. A later proof has to climb the way that score did (`--start 1000 --step 1000`) before Dec 19 work starts. No `GCHeapCount` change. The Ubuntu laptop lane and the terrain candidate stay separate.
+
 ### Dec 16 — official number, if the scripts stay green
 
 - [ ] Request a benchmark run. That number replaces the §6 model for the game budget
@@ -81,6 +99,8 @@ The bot on this ramp passed 9,500 and failed 10,000 (tick p95/p99 1,402/1,444, v
 - [x] Boss frame on the unreliable tail, only for observers within 150. Target ≤25 bytes/observer/tick. Same code path for bots. The frame is 11 bytes
 
 ### Dec 19–23 — thin loop on the existing canvas
+
+Blocked until a local ramp clears 3500 with the frame on the wire. The 2026-12-14 cold start at 3000 scored 0.
 
 - [ ] One aimed cast, server-validated. Reliable outcome only to the attacker
 - [ ] Core `USE` stays the loot roll. Its balance is still the sum of USE rewards only

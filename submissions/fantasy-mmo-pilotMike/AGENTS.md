@@ -79,11 +79,11 @@ dotnet run --project tools/GenProtocolJs
 
 ADR-013 is the boss frame. The catalog and the client may be edited on paper in parallel. History of M0–M7 is `Plan.md` §9. Do not reopen the M6.3 `LEAVE` abort or the M7 scripts unless a Linux check fails.
 
-**Last local score.** M6.5, macOS, 2026-12-12: **3500**, tie-break 22,197 bytes/player/s. That figure is a mean, not the hotspot observer. 4000 failed on send (p99 about 236 ms, interest p99 about 13 ms), not on the 100 KB cap. Do not regress 3500. Ramp detail is `Plan.md` §9 and `results/m6.5-egress-slot-ramp.json`.
+**Last local score.** M6.5, macOS, 2026-12-12: **3500**, tie-break 22,197 bytes/player/s. That figure is a mean, not the hotspot observer. 4000 failed on send (p99 about 236 ms, interest p99 about 13 ms), not on the 100 KB cap. Do not regress 3500. Ramp detail is `Plan.md` §9 and `results/m6.5-egress-slot-ramp.json`. The 2026-12-14 re-run with the boss frame failed a cold start at 3000 (score 0, tick p99 141 ms). That run did not replace 3500. Detail is `docs/phase-2.md`.
 
 ### Server — now through 2026-12-16
 
-`docs/phase-2.md`. The per-observer histograms and the M6.5 cliff are recorded. ADR-013 is the boss frame. Do not add aimed-cast handling, personal results, or a canvas HUD in that ADR's place. No `GCHeapCount` change. Read `docs/egress-timeline-findings.md` and the M6.5 ramp before any further send-path change.
+`docs/phase-2.md`. The per-observer histograms and the M6.5 cliff are recorded. Tick logs also split observers inside engagement 150 (`eng_*` / `uneng_*`) from the hotspot-200 buckets. ADR-013 is the boss frame. Do not add aimed-cast handling, personal results, or a canvas HUD until a climb clears 3500 with the frame. No `GCHeapCount` change. Read `docs/egress-timeline-findings.md`, the M6.5 ramp, and the 2026-12-14 cold-3000 ramp before any further send-path change.
 
 Linux CI proof is still open. `docker/rehearse-ci.sh` boots the binary and does not run `tide-bot`. The laptop sequence is `README.md`: `install.sh`, `build.sh`, `run.sh` on port 7000, then `tide-bot --mode check` with `terrain.txt`. Compare with `tide-server` only after `CONFORMANT`. A laptop ramp is not the official score.
 
@@ -100,11 +100,13 @@ An official benchmark is a pull request plus the `benchmark` label, after that c
 
 ### Client — paper until the canvas task draws the frame
 
-`docs/client.md`. `web/` stays the canvas client (move, USE, hotspot ring). The boss frame is on the wire (ADR-013). Drawing it is the Dec 19–23 canvas task. Do not add WebGL or an npm build. `build.sh` does not compile JavaScript.
+`docs/client.md`. `web/` stays the canvas client (move, USE, hotspot ring). The boss frame is on the wire (ADR-013). Drawing it waits until a local climb clears 3500. Do not add WebGL or an npm build. `build.sh` does not compile JavaScript.
 
 ### After ADR-013
 
-Dec 19–23, and only if 3500 still passes: one aimed cast (`0xA1` / `0xA2`) and a canvas HUD from the boss frame. Dec 24 is a feature freeze. Dec 25–26 is conformance, a local ramp at the last good count, and PR updates. The 3500 score has not been re-run with the frame.
+The 2026-12-14 Mac re-run is recorded in `docs/phase-2.md`. Check passed. A cold ramp from 3000 failed, score 0, and did not reach 3500 or 4000. Settled seconds at that crowd had `late_ms` p99 0 and an engaged packed-byte max of 12,412, the same observer as the overall max.
+
+**Next prompt.** Do not start the aimed cast (`0xA1` / `0xA2`) or the canvas HUD. Read that ramp and the M6.5 send cliff before any further boss or send-path change. The last passing local score is still M6.5 at 3500. A later proof uses the M6.5 climb, `--start 1000 --step 1000`, with the frame already on the wire. No WebGL, no extra NPCs, no `GCHeapCount` change, and no send-path edit in that slice. The Ubuntu laptop lane and the terrain candidate stay separate. Dec 24 is still the feature freeze. Dec 25–26 is conformance, a local ramp at the last good count, and PR updates.
 
 ### Deferred
 

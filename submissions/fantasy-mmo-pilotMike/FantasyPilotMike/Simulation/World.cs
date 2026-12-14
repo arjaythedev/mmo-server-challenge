@@ -543,8 +543,10 @@ public sealed class World
                 var dx = Soa.X[slot] - hotX;
                 var dy = Soa.Y[slot] - hotY;
                 var stripe = (tick & 3) == (session.PlayerId & 3);
+                var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], Hotspot.X, Hotspot.Y);
                 scratch.NoteVisible(
                     dx * dx + dy * dy <= hotR2,
+                    engaged,
                     session.Visible.Count,
                     session.StateNearCount,
                     tick,
@@ -587,8 +589,10 @@ public sealed class World
                 var packed = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes - before;
                 var dx = Soa.X[slot] - hotX;
                 var dy = Soa.Y[slot] - hotY;
+                var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], Hotspot.X, Hotspot.Y);
                 scratch.NotePacked(
                     dx * dx + dy * dy <= hotR2,
+                    engaged,
                     packed,
                     scratch.LastPackedNseg,
                     tick,

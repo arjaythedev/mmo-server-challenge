@@ -180,7 +180,7 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 **Consequences:** the code is `FantasyPilotMike/Game/BossRoster.cs`, `BossSim.cs`, and `CastGeometry.cs`. `World.Step` calls `Boss.Sync` after `AdvanceHotspot` and before snapshot/pack. It does not `Tell`. The frame carries period, phase, cast id, aim, ticks left in the phase, and an HP band. Byte layout and the eight `flags` bits are ADR-013. `ChristmasGame/` is the review surface, not a runtime assembly. The constraint note is `docs/game-layer-constraints.md`. If that note and this ADR disagree, this ADR wins.
 
 ### ADR-013 — Flag bits and opcodes `0xA0–0xAF`
-**Status:** accepted 2026-12-14. Closes Q11. The per-observer histograms and the M6.5 send cliff were already recorded, so this ADR landed before the Dec 17 date on the task list. The aimed cast, the personal result, and the canvas HUD stay the Dec 19–23 loop. This change does not re-run the local score of 3500.
+**Status:** accepted 2026-12-14. Closes Q11. The per-observer histograms and the M6.5 send cliff were already recorded, so this ADR landed before the Dec 17 date on the task list. The aimed cast, the personal result, and the canvas HUD stay the Dec 19–23 loop. The 2026-12-14 macOS re-run with this frame failed a cold 3000 step (score 0). The last passing local score is still M6.5 at 3500. The aimed cast stays blocked until a climb clears 3500. Read `docs/phase-2.md` and the M6.5 send cliff before any further boss or send-path change.
 **Flags.** The same eight bits sit on `STATE` records and on `TICK_END`. Bots discard the byte. Bit 0 is `Engaged` (`PlayerFlags.Engaged = 1`): this phase writes it on `TICK_END` when that observer's distance to the hotspot is ≤ 150, and leaves every `STATE` flags byte at 0. Copying the bit onto each visible id would be a write per visible record; the histograms do not ask for that. Bits 1–7 are reserved and must be 0.
 **Opcodes.** No chat.
 
@@ -529,9 +529,13 @@ Window 2026-12-13 through 2026-12-26. Feature freeze 2026-12-24. ADR-011 is the 
 
 Through Dec 16 the work was measurement: per-observer packed bytes (p50/p95/p99/max and the tick of the max), visible-set size (p99/max, hotspot vs not, near vs far), and Linux evidence that `late_ms` is or is not the clock thread competing. No `GCHeapCount` change. Read `docs/egress-timeline-findings.md` and the M6.5 ramp before any send-path code. An official benchmark is a human step once those histograms exist. Packaging is not reopened unless that box disagrees with the 93 s rehearsal.
 
-The histogram gate was met on the 2026-12-13 laptop cliff. ADR-013 (2026-12-14) is the flag bits, the opcode table, and the boss frame on the unreliable tail. Dec 19–23 is still the aimed cast and the canvas HUD, and only if the local score of 3500 still passes. That score has not been re-run with the frame.
+The histogram gate was met on the 2026-12-13 laptop cliff. ADR-013 (2026-12-14) is the flag bits, the opcode table, and the boss frame on the unreliable tail. An engagement-150 split (`eng_*` / `uneng_*` on the tick line) sits beside the hotspot-200 buckets. Dec 19–23 is still the aimed cast and the canvas HUD, and only after a local climb clears 3500 with the frame.
 
-**Gate:** the histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. Met. The bytes on the wire are the ADR-013 frame only.
+**Result (macOS Release, 2026-12-14):** port 7200, seed 1, `terrain.txt`, tick logs on. Check, 200 bots, 120 s: **CONFORMANT**. Ramp `--start 3000 --step 1000 --step-secs 60 --window 45 --half 500 --max 4000`: **3000 FAIL** (tick p99 141 ms, input p99 285 ms, missed ticks 2.95%, visibility 100%, USE late 235/19,053). Score **0**. Tie-break 19,500 bytes/player/s. 4000 and the 3500 half-step did not run. Once the crowd was up, `late_ms` p99 was 0 and step p99 median was 9 ms; the bot window includes the cold login of all 3,000. Engaged packed-byte max on that plateau is 12,412, the same observer as the overall max. The 11-byte frame is inside that total. Detail is `docs/phase-2.md`.
+
+**Gate:** the histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. Met for the bytes. The 3500 score is not re-proven. Do not start the aimed cast or the HUD. Read this ramp and the M6.5 send cliff before any further boss or send-path change.
+
+**Next prompt.** The last passing local score is M6.5 at 3500. A later proof climbs `--start 1000 --step 1000` with the frame already on the wire. No `GCHeapCount` change, no send-path edit in that slice, no extra NPCs. The Ubuntu laptop lane and the terrain candidate stay separate.
 
 ---
 
