@@ -19,20 +19,24 @@ type fakeTransport struct {
 	mu         sync.Mutex
 	reliable   [][]byte
 	unreliable [][]byte
+	relSess    []*net.Session
+	unrelSess  []*net.Session
 }
 
 func (f *fakeTransport) Session(uint32) *net.Session { return nil }
 
-func (f *fakeTransport) SendReliableTo(_ *net.Session, frames []byte) {
+func (f *fakeTransport) SendReliableTo(sess *net.Session, frames []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reliable = append(f.reliable, append([]byte(nil), frames...))
+	f.relSess = append(f.relSess, sess)
 }
 
-func (f *fakeTransport) SendUnreliableTo(_ *net.Session, frames []byte) {
+func (f *fakeTransport) SendUnreliableTo(sess *net.Session, frames []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.unreliable = append(f.unreliable, append([]byte(nil), frames...))
+	f.unrelSess = append(f.unrelSess, sess)
 }
 
 func (f *fakeTransport) BeginTick(uint32) {}
@@ -47,6 +51,54 @@ func (f *fakeTransport) reset() {
 	defer f.mu.Unlock()
 	f.reliable = nil
 	f.unreliable = nil
+	f.relSess = nil
+	f.unrelSess = nil
+}
+
+// wireFrame is one decoded protocol frame from a recorded run.
+type wireFrame struct {
+	op      uint8
+	payload []byte
+}
+
+func decodeRuns(t *testing.T, runs [][]byte) []wireFrame {
+	t.Helper()
+	var out []wireFrame
+	for _, run := range runs {
+		if _, err := proto.ForEachFrame(run, func(op uint8, payload []byte) bool {
+			out = append(out, wireFrame{op: op, payload: append([]byte(nil), payload...)})
+			return true
+		}); err != nil {
+			t.Fatalf("engine emitted a bad frame run: %v", err)
+		}
+	}
+	return out
+}
+
+func (f *fakeTransport) reliableFramesFor(t *testing.T, sess *net.Session) []wireFrame {
+	t.Helper()
+	f.mu.Lock()
+	var runs [][]byte
+	for i, s := range f.relSess {
+		if s == sess {
+			runs = append(runs, f.reliable[i])
+		}
+	}
+	f.mu.Unlock()
+	return decodeRuns(t, runs)
+}
+
+func (f *fakeTransport) unreliableFramesFor(t *testing.T, sess *net.Session) []wireFrame {
+	t.Helper()
+	f.mu.Lock()
+	var runs [][]byte
+	for i, s := range f.unrelSess {
+		if s == sess {
+			runs = append(runs, f.unreliable[i])
+		}
+	}
+	f.mu.Unlock()
+	return decodeRuns(t, runs)
 }
 
 func (f *fakeTransport) frames(t *testing.T) []uint8 {
@@ -380,46 +432,76 @@ func TestSimulationRunsWithoutGameSessions(t *testing.T) {
 	}
 }
 
-// TestLeaveTargeting checks that only viewers that saw the leaver get LEAVE and
-// that the frame is stamped with the tick being built.
+// TestLeaveTargeting checks that only viewers that saw the leaver get LEAVE
+// from the next send sweep, that drainLefts itself sends nothing, and that the
+// frame is stamped with the tick being built.
 func TestLeaveTargeting(t *testing.T) {
 	e, ft := newExtEngine(t, 7)
-	leaver := addExtViewer(e, 1, 3, 1000, 1000, true)
-	saw := addExtViewer(e, 2, 5, 1000, 1000, true)
-	blind := addExtViewer(e, 3, 7, 1000, 1000, true)
-	saw.seen.set(leaver.playerID, 1)
-	saw.seen.set(9, 1)
-	e.gameSessions = 2
+	saw := addExtViewer(e, 1, 3, 1000, 1000, true)
+	saw.sess = &net.Session{}
+	leaver := addExtViewer(e, 2, 5, 1010, 1000, true)
+	leaver.sess = &net.Session{}
+	peer := addExtViewer(e, 3, 7, 1000, 1010, true)
+	peer.sess = &net.Session{}
+	blind := addExtViewer(e, 4, 9, 5000, 5000, true)
+	blind.sess = &net.Session{}
+	e.gameSessions = 4
+
+	// Establish visibility with one pass: saw sees the leaver and the peer,
+	// blind sees neither.
+	e.buildSnapshot()
+	e.sendAll(1, false, 0, 0, false, 0)
+	ft.reset()
 
 	e.Left(leaver.playerID)
 	e.drainLefts()
-
-	if e.gameSessions != 1 {
-		t.Fatalf("game sessions = %d after a game leave, want 1", e.gameSessions)
+	if e.gameSessions != 3 {
+		t.Fatalf("game sessions = %d after a game leave, want 3", e.gameSessions)
 	}
-	ops := ft.frames(t)
-	if len(ops) != 1 || ops[0] != proto.SLeave {
-		t.Fatalf("leave ops = %v, want one LEAVE", ops)
-	}
-	if saw.seen.has(leaver.playerID) {
-		t.Fatal("leaver id survived in a viewer that saw it")
-	}
-	if !saw.seen.has(9) {
-		t.Fatal("LEAVE targeting deleted an unrelated id")
-	}
-	if blind.seen.live != 0 {
-		t.Fatalf("blind viewer saw %d ids", blind.seen.live)
+	if n := ft.reliableCount(); n != 0 {
+		t.Fatalf("drainLefts sent %d reliable runs, want 0", n)
 	}
 
-	_, payload := ft.lastReliable(t)
-	if tick := binary.LittleEndian.Uint32(payload); tick != e.world.Tick()+1 {
-		t.Fatalf("LEAVE tick = %d, want the built tick %d", tick, e.world.Tick()+1)
+	tick := e.world.Step()
+	e.buildSnapshot()
+	e.sendAll(tick, false, 0, 0, false, 0)
+
+	var sawLeaveIDs []uint32
+	var leaveTick uint32
+	for _, fr := range ft.reliableFramesFor(t, saw.sess) {
+		if fr.op != proto.SLeave {
+			continue
+		}
+		leaveTick = binary.LittleEndian.Uint32(fr.payload)
+		n := int(binary.LittleEndian.Uint16(fr.payload[4:]))
+		for i := 0; i < n; i++ {
+			sawLeaveIDs = append(sawLeaveIDs, binary.LittleEndian.Uint32(fr.payload[6+4*i:]))
+		}
+	}
+	if len(sawLeaveIDs) != 1 || sawLeaveIDs[0] != leaver.playerID {
+		t.Fatalf("saw LEAVE ids = %v, want [%d]", sawLeaveIDs, leaver.playerID)
+	}
+	if leaveTick != tick {
+		t.Fatalf("LEAVE tick = %d, want the built tick %d", leaveTick, tick)
+	}
+	for _, fr := range ft.reliableFramesFor(t, blind.sess) {
+		if fr.op == proto.SLeave {
+			t.Fatal("blind viewer received LEAVE")
+		}
+	}
+	if visHas(saw, leaver.playerID) {
+		t.Fatal("leaver id survived in saw.vis")
+	}
+	if !visHas(saw, peer.playerID) {
+		t.Fatal("unrelated peer missing from saw.vis")
+	}
+	if len(blind.vis) != 0 {
+		t.Fatalf("blind viewer vis has %d entries, want 0", len(blind.vis))
 	}
 }
 
-// TestFirstTickVisibilitySet covers the tick-1 stamp edge: a peer first seen
-// on the first send must get INFO, and its later departure must produce LEAVE.
-// A missing id and tick-1 both read as zero, so this guards the slot check.
+// TestFirstTickVisibilitySet checks that a peer first seen on the first send
+// gets INFO and that its departure emits LEAVE on the very next pass.
 func TestFirstTickVisibilitySet(t *testing.T) {
 	e, ft := newExtEngine(t, 7)
 	addExtViewer(e, 1, 3, 1000, 1000, false)
@@ -433,18 +515,21 @@ func TestFirstTickVisibilitySet(t *testing.T) {
 
 	ft.reset()
 	e.world.Leave(peer.playerID)
-	// advance keeps a stamp for farEvery ticks and runs once per phase, so a
-	// departure may take up to two far windows to report.
-	left := false
-	for tick := uint32(2); tick <= 1+2*farEvery && !left; tick++ {
-		ft.reset()
-		e.buildSnapshot()
-		e.sendAll(tick, false, 0, 0, false, 0)
-		left = hasOp(ft.frames(t), proto.SLeave)
+	tick := e.world.Step()
+	e.buildSnapshot()
+	e.sendAll(tick, false, 0, 0, false, 0)
+	if !hasOp(ft.frames(t), proto.SLeave) {
+		t.Fatal("departure on the next pass sent no LEAVE")
 	}
-	if !left {
-		t.Fatal("departure within the far window sent no LEAVE")
+}
+
+func visHas(v *viewer, id uint32) bool {
+	for _, entry := range v.vis {
+		if entry.id == id {
+			return true
+		}
 	}
+	return false
 }
 
 func hasOp(ops []uint8, want uint8) bool {

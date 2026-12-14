@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
-	"math/bits"
 	"runtime"
 	"strings"
 	"sync"
@@ -114,6 +113,11 @@ type Engine struct {
 	names []string
 	snap  []snapPlayer
 
+	// slotHigh is the world slot high-water mark seen by buildSnapshot. It
+	// never shrinks, so a worker's stamp array only grows before a reused slot
+	// needs stamping.
+	slotHigh int
+
 	cellStart  []uint16
 	cellCursor []uint16
 	items      []int32
@@ -126,19 +130,27 @@ type Engine struct {
 	scratch []*viewScratch
 
 	// Single-threaded scratch for paths outside the send phase.
-	relBuf []byte
 	extBuf []byte
 }
 
 // snapPlayer is one player's state for the current tick. The STATE record is
 // pre-encoded in the same struct so the near and far scans fetch the id,
-// position and wire bytes from one cache line. The layout is 28 bytes, two
+// position and wire bytes from one cache line. The layout is 32 bytes, two
 // entries per 64-byte line.
 type snapPlayer struct {
 	id     uint32
+	slot   int32
 	x, y   float32
 	rec    [proto.StateRecord]byte
 	moving bool
+}
+
+// visEntry is one player currently visible to a viewer. A viewer keeps these
+// per slot, so the sweep compares against the worker's stamp array without
+// hashing.
+type visEntry struct {
+	slot int32
+	id   uint32
 }
 
 // viewScratch holds the frame buffers owned by one send worker. A worker
@@ -150,6 +162,9 @@ type viewScratch struct {
 	speciesBuf []byte
 	extBuf     []byte
 	leaveIDs   []uint32
+	stamp      []uint64
+	gen        uint32
+	visNew     []visEntry
 	chunkAt    int
 	chunkN     int
 
@@ -193,9 +208,9 @@ type viewer struct {
 	playerID uint32
 	name     string
 	slot     int // index in Engine.viewerList; -1 once removed
-	// seen holds the ids within aoiKeep stamped with the tick they were last
-	// seen. The compact set avoids a map iteration on every send.
-	seen        seenSet
+	// vis holds the ids within aoiKeep as of the last send. Each entry names
+	// the world slot so the next scan can detect departures and slot reuse.
+	vis         []visEntry
 	needHotspot bool
 	fresh       bool
 
@@ -555,25 +570,9 @@ func (e *Engine) drainLefts() {
 		e.dropViewer(v)
 		e.world.Leave(id)
 
-		// drainLefts runs before Step, so the tick being built is
-		// world.Tick()+1. Only viewers that actually saw the leaver get a
-		// LEAVE, and each frame sent counts once.
-		e.relBuf = proto.AppendLeave(e.relBuf[:0], e.world.Tick()+1, []uint32{id})
-		sent := uint64(0)
-		for _, other := range e.viewerList {
-			if other == nil {
-				continue
-			}
-			if !other.seen.remove(id) {
-				continue
-			}
-			e.sendReliable(other.sess, e.relBuf)
-			sent++
-		}
-		if sent > 0 {
-			e.obs.Add(obs.CounterLeaveFrames, sent)
-		}
 	}
+	// The next sendView sweep notices the missing id and emits LEAVE with the
+	// tick being built.
 	e.maybeCompactViewers()
 }
 
@@ -625,10 +624,14 @@ func (e *Engine) buildSnapshot() {
 	}
 	e.snap = e.snap[:n]
 	i := 0
-	e.world.ForEach(func(p sim.Player) {
+	e.world.ForEachSlot(func(slot int, p sim.Player) {
+		if slot >= e.slotHigh {
+			e.slotHigh = slot + 1
+		}
 		e.names = append(e.names, p.Name)
 		s := &e.snap[i]
 		s.id = p.ID
+		s.slot = int32(slot)
 		s.x = p.X
 		s.y = p.Y
 		s.moving = p.DirX != 0 || p.DirY != 0
@@ -809,50 +812,34 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		}
 	}
 
+	// Each viewer gets its own stamp generation in the worker's scratch array.
+	// The old generation marks ids visible on the previous pass, the new one
+	// marks ids seen on this pass, so a slot never leaks visibility to another
+	// viewer or to a reused world slot.
+	if len(sc.stamp) < e.slotHigh {
+		if cap(sc.stamp) < e.slotHigh {
+			sc.stamp = make([]uint64, e.slotHigh)
+		} else {
+			old := len(sc.stamp)
+			sc.stamp = sc.stamp[:e.slotHigh]
+			clear(sc.stamp[old:])
+		}
+	}
+	sc.gen += 2
+	if sc.gen < 2 {
+		clear(sc.stamp)
+		sc.gen = 2
+	}
+	was := uint64(sc.gen) << 32
+	keptBase := uint64(sc.gen+1) << 32
+	for _, old := range v.vis {
+		sc.stamp[old.slot] = was | uint64(old.id)
+	}
+	sc.visNew = sc.visNew[:0]
+
 	vx, vy := p.X, p.Y
 	near2 := near * near
 	keep2 := aoiKeep * aoiKeep
-	for gy := cellCoord(vy - near); gy <= cellCoord(vy+near); gy++ {
-		top := float32(gy) * cellSize
-		bot := top + cellSize
-		var dy float32
-		if vy < top {
-			dy = top - vy
-		} else if vy > bot {
-			dy = vy - bot
-		}
-		if dy > near {
-			continue
-		}
-		w := float32(math.Sqrt(float64(near2-dy*dy))) + 0.01
-		x0 := cellCoord(maxf(0, vx-w))
-		x1 := cellCoord(maxf(0, vx+w))
-		row := gy * gridSide
-		a := e.cellStart[(row+x0)*phases]
-		b := e.cellStart[(row+x1+1)*phases]
-		for k := a; k < b; k++ {
-			q := e.items[k]
-			sp := &e.snap[q]
-			if sp.id == v.playerID {
-				continue
-			}
-			dx := sp.x - vx
-			dy2 := sp.y - vy
-			d2 := dx*dx + dy2*dy2
-			if d2 > near2 {
-				continue // far item: its phase bucket handles it
-			}
-			if _, added := v.seen.track(sp.id, tick, true); added {
-				sc.relBuf = proto.AppendInfo(sc.relBuf, sp.id, e.names[q])
-				sc.infoFrames++
-			}
-			e.appendRecord(sc, tick, &sp.rec)
-		}
-	}
-
-	// Far pass: one record bucket per tick, so every far id is recorded
-	// once per farEvery ticks. Cells are 25 units wide, so the near pass
-	// above owns everything within near and this pass skips it.
 	due := int(-tick & (phases - 1))
 	for gy := cellCoord(vy - aoiKeep); gy <= cellCoord(vy+aoiKeep); gy++ {
 		top := float32(gy) * cellSize
@@ -870,52 +857,49 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		x0 := cellCoord(maxf(0, vx-w))
 		x1 := cellCoord(maxf(0, vx+w))
 		row := gy * gridSide
-		bitsAt := (gy*phases + due) * occWords
-		w0, w1 := x0>>6, x1>>6
-		for w := w0; w <= w1; w++ {
-			mask := e.occ[bitsAt+w]
-			if w == w0 {
-				mask &= ^uint64(0) << uint(x0&63)
+		// Every player sits in exactly one phase bucket and all phase ranges
+		// of a cell are contiguous, so the range covers each cell once.
+		a := e.cellStart[(row+x0)*phases]
+		b := e.cellStart[(row+x1+1)*phases]
+		for k := a; k < b; k++ {
+			q := e.items[k]
+			sp := &e.snap[q]
+			if sp.id == v.playerID {
+				continue
 			}
-			if w == w1 {
-				mask &= ^uint64(0) >> uint(63-x1&63)
+			dx := sp.x - vx
+			dy2 := sp.y - vy
+			d2 := dx*dx + dy2*dy2
+			if d2 > keep2 {
+				continue
 			}
-			for mask != 0 {
-				gx := w<<6 + bits.TrailingZeros64(mask)
-				mask &= mask - 1
-				at := (row+gx)*phases + due
-				a := e.cellStart[at]
-				b := e.cellStart[at+1]
-				for k := a; k < b; k++ {
-					q := e.items[k]
-					sp := &e.snap[q]
-					if sp.id == v.playerID {
-						continue
-					}
-					dx := sp.x - vx
-					dy2 := sp.y - vy
-					d2 := dx*dx + dy2*dy2
-					if d2 <= near2 || d2 > keep2 {
-						continue
-					}
-					seen, added := v.seen.track(sp.id, tick, d2 <= aoi*aoi)
-					if !seen {
-						continue
-					}
-					if added {
-						sc.relBuf = proto.AppendInfo(sc.relBuf, sp.id, e.names[q])
-						sc.infoFrames++
-					}
-					e.appendRecord(sc, tick, &sp.rec)
-				}
+			id := sp.id
+			slot := sp.slot
+			visible := sc.stamp[slot] == was|uint64(id)
+			if !visible && d2 > aoi*aoi {
+				continue
+			}
+			sc.stamp[slot] = keptBase | uint64(id)
+			sc.visNew = append(sc.visNew, visEntry{slot: slot, id: id})
+			if !visible {
+				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
+				sc.infoFrames++
+				e.appendRecord(sc, tick, &sp.rec)
+			} else if d2 <= near2 || phaseOf(id) == due {
+				// Near players record every tick; far players keep the
+				// one-bucket-per-phase cadence.
+				e.appendRecord(sc, tick, &sp.rec)
 			}
 		}
 	}
 	e.flushChunk(sc, tick)
 
-	if tick&(farEvery-1) == 0 {
-		sc.leaveIDs = v.seen.advance(tick, sc.leaveIDs)
+	for _, old := range v.vis {
+		if sc.stamp[old.slot] != keptBase|uint64(old.id) {
+			sc.leaveIDs = append(sc.leaveIDs, old.id)
+		}
 	}
+	v.vis, sc.visNew = sc.visNew, v.vis[:0]
 	for len(sc.leaveIDs) > 0 {
 		n := min(len(sc.leaveIDs), leavePerMsg)
 		sc.relBuf = proto.AppendLeave(sc.relBuf, tick, sc.leaveIDs[:n])

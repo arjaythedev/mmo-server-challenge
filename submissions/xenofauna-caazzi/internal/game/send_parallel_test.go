@@ -55,7 +55,7 @@ func TestSendAllParallel(t *testing.T) {
 		if v.needHotspot || v.fresh || v.codexDirty || v.needBeacon {
 			t.Fatalf("viewer %d not fully built: %+v", i, v)
 		}
-		if v.seen.live == 0 {
+		if len(v.vis) == 0 {
 			t.Fatalf("viewer %d saw no neighbours", i)
 		}
 	}
