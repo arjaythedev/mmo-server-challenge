@@ -41,6 +41,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 | `docs/phase-2.md` | Task list through 2026-12-26. ADR-011 in `Plan.md` is the decision |
 | `web/` | Browser client (bridge serves it). `protocol.js` generated |
 | `tools/GenProtocolJs/` | Regen `web/protocol.js` from server constants |
+| `tools/ticklog.py` | Median and climb summary of a `tick stats` server log. Use this instead of a one-off regex |
 
 `World.Step` calls methods and returns batches. It does not `Tell`. Do not add an `Actors/` folder for the world.
 
@@ -70,7 +71,7 @@ dotnet run --project tools/GenProtocolJs
 
 **Phase 2** (`docs/phase-2.md`, ADR-011 in `Plan.md`). Through 2026-12-16: per-observer byte and visible-set histograms, and a read of the M6.5 send cliff. No boss bytes and no `GCHeapCount` change in that window. Feature freeze 2026-12-24. Submission deadline 2026-12-26. The M6.4 note below that says not to start M7 is historical; packaging has landed.
 
-**Scale (this laptop, not an official score):** interest fans out across sessions, one scratch per core, chunks of 64 (`Plan.md` ADR-004). Pack stays one body per port. Full ramp, seed 42, powersave: **11 000**. 12 000 fails. The working note is `PerformancePlan.md`.
+**Scale (this laptop, not an official score):** interest fans out across sessions, one scratch per core, chunks of 64 (`Plan.md` ADR-004). Pack stays one body per port. Full ramp, seed 42, powersave: **11 000**. 12 000 fails. The working note is `PerformancePlan.md`. Read a ramp's `tick stats` lines with `python3 tools/ticklog.py`. Do not match those lines with a new regular expression.
 
 **Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) is how to design and validate a custom `terrain.txt` after a score is locked — map redesign is not in the phase-2 boss window; Q7 spawn stays uniform.
 

@@ -101,6 +101,15 @@ tide-bot --port 7000 --seed 42 --transport udp --terrain terrain.txt \
 
 Start the published binary the same way `run-ramp.sh` does (`env -i`, `HOTSPOT_SEED=42`, `PORT=7000`, `Features__LogTickTelemetry=true`). Rider Timeline, when needed, uses `docs/laptop-ci/run-ramp-profile.sh` with the same seed. Sampling averages the fail window away.
 
+Read the server log with `tools/ticklog.py`. It knows the `tick stats` field names. Do not match that line with a new regular expression: `egress_mb_ms` is `p50` then `p99`, and `near_cpu_ms` is not the cell or held counter. `interest_ms`, `pack_ms`, `step_ms`, and the cpu fields are percentiles over the last 512 ticks. `pairs` and `state` are that second's means.
+
+```text
+python3 tools/ticklog.py median tmp/perf/laptop-ci/<server-log> \
+  --pairs-min 1.22e7 --pairs-max 1.32e7 --late-max 1 --slot-max 0
+python3 tools/ticklog.py climb tmp/perf/laptop-ci/<server-log> \
+  --pairs-min 1.2e7 --late-min 20
+```
+
 Success for one lever: first fail past 12 000, with tick p95 still in the pre-cliff band at 11 000. Tidepool parity is not the bar. Revert if 11 000 fails.
 
 ## Near cell versus held ids
@@ -270,20 +279,43 @@ Pack is the move. The near cell scan got a little cheaper, because `AppendState`
 
 On the 11 000 climb, late p99 stuck near 96 while step p50 stayed 23 and pack p99 stayed 10. The ratio-1 spike, pack p99 37, and `slot_replace` 160 are the failed step falling over, the same shape as the SIMD teardown. Do not treat them as the steady pipe. Do not revert this on that 11 000.
 
+## Stripe bands at the hit (kept)
+
+The stripe no longer records every keep hit into a distance list and then partitions it. Each hit is stored once, already in order: near, the rest of the stamp band, the middle, the edge. Near is a prefix of the stamp band, so that order is also near-then-far `STATE`. Pack still copies the 13-byte records. The wire layout is unchanged. The SIMD scanner stays. The encode stays.
+
+Short cliff, powersave, telemetry on, published binary (`fantasy-pilotmike-stripe-*`). Start 10 000, step 500, max 12 000. Bot: **10 000 PASS** (tick p95/p99 36/43), **10 500 PASS** (33/42), **11 000 PASS** (33/94), **11 500 PASS** (25/43), **12 000 FAIL** (554/625, input p95 121, visibility 100%). Score line **11 500**. 12 000 did not pass, so this does not earn `run-ramp.sh fantasy`. The full-ramp score is still **11 000**.
+
+Indexed `for` loops over `Visible` and `Touched` are in the working tree and were not in this publish. The 11 500 line is the banded hit record only.
+
+31 seconds with late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7, against the encode cliff's late-0 seconds at 1.25e7–1.30e7:
+
+| | Encode, 1.25e7 | Stripe bands |
+|---|---:|---:|
+| step p50 / p99 | 22 / 40 | **21 / 38** |
+| interest wall p99 | 27 | **25** |
+| pack p99 | 7 | 7 |
+| cell CPU p50 | 20 | 22 |
+| held CPU p50 | 51 | 59 |
+| far CPU p50 / p99 | 92 / 178 | **74 / 154** |
+
+Far is the move. Pack stayed at 7. State/pairs stayed 0.37. Held did not fall. Settled 11 500, late 0, pairs ~1.54e7, `slot_replace` 0: step 22/33, interest 22, pack 6, cell 23, held 65, far 79/143, mailbox p99 18.
+
+On the 11 000 climb, late p99 stuck near 60 while step p50 stayed 21 and pack p99 stayed 11. That window still passed (bot tick p99 94). On the 12 000 climb, pairs went to ~2.14e7, step p50 stayed 23 while p99 sat at 66, interest p99 went to 43, and late stuck near 588. Mailbox p99 touched 63 only after late was already climbing. `slot_replace` stayed 0. The ratio-1 spike, pack p99 37, and `slot_replace` 144 are that failed step falling over. Do not treat them as the steady pipe. Do not revert this on that 12 000.
+
 ## Next phase
 
-The full-ramp score is still **11 000**. This cliff's first fail is still 11 000, so do not run `run-ramp.sh fantasy` on this build. Interest is still the base (wall p99 ~27). Pack is not: p99 is 7 while late is 0. Far p99 is still the crowded stripe writing hits (~178 at 1.25e7). Step p50 stays near 22 while a tail puts late on the clock and the 11 000 window fails.
+The full-ramp score is still **11 000**. This cliff's first fail is 12 000, and 12 000 did not pass, so do not run `run-ramp.sh fantasy`. Interest is still the base at the fail (wall p99 43) and is inside the budget when 11 500 is settled (wall p99 22). Pack is not the base: p99 is 6 while late is 0. Far p99 came down (178 → 154 at ~1.3e7, 143 at the settled 1.54e7) and is still the crowded stripe.
 
-Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner with another width experiment until a full ramp says the cell scan grew back.
+Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands on the 12 000 miss.
 
-What is left, from this cliff and the 12 000 server log:
+What is left:
 
-- **The encode removed the per-observer SoA reload.** Pack p99 fell 13 → 7 and cell CPU p50 23 → 20 at the dense end. That headroom is real. A change that adds another random read per visible id spends it.
-- **The far stripe still writes every hit.** Far p99 stayed ~178. The keep-radius bench was already the slow one, and this lever did not touch that write.
-- **The fan-out still makes each session cost more CPU.** Far p50 is ~92 here and was 101 on the full ramp, because more workers read the same grid lines.
-- **Do not chase the late tails.** On this 11 000 step, late p99 sat near 96 with `slot_replace` still 0 and state/pairs ~0.36. The earlier 12 000 step's `udp_dup_rel` was clients resending after ticks were already late. Mailbox p99 on this settled band was ~18.
+- **The stripe stores each hit once.** That is what moved far CPU and the short-cliff score from 10 500 to 11 500. Another distance list on that walk spends the gain.
+- **12 000 still slips while the median step is inside the budget.** Step p50 stayed ~23, interest p99 went to 43, late stuck near 588, and `slot_replace` stayed 0. The join is the miss.
+- **The fan-out still makes each session cost more CPU** when many workers read the same grid lines. Far p50 at the settled 1.54e7 is 79, down from 92 at 1.28e7 on the encode cliff.
+- **Do not chase the late tails or the mailbox spike.** Mailbox p99 on the settled 11 500 band was 18. The 63 ms mailbox line is the 12 000 step already late.
 
-One lever, then the short cliff (10 000 / 500 / max 12 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff moves 12 000. Revert if a full ramp's 11 000 fails. A start-at-10 000 cliff's 11 000 step is a different hotspot minute than the full ramp.
+One lever, then the short cliff (10 000 / 500 / max 12 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff's 12 000 passes. Revert if a full ramp's 11 000 fails. A start-at-10 000 cliff is a different hotspot minute than the full ramp.
 
 Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
 
@@ -293,23 +325,32 @@ Stay away from these unless a new ramp contradicts the table above: `sendmmsg` b
 Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it.
 Plan.md wins on architecture and the wire format.
 Logs and the long 2026-12-13 note are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
+Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
+Do not write a new regex for those lines.
 
 Current conclusion: full-ramp score is still 11 000. Keep the SIMD scanner
 (AVX-512, else AVX2, else SSE, else scalar; this laptop is AVX2). Keep the
-once-per-tick STATE encode: interest stores ids, pack copies the 13 bytes.
-The wire layout is unchanged. A start-at-10 000 cliff of that build scored
-10 500. 11 000 failed at bot tick p95/p99 34/131, thinner than the SIMD
-cliff's 185/213, and not a pass. Do not full-ramp this build. Settled
-late-0 seconds at 1.25e7–1.30e7 pairs: pack p99 13→7, step p50 25→22, cell
-CPU p50 23→20. Interest p99 stayed ~27, far p99 ~178, held p50 45→51.
-The 11 000 climb stuck late p99 near 96 while pack p99 stayed 10 and
-slot_replace stayed 0. The ratio-1 spike and slot_replace 160 are that
+once-per-tick STATE encode. Keep the stripe hit record: each keep hit is
+stored once, already in near / stamp / middle / edge order, and that order
+is the near-then-far STATE list. Pack still copies the 13 bytes. The wire
+layout is unchanged. A start-at-10 000 cliff of that build scored 11 500.
+10 000, 10 500, 11 000, and 11 500 passed. 12 000 failed at bot tick
+p95/p99 554/625. Do not full-ramp this build. At pairs 1.22e7–1.32e7 with
+late p99 ≤ 1: far CPU p50 92→74, far p99 178→154, interest p99 27→25, pack
+p99 stayed 7, held p50 51→59. Settled 11 500 (pairs ~1.54e7, late 0):
+interest 22, pack 6, far 79/143, mailbox p99 18. The 12 000 climb stuck
+late near 588 while step p50 stayed 23, interest p99 was 43, and
+slot_replace stayed 0. The ratio-1 spike and slot_replace 144 are that
 failed step falling over.
+
+Indexed for-loops over Visible and Touched are in the tree and were not
+in the 11 500 publish. Do not count them as part of that score.
 
 Do not put the full held walk back on close. Do not partition pack below a port.
 Do not retry a per-id distance list, a keep-radius cell shell, or another
-held-id scan of the middle band. Do not widen the far-generation match unless
-state/pairs sits near 1 while slot_replace is still 0. Do not replace the
-scanner until a full ramp says the cell scan grew back.
+held-id scan of the middle band. Do not undo the one-store stripe bands.
+Do not widen the far-generation match unless state/pairs sits near 1 while
+slot_replace is still 0. Do not replace the scanner until a full ramp says
+the cell scan grew back.
 Revert a lever that makes a full ramp's 11 000 fail.
 ```

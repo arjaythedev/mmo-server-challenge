@@ -46,7 +46,7 @@ internal abstract class DistanceScanner
         float sy,
         PortScratch scratch,
         int gen,
-        List<uint> scan);
+        SessionRow session);
 
     /// <summary>Indices whose squared distance is not past <paramref name="limitR2"/>, in order.</summary>
     internal abstract void Collect(
@@ -196,15 +196,16 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         float sy,
         PortScratch scratch,
         int gen,
-        List<uint> scan)
+        SessionRow session)
     {
+        scratch.ResetBands();
         var hit = new KeepHit
         {
             World = world,
             SelfSlot = selfSlot,
             Scratch = scratch,
             Gen = gen,
-            Scan = scan,
+            Session = session,
         };
         Span<float> dist = stackalloc float[MaxWidth];
         var window = SpatialGrid.Window(sx, sy);
@@ -324,7 +325,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         public int SelfSlot;
         public PortScratch Scratch;
         public int Gen;
-        public List<uint> Scan;
+        public SessionRow Session;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void OnHit(int index, float d2)
@@ -333,11 +334,26 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
             if (slot == SelfSlot)
                 return;
             var id = World.Soa.GridId[index];
-            // Inside the keep radius already. The stamp decides only the 150–155 ring.
-            if (d2 > InterestView.EnterR2 && Scratch.Stamp[id] != Gen)
+            var seen = Scratch.Stamp[id];
+            // A second cell hit of the same id is already bucketed.
+            if (seen == Gen + 1)
                 return;
-            Scan.Add(id);
-            Scratch.Dist2.Add(d2);
+            // Inside the keep radius already. The stamp decides only the 150–155 ring.
+            if (d2 > InterestView.EnterR2 && seen != Gen)
+                return;
+            if (seen != Gen)
+                Session.PendingInfoIds.Add(id);
+            Scratch.Stamp[id] = Gen + 1;
+            // Near is a prefix of the stamp band, so this order is both the band list
+            // and the near-then-far STATE list.
+            if (d2 <= InterestView.NearR2)
+                PortScratch.Push(ref Scratch.BandNear, ref Scratch.BandNearCount, id);
+            else if (d2 <= InterestView.StampR2)
+                PortScratch.Push(ref Scratch.BandStamp, ref Scratch.BandStampCount, id);
+            else if (d2 <= InterestView.CoreR2)
+                PortScratch.Push(ref Scratch.BandMiddle, ref Scratch.BandMiddleCount, id);
+            else
+                PortScratch.Push(ref Scratch.BandEdge, ref Scratch.BandEdgeCount, id);
         }
     }
 
