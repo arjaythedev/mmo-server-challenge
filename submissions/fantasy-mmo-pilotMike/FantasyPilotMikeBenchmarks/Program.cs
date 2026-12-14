@@ -6,6 +6,8 @@ using FantasyPilotMikeBenchmarks;
 // SnapshotSegmentation — multi-nseg STATE path.
 // ReliableChunk — REL_MAX INFO splits.
 // ClosingList — full-scan RemoveClosing vs closing-id list.
+// DistanceWalk — scalar vs SSE vs AVX2 vs AVX-512 cell distance.
+//   dotnet run -c Release -- --filter '*DistanceWalk*'
 // --alloc-probe — GC.GetAllocatedBytes + records/ns smoke.
 // --counters-probe — settled Step under dotnet-counters (M2 gate wording).
 if (args is ["--alloc-probe", ..])

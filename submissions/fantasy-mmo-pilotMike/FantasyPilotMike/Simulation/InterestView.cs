@@ -1,16 +1,23 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using FantasyPilotMike.Contracts;
-using FantasyPilotMike.World;
 
 namespace FantasyPilotMike.Simulation;
 
 /// <summary>
 /// Per-observer interest: visible set, INFO/LEAVE intent, and STATE row buffers.
 /// Reads SoA + spatial index; does not pack datagrams.
+/// The 3×3 and 9×9 distance tests run on <see cref="DistanceScanner"/>, chosen once.
 /// </summary>
 internal sealed class InterestView
 {
+    private readonly DistanceScanner _distance;
+
+    internal InterestView()
+    {
+        _distance = DistanceScanner.Create();
+    }
+
     internal const float EnterR2 = ProtocolConstants.EnterRadius * ProtocolConstants.EnterRadius;
     internal const float KeepR2 = ProtocolConstants.KeepRadius * ProtocolConstants.KeepRadius;
     internal const float NearR2 = ProtocolConstants.NearRadius * ProtocolConstants.NearRadius;
@@ -211,45 +218,7 @@ internal sealed class InterestView
         int gen,
         bool copyIds)
     {
-        var sx = world.Soa.X[selfSlot];
-        var sy = world.Soa.Y[selfSlot];
-        var window = SpatialGrid.NearWindow(sx, sy);
-        var scan = session.VisibleScratch;
-        for (var r = window.R0; r <= window.R1; r++)
-        {
-            for (var c = window.C0; c <= window.C1; c++)
-            {
-                var cell = r * SpatialGrid.GridSize + c;
-                var start = world.Spatial.CellStart[cell];
-                var end = start + world.Spatial.CellCounts[cell];
-                for (var k = start; k < end; k++)
-                {
-                    var slot = world.Soa.Items[k];
-                    if (slot == selfSlot)
-                        continue;
-                    var dx = world.Soa.GridX[k] - sx;
-                    var dy = world.Soa.GridY[k] - sy;
-                    var d2 = dx * dx + dy * dy;
-                    if (d2 > InterestView.NearR2)
-                        continue;
-                    var id = world.Soa.GridId[k];
-                    if (scratch.Stamp[id] != gen)
-                    {
-                        session.PendingInfoIds.Add(id);
-                        scratch.Touched.Add(id);
-                    }
-
-                    scratch.Stamp[id] = gen + 1;
-                    if (copyIds)
-                    {
-                        scan.Add(id);
-                        scratch.Dist2.Add(d2);
-                    }
-
-                    AppendState(world, session, id);
-                }
-            }
-        }
+        _distance.ScanNear(this, world, selfSlot, session, scratch, gen, copyIds);
     }
 
     /// <summary>
@@ -280,39 +249,7 @@ internal sealed class InterestView
         scratch.Dist2.Clear();
         var sx = world.Soa.X[selfSlot];
         var sy = world.Soa.Y[selfSlot];
-        var window = SpatialGrid.Window(sx, sy);
-        for (var r = window.R0; r <= window.R1; r++)
-        {
-            var top = r * SpatialGrid.CellSize;
-            var bot = top + SpatialGrid.CellSize;
-            var rowDy = sy < top ? top - sy : sy > bot ? sy - bot : 0f;
-            if (rowDy > ProtocolConstants.KeepRadius)
-                continue;
-            var half = MathF.Sqrt(MathF.Max(0f, InterestView.KeepR2 - rowDy * rowDy));
-            var c0 = Math.Max(window.C0, SpatialGrid.CellOf(sx - half) - 1);
-            var c1 = Math.Min(window.C1, SpatialGrid.CellOf(sx + half) + 1);
-            for (var c = c0; c <= c1; c++)
-            {
-                var cell = r * SpatialGrid.GridSize + c;
-                var start = world.Spatial.CellStart[cell];
-                var end = start + world.Spatial.CellCounts[cell];
-                for (var k = start; k < end; k++)
-                {
-                    var slot = world.Soa.Items[k];
-                    if (slot == selfSlot)
-                        continue;
-                    var id = world.Soa.GridId[k];
-                    var dx = world.Soa.GridX[k] - sx;
-                    var dy = world.Soa.GridY[k] - sy;
-                    var d2 = dx * dx + dy * dy;
-                    var wasVisible = scratch.Stamp[id] == gen;
-                    if (d2 > (wasVisible ? InterestView.KeepR2 : InterestView.EnterR2))
-                        continue;
-                    scan.Add(id);
-                    scratch.Dist2.Add(d2);
-                }
-            }
-        }
+        _distance.CollectKeep(world, selfSlot, sx, sy, scratch, gen, scan);
 
         foreach (var id in scan)
         {
