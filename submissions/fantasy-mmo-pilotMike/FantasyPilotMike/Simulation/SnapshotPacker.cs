@@ -462,8 +462,13 @@ internal sealed class SnapshotPacker
             stateSegs = SegmentsFor(stateCount);
         }
 
-        if (stateCount > nearCount)
+        if (stateCount > nearCount && row.FarPackedGeneration != batch.Generation)
+        {
+            // Keep the previous far-bearing generation. The egress claim for it often
+            // becomes visible only on the tick after a repay has already been packed.
+            row.FarPriorGeneration = row.FarPackedGeneration;
             row.FarPackedGeneration = batch.Generation;
+        }
 
         Span<int> statePerSeg = stackalloc int[64];
         var packedStateSegs = stateCount > 0 ? PlanStateSegments(stateCount, statePerSeg) : 0;
@@ -477,6 +482,7 @@ internal sealed class SnapshotPacker
         var nseg = reliableToPack + packedStateSegs;
         if (nseg == 0)
             nseg = 1; // TICK_END only
+        scratch.LastPackedNseg = nseg;
 
         var seg = 0;
         var recordOffset = 0;
@@ -561,10 +567,13 @@ internal sealed class SnapshotPacker
                 continue;
 
             var claimedTick = Pool.ClaimedTick(row.PortIndex);
-            if (row.FarPackedGeneration == generation)
+            if (generation != 0
+                && row.FarPackedGeneration != 0
+                && (generation == row.FarPackedGeneration || generation == row.FarPriorGeneration))
             {
                 row.FarOwed = false;
                 row.FarPackedGeneration = 0;
+                row.FarPriorGeneration = 0;
             }
 
             for (var n = row.OutboundHead; n < row.Outbound.Count; n++)

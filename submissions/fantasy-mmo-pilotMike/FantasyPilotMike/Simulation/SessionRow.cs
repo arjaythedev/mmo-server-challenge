@@ -34,6 +34,17 @@ internal sealed class SessionRow
     public List<uint> Visible = new(16);
     /// <summary>Previous visible-id buffer. Swapped with <see cref="Visible"/> after each scan.</summary>
     public List<uint> VisibleScratch = new(16);
+    /// <summary>
+    /// <see cref="Visible"/> prefix stamped on near ticks. The last partition put these ids
+    /// inside the radius that can still walk into 50 before the next stripe.
+    /// Negative means the list is not partitioned.
+    /// </summary>
+    public int HeldStampCount = -1;
+    /// <summary>
+    /// First <see cref="Visible"/> index of the keep-edge tail.
+    /// <c>[HeldStampCount, HeldCoreCount)</c> is retained with no per-id leave test.
+    /// </summary>
+    public int HeldCoreCount = -1;
     /// <summary>Index of the first unacked outbound slot. Ack advances this; it does not shift the tail.</summary>
     public int OutboundHead;
     public List<uint> PendingInfoIds { get; } = new(8);
@@ -47,8 +58,14 @@ internal sealed class SessionRow
     public int StateNearCount;
     /// <summary>A stripe's far <c>STATE</c> has not been claimed yet. Later ticks repay it.</summary>
     public bool FarOwed;
-    /// <summary>Generation of the batch that copied this viewer's far <c>STATE</c>. Zero if none.</summary>
+    /// <summary>Latest batch generation that copied this viewer's far <c>STATE</c>. Zero if none.</summary>
     public long FarPackedGeneration;
+    /// <summary>
+    /// The far-bearing generation before <see cref="FarPackedGeneration"/>.
+    /// A claim often lands during the repay tick, after <see cref="FarPackedGeneration"/> has
+    /// already moved, so the previous generation is still enough to retire the debt.
+    /// </summary>
+    public long FarPriorGeneration;
     public List<OutboundReliable> Outbound { get; } = new();
     /// <summary>Index of the HOTSPOT-only outbound slot for coalesce, or -1.</summary>
     public int HotspotOutboundIndex = -1;

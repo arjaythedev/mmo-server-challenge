@@ -24,6 +24,26 @@ Open `http://127.0.0.1:8090`. WASD moves; E or Space uses the hotspot. The clien
 
 On macOS, debug with the `FantasyPilotMike` launch profile or `dotnet run` against the SDK in `global.json`. Do not expect `run.sh`'s linux-x64 publish to execute on the Mac host.
 
+## Before submitting upstream
+
+This home Gitea fork patches `.github/workflows/ci.yml` so local Actions can re-run after a leftover Docker container named `box`. Official challenge CI does not have that line, and upstream submission PRs must only touch `submissions/<entry>/`.
+
+**Before opening or updating an upstream (GitHub) PR, undo the workflow change** so the submission matches challenge expectations and does not modify shared repo files.
+
+In the step **Start a clean Ubuntu 24.04 box**, remove this line (it sits immediately before `docker run -d --name box …`):
+
+```bash
+docker rm -f box >/dev/null 2>&1 || true
+```
+
+Or restore the whole file from the upstream base (adjust remote/branch names):
+
+```bash
+git checkout upstream/main -- .github/workflows/ci.yml
+```
+
+Confirm the diff no longer changes `.github/workflows/ci.yml`. Leave `docker/rehearse-ci.sh` alone; its pre-rm stays inside this submission folder and is fine for local rehearsal.
+
 ## Linux laptop rehearsal
 
 This is the CI check on a real Linux machine. It is not the official score. Plug the laptop in and leave it out of low-power mode. A coalesced 50 ms sleep looks like missed ticks.

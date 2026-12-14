@@ -57,6 +57,8 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 
 Launch profile `FantasyPilotMike` sets `PORT=7000` and `HOTSPOT_SEED=1`. The server must answer UDP on `PORT` through `PORT+15`. Scoring uses `install.sh` / `build.sh` / `run.sh` on Ubuntu. Debug on the host with `dotnet run`; `docker/Dockerfile` is a prebuilt Linux smoke image, not the debugger.
 
+Before an upstream (GitHub) submission PR: revert the home-Gitea `docker rm -f box` line in `.github/workflows/ci.yml` (see `README.md` → **Before submitting upstream**). Do not ship that workflow change upstream.
+
 Tests:
 
 ```
@@ -83,6 +85,9 @@ Do the server lane before any boss bytes. The catalog and the client may be edit
 
 Linux CI proof is still open. `docker/rehearse-ci.sh` boots the binary and does not run `tide-bot`. The laptop sequence is `README.md`: `install.sh`, `build.sh`, `run.sh` on port 7000, then `tide-bot --mode check` with `terrain.txt`. Compare with `tide-server` only after `CONFORMANT`. A laptop ramp is not the official score.
 
+**Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) is how to design and validate a custom `terrain.txt` after a score is locked — map redesign is not in the phase-2 boss window; Q7 spawn stays uniform.
+
+**Deferred, not M7:** `Plan.md` §14 is a to-do list for a later session. It covers the 11 write-only members the sweep reports, one authoritative metrics flow (three paths exist, and `move_drop` / `pauses` are counted twice), and a metrics best-practice pass. Each item is a decision to record, not work to start. `dotnet run --project tools/WriteOnlyFieldSweep` produces the findings; FPM0001 is not wired into the build.
 An official benchmark is a pull request plus the `benchmark` label, after that check is green. It is not a rewrite of `install.sh`.
 
 ### Game catalog — paper

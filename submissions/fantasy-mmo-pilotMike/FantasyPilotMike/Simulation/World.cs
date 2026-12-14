@@ -39,6 +39,27 @@ public sealed class World
     internal PortBatchPool Pool => Packer.Pool;
     internal StepStats Stats { get; } = new();
 
+    /// <summary>
+    /// This tick's near walk must visit every held id. A teleport
+    /// (<see cref="TrySetPosition"/>) invalidates the keep bands. A closing player
+    /// does not: interest drops those ids out of the bands instead.
+    /// </summary>
+    internal bool ForceFullHeldWalk;
+
+    /// <summary>Near walks that rebuilt bands by visiting every held id. Tests use this.</summary>
+    internal int NearFullWalks;
+
+    /// <summary>
+    /// Player ids interest must drop from keep bands this tick. Zero means none.
+    /// Closing players are stamped before interest. A player removed after interest
+    /// (reliable backlog) is stamped on the next tick.
+    /// </summary>
+    internal int DropGeneration;
+
+    internal int[] DropStamp = new int[InitialCapacity];
+    private readonly List<uint> _pendingDropIds = new(4);
+    private readonly List<uint> _removedIds = new(4);
+
     // Hot SoA — index matches session slots. Struct bag: no container null check.
     internal HotSoA Soa = HotSoA.Create(InitialCapacity);
 
@@ -109,6 +130,60 @@ public sealed class World
         return false;
     }
 
+    internal bool IsDropped(uint id) =>
+        DropGeneration != 0
+        && id < (uint)DropStamp.Length
+        && DropStamp[id] == DropGeneration;
+
+    /// <summary>
+    /// Stamp player ids the banded near walk must remove without a distance test.
+    /// </summary>
+    private void PrepareDrops()
+    {
+        var any = Sessions.LeavingPlayer || _pendingDropIds.Count > 0;
+        if (!any)
+        {
+            DropGeneration = 0;
+            return;
+        }
+
+        var gen = DropGeneration + 1;
+        if (gen == int.MaxValue)
+        {
+            Array.Clear(DropStamp);
+            gen = 1;
+        }
+
+        if (Sessions.LeavingPlayer)
+        {
+            foreach (var row in Sessions)
+            {
+                if (row.Phase != SessionPhase.Closing || row.PlayerId == 0)
+                    continue;
+                StampDrop(row.PlayerId, gen);
+            }
+        }
+
+        foreach (var id in _pendingDropIds)
+            StampDrop(id, gen);
+        _pendingDropIds.Clear();
+        DropGeneration = gen;
+    }
+
+    private void StampDrop(uint id, int gen)
+    {
+        var needed = (int)id + 1;
+        if (needed > DropStamp.Length)
+        {
+            var cap = DropStamp.Length;
+            while (cap < needed)
+                cap *= 2;
+            Array.Resize(ref DropStamp, cap);
+        }
+
+        DropStamp[id] = gen;
+    }
+
     /// <summary>Test seam: place a welcomed session at an absolute position.</summary>
     internal bool TrySetPosition(uint sessionId, float x, float y)
     {
@@ -119,6 +194,7 @@ public sealed class World
         var size = (float)ProtocolConstants.WorldSize;
         Soa.X[slot] = Math.Clamp(x, 0f, size);
         Soa.Y[slot] = Math.Clamp(y, 0f, size);
+        ForceFullHeldWalk = true;
         return true;
     }
 
@@ -153,7 +229,10 @@ public sealed class World
             return false;
         if (Sessions[slot].Phase != SessionPhase.Welcomed)
             return false;
-        Sessions[slot].Visible.Clear();
+        var row = Sessions[slot];
+        row.Visible.Clear();
+        row.HeldStampCount = -1;
+        row.HeldCoreCount = -1;
         return true;
     }
 
@@ -165,6 +244,7 @@ public sealed class World
         {
             DrainIngress(tick);
             Sessions.CloseExpired(tick, TimeoutTicks);
+            PrepareDrops();
             ApplyInputsThenMove(tick);
             var gridStart = Stopwatch.GetTimestamp();
             RebuildGrid();
@@ -432,22 +512,47 @@ public sealed class World
 
         Packer.PrepareScratchStamps(this);
         var interestStart = Stopwatch.GetTimestamp();
+        var hotR2 = ProtocolConstants.HotspotRadius * ProtocolConstants.HotspotRadius;
+        var hotX = (float)Hotspot.X;
+        var hotY = (float)Hotspot.Y;
         Parallel.For(0, ProtocolConstants.PortCount, port =>
         {
             var scratch = Packer.Scratch[port];
             scratch.Pairs = 0;
             scratch.Records = 0;
+            scratch.BeginInterestProbe();
             var slots = Packer.PortSlots[port];
             foreach (var slot in slots)
             {
                 var session = Sessions[slot];
+                var callStart = Stopwatch.GetTimestamp();
                 if ((tick & 3) == (session.PlayerId & 3))
+                {
                     _interest.BuildInterest(this, slot, session, scratch);
+                    scratch.FarTicks += Stopwatch.GetTimestamp() - callStart;
+                }
                 else
+                {
                     _interest.BuildNearInterest(this, slot, session, scratch);
+                    scratch.NearTicks += Stopwatch.GetTimestamp() - callStart;
+                }
+
+                var dx = Soa.X[slot] - hotX;
+                var dy = Soa.Y[slot] - hotY;
+                var stripe = (tick & 3) == (session.PlayerId & 3);
+                scratch.NoteVisible(
+                    dx * dx + dy * dy <= hotR2,
+                    session.Visible.Count,
+                    session.StateNearCount,
+                    tick,
+                    stripe);
+                if (session.StateCount > scratch.StateMax)
+                    scratch.StateMax = session.StateCount;
                 scratch.Records += session.StateCount;
             }
         });
+
+        ForceFullHeldWalk = false;
 
         var pairs = 0;
         var records = 0;
@@ -461,18 +566,30 @@ public sealed class World
         Stats.StateRecords = records;
 
         var packStart = Stopwatch.GetTimestamp();
-        
+
         Parallel.For(0, ProtocolConstants.PortCount, port =>
         {
             var scratch = Packer.Scratch[port];
             scratch.Counts = default;
             scratch.MaxNseg = 0;
             scratch.MaxReliable = 0;
+            scratch.BeginPackProbe();
             var batch = Packer.Packed[port];
             var slots = Packer.PortSlots[port];
             foreach (var slot in slots)
             {
-                Packer.PackSession(this, batch, slot, Sessions[slot], tick, scratch);
+                var session = Sessions[slot];
+                var before = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes;
+                Packer.PackSession(this, batch, slot, session, tick, scratch);
+                var packed = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes - before;
+                var dx = Soa.X[slot] - hotX;
+                var dy = Soa.Y[slot] - hotY;
+                scratch.NotePacked(
+                    dx * dx + dy * dy <= hotR2,
+                    packed,
+                    scratch.LastPackedNseg,
+                    tick,
+                    (tick & 3) == (session.PlayerId & 3));
             }
         });
 
@@ -494,13 +611,22 @@ public sealed class World
         Stats.TickEndBytes = Stats.TickCounts.TickEndBytes;
         Stats.SnapshotOmit = Stats.TickCounts.SnapshotOmit;
 
-        // Free closed slots after the leave snapshot has been packed for observers.
-        Sessions.RemoveClosing(Soa, Packer.ReturnOutbound);
+        // Free closed slots after the leave snapshot has been packed. Ids interest
+        // was not told to drop (closed during pack) are repaired on the next tick.
+        _removedIds.Clear();
+        Sessions.RemoveClosing(Soa, Packer.ReturnOutbound, _removedIds);
+        foreach (var id in _removedIds)
+        {
+            if (!IsDropped(id))
+                _pendingDropIds.Add(id);
+        }
 
         Stats.DrainTicks = drainTicks;
         Stats.GridTicks = gridTicks;
         Stats.InterestTicks = packStart - interestStart;
         Stats.PackTicks = Stopwatch.GetTimestamp() - packStart;
+        for (var port = 0; port < ProtocolConstants.PortCount; port++)
+            Stats.AbsorbProbe(Packer.Scratch[port]);
         return Packer.Packed;
     }
 

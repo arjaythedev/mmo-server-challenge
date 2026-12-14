@@ -124,7 +124,8 @@ public sealed class ServerRuntime
                 World.LastStep.VisiblePairs,
                 World.LastStep.StateRecords,
                 datagrams,
-                bytes);
+                bytes,
+                World.LastStep);
             var pauses = _laneStats.ExchangeReliablePauseCount();
             _telemetry.NoteIngressPressure(
                 _laneStats.ExchangeHeldPeak(),
