@@ -410,3 +410,46 @@ func TestForEachAndLen(t *testing.T) {
 		t.Fatalf("ForEach saw %v", seen)
 	}
 }
+
+func TestForEachSlot(t *testing.T) {
+	w := NewWorld(Config{})
+	a, _, _ := w.Join("a")
+	b, _, _ := w.Join("b")
+	c, _, _ := w.Join("c")
+	deadSlot := int(w.byID[b])
+	w.Leave(b)
+	if w.slots[deadSlot].used {
+		t.Fatalf("slot %d still used after Leave", deadSlot)
+	}
+
+	type visit struct {
+		slot int
+		p    Player
+	}
+	var got []visit
+	w.ForEachSlot(func(slot int, p Player) {
+		got = append(got, visit{slot: slot, p: p})
+	})
+
+	if len(got) != 2 {
+		t.Fatalf("ForEachSlot visited %d players, want 2", len(got))
+	}
+	for _, v := range got {
+		if v.slot == deadSlot {
+			t.Fatalf("visited dead slot %d", deadSlot)
+		}
+		idx, ok := w.byID[v.p.ID]
+		if !ok || int(idx) != v.slot {
+			t.Fatalf("player %d at slot %d, byID slot %d (ok=%v)", v.p.ID, v.slot, idx, ok)
+		}
+		if gotP := w.slots[v.slot].p.Player; gotP != v.p {
+			t.Fatalf("slot %d player = %+v, callback got %+v", v.slot, gotP, v.p)
+		}
+	}
+	if got[0].p.ID != a || got[1].p.ID != c {
+		t.Fatalf("visited IDs = %d,%d, want %d,%d", got[0].p.ID, got[1].p.ID, a, c)
+	}
+	if got[0].slot >= got[1].slot {
+		t.Fatalf("slots not in order: %d,%d", got[0].slot, got[1].slot)
+	}
+}

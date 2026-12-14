@@ -314,6 +314,17 @@ func (w *World) ForEach(fn func(Player)) {
 	}
 }
 
+// ForEachSlot visits every live player in slot order and passes its storage
+// slot index. It allocates nothing.
+func (w *World) ForEachSlot(fn func(slot int, p Player)) {
+	for i := range w.slots {
+		s := &w.slots[i]
+		if s.used {
+			fn(i, s.p.Player)
+		}
+	}
+}
+
 func clampCoord(v float32) float32 {
 	if v < 0 {
 		return 0
