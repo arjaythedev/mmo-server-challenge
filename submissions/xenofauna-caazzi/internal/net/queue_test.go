@@ -51,6 +51,15 @@ func TestSendQueueEvictsOldest(t *testing.T) {
 	if got := counters[obs.CounterSendDrops]; got != 0 {
 		t.Errorf("send drops = %d, want 0", got)
 	}
+
+	// Test sockets have no server; eviction must still make room without a
+	// recorder or a pool behind it.
+	plain := &socket{out: make(chan outbound, 1)}
+	plain.sendOut(outbound{data: []byte{0}})
+	plain.sendOut(outbound{data: []byte{1}})
+	if d := <-plain.out; len(d.data) != 1 || d.data[0] != 1 {
+		t.Fatalf("plain socket dequeued %v, want [1]", d.data)
+	}
 }
 
 // TestSendQueueStallKeepsNewestTick simulates a writer that never runs for two
