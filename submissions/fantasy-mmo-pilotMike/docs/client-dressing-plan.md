@@ -212,5 +212,9 @@ Dressing track is idle. Touch canvas only if a screenshot fails the Done-when
 list, or take optional filmstrip (E) as a side quest. Prefer measure / freeze
 work over more dressing polish.
 
+Valley ground fill / path / props belong to ChristmasGame/docs/terrain-picture.md,
+not this dressing backlog. Leave tokens, snow counts, ring-skin floors, and the
+engaged boss HUD alone when working that lane.
+
 Commit the changes when done.
 ```
