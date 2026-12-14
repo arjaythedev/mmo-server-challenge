@@ -70,6 +70,8 @@ dotnet run --project tools/GenProtocolJs
 
 **Phase 2** (`docs/phase-2.md`, ADR-011 in `Plan.md`). Through 2026-12-16: per-observer byte and visible-set histograms, and a read of the M6.5 send cliff. No boss bytes and no `GCHeapCount` change in that window. Feature freeze 2026-12-24. Submission deadline 2026-12-26. The M6.4 note below that says not to start M7 is historical; packaging has landed.
 
+**Scale (this laptop, not an official score):** interest fans out across sessions, one scratch per core, chunks of 64 (`Plan.md` ADR-004). Pack stays one body per port. Full ramp, seed 42, powersave: **11 000**. 12 000 fails. The working note is `PerformancePlan.md`.
+
 **Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) is how to design and validate a custom `terrain.txt` after a score is locked — map redesign is not in the phase-2 boss window; Q7 spawn stays uniform.
 
 **Deferred, not M7:** `Plan.md` §14 is a to-do list for a later session. It covers the 11 write-only members the sweep reports, one authoritative metrics flow (three paths exist, and `move_drop` / `pauses` are counted twice), and a metrics best-practice pass. Each item is a decision to record, not work to start. `dotnet run --project tools/WriteOnlyFieldSweep` produces the findings; FPM0001 is not wired into the build.

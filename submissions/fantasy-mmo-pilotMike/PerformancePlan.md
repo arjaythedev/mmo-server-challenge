@@ -9,7 +9,7 @@ Paste the block at the bottom into a new chat.
 - One lever per experiment. Re-measure before the next idea.
 - One ramp at a time on this 16-vCPU laptop. A second ramp steals the CPU the cliff is measured on.
 - No boss bytes, no `GCHeapCount` change, no reliable-lane drops. That window is `docs/phase-2.md`.
-- Revert a lever that makes 9 500 fail. The 2026-12-13 distance-bound attempt made 9 000 fail; that bar has moved.
+- Revert a lever that makes 11 000 fail. The 2026-12-13 distance-bound attempt made 9 000 fail. The bar has since moved through 9 500 to 11 000.
 - Timeline profiles show the shape of the pipe. The score is an unprofiled ramp. Profiler overhead moves the cliff earlier.
 - Publish with `~/.dotnet` on `PATH` (`global.json` pins .NET 11). `/usr/share/dotnet` on this machine cannot build this project.
 
@@ -92,16 +92,16 @@ docs/laptop-ci/run-ramp.sh fantasy
 
 That is the official local shape (`--start 1000 --step 1000 --step-secs 60 --window 45 --half 500`), seed 42, and `Features__LogTickTelemetry=true`. Logs go to `tmp/perf/laptop-ci/`.
 
-Cliff window, when the question is the 9 000 / 9 500 edge rather than the full score:
+Cliff window, when the question is the 11 000 / 12 000 edge rather than the full score:
 
 ```text
 tide-bot --port 7000 --seed 42 --transport udp --terrain terrain.txt \
-  --mode ramp --start 8000 --step 500 --step-secs 60 --window 45 --half 500 --max 10000
+  --mode ramp --start 10000 --step 500 --step-secs 60 --window 45 --half 500 --max 12000
 ```
 
 Start the published binary the same way `run-ramp.sh` does (`env -i`, `HOTSPOT_SEED=42`, `PORT=7000`, `Features__LogTickTelemetry=true`). Rider Timeline, when needed, uses `docs/laptop-ci/run-ramp-profile.sh` with the same seed. Sampling averages the fail window away.
 
-Success for one lever: first fail past 10 000, with tick p95 still in the pre-cliff band at 9 500. Tidepool parity is not the bar. Revert if 9 500 fails.
+Success for one lever: first fail past 12 000, with tick p95 still in the pre-cliff band at 11 000. Tidepool parity is not the bar. Revert if 11 000 fails.
 
 ## Near cell versus held ids
 
@@ -221,6 +221,13 @@ On the 12 000 climb, pairs went from ~1.43e7 to **1.86e7**. Step p50 stayed ~2
 
 12 000 misses when the crowd reaches ~1.86e7 pairs. Interest is still the base. Step p50 stays near 29 while the tail crosses 50 ms and lateness compounds. The per-port chain is no longer the tail. Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0.
 
+What is left on that climb, from the 12 000 server log:
+
+- **The per-observer scan.** Far CPU p99 rose to ~237 as pairs went 1.43e7 → 1.86e7. Held p99 rose with it. Cell p99 stayed under held. The stripe still distance-tests every entity in the clipped 9×9, and the near tick still walks the 3×3. That walk is one lever. Do not pair it with a bookkeeping change.
+- **STATE is built per observer.** `AppendState` reloads the slot and copies x, y, and flags for every visible id, and pack writes those bytes again. The reference server encodes each live player's record once per tick and the fan-out copies the bytes. That is the other lever: one encode, then a copy. The wire format stays the same. It removes the per-observer SoA reload. Measure it alone.
+- **The fan-out made each session cost more CPU.** Far p50 went 77 → 101 and held p99 52 → 93 while the wall fell, because more workers read the same grid lines. A change that adds another random read per visible id spends the headroom this lever bought.
+- **Do not chase the late tails.** `udp_dup_rel` reached ~3e6 on the 12 000 step and ~4.9e6 on the 11 500 half-step: clients resending after ticks were already late. The half-step stayed at 2001 ms because late p99 stuck near 2 100. Mailbox p99 peaked ~34 and pack ~26. `slot_replace` stayed 0. State/pairs stayed ~0.49.
+
 One lever, then the short cliff (10 000 / 500 / max 12 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff moves 12 000. Revert if 11 000 fails.
 
 Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
@@ -239,7 +246,9 @@ drains. Interest fans out across sessions, one scratch per core, chunks of 64.
 Pack stays one body per port. Interest is still the base. At the 12 000 climb
 pairs reach ~1.86e7, step p50 stays ~29, and step p99 crosses to ~76
 (interest p99 ~43, pack ~26). Mailbox p99 stays ~34. slot_replace stays 0.
-State/pairs stays ~0.49.
+State/pairs stays ~0.49. The two follow-ups are separate levers: encode each
+player's STATE once per tick and copy it, or cheapen the 9×9 distance walk.
+udp_dup_rel on the fail is clients resending after the tick has already slipped.
 
 Do not put the full held walk back on close. Do not partition pack below a port.
 Do not retry a per-id distance list, a keep-radius cell shell, or another
