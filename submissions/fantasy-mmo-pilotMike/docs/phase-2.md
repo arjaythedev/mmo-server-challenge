@@ -93,9 +93,11 @@ Settled 3,500, 22 one-second lines with `late_ms` p99 at 0, pairs about 9.44e5, 
 - Engaged visible p99 1,024. Exact max median 943, peak 945. Unengaged visible exact max median 933.
 - `eng_n` median 9,180 samples, about 460 players inside 150. `state_max` median 943. `dgram_max` median 10, peak 11.
 
-**Aimed cast + canvas (2026-12-14).** Player `CAST` / `PERSONAL`, boss telegraph on the frame, canvas boss + HUD. F-Cast green. Boss-offense fan-out still deferred. No WebGL, no extra NPCs, no `GCHeapCount` change, no send-path edit. The Ubuntu laptop lane and the terrain candidate stay separate.
+**Aimed cast + canvas (2026-12-14).** Player `CAST` / `PERSONAL`, boss telegraph on the frame, canvas boss + HUD. F-Cast green. Boss-offense fan-out still deferred. No WebGL, no extra NPCs, no `GCHeapCount` change, no send-path edit.
 
-**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, local ramp at 3500, PR updates.
+**Valley terrain.** Scoring `terrain.txt` is the Christmas valley (merged from `feat/terrain`). Ramp at 3500 on that map is still the end-of-window measure lane.
+
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, local ramp at 3500 on valley `terrain.txt`, PR updates.
 
 ### Dec 16 — official number, if the scripts stay green
 

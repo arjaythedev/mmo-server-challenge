@@ -538,9 +538,11 @@ The histogram gate was met on the 2026-12-13 laptop cliff. ADR-013 (2026-12-14) 
 
 **Gate:** the histograms exist, the M6.5 send cliff has been read, and a local ramp with the frame still scores 3500. Met.
 
-**Aimed cast + canvas (Dec 19–23 slice, 2026-12-14).** Player `CAST` / attacker `PERSONAL`, boss telegraph on the frame, canvas boss + HP/cast HUD. F-Cast green. Boss-offense fan-out still deferred. No WebGL, no extra NPCs, no `GCHeapCount` change, no send-path edit. The Ubuntu laptop lane and the terrain candidate stay separate.
+**Aimed cast + canvas (Dec 19–23 slice, 2026-12-14).** Player `CAST` / attacker `PERSONAL`, boss telegraph on the frame, canvas boss + HP/cast HUD. F-Cast green. Boss-offense fan-out still deferred. No WebGL, no extra NPCs, no `GCHeapCount` change, no send-path edit.
 
-**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at the last good count (3500), and PR updates. Boss-offense `PERSONAL` fan-out only if the engaged-observer budget still allows it.
+**Valley terrain.** Scoring `terrain.txt` is the Christmas valley (`CreateValley()`), with ring skin and client picture merged from `feat/terrain`. Local ramp at 3500 on that map is still deferred to the end-of-window measure lane.
+
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at the last good count (3500) on valley `terrain.txt`, and PR updates. Boss-offense `PERSONAL` fan-out only if the engaged-observer budget still allows it.
 
 ---
 
