@@ -9,7 +9,7 @@ Paste the block at the bottom into a new chat.
 - One lever per experiment. Re-measure before the next idea.
 - One ramp at a time on this 16-vCPU laptop. A second ramp steals the CPU the cliff is measured on.
 - No boss bytes, no `GCHeapCount` change, no reliable-lane drops. That window is `docs/phase-2.md`.
-- Revert a lever that makes 9 000 fail. The 2026-12-13 distance-bound attempt did that.
+- Revert a lever that makes 9 500 fail. The 2026-12-13 distance-bound attempt made 9 000 fail; that bar has moved.
 - Timeline profiles show the shape of the pipe. The score is an unprofiled ramp. Profiler overhead moves the cliff earlier.
 - Publish with `~/.dotnet` on `PATH` (`global.json` pins .NET 11). `/usr/share/dotnet` on this machine cannot build this project.
 
@@ -19,10 +19,10 @@ Ubuntu 26.04 laptop, 16 vCPU, 61 GiB. Not an official `c6in.2xlarge` score. Seed
 
 | Entry | Ramp score | First fail | Half-step |
 |---|---|---|---|
-| FantasyPilotMike | **9 000** | 10 000 (tick p95/p99 1860/1952 ms) | 9 500 FAIL |
+| FantasyPilotMike | **9 500** | 10 000 (tick p95/p99 274/643 ms) | 9 500 PASS |
 | Tidepool | **16 500** | 17 000 (804/888 ms) | 16 500 PASS |
 
-Tick p95 stays in the 30–40 ms band through 9 000, then falls off. FantasyPilotMike is about 55% of Tidepool on this box.
+Tick p95 stays under 30 ms through 9 500, then falls off. FantasyPilotMike is about 58% of Tidepool on this box. Before the far-debt claim fix the score was 9 000, with 10 000 at 1860/1952 ms and a failed 9 500 half-step.
 
 ## What the unprofiled counters decided
 
@@ -101,7 +101,7 @@ tide-bot --port 7000 --seed 42 --transport udp --terrain terrain.txt \
 
 Start the published binary the same way `run-ramp.sh` does (`env -i`, `HOTSPOT_SEED=42`, `PORT=7000`, `Features__LogTickTelemetry=true`). Rider Timeline, when needed, uses `docs/laptop-ci/run-ramp-profile.sh` with the same seed. Sampling averages the fail window away.
 
-Success for one lever: first fail past 10 000, and/or the 9 500 half-step passes, with tick p95 still in the pre-cliff band at 9 000. Tidepool parity is not the bar. Revert if 9 000 fails.
+Success for one lever: first fail past 10 000, with tick p95 still in the pre-cliff band at 9 500. Tidepool parity is not the bar. Revert if 9 500 fails.
 
 ## Near cell versus held ids
 
@@ -157,11 +157,30 @@ Settled 9 000, median of the one-second lines, late still under 20:
 
 Held is no longer ~3× the cell scan. Far rose because the stripe pays a partition pass over the visible set. Mailbox p99 stayed ~16 ms.
 
+## Far-debt lever (kept)
+
+A stripe's far `STATE` stays owed until a batch that carried it is claimed. The next tick repays that set. The repay used to move the marker onto the new batch, so a claim of the original batch no longer matched. One overrun then repaid on every later tick. Held CPU and the state-record count climbed, and 9 500 missed 100 ms.
+
+The marker now also accepts the previous far-bearing generation. A claim that lands one tick late clears the debt. A replaced batch is still repaid, and taking that repay still clears it (`EgressSlotTests`).
+
+Cliff, powersave, telemetry on (`fantasy-pilotmike-debt-*`). **9 500 PASS** (bot tick p95/p99 17/22, input p95 85, visibility 100%). **10 000 FAIL** (1149/1234). Settled ~9.2e6 pairs, late 0, `slot_replace` 0:
+
+| | Band lever, 9 000 | Debt lever, 9 500 |
+|---|---:|---:|
+| step p50 / p95 / p99 | 28 / 44 / 50 | **25 / 34 / 37** |
+| interest wall p99 | 33 | **24** |
+| near / cell / held / far CPU p50 | 78 / 27 / 44 / 90 | **66 / 24 / 37 / 75** |
+| state records | ~3.1e6, then ~6e6 once late | **~3.4e6** (ratio to pairs ~0.36) |
+
+Full ramp, same governor (`fantasy-pilotmike-debtfull-*`). Score **9 500**, tie-break 72 688 bytes/player/s. 9 000 tick p95 18. **10 000 FAIL** (bot tick p95/p99 **274/643**, input p95 82, visibility 100%). Half-step **9 500 PASS** (tick p95 20, input p95 87, visibility 100%).
+
+On the 10 000 cliff the state/pairs ratio stayed ~0.47 while late p99 climbed to ~1 200 ms and step p95 sat at ~64 ms (interest p99 ~53, pack p99 ~17). The debt was not stuck. Lateness then fell and step p50 returned to the high 20s. The bot window still fails. The ratio-1 spike at the end is teardown (`slot_replace` and `aged_sent`), not the steady step.
+
 ## Next phase
 
-9 500 still misses the bot's 100 ms tick gate. Step p50 there reached the high 40s while held was no longer the 3× term. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, or a departed-id side list.
+10 000 still misses the bot's 100 ms tick gate. Interest is still the base: at that fail, interest p99 ~53 and pack p99 ~17, with the far debt already clearing. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0.
 
-One lever, then the short cliff (8 000 / 500 / max 10 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff moves. Revert if 9 000 fails.
+One lever, then the short cliff (8 000 / 500 / max 10 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff moves. Revert if 9 500 fails.
 
 Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
 
@@ -172,12 +191,14 @@ Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it.
 Plan.md wins on architecture and the wire format.
 Logs and the long 2026-12-13 note are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
 
-Current conclusion: score is still 9 000. The 9 500 fail is no longer a 2 001 ms
-collapse (bot tick p95/p99 121/139, visibility 100%). Interest is still the base.
-The near walk now partitions held ids on the stripe. At settled 9 000, held CPU p50
-is ~44 and cell ~27 (was 94 and 26). Far CPU p50 rose 70 → 90 from that partition.
-Egress mailbox is not backed up.
+Current conclusion: score is 9 500. Full ramp first fail is 10 000
+(bot tick p95/p99 274/643, visibility 100%) and the 9 500 half-step passes
+(tick p95 20). Interest is still the base. The near walk still partitions held
+ids on the stripe. A one-tick-late claim of a far stripe now clears the debt,
+so 9 500 no longer repacks the far set on every tick. At settled 9 500, step
+p95 is ~34, held CPU p50 ~37, cell ~24, far ~75. Egress mailbox is not backed up.
 
 Do not retry a per-id distance list, a keep-radius cell shell, or another held-id
-scan of the middle band. Revert a lever that makes 9 000 fail.
+scan of the middle band. Do not widen the far-generation match unless state/pairs
+sits near 1 while slot_replace is still 0. Revert a lever that makes 9 500 fail.
 ```

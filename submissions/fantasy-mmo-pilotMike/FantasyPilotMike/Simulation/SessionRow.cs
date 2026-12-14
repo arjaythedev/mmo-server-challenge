@@ -58,8 +58,14 @@ internal sealed class SessionRow
     public int StateNearCount;
     /// <summary>A stripe's far <c>STATE</c> has not been claimed yet. Later ticks repay it.</summary>
     public bool FarOwed;
-    /// <summary>Generation of the batch that copied this viewer's far <c>STATE</c>. Zero if none.</summary>
+    /// <summary>Latest batch generation that copied this viewer's far <c>STATE</c>. Zero if none.</summary>
     public long FarPackedGeneration;
+    /// <summary>
+    /// The far-bearing generation before <see cref="FarPackedGeneration"/>.
+    /// A claim often lands during the repay tick, after <see cref="FarPackedGeneration"/> has
+    /// already moved, so the previous generation is still enough to retire the debt.
+    /// </summary>
+    public long FarPriorGeneration;
     public List<OutboundReliable> Outbound { get; } = new();
     /// <summary>Index of the HOTSPOT-only outbound slot for coalesce, or -1.</summary>
     public int HotspotOutboundIndex = -1;
