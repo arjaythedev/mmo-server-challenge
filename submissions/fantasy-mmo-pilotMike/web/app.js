@@ -264,10 +264,24 @@ function lerpEntity(e, k) {
   }
 }
 
+// Density square (terrain.txt CreateDensity): cell 25; free/hotspot layer 0 on
+// cells [160, 240); north edge row 239 is digit 3; elsewhere locked digit 2.
+// Static client copy — do not fetch terrain.txt.
+const TERRAIN_CELL = 25;
+const FREE_CELL0 = 160;
+const FREE_CELL1 = 240;
+const FREE_WORLD0 = FREE_CELL0 * TERRAIN_CELL;
+const FREE_WORLD1 = FREE_CELL1 * TERRAIN_CELL;
+
 function drawGround() {
-  // B1: soft snow clear (no debug grid). World border stays.
-  ctx.fillStyle = '#d4e0ec';
+  // B1 + B2: locked cells cooler slate; free layer-0 interior keeps soft snow.
+  ctx.fillStyle = '#9aafc2';
   ctx.fillRect(0, 0, CW, CH);
+  const fx = sx(FREE_WORLD0);
+  const fy = sy(FREE_WORLD0);
+  const fs = (FREE_WORLD1 - FREE_WORLD0) * zoom;
+  ctx.fillStyle = '#d4e0ec';
+  ctx.fillRect(fx, fy, fs, fs);
   ctx.strokeStyle = 'rgba(196,163,90,0.35)';
   ctx.lineWidth = 2;
   ctx.strokeRect(sx(0), sy(0), P.WORLD_SIZE * zoom, P.WORLD_SIZE * zoom);
@@ -399,7 +413,8 @@ function frame(t) {
 // Screenshot fixture. Same fields the draw loop already reads; no socket.
 function dressFixture() {
   $('#join').classList.add('hidden');
-  const ox = 5000;
+  // Sit on the free/locked seam so B2 tint reads at zoom 2.4 (center is all free).
+  const ox = FREE_WORLD0 + 120;
   const oy = 5000;
   const face = -Math.PI / 5;
   me.id = 1;
