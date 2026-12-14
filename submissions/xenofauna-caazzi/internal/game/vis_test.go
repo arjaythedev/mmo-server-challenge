@@ -121,16 +121,17 @@ func TestVisGenerationWrap(t *testing.T) {
 
 // TestVisAOIBoundary checks that a new entry at 149 units is tracked with
 // INFO and STATE, an entry at exactly 150 units is still tracked, and a new
-// entry at 151 is ignored entirely even though the scan radius is 155.
+// entry at 151 is ignored entirely even though the scan radius is 155. The
+// peers use phase 3 so they are due on tick 1 (-1 & 3 == 3).
 func TestVisAOIBoundary(t *testing.T) {
 	e, ft := newExtEngine(t, 7)
 	watcher := addExtViewer(e, 1, 3, 1000, 1000, false)
 	watcher.sess = &net.Session{}
-	nearPeer := addExtViewer(e, 2, 5, 1149, 1000, false)
+	nearPeer := addExtViewer(e, 2, 7, 1149, 1000, false)
 	nearPeer.sess = &net.Session{}
-	exactPeer := addExtViewer(e, 3, 7, 1150, 1000, false)
+	exactPeer := addExtViewer(e, 3, 15, 1150, 1000, false)
 	exactPeer.sess = &net.Session{}
-	farPeer := addExtViewer(e, 4, 9, 1151, 1000, false)
+	farPeer := addExtViewer(e, 4, 23, 1151, 1000, false)
 	farPeer.sess = &net.Session{}
 
 	e.buildSnapshot()
@@ -159,6 +160,98 @@ func TestVisAOIBoundary(t *testing.T) {
 	}
 }
 
+// TestVisFarPhaseCadenceAndCarry checks that far peers are scanned only on
+// their due phase, that they are carried across non-due passes, and that a
+// removed far peer emits LEAVE on its due tick rather than before it.
+func TestVisFarPhaseCadenceAndCarry(t *testing.T) {
+	e, ft := newExtEngine(t, 7)
+	watcher := addExtViewer(e, 1, 3, 1000, 1000, false)
+	watcher.sess = &net.Session{}
+	peers := []*viewer{
+		addExtViewer(e, 2, 5, 1100, 1000, false), // phase 2
+		addExtViewer(e, 3, 7, 1000, 1100, false), // phase 3
+		addExtViewer(e, 4, 9, 900, 1000, false),  // phase 0
+		addExtViewer(e, 5, 11, 1000, 900, false), // phase 1
+	}
+	for _, p := range peers {
+		p.sess = &net.Session{}
+	}
+
+	seen := make(map[uint32]bool, len(peers))
+	for i := 0; i < phases; i++ {
+		ft.reset()
+		tick := e.world.Step()
+		due := int(-tick & (phases - 1))
+		e.buildSnapshot()
+		e.sendAll(tick, false, 0, 0, false, 0)
+		infos := infoIDSet(ft.reliableFramesFor(t, watcher.sess))
+		states := stateIDSet(ft.unreliableFramesFor(t, watcher.sess))
+		for _, p := range peers {
+			id := p.playerID
+			if phaseOf(id) == due {
+				if !infos[id] || !states[id] {
+					t.Fatalf("tick %d phase %d peer %d missing INFO/STATE: info=%v state=%v", tick, due, id, infos[id], states[id])
+				}
+				seen[id] = true
+				if !visHas(watcher, id) {
+					t.Fatalf("tick %d peer %d missing from vis", tick, id)
+				}
+			} else {
+				if infos[id] {
+					t.Fatalf("tick %d non-due peer %d got INFO", tick, id)
+				}
+				if seen[id] && states[id] {
+					t.Fatalf("tick %d non-due visible peer %d got STATE", tick, id)
+				}
+			}
+		}
+	}
+	if len(seen) != len(peers) {
+		t.Fatalf("saw %d far peers over a full cycle, want %d", len(seen), len(peers))
+	}
+	for _, p := range peers {
+		if !visHas(watcher, p.playerID) {
+			t.Fatalf("far peer %d missing from vis after a full cycle", p.playerID)
+		}
+	}
+
+	// Peer 7 is phase 3. Remove it on a tick with a different due phase: it
+	// must be carried in vis with no LEAVE.
+	removed := peers[1]
+	if phaseOf(removed.playerID) != 3 {
+		t.Fatalf("test peer phase = %d, want 3", phaseOf(removed.playerID))
+	}
+	e.world.Leave(removed.playerID)
+	ft.reset()
+	carryTick := e.world.Step()
+	if due := int(-carryTick & (phases - 1)); due == phaseOf(removed.playerID) {
+		t.Fatalf("carry tick %d unexpectedly due for phase %d", carryTick, due)
+	}
+	e.buildSnapshot()
+	e.sendAll(carryTick, false, 0, 0, false, 0)
+	if _, ids := leaveIDsAndTick(ft.reliableFramesFor(t, watcher.sess)); len(ids) != 0 {
+		t.Fatalf("LEAVE sent before due tick: ids=%v", ids)
+	}
+	if !visHas(watcher, removed.playerID) {
+		t.Fatal("removed far peer was not carried in vis before its due tick")
+	}
+
+	ft.reset()
+	dueTick := e.world.Step()
+	if due := int(-dueTick & (phases - 1)); due != phaseOf(removed.playerID) {
+		t.Fatalf("due tick %d has due %d, want phase %d", dueTick, due, phaseOf(removed.playerID))
+	}
+	e.buildSnapshot()
+	e.sendAll(dueTick, false, 0, 0, false, 0)
+	leaveTick, ids := leaveIDsAndTick(ft.reliableFramesFor(t, watcher.sess))
+	if leaveTick != dueTick || len(ids) != 1 || ids[0] != removed.playerID {
+		t.Fatalf("LEAVE tick/ids = %d/%v, want %d/[%d]", leaveTick, ids, dueTick, removed.playerID)
+	}
+	if visHas(watcher, removed.playerID) {
+		t.Fatal("removed far peer survived its due tick")
+	}
+}
+
 // TestVisLeaveChunksKeepCapacity removes 300 visible peers and checks that the
 // viewer gets two LEAVE frames covering every removed id while the worker's
 // leaveIDs slice keeps its full capacity for the next viewer.
@@ -172,8 +265,10 @@ func TestVisLeaveChunksKeepCapacity(t *testing.T) {
 	removed := make(map[uint32]bool, peerCount)
 	peers := make([]*viewer, 0, peerCount)
 	for i := 0; i < peerCount; i++ {
-		x := 1000 + float32(i%20-10)*5
-		y := 1000 + float32(i/20-7)*5
+		// Keep every peer within the 50-unit near radius so all are visible
+		// on the first pass regardless of far phase.
+		x := 1000 + float32(i%20-10)*2
+		y := 1000 + float32(i/20-7)*3
 		p := addExtViewer(e, uint32(i+2), uint32(3+2*i), x, y, false)
 		p.sess = &net.Session{}
 		peers = append(peers, p)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
+	"math/bits"
 	"runtime"
 	"strings"
 	"sync"
@@ -30,7 +31,8 @@ const (
 	cellSize    = float32(25)
 	gridSide    = int(sim.WorldSize / cellSize) // 400
 	gridCells   = gridSide * gridSide
-	phases      = 4   // far record buckets; one bucket is due each tick
+	phases      = 4 // far record buckets; one bucket is due each tick
+	occWords    = (gridSide + 63) / 64
 	statePerMsg = 105 // 105 * 13 plus the STATE header fills one DATA payload
 	leavePerMsg = 256
 )
@@ -121,6 +123,9 @@ type Engine struct {
 	cellCursor []uint16
 	items      []int32
 
+	// occ marks non-empty (row, phase, column) cells for the far scan.
+	occ []uint64
+
 	// Snapshot send workers. Viewers are sharded across them every tick and
 	// each worker owns one scratch, so the send phase scales with cores.
 	workers int
@@ -132,7 +137,7 @@ type Engine struct {
 }
 
 // snapPlayer is one player's state for the current tick. The STATE record is
-// pre-encoded in the same struct so the single AOI scan fetches the id,
+// pre-encoded in the same struct so the near and far scans fetch the id,
 // position and wire bytes from one cache line. The layout is 32 bytes, two
 // entries per 64-byte line.
 type snapPlayer struct {
@@ -145,10 +150,12 @@ type snapPlayer struct {
 
 // visEntry is one player currently visible to a viewer. A viewer keeps these
 // per slot, so the sweep compares against the worker's stamp array without
-// hashing.
+// hashing. near records whether the entry was last seen by the near pass
+// (true) or the far pass (false). The layout is 12 bytes.
 type visEntry struct {
 	slot int32
 	id   uint32
+	near bool
 }
 
 // viewScratch holds the frame buffers owned by one send worker. A worker
@@ -207,7 +214,8 @@ type viewer struct {
 	name     string
 	slot     int // index in Engine.viewerList; -1 once removed
 	// vis holds the ids within aoiKeep as of the last send. Each entry names
-	// the world slot so the next scan can detect departures and slot reuse.
+	// the world slot and last-seen pass so the next scan can detect departures,
+	// due-phase expiry and slot reuse.
 	vis         []visEntry
 	needHotspot bool
 	fresh       bool
@@ -245,6 +253,7 @@ func New(cfg Config) (*Engine, error) {
 		byPlayer:   make(map[uint32]*viewer),
 		cellStart:  make([]uint16, gridCells*phases+1),
 		cellCursor: make([]uint16, gridCells*phases),
+		occ:        make([]uint64, gridSide*phases*occWords),
 	}
 	e.nextID.Store(1)
 	e.initSpecies()
@@ -646,11 +655,20 @@ func (e *Engine) buildSnapshot() {
 	if len(e.cellCursor) < slots {
 		e.cellCursor = make([]uint16, slots)
 	}
+	if len(e.occ) < gridSide*phases*occWords {
+		e.occ = make([]uint64, gridSide*phases*occWords)
+	}
+	clear(e.occ)
 	clear(e.cellStart)
 	for i := range e.snap {
 		s := &e.snap[i]
 		at := cellIndex(s.x, s.y)*phases + phaseOf(s.id)
 		e.cellStart[at+1]++
+		row := at / (gridSide * phases)
+		lane := at % (gridSide * phases)
+		col := lane / phases
+		phase := lane % phases
+		e.occ[(row*phases+phase)*occWords+col/64] |= 1 << (col & 63)
 	}
 	for i := 0; i < slots; i++ {
 		e.cellStart[i+1] += e.cellStart[i]
@@ -829,6 +847,56 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	near2 := near * near
 	keep2 := aoiKeep * aoiKeep
 	due := int(-tick & (phases - 1))
+
+	// Near pass: every id within near is scanned every tick, all phases at
+	// once because each cell's phase ranges are contiguous.
+	for gy := cellCoord(vy - near); gy <= cellCoord(vy+near); gy++ {
+		top := float32(gy) * cellSize
+		bot := top + cellSize
+		var dy float32
+		if vy < top {
+			dy = top - vy
+		} else if vy > bot {
+			dy = vy - bot
+		}
+		if dy > near {
+			continue
+		}
+		w := float32(math.Sqrt(float64(near2-dy*dy))) + 0.01
+		x0 := cellCoord(maxf(0, vx-w))
+		x1 := cellCoord(maxf(0, vx+w))
+		row := gy * gridSide
+		a := e.cellStart[(row+x0)*phases]
+		b := e.cellStart[(row+x1+1)*phases]
+		for k := a; k < b; k++ {
+			q := e.items[k]
+			sp := &e.snap[q]
+			if sp.id == v.playerID {
+				continue
+			}
+			dx := sp.x - vx
+			dy2 := sp.y - vy
+			d2 := dx*dx + dy2*dy2
+			if d2 > near2 {
+				continue
+			}
+			id := sp.id
+			slot := sp.slot
+			visible := sc.stamp[slot] == was|uint64(id)
+			sc.stamp[slot] = keptBase | uint64(id)
+			sc.visNew = append(sc.visNew, visEntry{slot: slot, id: id, near: true})
+			if !visible {
+				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
+				sc.infoFrames++
+			}
+			e.appendRecord(sc, tick, &sp.rec)
+		}
+	}
+
+	// Far pass: one record bucket per tick, so every far id is recorded once
+	// per farEvery ticks. Cells are 25 units wide, so the near pass above owns
+	// everything within near and this pass skips it. The occupancy bitmap skips
+	// empty cells.
 	for gy := cellCoord(vy - aoiKeep); gy <= cellCoord(vy+aoiKeep); gy++ {
 		top := float32(gy) * cellSize
 		bot := top + cellSize
@@ -845,47 +913,77 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		x0 := cellCoord(maxf(0, vx-w))
 		x1 := cellCoord(maxf(0, vx+w))
 		row := gy * gridSide
-		// Every player sits in exactly one phase bucket and all phase ranges
-		// of a cell are contiguous, so the range covers each cell once.
-		a := e.cellStart[(row+x0)*phases]
-		b := e.cellStart[(row+x1+1)*phases]
-		for k := a; k < b; k++ {
-			q := e.items[k]
-			sp := &e.snap[q]
-			if sp.id == v.playerID {
-				continue
+		bitsAt := (gy*phases + due) * occWords
+		w0, w1 := x0>>6, x1>>6
+		for wi := w0; wi <= w1; wi++ {
+			mask := e.occ[bitsAt+wi]
+			if wi == w0 {
+				mask &= ^uint64(0) << uint(x0&63)
 			}
-			dx := sp.x - vx
-			dy2 := sp.y - vy
-			d2 := dx*dx + dy2*dy2
-			if d2 > keep2 {
-				continue
+			if wi == w1 {
+				mask &= ^uint64(0) >> uint(63-x1&63)
 			}
-			id := sp.id
-			slot := sp.slot
-			visible := sc.stamp[slot] == was|uint64(id)
-			if !visible && d2 > aoi*aoi {
-				continue
-			}
-			sc.stamp[slot] = keptBase | uint64(id)
-			sc.visNew = append(sc.visNew, visEntry{slot: slot, id: id})
-			if !visible {
-				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
-				sc.infoFrames++
-				e.appendRecord(sc, tick, &sp.rec)
-			} else if d2 <= near2 || phaseOf(id) == due {
-				// Near players record every tick; far players keep the
-				// one-bucket-per-phase cadence.
-				e.appendRecord(sc, tick, &sp.rec)
+			for mask != 0 {
+				gx := wi<<6 + bits.TrailingZeros64(mask)
+				mask &= mask - 1
+				at := (row+gx)*phases + due
+				a := e.cellStart[at]
+				b := e.cellStart[at+1]
+				for k := a; k < b; k++ {
+					q := e.items[k]
+					sp := &e.snap[q]
+					if sp.id == v.playerID {
+						continue
+					}
+					dx := sp.x - vx
+					dy2 := sp.y - vy
+					d2 := dx*dx + dy2*dy2
+					if d2 <= near2 || d2 > keep2 {
+						continue
+					}
+					id := sp.id
+					slot := sp.slot
+					visible := sc.stamp[slot] == was|uint64(id)
+					if !visible && d2 > aoi*aoi {
+						continue
+					}
+					sc.stamp[slot] = keptBase | uint64(id)
+					sc.visNew = append(sc.visNew, visEntry{slot: slot, id: id, near: false})
+					if !visible {
+						sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
+						sc.infoFrames++
+					}
+					e.appendRecord(sc, tick, &sp.rec)
+				}
 			}
 		}
 	}
 	e.flushChunk(sc, tick)
 
 	for _, old := range v.vis {
-		if sc.stamp[old.slot] != keptBase|uint64(old.id) {
-			sc.leaveIDs = append(sc.leaveIDs, old.id)
+		wantID := uint64(old.id)
+		st := sc.stamp[old.slot]
+		if st == keptBase|wantID {
+			continue
 		}
+		if st != was|wantID {
+			// slot overwritten by another id this pass
+			sc.leaveIDs = append(sc.leaveIDs, old.id)
+			continue
+		}
+		if phaseOf(old.id) == due {
+			// its phase was scanned and it was not seen
+			sc.leaveIDs = append(sc.leaveIDs, old.id)
+			continue
+		}
+		if old.near {
+			if _, alive := e.world.Player(old.id); !alive {
+				sc.leaveIDs = append(sc.leaveIDs, old.id)
+				continue
+			}
+			old.near = false
+		}
+		sc.visNew = append(sc.visNew, old)
 	}
 	v.vis, sc.visNew = sc.visNew, v.vis[:0]
 	for off := 0; off < len(sc.leaveIDs); {
@@ -991,8 +1089,7 @@ func cellIndex(x, y float32) int {
 }
 
 // phaseOf buckets an id by its join ordinal. Phases are stable for the whole
-// session, so the single AOI scan records each far player once per farEvery
-// ticks.
+// session, so the far pass records each far player once per farEvery ticks.
 func phaseOf(id uint32) int {
 	return int(id>>1) & (phases - 1)
 }
