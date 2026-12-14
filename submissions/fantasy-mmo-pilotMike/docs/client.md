@@ -64,8 +64,8 @@ Cosmetic substitutes (allowed with the silhouette pass):
 | Krampus as a jagged pelt with a tongue, and three wedge stripes | Reject | Nowhere | Replaces the annulus with lashes | Horns and the heavier trapezoid stay. Annulus inner 100, outer 125. A tongue path alone is not this proposal; see the path-list review |
 | Optional `a0`, `a1`, `len` on the boss message | Reject | Nowhere | Wire fields before the opcode ADR. The roster already fixes the shape | The table above is the shape |
 | Telegraph fill under the dots, alpha following the cast bar, a short white flash on resolve | Accept | This file | A length that grows with that alpha | Fill under the dots. Alpha follows the bar. Lengths stay |
-| A wizard glyph that rises from a seam and takes a part | Reject | The labels above | A second figure, even for one second | The paths separate. One path shrinks to the label. No hat, cloak, or staff |
-| That beat driven by a death message and spent HP | Reject | Nowhere | HP stays at the roster max. There is no death opcode | The beat is how the client draws a period change, once that frame exists |
+| A wizard glyph that rises from a seam and takes a part | Reshape | This file | A second live entity / NPC (fails ChristmasGame Plan) | Story stands: the wizard grabs the piece. Drawing: paths separate, one path shrinks to the trophy; a brief glyph may mark the hand-off. No spawned wizard, hat module, cloak, or staff NPC |
+| That beat driven by a death message and spent HP | Reject now; defer | Nowhere as Phase 2 law | Death opcode, HP 0 despawn, or kill-gated period advance before freeze | Period-change beat stands in for “die” through 2026-12-26. A real HP death system is post-deadline paper (see review below) |
 | USE branching on a positive gain, a curse flag, or a missing payload | Reshape | This file | Coal is reward 1, so "positive" draws it as a gift. A curse flag is a new field | Branch on `RESULT` outcome. A missing frame draws nothing |
 | Snow, as two screen-space layers and a white cap | Accept, later | This file | Drawing it before the boss frame | Later. Not in `web/` |
 | A five-path hat on every dot | Reshape | This file | A second hat system | The `#8e1b1b` triangle already stands in for a hat. It may later sit on a player dot |
@@ -80,9 +80,9 @@ The boss is one screen-space figure whose feet sit on the hotspot. Height is a m
 
 A telegraph is the shape in the table, drawn under the dots. Its fill alpha rises while the cast bar runs. The cast bar spans the **telegraph only** (18 ticks). Resolve flash is **1 tick**, white. Grubnash's wedge may carry a few specks in the three strip colors. The arc stays ±30° and the length stays 150.
 
-The HP band is a **full strip with no number**. HP stays at the roster max this phase.
+The HP band is a strip with no number. The frame may carry a spent `hpBand` (ADR-013); this phase still does **not** treat HP 0 as death or a period advance.
 
-On a period change, the current paths separate for one second and one of them shrinks to the trophy label: the bell (bell-crown), one wing (wing-cloak), the hair (snake-hat), or the star (The Tannenbaum). No second figure is drawn. Santa to Krampus is the path swap on the same anchor, with no label. HP is not spent, so this beat waits on the boss frame. It is not a death opcode.
+On a period change, the current paths separate for one second and one of them shrinks to the trophy label: the bell (bell-crown), one wing (wing-cloak), the hair (snake-hat), or the star (The Tannenbaum). That hand-off is the wizard “grab” on the canvas: a brief glyph may sit at the hand point; there is still no second live figure. Santa to Krampus is the path swap on the same anchor, with no label. The beat waits on the boss frame’s period index. It is not a death opcode.
 
 The USE toast shows the **gift name and the balance** (no tier word). The USE flourish is three rects (body, lid, ribbon) at the attacker's own dot, on that client only, for about 350ms. Branch on the frame already sent:
 
@@ -95,6 +95,24 @@ The USE toast shows the **gift name and the balance** (no tier word). The USE fl
 | No frame | Draw nothing |
 
 Later, and still not in `web/`: snow as two screen-space particle layers plus a small white cap on the boss and on player dots; the red triangle on a player dot; one warm glow at the hotspot. No hat module, no lantern posts, and no cobble town.
+
+## Review — Santa unlock, pieces, clock vs HP (2026-12-14)
+
+Fiction under review: the wizard collects pieces from fallen bosses to summon Santa; Santa turns into Krampus on defeat. Clock-only “death” at 1,200 ticks is weak for a fun demo, but a full HP death / unlock gate is too much before feature freeze.
+
+| Proposal | Verdict | File | If taken as written | Smallest version |
+|---|---|---|---|---|
+| Replace period advance with HP death / kill credit | Reject now; defer | [`../ChristmasGame/GameIdeas.md`](../ChristmasGame/GameIdeas.md) Deferred | Breaks P2-2 / ADR-011 clock roster | Keep clock for periods 0–4. Later: HP 0 authors death and may advance identity |
+| Gate Santa until ≥3 pieces on the wire | Reject now; defer | GameIdeas Deferred | New opcode/bits, inventory, or world counter; breaks clock period 4 | Santa stays roster period 4. Pieces are client trophy labels only this phase |
+| Piece = new reliable / world opcode or `flags` bits | Reject | Nowhere | ADR-013 `0xA3–0xAF` and bits 1–7 reserved | No new bytes. Trophy paths already name the four pieces |
+| Pickup / killing blow / USE on a corpse | Reject | Nowhere | Corpse noun, second USE protocol, or inventory | “Grab” = period-change trophy hand-off (wizard story on the canvas) |
+| Wizard is a second NPC who collects trophies | Reject entity; Accept story | This file + GameIdeas | Fails ChristmasGame Plan entity row | Brief glyph optional; trophy shrink is the piece |
+| Santa → Krampus on defeat | Reject now; defer | GameIdeas Deferred | Replaces ADR-012 mid-window phase (`tick % 1200 >= 600`) | Clock phase flip stays. Later: defeat of Santa enters Krampus |
+| Cosmetic trophies + clock Santa through freeze | Accept | This file | — | Period-change beat already ships (dressing D3). No server gate |
+
+**Wire:** none for Phase 2 unlock. Post-2026-12-26 needs a new ADR if death, piece count, or defeat-driven Krampus become law.
+
+**FE now vs later:** drawings/toasts (trophy beat, optional glyph, optional local “trophies seen”) need no server. Anything that gates `periodIndex`, despawns on HP 0, or flips Krampus on defeat waits on that later ADR.
 
 ## Paper decisions (2026-12-13)
 

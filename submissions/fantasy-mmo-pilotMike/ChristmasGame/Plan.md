@@ -51,3 +51,4 @@ Do not expand the roster past the five periods. Do not move server work (`World.
 2. Fill `docs/client.md` with a silhouette and a telegraph per boss. Shapes only.
 3. Stop. Boss bytes, the opcode table, and flag bits are server work in `docs/phase-2.md`, and they wait on the histograms.
 4. After that gate, review the implementation against the same table. A local score below 3500 rejects the change even if the fiction is right.
+5. Santa unlock / HP death / defeat-driven Krampus: reviewed 2026-12-14. Phase 2 keeps the clock; cosmetic trophies + wizard story on the canvas. Full HP system is Deferred fiction in [GameIdeas.md](GameIdeas.md) — do not treat it as catalog law before 2026-12-26.
