@@ -207,15 +207,16 @@ func (e *Engine) nearestPlayer(x, y, radius float32, movingOnly bool) (px, py fl
 		b := e.cellStart[(row+x1+1)*phases]
 		for k := a; k < b; k++ {
 			q := e.items[k]
-			if movingOnly && !e.moving[q] {
+			sp := &e.snap[q]
+			if movingOnly && !sp.moving {
 				continue
 			}
-			dx := e.xs[q] - x
-			dy := e.ys[q] - y
+			dx := sp.x - x
+			dy := sp.y - y
 			d2 := dx*dx + dy*dy
 			if d2 <= best {
 				best = d2
-				px, py, ok = e.xs[q], e.ys[q], true
+				px, py, ok = sp.x, sp.y, true
 			}
 		}
 	}

@@ -397,6 +397,32 @@ func BenchmarkCrowd(b *testing.B) {
 	}
 }
 
+// BenchmarkTick measures the whole engine tick at crowd density: input drain,
+// movement, species, snapshot and fan-out. The transport discards frames, so
+// this isolates engine work from sockets and packing.
+func BenchmarkTick(b *testing.B) {
+	for _, n := range []int{2000, 8000} {
+		b.Run(fmt.Sprintf("%dk", n/1000), func(b *testing.B) {
+			tr := &crowdTransport{}
+			e, _, _ := newCrowdEngine(crowdConfig{players: n, mode: crowdBot, seed: crowdSeed}, tr)
+			e.workers = min(2, len(e.scratch))
+			for i := 0; i < crowdWarmup; i++ {
+				e.tick()
+			}
+			tr.reset()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				e.tick()
+			}
+			b.StopTimer()
+			ticks := float64(b.N)
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/ticks, "ns/tick")
+			b.ReportMetric(float64(tr.unrelBytes)/ticks, "unrelB/tick")
+		})
+	}
+}
+
 // BenchmarkCrowdMeter adds per-viewer accounting to the same crowd and reports
 // the worst-player traffic the 100 KB/s and 100 datagram/s budgets are keyed
 // on. Each iteration is a 20-tick (one second) window.

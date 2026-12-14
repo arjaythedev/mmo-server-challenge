@@ -107,13 +107,12 @@ type Engine struct {
 	// network cost while the world keeps moving.
 	gameSessions int
 
-	// Snapshot scratch, reused every tick.
-	ids    []uint32
-	xs     []float32
-	ys     []float32
-	names  []string
-	moving []bool
-	recs   []byte // pre-encoded 13-byte STATE records, snapshot order
+	// Snapshot scratch, reused every tick. snap packs the id, position and
+	// pre-encoded STATE record so the AOI scan reads one cache line per
+	// candidate instead of one line per field. names stays separate because
+	// only the rare INFO path needs it.
+	names []string
+	snap  []snapPlayer
 
 	cellStart  []uint16
 	cellCursor []uint16
@@ -129,6 +128,17 @@ type Engine struct {
 	// Single-threaded scratch for paths outside the send phase.
 	relBuf []byte
 	extBuf []byte
+}
+
+// snapPlayer is one player's state for the current tick. The STATE record is
+// pre-encoded in the same struct so the near and far scans fetch the id,
+// position and wire bytes from one cache line. The layout is 28 bytes, two
+// entries per 64-byte line.
+type snapPlayer struct {
+	id     uint32
+	x, y   float32
+	rec    [proto.StateRecord]byte
+	moving bool
 }
 
 // viewScratch holds the frame buffers owned by one send worker. A worker
@@ -593,39 +603,31 @@ func (e *Engine) maybeCompactViewers() {
 
 // --------------------------------------------------------------- snapshots
 
-// buildSnapshot copies live players into flat arrays and counting-sorts them
-// into 25-unit cells for the AOI scan.
+// buildSnapshot copies live players into one packed array and counting-sorts
+// them into 25-unit cells for the AOI scan.
 func (e *Engine) buildSnapshot() {
 	n := e.world.Len()
-	e.ids = e.ids[:0]
-	e.xs = e.xs[:0]
-	e.ys = e.ys[:0]
 	e.names = e.names[:0]
-	e.moving = e.moving[:0]
-	e.recs = e.recs[:0]
-	if cap(e.ids) < n {
-		e.ids = make([]uint32, 0, n)
-		e.xs = make([]float32, 0, n)
-		e.ys = make([]float32, 0, n)
+	e.snap = e.snap[:0]
+	if cap(e.names) < n {
 		e.names = make([]string, 0, n)
-		e.moving = make([]bool, 0, n)
 	}
-	if cap(e.recs) < n*proto.StateRecord {
-		e.recs = make([]byte, 0, n*proto.StateRecord)
+	if cap(e.snap) < n {
+		e.snap = make([]snapPlayer, 0, n)
 	}
-	e.recs = e.recs[:n*proto.StateRecord]
+	e.snap = e.snap[:n]
 	i := 0
 	e.world.ForEach(func(p sim.Player) {
-		e.ids = append(e.ids, p.ID)
-		e.xs = append(e.xs, p.X)
-		e.ys = append(e.ys, p.Y)
 		e.names = append(e.names, p.Name)
-		e.moving = append(e.moving, p.DirX != 0 || p.DirY != 0)
-		off := i * proto.StateRecord
-		binary.LittleEndian.PutUint32(e.recs[off:], p.ID)
-		binary.LittleEndian.PutUint32(e.recs[off+4:], math.Float32bits(p.X))
-		binary.LittleEndian.PutUint32(e.recs[off+8:], math.Float32bits(p.Y))
-		e.recs[off+12] = 0
+		s := &e.snap[i]
+		s.id = p.ID
+		s.x = p.X
+		s.y = p.Y
+		s.moving = p.DirX != 0 || p.DirY != 0
+		binary.LittleEndian.PutUint32(s.rec[0:], p.ID)
+		binary.LittleEndian.PutUint32(s.rec[4:], math.Float32bits(p.X))
+		binary.LittleEndian.PutUint32(s.rec[8:], math.Float32bits(p.Y))
+		s.rec[12] = 0
 		i++
 	})
 
@@ -641,8 +643,9 @@ func (e *Engine) buildSnapshot() {
 	}
 	clear(e.occ)
 	clear(e.cellStart)
-	for i := range e.ids {
-		at := cellIndex(e.xs[i], e.ys[i])*phases + phaseOf(e.ids[i])
+	for i := range e.snap {
+		s := &e.snap[i]
+		at := cellIndex(s.x, s.y)*phases + phaseOf(s.id)
 		e.cellStart[at+1]++
 		row := at / (gridSide * phases)
 		lane := at % (gridSide * phases)
@@ -658,8 +661,9 @@ func (e *Engine) buildSnapshot() {
 		e.items = make([]int32, n)
 	}
 	e.items = e.items[:n]
-	for i := range e.ids {
-		at := cellIndex(e.xs[i], e.ys[i])*phases + phaseOf(e.ids[i])
+	for i := range e.snap {
+		s := &e.snap[i]
+		at := cellIndex(s.x, s.y)*phases + phaseOf(s.id)
 		e.items[e.cellCursor[at]] = int32(i)
 		e.cellCursor[at]++
 	}
@@ -820,21 +824,21 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		b := e.cellStart[(row+x1+1)*phases]
 		for k := a; k < b; k++ {
 			q := e.items[k]
-			id := e.ids[q]
-			if id == v.playerID {
+			sp := &e.snap[q]
+			if sp.id == v.playerID {
 				continue
 			}
-			dx := e.xs[q] - vx
-			dy2 := e.ys[q] - vy
+			dx := sp.x - vx
+			dy2 := sp.y - vy
 			d2 := dx*dx + dy2*dy2
 			if d2 > near2 {
 				continue // far item: its phase bucket handles it
 			}
-			if _, added := v.seen.track(id, tick, true); added {
-				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
+			if _, added := v.seen.track(sp.id, tick, true); added {
+				sc.relBuf = proto.AppendInfo(sc.relBuf, sp.id, e.names[q])
 				sc.infoFrames++
 			}
-			e.appendRecord(sc, tick, q)
+			e.appendRecord(sc, tick, &sp.rec)
 		}
 	}
 
@@ -876,25 +880,25 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 				b := e.cellStart[at+1]
 				for k := a; k < b; k++ {
 					q := e.items[k]
-					id := e.ids[q]
-					if id == v.playerID {
+					sp := &e.snap[q]
+					if sp.id == v.playerID {
 						continue
 					}
-					dx := e.xs[q] - vx
-					dy2 := e.ys[q] - vy
+					dx := sp.x - vx
+					dy2 := sp.y - vy
 					d2 := dx*dx + dy2*dy2
 					if d2 <= near2 || d2 > keep2 {
 						continue
 					}
-					seen, added := v.seen.track(id, tick, d2 <= aoi*aoi)
+					seen, added := v.seen.track(sp.id, tick, d2 <= aoi*aoi)
 					if !seen {
 						continue
 					}
 					if added {
-						sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
+						sc.relBuf = proto.AppendInfo(sc.relBuf, sp.id, e.names[q])
 						sc.infoFrames++
 					}
-					e.appendRecord(sc, tick, q)
+					e.appendRecord(sc, tick, &sp.rec)
 				}
 			}
 		}
@@ -927,15 +931,14 @@ func (e *Engine) sendReliable(sess *net.Session, frames []byte) {
 	e.srv.SendReliableTo(sess, frames)
 }
 
-func (e *Engine) appendRecord(sc *viewScratch, tick uint32, q int32) {
+func (e *Engine) appendRecord(sc *viewScratch, tick uint32, rec *[proto.StateRecord]byte) {
 	if sc.chunkN == 0 {
 		// Reserve the STATE frame header: u16 length, u8 opcode, u32 tick,
 		// u16 count. flushChunk patches all three fields.
 		sc.chunkAt = len(sc.unrelBuf)
 		sc.unrelBuf = append(sc.unrelBuf, 0, 0, proto.SState, 0, 0, 0, 0, 0, 0)
 	}
-	off := int(q) * proto.StateRecord
-	sc.unrelBuf = append(sc.unrelBuf, e.recs[off:off+proto.StateRecord]...)
+	sc.unrelBuf = append(sc.unrelBuf, rec[:]...)
 	sc.stateRecords++
 	sc.chunkN++
 	if sc.chunkN >= statePerMsg {
