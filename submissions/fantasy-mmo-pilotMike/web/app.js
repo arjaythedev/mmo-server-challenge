@@ -264,28 +264,10 @@ function lerpEntity(e, k) {
   }
 }
 
-function drawGrid() {
-  const cell = 100;
-  const x0 = cam.x - CW / 2 / zoom;
-  const y0 = cam.y - CH / 2 / zoom;
-  const x1 = cam.x + CW / 2 / zoom;
-  const y1 = cam.y + CH / 2 / zoom;
-  const gx0 = Math.floor(x0 / cell) * cell;
-  const gy0 = Math.floor(y0 / cell) * cell;
-  ctx.strokeStyle = 'rgba(232,238,246,0.05)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = gx0; x <= x1; x += cell) {
-    ctx.moveTo(sx(x), sy(y0));
-    ctx.lineTo(sx(x), sy(y1));
-  }
-  for (let y = gy0; y <= y1; y += cell) {
-    ctx.moveTo(sx(x0), sy(y));
-    ctx.lineTo(sx(x1), sy(y));
-  }
-  ctx.stroke();
-
-  // world border
+function drawGround() {
+  // B1: soft snow clear (no debug grid). World border stays.
+  ctx.fillStyle = '#d4e0ec';
+  ctx.fillRect(0, 0, CW, CH);
   ctx.strokeStyle = 'rgba(196,163,90,0.35)';
   ctx.lineWidth = 2;
   ctx.strokeRect(sx(0), sy(0), P.WORLD_SIZE * zoom, P.WORLD_SIZE * zoom);
@@ -296,16 +278,26 @@ function drawHotspot() {
   const x = sx(hotspot.x);
   const y = sy(hotspot.y);
   const r = hotspot.r * zoom;
+  // B4: one warm glow at the ritual center
+  const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 0.55);
+  glow.addColorStop(0, 'rgba(255, 196, 120, 0.45)');
+  glow.addColorStop(0.45, 'rgba(232, 140, 70, 0.18)');
+  glow.addColorStop(1, 'rgba(232, 140, 70, 0)');
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.55, 0, Math.PI * 2);
+  ctx.fillStyle = glow;
+  ctx.fill();
+  // B3: warmer fill + keep radius-200 ring (P.HOTSPOT_R)
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(232,93,93,0.12)';
+  ctx.fillStyle = 'rgba(232, 140, 70, 0.16)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(232,93,93,0.65)';
+  ctx.strokeStyle = 'rgba(232, 160, 90, 0.75)';
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(x, y, 4, 0, Math.PI * 2);
-  ctx.fillStyle = '#e85d5d';
+  ctx.fillStyle = '#f0a060';
   ctx.fill();
 }
 
@@ -383,8 +375,7 @@ function frame(t) {
 
   for (const e of ents.values()) lerpEntity(e, k);
 
-  ctx.clearRect(0, 0, CW, CH);
-  drawGrid();
+  drawGround();
   drawHotspot();
 
   const list = [];

@@ -134,8 +134,8 @@ One plan-mode session per slice, then implement that plan on the dressing worktr
 | Slice | Steps | Screenshot shows |
 |---|---|---|
 | 1. Token v1 | `?dress=1`, then A2–A4 | Done. Cloaks, heads, local hat, names, crowd at zoom 2.4 |
-| 2. Winter clear + hotspot glow | B1, B3, B4 | **Next.** Snow ground, warmer ring, one glow |
-| 3. Terrain tint | B2 from the current density square | Free interior vs locked cells. No new map |
+| 2. Winter clear + hotspot glow | B1, B3, B4 | Done. Snow ground `#d4e0ec`, warmer ring, one glow |
+| 3. Terrain tint | B2 from the current density square | **Next.** Free interior vs locked cells. No new map |
 | 4. Snow | B5, cap chosen in that plan | Two particle layers, still cheap |
 | 5. USE flourish | C1 | After the boss frame, or with it |
 | 6. Boss | D1–D4 | After the frame is on the unreliable tail |
@@ -177,7 +177,7 @@ Build `tide-bridge` / `tide-bot` from this challenge repo when the binaries are 
 
 ## Suggested iteration slices
 
-Each slice should be one PR-sized change, screenshotable. The table under **Work split** is the order. Slice 1 is on `client-dressings`. Slice 2 reuses `?dress=1`.
+Each slice should be one PR-sized change, screenshotable. The table under **Work split** is the order. Slice 1–2 are on the dressing branch. Later slices reuse `?dress=1`.
 
 ## Validation
 
@@ -198,29 +198,30 @@ Each slice should be one PR-sized change, screenshotable. The table under **Work
 Plan this slice, then implement it on a dressing worktree. One slice only.
 
 ```
-Dress the FantasyPilotMike canvas, slice 2 (winter clear + hotspot glow) from
+Dress the FantasyPilotMike canvas, slice 3 (terrain tint) from
 submissions/fantasy-mmo-pilotMike/docs/client-dressing-plan.md.
 
 Read first: AGENTS.md, docs/client-dressing-plan.md (Scene to photograph,
-Work split, Setup), docs/client.md. Plan.md wins over any drawing idea that
-touches the server. ADR-002 stands: plain ES modules in web/, no WebGL, no
-bundler, no package.json.
+Work split, Setup, B — Place), docs/client.md, docs/terrain-world-plan.md
+(What exists today). Plan.md wins over any drawing idea that touches the
+server. ADR-002 stands: plain ES modules in web/, no WebGL, no bundler, no
+package.json.
 
-Work on a separate worktree from the measure branch, rebased onto
-client-dressings. Edit web/app.js (and web/style.css only if a color needs a
-class). Do not edit C#, terrain.txt, or build.sh. Do not draw the boss. Do
-not add server-side mannequins. Do not redo the tokens or the ?dress=1
-fixture.
+Work on a separate worktree rebased onto the dressing branch that has slice 2.
+Edit web/app.js (and web/style.css only if a color needs a class). Do not edit
+C#, terrain.txt, or build.sh. Do not draw the boss. Do not add server-side
+mannequins. Do not redo tokens, ?dress=1, snow clear, hotspot ring, or glow.
 
-B1, B3, and B4 only. Replace the gray grid clear with a soft snow ground
-color across the viewport, and keep the world border. Warm the hotspot fill
-and keep the radius-200 ring (P.HOTSPOT_R). Add one warm glow at the hotspot
-center. Leave B2 terrain tint and B5 snow particles for later slices. Tokens
-stay as shipped: cloak, head #f3e0c8, local hat #8e1b1b, radii 7 and 5.5,
-zoom 2.4. Names stay 6 px above the silhouette.
+B2 only. Tint free layer-0 interior differently from locked cells using the
+current density square rules (cell size 25; free/hotspot layer 0 on cells
+[160, 240), north edge row 239 is 3, elsewhere locked layer 1 / digit 2).
+Approximate from those known rules or a static client copy of cell classes —
+do not fetch or rewrite terrain.txt. Leave B5 snow particles for the next
+slice. Keep snow ground, warmer hotspot ring, glow, and slice 1 tokens as
+shipped.
 
 Done when a screenshot of http://127.0.0.1:8092/?dress=1 (static server from
-web/, IDE browser) shows snow ground, a warmer ring, and one glow, and the
-slice 1 crowd still reads. Skip the tide-bridge live pass until that shot
-looks right. Do not run scripts/dev.sh.
+web/, IDE browser) shows free interior vs locked cells at a glance, and the
+crowd / ring / glow still read. Skip the tide-bridge live pass until that
+shot looks right. Do not run scripts/dev.sh.
 ```
