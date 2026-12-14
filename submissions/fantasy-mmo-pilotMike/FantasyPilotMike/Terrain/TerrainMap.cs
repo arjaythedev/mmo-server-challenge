@@ -78,6 +78,112 @@ public sealed class TerrainMap
         return new TerrainMap(cells, freeMask: 1, hotspotMask: 1);
     }
 
+    /// <summary>
+    /// Closed-form Christmas valley: snow basin, crag outside, pine shore, cobble square, ice mere.
+    /// Biome digits are client tint only; walk mask ignores town, mere, and pine.
+    /// </summary>
+    public static (TerrainMap Map, byte[] Biome) CreateValley()
+    {
+        var cells = new byte[CellCount];
+        var biome = new byte[CellCount];
+        Array.Fill(cells, (byte)2);
+
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            var y = (r + 0.5) * CellUnits;
+            for (var c = 0; c < GridSize; c++)
+            {
+                var x = (c + 0.5) * CellUnits;
+                var basin = SdRoundedBox(x, y, 5000, 5000, 1000, 1000, 200);
+                if (basin > 0)
+                    continue;
+
+                cells[row + c] = 1;
+                biome[row + c] = 0;
+                if (basin >= -100 && basin < 0)
+                    biome[row + c] = 1;
+            }
+        }
+
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            var y = (r + 0.5) * CellUnits;
+            for (var c = 0; c < GridSize; c++)
+            {
+                if (cells[row + c] != 1)
+                    continue;
+                var x = (c + 0.5) * CellUnits;
+                if (InsideEllipse(x, y, 5400, 4600, 200, 140))
+                    biome[row + c] = 3;
+                if (SdRoundedBox(x, y, 4600, 5400, 180, 130, 40) <= 0)
+                    biome[row + c] = 2;
+            }
+        }
+
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            for (var c = 0; c < GridSize; c++)
+            {
+                if (cells[row + c] != 1)
+                    continue;
+                var northCrag = r + 1 >= GridSize || cells[(r + 1) * GridSize + c] == 2;
+                if (northCrag)
+                    cells[row + c] = 3;
+            }
+        }
+
+        return (new TerrainMap(cells, freeMask: 1, hotspotMask: 1), biome);
+    }
+
+    public static string BiomeToFileText(byte[] biome)
+    {
+        if (biome.Length != CellCount)
+            throw new ArgumentException($"Expected {CellCount} biome cells.", nameof(biome));
+
+        var sb = new StringBuilder(CellCount + GridSize);
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            for (var c = 0; c < GridSize; c++)
+            {
+                var digit = biome[row + c];
+                if (digit > 9)
+                    throw new InvalidOperationException($"Biome digit {digit} is not a single decimal digit.");
+                sb.Append((char)('0' + digit));
+            }
+
+            sb.Append('\n');
+        }
+
+        return sb.ToString();
+    }
+
+    private static double SdRoundedBox(
+        double x,
+        double y,
+        double cx,
+        double cy,
+        double bx,
+        double by,
+        double r)
+    {
+        var qx = Math.Abs(x - cx) - bx + r;
+        var qy = Math.Abs(y - cy) - by + r;
+        var maxQ = Math.Max(qx, qy);
+        var outside = Math.Sqrt(Math.Max(qx, 0) * Math.Max(qx, 0) + Math.Max(qy, 0) * Math.Max(qy, 0));
+        return Math.Min(maxQ, 0) + outside - r;
+    }
+
+    private static bool InsideEllipse(double x, double y, double cx, double cy, double rx, double ry)
+    {
+        var dx = (x - cx) / rx;
+        var dy = (y - cy) / ry;
+        return dx * dx + dy * dy <= 1;
+    }
+
     public static TerrainMap FromCells(byte[] cells, byte freeMask, byte hotspotMask)
     {
         if (cells.Length != CellCount)
