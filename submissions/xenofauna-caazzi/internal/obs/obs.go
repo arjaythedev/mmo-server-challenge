@@ -59,6 +59,7 @@ const (
 	CounterWriteErrors
 	CounterWouldBlock
 	CounterSendDrops
+	CounterQueueEvictions
 	CounterHandshakeRejects
 	CounterMalformedFrames
 	CounterInputDrops

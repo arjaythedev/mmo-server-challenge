@@ -34,10 +34,13 @@ const readBatchMax = 64
 // 2 KiB matches the previous single-datagram buffer.
 const readBufSize = 2048
 
-// sendQueueDepth is the per-socket writer backlog. At 10,000 players a tick
-// queues roughly 625 datagrams per socket; the measured high-water at 2,000
-// scales to about 2,020, so 4,096 leaves 2x headroom for a burst.
-const sendQueueDepth = 4096
+// sendQueueDepth is the per-socket writer backlog. Players are spread over 16
+// sockets and each sends roughly 1.5 to 3 datagrams per tick at 20,000, so one
+// tick queues about 2,000 to 3,700 datagrams per socket. 8,192 covers a
+// two-tick writer stall, and sendOut evicts the oldest entry when a longer
+// stall fills the queue. If every queue is full the datagrams held are at most
+// depth * DgramMax per socket, about 180 MB across 16 sockets.
+const sendQueueDepth = 8192
 
 // Config configures a Server. New binds Port through Port+Ports-1 on Host.
 type Config struct {
@@ -1098,29 +1101,61 @@ func (s *socket) send(addr *net.UDPAddr, data []byte) {
 	s.sendOut(outbound{addr: addr, data: data})
 }
 
-// sendOut enqueues a datagram for the socket writer. It never blocks: a full
-// queue drops the datagram, and reliable delivery recovers on the next
-// retransmit. A dropped pooled buffer returns to the pool at once.
+// sendOut enqueues a datagram for the socket writer. It never blocks. When the
+// queue is full it discards the oldest queued datagram to make room for the
+// new one: the newest datagram carries the freshest snapshot and, for tick
+// traffic, the one that closes it, while the oldest is already superseded by
+// the next snapshot. Reliable traffic dropped here is retransmitted. A dropped
+// pooled buffer returns to the pool at once.
 func (s *socket) sendOut(d outbound) {
 	if s == nil || len(d.data) == 0 {
 		return
 	}
 	select {
 	case s.out <- d:
-		n := int64(len(s.out))
-		for {
-			hw := s.highWater.Load()
-			if n <= hw || s.highWater.CompareAndSwap(hw, n) {
-				break
-			}
-		}
+		s.raiseHighWater()
+		return
 	default:
-		if s.server != nil {
-			s.server.obs.Add(obs.CounterSendDrops, 1)
-			if d.ref != nil {
-				d.ref.b = d.data[:0]
-				s.server.pool.Put(d.ref)
-			}
+	}
+	// Full. Evict the head; the writer may have drained an entry between the
+	// failed send and this receive, in which case there is nothing to drop.
+	select {
+	case old := <-s.out:
+		s.dropOutbound(old, obs.CounterQueueEvictions)
+	default:
+	}
+	select {
+	case s.out <- d:
+		s.raiseHighWater()
+		return
+	default:
+		// Another producer took the slot. Drop the newest rather than evicting
+		// a second datagram.
+		s.dropOutbound(d, obs.CounterSendDrops)
+	}
+}
+
+// raiseHighWater records the queue length seen after a successful enqueue.
+func (s *socket) raiseHighWater() {
+	n := int64(len(s.out))
+	for {
+		hw := s.highWater.Load()
+		if n <= hw || s.highWater.CompareAndSwap(hw, n) {
+			return
 		}
+	}
+}
+
+// dropOutbound counts and releases a datagram that never reached the writer.
+// A socket built directly in a test may have no server, so there is nothing to
+// count and no pool to return the buffer to.
+func (s *socket) dropOutbound(d outbound, reason obs.Counter) {
+	if s.server == nil {
+		return
+	}
+	s.server.obs.Add(reason, 1)
+	if d.ref != nil {
+		d.ref.b = d.data[:0]
+		s.server.pool.Put(d.ref)
 	}
 }

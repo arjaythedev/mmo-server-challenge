@@ -38,6 +38,7 @@ var counterNames = [NumCounters]string{
 	"write_errors",
 	"would_block",
 	"send_drops",
+	"send_queue_evictions",
 	"handshake_rejects",
 	"malformed_frames",
 	"input_drops",
