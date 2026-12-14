@@ -31,7 +31,8 @@ Krampus is the second half of the Santa period (tick 600 of that 1,200), not a s
 | [`../../FantasyPilotMike/Program.cs`](../../FantasyPilotMike/Program.cs) | `TERRAIN` env overrides the file. Unset loads `terrain.txt` from the build output |
 | [`../../../../docs/CORE.md`](../../../../docs/CORE.md) | Terrain format, slide, hotspot redraw |
 | [`../../docs/terrain-world-plan.md`](../../docs/terrain-world-plan.md) | Pointer and the score gate. Not a second map |
-| [`../../docs/client-dressing-plan.md`](../../docs/client-dressing-plan.md) | Canvas lane. Owns `web/` until a ring-skin slice says otherwise |
+| [terrain-picture.md](terrain-picture.md) | Client picture: fills, path, edge ink, props. Not a second map |
+| [`../../docs/client-dressing-plan.md`](../../docs/client-dressing-plan.md) | Tokens and snow. The valley fill is the picture doc |
 | `crates/common/src/terrain.rs` | Reference method only: `tidepool_map()` samples cell centers from closed-form shapes. Do not reference that crate from this entry, and do not copy the coast |
 
 Cell size is 25. The grid is 400×400. A cell's sample point is its center, `(25c + 12.5, 25r + 12.5)`. Visibility stays on the 50-unit grid.
@@ -119,7 +120,7 @@ Client only. Draws from the `HOTSPOT` message plus the period index (`tick / 120
 
 Fade in over 1.5 seconds on the jump. Identity and position change on the same tick, so there is no crossfade between bosses.
 
-Done on `feat/terrain` (`web/app.js`). Prove with `?dress=1`. The dressing lane also edits `web/`; do not reopen tokens, snow, or terrain tint from that plan. Generator slices do not touch `web/`.
+Done on `feat/terrain` (`web/app.js`). Prove with `?dress=1`. Generator slices do not touch `web/`. Tokens, snow, and these ring floors stay as they are. The valley fill, the path, and the props are [terrain-picture.md](terrain-picture.md).
 
 ## Worktree
 
@@ -212,5 +213,6 @@ Spawn stays uniform over `[0, 10000]²` and is redrawn until the cell allows lay
 Terrain slices 1–4 are done on `feat/terrain`. Do not merge `feat/terrain`
 into `fantasy-pilotMike` from a terrain prompt unless that merge is the
 task. Leave GenTerrain, candidate/biome/preview, chase sample notes, and
-the ring skin alone. Do not reopen dressing tokens, snow, or terrain tint.
+the ring skin alone. Tokens and snow stay with the dressing plan.
+The valley fill on the canvas is [terrain-picture.md](terrain-picture.md).
 A score ramp belongs in the end-of-window measure lane, not a terrain redo.

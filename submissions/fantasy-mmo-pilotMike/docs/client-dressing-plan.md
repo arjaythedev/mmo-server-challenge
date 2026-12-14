@@ -195,10 +195,10 @@ Each slice should be one PR-sized change, screenshotable. The table under **Work
 
 ## Next work prompt
 
-Place (B1–B5) is done. Do not start the next slice until the boss frame exists.
+Place (B1–B5) is done. Do not start slice 5 until the boss frame exists. The valley picture is not that slice.
 
 ```
-Do not dress the FantasyPilotMike canvas further in this session.
+Do not start dressing slices 5 or 6 in this session.
 
 Read first: AGENTS.md, docs/client-dressing-plan.md (Work split, B — Place,
 C — Juice), docs/client.md, docs/phase-2.md. Plan.md wins over any drawing
@@ -207,9 +207,14 @@ WebGL, no bundler, no package.json.
 
 Slice 4 (snow) is done. web/app.js has two screen-space layers, cap 58
 (SNOW_FAR_N 40 behind the hotspot, SNOW_NEAR_N 18 in front of the tokens).
-Do not redo tokens, ?dress=1, snow clear, hotspot ring/glow, terrain tint,
-or that cap. Do not edit C#, terrain.txt, or build.sh. Do not draw the boss.
+Do not redo tokens, ?dress=1, snow clear, hotspot ring/glow, or that cap.
+Do not edit C#, terrain.txt, or build.sh. Do not draw the boss.
 Do not add server-side mannequins. Do not run scripts/dev.sh.
+
+The valley ground is a separate slice: ChristmasGame/docs/terrain-picture.md.
+That slice may replace the density-square fill and add the path, edge ink,
+and valley props. It still leaves tokens, snow counts, ?dress=1 coordinates,
+the hotspot glow, and the ring-skin floors alone.
 
 The next slice is 5 (USE flourish, C1). It waits until docs/phase-2.md says
 the boss frame is on the unreliable tail and 3500 still passes (Dec 17 ADR).
@@ -217,5 +222,5 @@ C1 is personal only and uses the RESULT the server already sends. Sizes stay
 whatever docs/client.md already locks; do not invent a new box. Slice 6
 (boss draw, D1–D4) waits on that same frame. B6 waits with the boss draw.
 
-Until that gate, leave web/ alone.
+Until that gate, leave the rest of web/ alone. The valley picture slice is the exception above.
 ```
