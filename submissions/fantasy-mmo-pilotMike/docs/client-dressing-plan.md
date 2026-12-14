@@ -2,7 +2,7 @@
 
 Iterative plan to make the canvas read as a Christmas fantasy fight at **Tidepool-screenshot fidelity**: legible world, tokens that look like adventurers, boss figure when the frame exists. ADR-002 stands: plain ES modules in `web/`, no WebGL, no bundler, no npm on the scoring box. Boss path lists and HUD sizes stay in [`client.md`](client.md) and [`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasGame/docs/KagiPathLists.md). This file is the dressing backlog; it is not a second renderer ADR.
 
-Safe to run in a **separate worktree** while server measure/opt work continues, as long as merges do not draw the boss before the phase-2 gate or add a Node build step. The scene an agent screenshots is a client fixture (`?dress=1`), described under **Scene to photograph**. A terrain pass and the challenge’s Rust sample stack do not supply that scene.
+Safe to run in a **separate worktree** while server work continues, as long as merges do not draw the boss before the Dec 19 canvas task or add a Node build step. The frame itself is ADR-013. The scene an agent screenshots is a client fixture (`?dress=1`), described under **Scene to photograph**. A terrain pass and the challenge’s Rust sample stack do not supply that scene.
 
 ## North star
 

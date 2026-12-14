@@ -4,7 +4,7 @@
 
 This is the server task list. The decision is ADR-011 in [`../Plan.md`](../Plan.md). If this file and the plan disagree, the plan wins. The game catalog is [`../ChristmasGame/content.md`](../ChristmasGame/content.md). The canvas lane is [client.md](client.md). Neither of those starts boss bytes. The 2026-12-13 Kagi reply is a reference only; [kagi-search-brief.md](kagi-search-brief.md) is the prompt that produced it, not a spec.
 
-**Gate:** per-observer packed-byte and visible-set histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. The boss demo must not drop the local score of 3500. The 2026-12-13 laptop cliff met this gate. Boss bytes still wait on the Dec 17 ADR.
+**Gate:** per-observer packed-byte and visible-set histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. The boss demo must not drop the local score of 3500. The 2026-12-13 laptop cliff met this gate. ADR-013 (2026-12-14) is the flag bits, the opcode table, and the 11-byte boss frame. The aimed cast and the canvas HUD are still Dec 19–23. The 3500 score has not been re-run with the frame.
 
 ## Accepted
 
@@ -14,7 +14,7 @@ This is the server task list. The decision is ADR-011 in [`../Plan.md`](../Plan.
 | P2-2 | One boss entity. Its position **is** the hotspot. A new identity on each 1,200-tick jump. No other NPCs until a score is locked. |
 | P2-3 | Fiction order, in [`../ChristmasGame/GameIdeas.md`](../ChristmasGame/GameIdeas.md): Goblin King, Arakokra, Medusa, one interim, Santa/Krampus as a phase of the last period, not a second entity. |
 | P2-4 | Engagement range is **150** (enter radius). Kept-visible out to 155 does not grant a hit. Aimed casts are a direction; the server checks range. At most one cast per 10 ticks (0.5 s). No melee ring. |
-| P2-5 | Eight `flags` bits are free for the client. Bots discard them. The bit layout is a Dec 17 ADR, not code before that. |
+| P2-5 | Eight `flags` bits are free for the client. Bots discard them. Bit 0 is `Engaged` on `TICK_END` inside 150. `STATE` flags stay 0. ADR-013. |
 | P2-6 | Extension ceiling: ≤1 KB/tick extra on the **worst** observer, and only after the histograms. Steady state is a ~20-byte boss frame for observers within 150, plus rare personal events. Not 1 KB every tick. |
 | P2-7 | Per-tick boss state rides the unreliable tail of that tick's snapshot. Sparse personal results stay reliable, and only to the attacker, same as `RESULT`. |
 | P2-8 | Spawn stays uniform (Q7). Towns are later scenery. |
@@ -76,9 +76,9 @@ The bot on this ramp passed 9,500 and failed 10,000 (tick p95/p99 1,402/1,444, v
 
 ### Dec 17–18 — paper, then the smallest boss
 
-- [ ] ADR for `STATE` / `TICK_END` flag bits, and an opcode table `0xA0–0xAF` (cast, boss frame, personal event). No chat
-- [ ] Boss position is the hotspot position. Period index selects the arc entry. Spawn and despawn on the period boundary inside `World.Step`
-- [ ] Boss frame on the unreliable tail, only for observers within 150. Target ≤25 bytes/observer/tick. Same code path for bots
+- [x] ADR for `STATE` / `TICK_END` flag bits, and an opcode table `0xA0–0xAF` (cast, boss frame, personal event). No chat. ADR-013, 2026-12-14
+- [x] Boss position is the hotspot position. Period index selects the arc entry. Spawn and despawn on the period boundary inside `World.Step`
+- [x] Boss frame on the unreliable tail, only for observers within 150. Target ≤25 bytes/observer/tick. Same code path for bots. The frame is 11 bytes
 
 ### Dec 19–23 — thin loop on the existing canvas
 

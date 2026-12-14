@@ -182,7 +182,8 @@ function handle(op, r) {
       break;
     }
     default:
-      // Extension opcodes (≥ 0xA0) ignored until a game exists.
+      // ADR-013 extensions. This reader is one frame, so skipping the payload is safe.
+      // Drawing BOSS is the Dec 19 canvas task.
       break;
   }
 }
