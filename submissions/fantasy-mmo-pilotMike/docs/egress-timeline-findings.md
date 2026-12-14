@@ -35,7 +35,7 @@ Key files:
 | Batch buffers | `Transport/PortMessages.cs` `PortBatch` (A/B flip in `World`) |
 | Send | `Transport/EgressActor.cs`, `PortIo.Send*` |
 
-`PortCount = 16`, tick = 50 ms. `Parallel.For` is **over ports**, not sessions — ~N/16 sessions serialize per port per phase.
+`PortCount = 16`, tick = 50 ms. When this note was written, `Parallel.For` was over ports, so ~N/16 sessions serialized per port per phase. Interest later fans out across sessions (ADR-004 in `Plan.md`). Pack is still one chain per port.
 
 ## Timeline results (18-20-54)
 

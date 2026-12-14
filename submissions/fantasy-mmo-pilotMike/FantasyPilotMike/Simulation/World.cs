@@ -61,6 +61,14 @@ public sealed class World
     internal int[] DropStamp = new int[InitialCapacity];
     private readonly List<uint> _pendingDropIds = new(4);
     private readonly List<uint> _removedIds = new(4);
+    /// <summary>Next session to offer join slack. A full pass wraps to zero.</summary>
+    private int _headroomCursor;
+
+    /// <summary>
+    /// Stop reserving once this tick's interest wall is already the slow kind.
+    /// Settled interest p99 on the 11 500 band is about 22 ms. The join burst is about 40 ms.
+    /// </summary>
+    private const double JoinSlackMaxInterestMs = 28;
 
     // Hot SoA — index matches session slots. Struct bag: no container null check.
     internal HotSoA Soa = HotSoA.Create(InitialCapacity);
@@ -98,8 +106,9 @@ public sealed class World
         get
         {
             var n = 0;
-            foreach (var s in Sessions)
+            for (int i = 0; i < Sessions.Count; i++)
             {
+                var s = Sessions[i];
                 if (s.Phase == SessionPhase.Welcomed)
                     n++;
             }
@@ -158,16 +167,20 @@ public sealed class World
 
         if (Sessions.LeavingPlayer)
         {
-            foreach (var row in Sessions)
+            for (int i = 0; i < Sessions.Count; i++)
             {
+                var row = Sessions[i];
                 if (row.Phase != SessionPhase.Closing || row.PlayerId == 0)
                     continue;
                 StampDrop(row.PlayerId, gen);
             }
         }
 
-        foreach (var id in _pendingDropIds)
+        for (int i = 0; i < _pendingDropIds.Count; i++)
+        {
+            var id = _pendingDropIds[i];
             StampDrop(id, gen);
+        }
         _pendingDropIds.Clear();
         DropGeneration = gen;
     }
@@ -217,8 +230,9 @@ public sealed class World
     /// <summary>Test seam: refresh activity so long fixture setup does not hit the 5s timeout.</summary>
     internal void TouchAll(uint tick)
     {
-        foreach (var row in Sessions)
+        for (var i = 0; i < Sessions.Count; i++)
         {
+            var row = Sessions[i];
             if (row.Phase != SessionPhase.Closing)
                 row.LastActivityTick = tick;
         }
@@ -395,8 +409,9 @@ public sealed class World
 
     private void ApplyParkedLayers(SessionRow row, int slot)
     {
-        foreach (var layer in row.ParkedLayers)
+        for (int i = 0; i < row.ParkedLayers.Count; i++)
         {
+            var layer = row.ParkedLayers[i];
             if (layer == Soa.Layer[slot])
             {
                 Stats.TickCounts.LayerApplied++;
@@ -428,8 +443,9 @@ public sealed class World
 
     private void ApplyParkedUses(SessionRow row, uint tick)
     {
-        foreach (var payloadSeq in row.ParkedUses)
+        for (var i = 0; i < row.ParkedUses.Count; i++)
         {
+            var payloadSeq = row.ParkedUses[i];
             if (row.NextUseTick != 0 && tick < row.NextUseTick)
             {
                 Wire.AppendReject(row.PendingReply, Opcodes.Use, ProtocolConstants.RejectUseTooSoon);
@@ -527,8 +543,9 @@ public sealed class World
         if (Hotspot.Period == before)
             return;
 
-        foreach (var row in Sessions)
+        for (var i = 0; i < Sessions.Count; i++)
         {
+            var row = Sessions[i];
             if (row.Phase == SessionPhase.Welcomed)
                 row.NeedsHotspot = true;
         }
@@ -543,6 +560,7 @@ public sealed class World
             Packer.Packed[port] = batch;
         }
 
+        Packer.EncodeStateRecords(this);
         Packer.ApplyClaims(this);
 
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
@@ -554,47 +572,61 @@ public sealed class World
                 Packer.PortSlots[row.PortIndex].Add(i);
         }
 
+        var slots = Packer.InterestSlots;
+        slots.Clear();
+        for (var port = 0; port < ProtocolConstants.PortCount; port++)
+            slots.AddRange(Packer.PortSlots[port]);
+
         Packer.PrepareScratchStamps(this);
         var interestStart = Stopwatch.GetTimestamp();
         var hotR2 = ProtocolConstants.HotspotRadius * ProtocolConstants.HotspotRadius;
         var hotX = (float)Hotspot.X;
         var hotY = (float)Hotspot.Y;
-        Parallel.For(0, ProtocolConstants.PortCount, port =>
+        var workers = Packer.InterestWorkers;
+        var cursor = 0;
+        Parallel.For(0, workers.Length, worker =>
         {
-            var scratch = Packer.Scratch[port];
+            var scratch = workers[worker];
             scratch.Pairs = 0;
             scratch.Records = 0;
             scratch.BeginInterestProbe();
-            var slots = Packer.PortSlots[port];
-            foreach (var slot in slots)
+            while (true)
             {
-                var session = Sessions[slot];
-                var callStart = Stopwatch.GetTimestamp();
-                if ((tick & 3) == (session.PlayerId & 3))
+                var start = Interlocked.Add(ref cursor, SnapshotPacker.InterestChunk) - SnapshotPacker.InterestChunk;
+                if ((uint)start >= (uint)slots.Count)
+                    break;
+                var end = Math.Min(start + SnapshotPacker.InterestChunk, slots.Count);
+                for (var i = start; i < end; i++)
                 {
-                    _interest.BuildInterest(this, slot, session, scratch);
-                    scratch.FarTicks += Stopwatch.GetTimestamp() - callStart;
-                }
-                else
-                {
-                    _interest.BuildNearInterest(this, slot, session, scratch);
-                    scratch.NearTicks += Stopwatch.GetTimestamp() - callStart;
-                }
+                    var slot = slots[i];
+                    var session = Sessions[slot];
+                    var callStart = Stopwatch.GetTimestamp();
+                    if ((tick & 3) == (session.PlayerId & 3))
+                    {
+                        _interest.BuildInterest(this, slot, session, scratch);
+                        scratch.FarTicks += Stopwatch.GetTimestamp() - callStart;
+                    }
+                    else
+                    {
+                        _interest.BuildNearInterest(this, slot, session, scratch);
+                        scratch.NearTicks += Stopwatch.GetTimestamp() - callStart;
+                    }
 
-                var dx = Soa.X[slot] - hotX;
-                var dy = Soa.Y[slot] - hotY;
-                var stripe = (tick & 3) == (session.PlayerId & 3);
-                var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], Hotspot.X, Hotspot.Y);
-                scratch.NoteVisible(
-                    dx * dx + dy * dy <= hotR2,
-                    engaged,
-                    session.Visible.Count,
-                    session.StateNearCount,
-                    tick,
-                    stripe);
-                if (session.StateCount > scratch.StateMax)
-                    scratch.StateMax = session.StateCount;
-                scratch.Records += session.StateCount;
+                    var dx = Soa.X[slot] - hotX;
+                    var dy = Soa.Y[slot] - hotY;
+                    var stripe = (tick & 3) == (session.PlayerId & 3);
+                    var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], Hotspot.X, Hotspot.Y);
+                    scratch.NoteVisible(
+                        dx * dx + dy * dy <= hotR2,
+                        engaged,
+                        session.Visible.Count,
+                        session.StateNearCount,
+                        tick,
+                        stripe);
+                    if (session.StateCount > scratch.StateMax)
+                        scratch.StateMax = session.StateCount;
+                    scratch.Records += session.StateCount;
+                }
             }
         });
 
@@ -602,10 +634,10 @@ public sealed class World
 
         var pairs = 0;
         var records = 0;
-        for (var port = 0; port < ProtocolConstants.PortCount; port++)
+        for (var worker = 0; worker < workers.Length; worker++)
         {
-            pairs += Packer.Scratch[port].Pairs;
-            records += Packer.Scratch[port].Records;
+            pairs += workers[worker].Pairs;
+            records += workers[worker].Records;
         }
 
         Stats.VisiblePairs = pairs;
@@ -616,14 +648,16 @@ public sealed class World
         Parallel.For(0, ProtocolConstants.PortCount, port =>
         {
             var scratch = Packer.Scratch[port];
+            scratch.BeginInterestProbe();
             scratch.Counts = default;
             scratch.MaxNseg = 0;
             scratch.MaxReliable = 0;
             scratch.BeginPackProbe();
             var batch = Packer.Packed[port];
             var slots = Packer.PortSlots[port];
-            foreach (var slot in slots)
+            for (int si = 0; si < slots.Count; si++)
             {
+                var slot = slots[si];
                 var session = Sessions[slot];
                 var before = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes;
                 Packer.PackSession(this, batch, slot, session, tick, scratch);
@@ -663,8 +697,9 @@ public sealed class World
         // was not told to drop (closed during pack) are repaired on the next tick.
         _removedIds.Clear();
         Sessions.RemoveClosing(Soa, Packer.ReturnOutbound, _removedIds);
-        foreach (var id in _removedIds)
+        for (var i = 0; i < _removedIds.Count; i++)
         {
+            var id = _removedIds[i];
             if (!IsDropped(id))
                 _pendingDropIds.Add(id);
         }
@@ -673,9 +708,55 @@ public sealed class World
         Stats.GridTicks = gridTicks;
         Stats.InterestTicks = packStart - interestStart;
         Stats.PackTicks = Stopwatch.GetTimestamp() - packStart;
+        for (var worker = 0; worker < workers.Length; worker++)
+            Stats.AbsorbProbe(workers[worker]);
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
             Stats.AbsorbProbe(Packer.Scratch[port]);
+
+        // The cohort's first dense second doubles crowded visible lists and state arrays
+        // together. Pay one join of slack on ticks that still have interest budget, so
+        // that second copies into room it already has.
+        var interestMs = Stats.InterestTicks * 1000.0 / Stopwatch.Frequency;
+        if (interestMs < JoinSlackMaxInterestMs)
+            ReserveJoinSlack();
         return Packer.Packed;
+    }
+
+    /// <summary>
+    /// Grow visible buffers that are within one join of their capacity, up to
+    /// <see cref="SessionRow.JoinSlackBudgetBytes"/> of new arrays. Both swapped
+    /// lists and the state-id array share the larger count, because the next tick
+    /// writes into the scratch list and a stripe emits the whole set.
+    /// </summary>
+    private void ReserveJoinSlack()
+    {
+        var n = Sessions.Count;
+        if (n == 0)
+            return;
+
+        var budget = SessionRow.JoinSlackBudgetBytes;
+        var start = _headroomCursor;
+        if ((uint)start >= (uint)n)
+            start = 0;
+        for (var k = 0; k < n; k++)
+        {
+            var index = start + k;
+            if (index >= n)
+                index -= n;
+            var row = Sessions[index];
+            if (row.Phase != SessionPhase.Welcomed)
+                continue;
+            var count = Math.Max(row.Visible.Count, row.VisibleScratch.Count);
+            if (!SessionRow.TryReserve(row.Visible, count, ref budget)
+                || !SessionRow.TryReserve(row.VisibleScratch, count, ref budget)
+                || !SessionRow.TryReserveState(ref row.StateIds, count, ref budget))
+            {
+                _headroomCursor = index;
+                return;
+            }
+        }
+
+        _headroomCursor = 0;
     }
 
 
@@ -684,8 +765,9 @@ public sealed class World
     /// </summary>
     internal void AckAllForBench(uint tick)
     {
-        foreach (var row in Sessions)
+        for (var i = 0; i < Sessions.Count; i++)
         {
+            var row = Sessions[i];
             row.PeerAck = row.SendNext;
             _reliable.TrimAcked(this, row, tick);
         }
@@ -698,8 +780,9 @@ public sealed class World
     internal void TriggerHotspotJumpForBench()
     {
         Hotspot.Seek(Hotspot.Period + 1);
-        foreach (var row in Sessions)
+        for (var i = 0; i < Sessions.Count; i++)
         {
+            var row = Sessions[i];
             if (row.Phase == SessionPhase.Welcomed)
                 row.NeedsHotspot = true;
         }

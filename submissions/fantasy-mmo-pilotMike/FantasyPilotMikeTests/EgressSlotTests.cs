@@ -185,6 +185,44 @@ public sealed class EgressSlotTests
         }
     }
 
+    [Test]
+    public void ClaimedStripe_IsOmittedOnTheNextNearTick()
+    {
+        var ctx = new WorldTestContext();
+        uint tick = 0;
+        ctx.Connect(1);
+        ctx.Connect(2);
+        ctx.Step(tick++);
+        ctx.GameHello(1, "Ada");
+        ctx.GameHello(2, "Bob");
+        ctx.Step(tick++);
+        Assert.That(ctx.World.TryGetSession(1, out var observer), Is.True);
+        var observerId = observer.PlayerId;
+
+        Assert.That(ctx.World.TrySetPosition(1, 5000f, 5000f), Is.True);
+        Assert.That(ctx.World.TrySetPosition(2, 5100f, 5000f), Is.True);
+        var farId = PlayerId(ctx, 2);
+        while ((tick & 3) != (observerId & 3))
+            ctx.Step(tick++);
+
+        var stripe = ctx.Step(tick++);
+        var stripeBatch = stripe[0];
+        Assert.That(StateIds(FramesFor(stripe, 1)), Does.Contain(farId));
+        Assert.That(stripeBatch.Publish(), Is.True);
+        Assert.That(stripeBatch.TryTake(), Is.True);
+
+        while ((tick & 3) == (observerId & 3))
+            ctx.Step(tick++);
+        var near = ctx.Step(tick);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(StateIds(FramesFor(near, 1)), Does.Not.Contain(farId));
+            Assert.That(FramesFor(near, 1).Any(f => f.Opcode == Opcodes.Leave), Is.False);
+            Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
+            Assert.That(visible, Does.Contain(farId));
+        }
+    }
+
     private static uint PlayerId(WorldTestContext ctx, uint sessionId)
     {
         Assert.That(ctx.World.TryGetSession(sessionId, out var snap), Is.True);

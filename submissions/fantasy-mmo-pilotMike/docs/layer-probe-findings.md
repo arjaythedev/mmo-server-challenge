@@ -103,7 +103,7 @@ Done after the reliable-lane experiment, as a scale pass rather than a fix for t
 
 - Reliable bodies are power-of-two buckets. A rent pops the last buffer of that class. The old free list removed from the middle.
 - Each session swaps its own two visible-id lists. The shared swap was reallocating every tick on the settled disc (~400 KB/step).
-- Interest and pack run with `Parallel.For` over the 16 ports. The 5k disc step fell from about 42 ms to about 10 ms. Pair counts did not change.
+- Interest and pack ran with `Parallel.For` over the 16 ports. The 5k disc step fell from about 42 ms to about 10 ms. Pair counts did not change. Interest has since moved to a per-session fan-out (`Plan.md` ADR-004). Pack is still one chain per port.
 - `recvfrom` / `sendto` dominate a Debug timeline when the tick is mostly asleep. That is the socket path on macOS (`sendmmsg` is the Linux path). It was not the 5k step.
 
 ## Reproduce

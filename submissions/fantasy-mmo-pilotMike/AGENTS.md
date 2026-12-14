@@ -50,6 +50,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 | `ChristmasGame/docs/CharacterIdeas.md` | Unreviewed Kagi draft. Do not implement from it |
 | `web/` | Browser client (bridge serves it). `protocol.js` generated |
 | `tools/GenProtocolJs/` | Regen `web/protocol.js` from server constants |
+| `tools/ticklog.py` | Median and climb summary of a `tick stats` server log. Use this instead of a one-off regex |
 
 `World.Step` calls methods and returns batches. It does not `Tell`. Do not add an `Actors/` folder for the world.
 
@@ -80,6 +81,8 @@ dotnet run --project tools/GenProtocolJs
 ADR-013 is the boss frame. The catalog and the client may be edited on paper in parallel. History of M0–M7 is `Plan.md` §9. Do not reopen the M6.3 `LEAVE` abort or the M7 scripts unless a Linux check fails.
 
 **Last local score.** M6.5, macOS, 2026-12-12: **3500**, tie-break 22,197 bytes/player/s. That figure is a mean, not the hotspot observer. 4000 failed on send (p99 about 236 ms, interest p99 about 13 ms), not on the 100 KB cap. Do not regress 3500. Ramp detail is `Plan.md` §9 and `results/m6.5-egress-slot-ramp.json`. The 2026-12-14 re-run with the boss frame, `--start 2500 --step 500 --max 4000`, scored **3500**, tie-break 26,745 bytes/player/s, and failed 4000. A cold start at 3000 earlier that day scored 0 and does not replace this. Detail is `docs/phase-2.md`.
+
+**Scale (this laptop, not an official score):** interest fans out across sessions, one scratch per core, chunks of 64 (`Plan.md` ADR-004). Pack stays one body per port. Full ramp, seed 42, powersave: **13 000**. 14 000 fails. The working note is `PerformancePlan.md`. Read a ramp's `tick stats` lines with `python3 tools/ticklog.py`. Do not match those lines with a new regular expression.
 
 ### Server — now through 2026-12-16
 
