@@ -35,11 +35,12 @@ const readBufSize = 2048
 
 // sendQueueDepth is the per-socket writer backlog. Players are spread over 16
 // sockets and each sends roughly 1.5 to 3 datagrams per tick at 20,000, so one
-// tick queues about 2,000 to 3,700 datagrams per socket. 8,192 covers a
-// two-tick writer stall, and sendOut evicts the oldest entry when a longer
-// stall fills the queue. If every queue is full the datagrams held are at most
-// depth * DgramMax per socket, about 180 MB across 16 sockets.
-const sendQueueDepth = 8192
+// tick queues about 2,000 to 3,700 datagrams per socket. 2,048 caps the
+// per-socket backlog near a tick or two of that burst. On overflow sendOut
+// evicts the oldest STATE-only datagram first so TICK_END datagrams survive a
+// writer stall. If every queue is full the datagrams held are at most depth *
+// DgramMax per socket, about 44 MB across 16 sockets.
+const sendQueueDepth = 2048
 
 // Config configures a Server. New binds Port through Port+Ports-1 on Host.
 type Config struct {
@@ -116,8 +117,10 @@ type Server struct {
 
 	// pool recycles DATA datagrams between the send fan-out and the socket
 	// writer. Buffers are capped at DgramMax and owned by the writer until it
-	// returns them.
-	pool sync.Pool
+	// returns them. poolHook, when set by tests, observes every buffer return
+	// instead of putting it into pool.
+	pool     sync.Pool
+	poolHook func(*dgramBuf)
 }
 
 // socket owns one bound UDP socket, its writer queue and its reader state.
@@ -127,6 +130,13 @@ type socket struct {
 	pc        *ipv4.PacketConn
 	out       chan outbound
 	highWater atomic.Int64
+
+	// outMu serializes sendOut producers so overflow eviction picks a victim
+	// and rebuilds the channel FIFO without racing another producer. The
+	// writer only drains out, so it never needs this lock. spare is the
+	// per-socket staging scratch reused by sendOut on overflow.
+	outMu sync.Mutex
+	spare []outbound
 
 	// sessions is the stable per-socket order used by EndTick. It is guarded
 	// by Server.mu; removed sessions leave a nil slot so the survivors keep
@@ -145,10 +155,13 @@ type socket struct {
 }
 
 type outbound struct {
-	addr *net.UDPAddr
-	data []byte
-	ref  *dgramBuf // non-nil when data came from Server.pool
-	at   int64     // enqueue time in Unix nanoseconds; zero means stamp on send
+	addr       *net.UDPAddr
+	data       []byte
+	ref        *dgramBuf // non-nil when data came from Server.pool
+	at         int64     // enqueue time in Unix nanoseconds; zero means stamp on send
+	tick       uint32    // tick number for staged tick datagrams
+	hasState   bool      // tick datagram carries an unreliable STATE frame
+	hasTickEnd bool      // tick datagram carries an unreliable TICK_END frame
 }
 
 // dgramBuf is the pooled unit. Storing a pointer instead of a []byte keeps
@@ -428,11 +441,21 @@ func (s *Server) writeBatch(sock *socket, pkts []outbound) {
 	}
 }
 
+// putBuf resets a pooled buffer and returns it to the server pool, or to the
+// test hook when one is installed.
+func (s *Server) putBuf(ref *dgramBuf, data []byte) {
+	ref.b = data[:0]
+	if s.poolHook != nil {
+		s.poolHook(ref)
+		return
+	}
+	s.pool.Put(ref)
+}
+
 // release returns a pooled datagram buffer to the server pool.
 func (s *Server) release(p outbound) {
 	if p.ref != nil {
-		p.ref.b = p.data[:0]
-		s.pool.Put(p.ref)
+		s.putBuf(p.ref, p.data)
 	}
 }
 
@@ -734,12 +757,12 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 			continue
 		}
 		if !curActive {
-			cur = s.newTickSegment(sess)
+			cur = s.newTickSegment(sess, tick)
 			curActive = true
 		}
 		if len(cur.data)-proto.DataHdr+enc > maxPayload {
 			out = append(out, cur)
-			cur = s.newTickSegment(sess)
+			cur = s.newTickSegment(sess, tick)
 		}
 		seq := sess.nextSeq
 		sess.nextSeq++
@@ -770,12 +793,12 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 			continue
 		}
 		if !curActive {
-			cur = s.newTickSegment(sess)
+			cur = s.newTickSegment(sess, tick)
 			curActive = true
 		}
 		if len(cur.data)-proto.DataHdr+enc > maxPayload {
 			out = append(out, cur)
-			cur = s.newTickSegment(sess)
+			cur = s.newTickSegment(sess, tick)
 		}
 		seq := sess.nextSeq
 		sess.nextSeq++
@@ -810,10 +833,11 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 					curActive = false
 				}
 				if !curActive {
-					cur = s.newTickSegment(sess)
+					cur = s.newTickSegment(sess, tick)
 					curActive = true
 				}
 				cur.data = append(cur.data, chunk...)
+				tagUnreliableChunk(&cur, chunk)
 			}
 			p = e
 			start = p
@@ -828,10 +852,11 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 				curActive = false
 			}
 			if !curActive {
-				cur = s.newTickSegment(sess)
+				cur = s.newTickSegment(sess, tick)
 				curActive = true
 			}
 			cur.data = append(cur.data, chunk...)
+			tagUnreliableChunk(&cur, chunk)
 			start = end
 			continue
 		}
@@ -846,10 +871,11 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 			curActive = false
 		}
 		if !curActive {
-			cur = s.newTickSegment(sess)
+			cur = s.newTickSegment(sess, tick)
 			curActive = true
 		}
 		cur.data = append(cur.data, chunk...)
+		tagUnreliableChunk(&cur, chunk)
 	}
 	if curActive {
 		out = append(out, cur)
@@ -862,7 +888,7 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 			sess.mu.Unlock()
 			return false
 		}
-		out = append(out, s.newTickSegment(sess))
+		out = append(out, s.newTickSegment(sess, tick))
 	}
 	if len(out) > 255 {
 		for i := 255; i < len(out); i++ {
@@ -888,7 +914,7 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 
 // newTickSegment acquires one pooled datagram with its DATA header space
 // reserved and the per-segment reliable count cleared.
-func (s *Server) newTickSegment(sess *session) outbound {
+func (s *Server) newTickSegment(sess *session, tick uint32) outbound {
 	var buf []byte
 	var ref *dgramBuf
 	if sess.sock != nil && sess.sock.server != nil {
@@ -899,7 +925,25 @@ func (s *Server) newTickSegment(sess *session) outbound {
 	}
 	buf = buf[:proto.DataHdr]
 	buf[proto.DataHdr-2], buf[proto.DataHdr-1] = 0, 0
-	return outbound{addr: sess.addr, data: buf, ref: ref}
+	return outbound{addr: sess.addr, data: buf, ref: ref, tick: tick}
+}
+
+// tagUnreliableChunk marks a staged segment with the unreliable frames in
+// chunk, which is a run of complete frames appended to that segment.
+func tagUnreliableChunk(o *outbound, chunk []byte) {
+	for p := 0; p+2 <= len(chunk); {
+		n := int(binary.LittleEndian.Uint16(chunk[p:]))
+		if n == 0 || p+2+n > len(chunk) {
+			break
+		}
+		switch chunk[p+2] {
+		case proto.SState:
+			o.hasState = true
+		case proto.STickEnd:
+			o.hasTickEnd = true
+		}
+		p += 2 + n
+	}
 }
 
 // CloseSession closes a session, optionally sending BYE first. The Handler.Left
@@ -1221,11 +1265,12 @@ func (s *socket) send(addr *net.UDPAddr, data []byte) {
 }
 
 // sendOut enqueues a datagram for the socket writer. It never blocks. When the
-// queue is full it discards the oldest queued datagram to make room for the
-// new one: the newest datagram carries the freshest snapshot and, for tick
-// traffic, the one that closes it, while the oldest is already superseded by
-// the next snapshot. Reliable traffic dropped here is retransmitted. A dropped
-// pooled buffer returns to the pool at once.
+// queue is full it evicts one queued datagram to make room, preferring the
+// oldest STATE-only datagram, then the oldest datagram without TICK_END, and
+// only then the oldest datagram when every entry closes a tick. Surviving
+// entries keep their FIFO order and the new datagram goes at the tail. Reliable
+// traffic dropped here is retransmitted, and a dropped pooled buffer returns
+// to the pool at once.
 func (s *socket) sendOut(d outbound) {
 	if s == nil || len(d.data) == 0 {
 		return
@@ -1233,28 +1278,86 @@ func (s *socket) sendOut(d outbound) {
 	if d.at == 0 {
 		d.at = time.Now().UnixNano()
 	}
-	select {
-	case s.out <- d:
-		s.raiseHighWater()
-		return
-	default:
-	}
-	// Full. Evict the head; the writer may have drained an entry between the
-	// failed send and this receive, in which case there is nothing to drop.
-	select {
-	case old := <-s.out:
-		s.dropOutbound(old, obs.CounterQueueEvictions)
-	default:
-	}
-	select {
-	case s.out <- d:
-		s.raiseHighWater()
-		return
-	default:
-		// Another producer took the slot. Drop the newest rather than evicting
-		// a second datagram.
+	s.outMu.Lock()
+	if cap(s.out) == 0 {
+		s.outMu.Unlock()
 		s.dropOutbound(d, obs.CounterSendDrops)
+		return
 	}
+	if len(s.out) < cap(s.out) {
+		// Only the writer drains out, so the free slot cannot disappear while
+		// we hold outMu.
+		s.out <- d
+		s.outMu.Unlock()
+		s.raiseHighWater()
+		return
+	}
+
+	// Full. Drain the channel into reusable scratch under outMu so producers
+	// cannot interleave and survivors can be re-enqueued in order. A writer
+	// draining concurrently only frees slots, which is handled as no eviction.
+	if cap(s.spare) < cap(s.out) {
+		s.spare = make([]outbound, 0, cap(s.out))
+	}
+	spare := s.spare[:0]
+drain:
+	for {
+		select {
+		case old := <-s.out:
+			spare = append(spare, old)
+		default:
+			break drain
+		}
+	}
+	if len(spare) < cap(s.out) {
+		for _, old := range spare {
+			s.out <- old
+		}
+		s.out <- d
+		clear(spare)
+		s.spare = spare[:0]
+		s.outMu.Unlock()
+		s.raiseHighWater()
+		return
+	}
+
+	victim, stateDrop := 0, false
+	found := -1
+	for i := range spare {
+		if spare[i].hasState && !spare[i].hasTickEnd {
+			found = i
+			stateDrop = true
+			break
+		}
+	}
+	if found < 0 {
+		for i := range spare {
+			if !spare[i].hasTickEnd {
+				found = i
+				break
+			}
+		}
+	}
+	if found >= 0 {
+		victim = found
+	}
+	dropped := spare[victim]
+	for i := range spare {
+		if i == victim {
+			continue
+		}
+		s.out <- spare[i]
+	}
+	s.out <- d
+	clear(spare)
+	s.spare = spare[:0]
+	s.outMu.Unlock()
+
+	s.dropOutbound(dropped, obs.CounterQueueEvictions)
+	if stateDrop && s.server != nil {
+		s.server.obs.Add(obs.CounterStateDrops, 1)
+	}
+	s.raiseHighWater()
 }
 
 // raiseHighWater records the queue length seen after a successful enqueue.
@@ -1277,7 +1380,6 @@ func (s *socket) dropOutbound(d outbound, reason obs.Counter) {
 	}
 	s.server.obs.Add(reason, 1)
 	if d.ref != nil {
-		d.ref.b = d.data[:0]
-		s.server.pool.Put(d.ref)
+		s.server.putBuf(d.ref, d.data)
 	}
 }

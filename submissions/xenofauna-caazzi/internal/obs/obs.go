@@ -73,6 +73,7 @@ const (
 	CounterCodexFrames
 	CounterCatchupTicks
 	CounterResyncs
+	CounterStateDrops
 	NumCounters
 )
 

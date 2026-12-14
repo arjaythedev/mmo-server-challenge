@@ -13,6 +13,8 @@ func TestDumpJSON(t *testing.T) {
 	r.SetGauge(GaugeSessions, 6)
 	r.Add(CounterMoves, 7)
 	r.Add(CounterLateTicks, 1)
+	r.Add(CounterQueueEvictions, 3)
+	r.Add(CounterStateDrops, 2)
 	r.BeginTick(time.Now())
 	r.Mark(PhaseMovement)
 	r.Mark(PhaseSnapshot)
@@ -65,9 +67,13 @@ func TestDumpJSON(t *testing.T) {
 	if counters["moves"] != 7 || counters["late_ticks"] != 1 || counters["ticks"] != 1 {
 		t.Errorf("counters = %v", counters)
 	}
+	if counters["send_queue_evictions"] != 3 || counters["state_drops"] != 2 {
+		t.Errorf("queue/state drops = %v, want 3/2", counters)
+	}
 	for _, key := range []string{
 		"input_drops", "game_hellos", "scans",
 		"scan_cards", "game_acks", "beacon_frames", "codex_frames",
+		"send_queue_evictions", "state_drops",
 	} {
 		if _, ok := counters[key]; !ok {
 			t.Errorf("counters missing %q", key)

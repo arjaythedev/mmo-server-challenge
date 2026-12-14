@@ -141,6 +141,7 @@ type windowView struct {
 	CPUCores       float64             `json:"cpu_cores"`
 	InputDrops     uint64              `json:"input_drops"`
 	QueueDrops     uint64              `json:"queue_evictions"`
+	StateDrops     uint64              `json:"state_drops"`
 	SendDrops      uint64              `json:"send_drops"`
 	WouldBlock     uint64              `json:"would_block"`
 }
@@ -185,6 +186,7 @@ type heartbeatView struct {
 	BacklogBytes        int64               `json:"backlog_bytes"`
 	OldestMS            int64               `json:"oldest_ms"`
 	QueueEvictions      uint64              `json:"queue_evictions"`
+	StateDrops          uint64              `json:"state_drops"`
 	SendDrops           uint64              `json:"send_drops"`
 	InputDrops          uint64              `json:"input_drops"`
 	WouldBlock          uint64              `json:"would_block"`
@@ -251,6 +253,7 @@ func (r *Recorder) heartbeatLine(s Snapshot, prev *Snapshot, seconds float64) []
 			CPUCores:       math.Round(cores*100) / 100,
 			InputDrops:     s.Counters[CounterInputDrops] - prev.Counters[CounterInputDrops],
 			QueueDrops:     s.Counters[CounterQueueEvictions] - prev.Counters[CounterQueueEvictions],
+			StateDrops:     s.Counters[CounterStateDrops] - prev.Counters[CounterStateDrops],
 			SendDrops:      s.Counters[CounterSendDrops] - prev.Counters[CounterSendDrops],
 			WouldBlock:     s.Counters[CounterWouldBlock] - prev.Counters[CounterWouldBlock],
 		}
@@ -299,6 +302,7 @@ func (r *Recorder) heartbeatLine(s Snapshot, prev *Snapshot, seconds float64) []
 		BacklogBytes:        s.Gauges[GaugeReliableBacklogBytes],
 		OldestMS:            s.Gauges[GaugeReliableOldestMs],
 		QueueEvictions:      s.Counters[CounterQueueEvictions],
+		StateDrops:          s.Counters[CounterStateDrops],
 		SendDrops:           s.Counters[CounterSendDrops],
 		InputDrops:          s.Counters[CounterInputDrops],
 		WouldBlock:          s.Counters[CounterWouldBlock],

@@ -39,6 +39,7 @@ func TestRunHeartbeat(t *testing.T) {
 			"gomaxprocs", "send_lock_wait_us", "send_pack_us",
 			"schedule_us", "schedule_wait_us", "queue_age_us",
 			"catchup_total", "resync_total", "send_queue_high_water",
+			"queue_evictions", "state_drops",
 			"reliable_resends", "interval_p95_us", "lateness_us", "slow_total",
 			"start_lag_us", "process_cpu_seconds",
 		} {
@@ -56,6 +57,7 @@ func TestRunHeartbeat(t *testing.T) {
 				"seconds", "ticks", "rate_hz", "tick_us", "phases", "interval_us",
 				"lateness_us", "start_lag_us", "schedule_us", "schedule_wait_us",
 				"queue_age_us", "queue_high_water", "catchup", "resyncs", "slow",
+				"queue_evictions", "state_drops",
 				"gc_cycles", "cpu_cores", "would_block",
 			} {
 				if _, ok := win[key]; !ok {
@@ -92,5 +94,35 @@ func TestRunHeartbeatDisabled(t *testing.T) {
 	stop()
 	if buf.Len() != 0 {
 		t.Fatalf("no-op heartbeat wrote %q", buf.String())
+	}
+}
+
+// TestHeartbeatStateDropsWindow checks that state_drops is reported next to
+// queue_evictions both cumulatively and as the delta since the previous sample.
+func TestHeartbeatStateDropsWindow(t *testing.T) {
+	r := New(true)
+	var prev, cur Snapshot
+	prev.Counters[CounterQueueEvictions] = 3
+	prev.Counters[CounterStateDrops] = 2
+	cur.Counters[CounterQueueEvictions] = 5
+	cur.Counters[CounterStateDrops] = 7
+
+	line := r.heartbeatLine(cur, &prev, 1)
+	var v struct {
+		QueueEvictions uint64 `json:"queue_evictions"`
+		StateDrops     uint64 `json:"state_drops"`
+		Window         struct {
+			QueueEvictions uint64 `json:"queue_evictions"`
+			StateDrops     uint64 `json:"state_drops"`
+		} `json:"window"`
+	}
+	if err := json.Unmarshal(line, &v); err != nil {
+		t.Fatalf("heartbeat line is not JSON: %v", err)
+	}
+	if v.QueueEvictions != 5 || v.StateDrops != 7 {
+		t.Errorf("heartbeat totals = queue %d state %d, want 5/7", v.QueueEvictions, v.StateDrops)
+	}
+	if v.Window.QueueEvictions != 2 || v.Window.StateDrops != 5 {
+		t.Errorf("heartbeat window = queue %d state %d, want 2/5", v.Window.QueueEvictions, v.Window.StateDrops)
 	}
 }

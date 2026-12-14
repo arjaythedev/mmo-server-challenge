@@ -1,6 +1,7 @@
 package net
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -142,5 +143,291 @@ func TestSendQueueStallKeepsNewestTick(t *testing.T) {
 	}
 	if got := counters[obs.CounterSendDrops]; got != 0 {
 		t.Errorf("send drops = %d, want 0", got)
+	}
+}
+
+func newQueueTestSocket(depth int) (*Server, *socket) {
+	s := newTestServer(nil)
+	s.obs = obs.New(true)
+	return s, &socket{server: s, out: make(chan outbound, depth)}
+}
+
+func drainLabels(t *testing.T, sock *socket, want []byte) {
+	t.Helper()
+	if got := len(sock.out); got != len(want) {
+		t.Fatalf("queue holds %d datagrams, want %d", got, len(want))
+	}
+	for i, w := range want {
+		d := <-sock.out
+		if len(d.data) != 1 || d.data[0] != w {
+			t.Fatalf("entry %d = %v, want %d", i, d.data, w)
+		}
+	}
+}
+
+// TestSendQueueEvictsOldestStateOnly checks that overflow prefers the oldest
+// STATE-only tick datagram over older non-tick traffic and newer STATE or
+// TICK_END datagrams, preserving FIFO order for the survivors.
+func TestSendQueueEvictsOldestStateOnly(t *testing.T) {
+	s, sock := newQueueTestSocket(5)
+	seed := []outbound{
+		{data: []byte{1}},                          // older non-tick traffic
+		{data: []byte{2}, tick: 1, hasState: true}, // oldest STATE-only
+		{data: []byte{3}, tick: 1, hasState: true, hasTickEnd: true},
+		{data: []byte{4}, tick: 2, hasState: true}, // newer STATE-only
+		{data: []byte{5}, tick: 2, hasState: true, hasTickEnd: true},
+	}
+	for _, d := range seed {
+		sock.sendOut(d)
+	}
+	sock.sendOut(outbound{data: []byte{6}, tick: 3, hasState: true, hasTickEnd: true})
+
+	drainLabels(t, sock, []byte{1, 3, 4, 5, 6})
+	counters := published(s)
+	if got := counters[obs.CounterQueueEvictions]; got != 1 {
+		t.Errorf("queue evictions = %d, want 1", got)
+	}
+	if got := counters[obs.CounterStateDrops]; got != 1 {
+		t.Errorf("state drops = %d, want 1", got)
+	}
+	if got := counters[obs.CounterSendDrops]; got != 0 {
+		t.Errorf("send drops = %d, want 0", got)
+	}
+}
+
+// TestSendQueueEvictsNonTickBeforeTickEnd checks the second priority tier:
+// without a STATE-only victim, the oldest datagram lacking TICK_END is evicted
+// before any TICK_END, even if the TICK_END is older. When every entry carries
+// TICK_END, the oldest is evicted as the last resort.
+func TestSendQueueEvictsNonTickBeforeTickEnd(t *testing.T) {
+	t.Run("non-tick before tick-end", func(t *testing.T) {
+		s, sock := newQueueTestSocket(4)
+		for _, d := range []outbound{
+			{data: []byte{1}, tick: 1, hasState: true, hasTickEnd: true},
+			{data: []byte{2}}, // oldest droppable, no TICK_END
+			{data: []byte{3}, tick: 1, hasState: true, hasTickEnd: true},
+			{data: []byte{4}, tick: 2, hasState: true, hasTickEnd: true},
+		} {
+			sock.sendOut(d)
+		}
+		sock.sendOut(outbound{data: []byte{5}, tick: 3, hasState: true, hasTickEnd: true})
+
+		drainLabels(t, sock, []byte{1, 3, 4, 5})
+		counters := published(s)
+		if got := counters[obs.CounterQueueEvictions]; got != 1 {
+			t.Errorf("queue evictions = %d, want 1", got)
+		}
+		if got := counters[obs.CounterStateDrops]; got != 0 {
+			t.Errorf("state drops = %d, want 0", got)
+		}
+	})
+
+	t.Run("all tick-end last resort", func(t *testing.T) {
+		s, sock := newQueueTestSocket(3)
+		for i := byte(1); i <= 3; i++ {
+			sock.sendOut(outbound{data: []byte{i}, tick: uint32(i), hasState: true, hasTickEnd: true})
+		}
+		sock.sendOut(outbound{data: []byte{4}, tick: 4, hasState: true, hasTickEnd: true})
+
+		drainLabels(t, sock, []byte{2, 3, 4})
+		counters := published(s)
+		if got := counters[obs.CounterQueueEvictions]; got != 1 {
+			t.Errorf("queue evictions = %d, want 1", got)
+		}
+		if got := counters[obs.CounterStateDrops]; got != 0 {
+			t.Errorf("state drops = %d, want 0", got)
+		}
+	})
+}
+
+// TestSendQueueEvictedBufferReturnedOnce checks that a state-priority eviction
+// returns only the victim's pooled buffer, keeps survivor references intact,
+// and never double-releases a buffer to the pool.
+func TestSendQueueEvictedBufferReturnedOnce(t *testing.T) {
+	s := newTestServer(nil)
+	s.obs = obs.New(true)
+	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
+	var returned []*dgramBuf
+	s.poolHook = func(ref *dgramBuf) { returned = append(returned, ref) }
+	sock := &socket{server: s, out: make(chan outbound, 4)}
+
+	refs := make([]*dgramBuf, 5)
+	mk := func(i int, state, tickEnd bool) outbound {
+		ref := s.pool.Get().(*dgramBuf)
+		ref.b = append(ref.b[:0], byte(i))
+		refs[i] = ref
+		return outbound{data: ref.b, ref: ref, tick: uint32(i + 1), hasState: state, hasTickEnd: tickEnd}
+	}
+	sock.sendOut(mk(0, false, false))
+	sock.sendOut(mk(1, true, false)) // state-priority victim
+	sock.sendOut(mk(2, true, true))
+	sock.sendOut(mk(3, true, true))
+	sock.sendOut(mk(4, true, false)) // new datagram evicts refs[1]
+
+	if len(refs[1].b) != 0 {
+		t.Fatalf("evicted buffer retains len %d, want reset", len(refs[1].b))
+	}
+	if len(returned) != 1 || returned[0] != refs[1] {
+		t.Fatalf("returned buffers = %v, want only the evicted victim %p", returned, refs[1])
+	}
+
+	survivors := []byte{0, 2, 3, 4}
+	if got := len(sock.out); got != len(survivors) {
+		t.Fatalf("queue holds %d datagrams, want %d", got, len(survivors))
+	}
+	for _, label := range survivors {
+		d := <-sock.out
+		if len(d.data) != 1 || d.data[0] != label || d.ref != refs[label] {
+			t.Fatalf("survivor = %v ref=%p, want label %d ref %p", d.data, d.ref, label, refs[label])
+		}
+		s.release(d)
+	}
+
+	if len(returned) != 1+len(survivors) {
+		t.Fatalf("returned %d buffers, want %d (one eviction plus survivors)", len(returned), 1+len(survivors))
+	}
+	seen := make(map[*dgramBuf]bool, len(returned))
+	for _, ref := range returned {
+		if seen[ref] {
+			t.Fatalf("buffer %p released twice", ref)
+		}
+		seen[ref] = true
+	}
+	for _, ref := range refs {
+		if !seen[ref] {
+			t.Fatalf("buffer %p was never returned", ref)
+		}
+	}
+}
+
+// TestSendOutConcurrentWriter exercises overflow eviction while a writer drains
+// the queue, checking the full-queue rebuild stays race-free and non-blocking.
+func TestSendOutConcurrentWriter(t *testing.T) {
+	s := newTestServer(nil)
+	s.obs = obs.New(true)
+	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
+	sock := &socket{server: s, out: make(chan outbound, 8)}
+
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-done:
+				for len(sock.out) > 0 {
+					s.release(<-sock.out)
+				}
+				return
+			case d := <-sock.out:
+				s.release(d)
+			}
+		}
+	}()
+	for i := 0; i < 2000; i++ {
+		ref := s.pool.Get().(*dgramBuf)
+		ref.b = append(ref.b[:0], byte(i))
+		sock.sendOut(outbound{
+			data:       ref.b,
+			ref:        ref,
+			tick:       uint32(i),
+			hasState:   i%2 == 0,
+			hasTickEnd: i%3 == 0,
+		})
+	}
+	close(done)
+	wg.Wait()
+	for len(sock.out) > 0 {
+		s.release(<-sock.out)
+	}
+}
+
+// TestSendTickTagsSegments checks that staged tick datagrams carry the tick
+// number and flags derived from the unreliable frames actually emitted in each
+// segment, including reliable-only and ack-only segments with both flags false.
+func TestSendTickTagsSegments(t *testing.T) {
+	s := newTestServer(nil)
+	s.obs = obs.New(true)
+	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
+	sock := &socket{server: s, out: make(chan outbound, 8)}
+	sess := newSession(1, testAddr("203.0.113.71", 45001), sock, 1, testNow)
+	s.sessions[1] = sess
+	h := &Session{sess: sess}
+	release := func(d outbound) { s.release(d) }
+
+	// A STATE frame that fills the payload budget followed by TICK_END splits
+	// into a STATE-only segment and a TICK_END-only segment.
+	unrel := append(stateFrame(maxPayload-3), tickEndFrame()...)
+	s.BeginTick(77)
+	s.SendTick(h, nil, unrel)
+	s.EndTick()
+	if got := len(sock.out); got != 2 {
+		t.Fatalf("emitted %d segments, want 2", got)
+	}
+	stateOnly := <-sock.out
+	if stateOnly.tick != 77 || !stateOnly.hasState || stateOnly.hasTickEnd {
+		t.Fatalf("state-only tag tick=%d state=%v tickEnd=%v, want 77/true/false",
+			stateOnly.tick, stateOnly.hasState, stateOnly.hasTickEnd)
+	}
+	tickEndOnly := <-sock.out
+	if tickEndOnly.tick != 77 || tickEndOnly.hasState || !tickEndOnly.hasTickEnd {
+		t.Fatalf("tick-end tag tick=%d state=%v tickEnd=%v, want 77/false/true",
+			tickEndOnly.tick, tickEndOnly.hasState, tickEndOnly.hasTickEnd)
+	}
+	release(stateOnly)
+	release(tickEndOnly)
+
+	// Small STATE plus TICK_END share one segment and set both flags.
+	combined := append(stateFrame(16), tickEndFrame()...)
+	s.BeginTick(78)
+	s.SendTick(h, nil, combined)
+	s.EndTick()
+	if got := len(sock.out); got != 1 {
+		t.Fatalf("combined tick emitted %d segments, want 1", got)
+	}
+	both := <-sock.out
+	if both.tick != 78 || !both.hasState || !both.hasTickEnd {
+		t.Fatalf("combined tag tick=%d state=%v tickEnd=%v, want 78/true/true",
+			both.tick, both.hasState, both.hasTickEnd)
+	}
+	release(both)
+
+	// Ack-only tick: tick is stamped but neither frame flag is set.
+	sess.needAck = true
+	s.BeginTick(79)
+	s.SendTick(h, nil, nil)
+	s.EndTick()
+	if got := len(sock.out); got != 1 {
+		t.Fatalf("ack-only tick emitted %d segments, want 1", got)
+	}
+	ackOnly := <-sock.out
+	if ackOnly.tick != 79 || ackOnly.hasState || ackOnly.hasTickEnd {
+		t.Fatalf("ack-only tag tick=%d state=%v tickEnd=%v, want 79/false/false",
+			ackOnly.tick, ackOnly.hasState, ackOnly.hasTickEnd)
+	}
+	release(ackOnly)
+
+	// Reliable-only tick: tick is stamped, both unreliable flags stay false.
+	s.SendReliable(1, proto.AppendWelcome(nil, 1, 80, 0, 0, "n"))
+	s.BeginTick(80)
+	s.SendTick(h, nil, nil)
+	s.EndTick()
+	if got := len(sock.out); got != 1 {
+		t.Fatalf("reliable-only tick emitted %d segments, want 1", got)
+	}
+	relOnly := <-sock.out
+	if relOnly.tick != 80 || relOnly.hasState || relOnly.hasTickEnd {
+		t.Fatalf("reliable-only tag tick=%d state=%v tickEnd=%v, want 80/false/false",
+			relOnly.tick, relOnly.hasState, relOnly.hasTickEnd)
+	}
+	release(relOnly)
+
+	// Non-tick datagrams stay untagged.
+	sock.sendOut(outbound{data: []byte{9}})
+	plain := <-sock.out
+	if plain.tick != 0 || plain.hasState || plain.hasTickEnd {
+		t.Fatalf("plain tag tick=%d state=%v tickEnd=%v, want all zero",
+			plain.tick, plain.hasState, plain.hasTickEnd)
 	}
 }
