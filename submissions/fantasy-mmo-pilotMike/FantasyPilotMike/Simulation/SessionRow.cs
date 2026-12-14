@@ -50,9 +50,6 @@ internal sealed class SessionRow
     public List<uint> PendingInfoIds { get; } = new(8);
     public List<uint> PendingLeaveIds { get; } = new(8);
     public uint[] StateIds = Array.Empty<uint>();
-    public float[] StateX = Array.Empty<float>();
-    public float[] StateY = Array.Empty<float>();
-    public byte[] StateFlags = Array.Empty<byte>();
     public int StateCount;
     /// <summary>Leading <see cref="StateCount"/> entries that are inside 50 units. Far records follow.</summary>
     public int StateNearCount;

@@ -41,20 +41,15 @@ internal sealed class InterestView
         while (cap < needed)
             cap *= 2;
         Array.Resize(ref row.StateIds, cap);
-        Array.Resize(ref row.StateX, cap);
-        Array.Resize(ref row.StateY, cap);
-        Array.Resize(ref row.StateFlags, cap);
     }
 
-    internal void AppendState(World world, SessionRow session, uint id)
+    /// <summary>
+    /// Record an id whose bytes were encoded once for this tick. Pack copies them.
+    /// </summary>
+    internal void AppendState(SessionRow session, uint id)
     {
-        var slot = world.SlotOf[id];
         EnsureStateCapacity(session, session.StateCount + 1);
-        var si = session.StateCount++;
-        session.StateIds[si] = id;
-        session.StateX[si] = world.Soa.X[slot];
-        session.StateY[si] = world.Soa.Y[slot];
-        session.StateFlags[si] = world.Soa.Flags[slot];
+        session.StateIds[session.StateCount++] = id;
     }
 
     /// <summary>A held id the near walk did not see. Closing and missing rows leave even inside 155.</summary>
@@ -151,7 +146,7 @@ internal sealed class InterestView
             {
                 scan.Add(id);
                 if (session.FarOwed)
-                    AppendState(world, session, id);
+                    AppendState(session, id);
             }
         }
 
@@ -197,7 +192,7 @@ internal sealed class InterestView
                 scan.Add(id);
                 scratch.Dist2.Add(d2);
                 if (session.FarOwed)
-                    AppendState(world, session, id);
+                    AppendState(session, id);
             }
         }
 
@@ -271,7 +266,7 @@ internal sealed class InterestView
         {
             if (scratch.Dist2[n] > InterestView.NearR2)
                 continue;
-            AppendState(world, session, scan[n]);
+            AppendState(session, scan[n]);
             nearCount++;
         }
 
@@ -279,7 +274,7 @@ internal sealed class InterestView
         {
             if (scratch.Dist2[n] <= InterestView.NearR2)
                 continue;
-            AppendState(world, session, scan[n]);
+            AppendState(session, scan[n]);
         }
 
         session.StateNearCount = nearCount;
@@ -350,7 +345,7 @@ internal sealed class InterestView
 
             scan.Add(id);
             if (session.FarOwed && (!onlyUnseen || scratch.Stamp[id] == gen))
-                AppendState(world, session, id);
+                AppendState(session, id);
         }
     }
 

@@ -10,6 +10,40 @@ namespace FantasyPilotMikeTests;
 public sealed class InterestTests
 {
     [Test]
+    public void NearState_CopiesOneEncodedRecord_ToEveryObserver()
+    {
+        var ctx = new WorldTestContext();
+        uint tick = 0;
+        var (left, next) = WelcomeOne(ctx, session: 30, tick);
+        tick = next;
+        var (right, nextRight) = WelcomeOne(ctx, session: 31, tick);
+        tick = nextRight;
+        var (target, nextTarget) = WelcomeOne(ctx, session: 32, tick);
+        tick = nextTarget;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TrySetPosition(left, 5000f, 5000f), Is.True);
+            Assert.That(ctx.World.TrySetPosition(right, 5010f, 5000f), Is.True);
+            Assert.That(ctx.World.TrySetPosition(target, 5020f, 5000f), Is.True);
+        }
+
+        var batches = ctx.Step(tick);
+        Assert.That(ctx.World.TryGetSession(target, out var snap), Is.True);
+        var targetId = snap.PlayerId;
+        Span<byte> expected = stackalloc byte[ProtocolConstants.StateRecordBytes];
+        Wire.WriteStateRecord(expected, targetId, snap.X, snap.Y, flags: 0);
+
+        var leftRecord = StateRecord(FramesFor(batches, left), targetId);
+        var rightRecord = StateRecord(FramesFor(batches, right), targetId);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(leftRecord, Is.EqualTo(expected.ToArray()));
+            Assert.That(rightRecord, Is.EqualTo(expected.ToArray()));
+        }
+    }
+
+    [Test]
     public void F_FarSkip_NonStripeKeepsVisible_NoStateNoLeave()
     {
         var ctx = new WorldTestContext();
@@ -669,6 +703,27 @@ public sealed class InterestTests
         }
 
         return frames;
+    }
+
+    private static byte[] StateRecord(List<(byte Opcode, byte[] Payload)> frames, uint id)
+    {
+        foreach (var (op, payload) in frames)
+        {
+            if (op != Opcodes.State)
+                continue;
+            var n = BinaryPrimitives.ReadUInt16LittleEndian(payload.AsSpan(4));
+            var o = 6;
+            for (var i = 0; i < n; i++)
+            {
+                var rec = payload.AsSpan(o, ProtocolConstants.StateRecordBytes);
+                if (BinaryPrimitives.ReadUInt32LittleEndian(rec) == id)
+                    return rec.ToArray();
+                o += ProtocolConstants.StateRecordBytes;
+            }
+        }
+
+        Assert.Fail($"No STATE record for player {id}.");
+        return [];
     }
 
     private static List<uint> StateIds(List<(byte Opcode, byte[] Payload)> frames)

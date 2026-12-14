@@ -499,6 +499,7 @@ public sealed class World
             Packer.Packed[port] = batch;
         }
 
+        Packer.EncodeStateRecords(this);
         Packer.ApplyClaims(this);
 
         for (var port = 0; port < ProtocolConstants.PortCount; port++)

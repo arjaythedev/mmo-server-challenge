@@ -68,6 +68,34 @@ public sealed class WireGoldenTests
     }
 
     [Test]
+    public void AppendEncodedState_MatchesFieldAppend_ForALaterSegment()
+    {
+        var ids = new uint[] { 4, 1, 40, 7 };
+        var xs = new float[] { 1.5f, -0f, 10000f, 3.25f };
+        var ys = new float[] { 2.5f, 8f, 0.5f, -1f };
+        var flags = new byte[] { 0, 1, 255, 4 };
+
+        var field = new List<byte>();
+        Wire.AppendState(field, tick: 9, ids, xs, ys, flags, offset: 1, count: 2);
+
+        var table = new byte[41 * ProtocolConstants.StateRecordBytes];
+        for (var i = 0; i < ids.Length; i++)
+        {
+            Wire.WriteStateRecord(
+                table.AsSpan((int)ids[i] * ProtocolConstants.StateRecordBytes),
+                ids[i],
+                xs[i],
+                ys[i],
+                flags[i]);
+        }
+
+        var copied = new List<byte>();
+        Wire.AppendEncodedState(copied, tick: 9, ids, table, offset: 1, count: 2);
+
+        Assert.That(copied, Is.EqualTo(field));
+    }
+
+    [Test]
     public void PackData_HeaderMatchesProtocolLayout()
     {
         var unreliable = new List<byte>();

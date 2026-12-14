@@ -316,8 +316,7 @@ bool emitFar = (tick & 3) == (session.PlayerId & 3);
 for (int n = 0; n < _current.Count; n++)
 {
     if (_dist2[n] > NearR2 && !emitFar) continue;
-        int slot = _slotOf[_current[n]]; // filled during the grid rebuild
-        writer.Append(_current[n], _x[slot], _y[slot], _flags[slot]);
+    writer.Copy(_encoded[_current[n]]); // 13 bytes, encoded once this tick
 }
 
 foreach (var id in _touched) _stamp[id] = 0;
@@ -327,6 +326,8 @@ _touched.Clear();
 ```
 
 `QueueInfo` / `QueueLeave` append to the reliable prefix. They do not write a socket. Every new reliable chunk enqueues the same way: `REJECT` / `RESULT` first in the tick, then `INFO` / `LEAVE` / a new `HOTSPOT` (Tidepool's `events` then `view.out`). In-place `HOTSPOT` coalesce does not add a chunk. A chunk stays due until the batch that copied it is claimed. The resend wait is 5 ticks after that claim. Due chunks then ride the snapshot in order, oldest first, up to 255 datagrams (`nseg` is a `u8`). The tail stays queued and is still due next tick. There is no REJECT priority lane. Past 512 KB unacked, the session is dropped.
+
+Each welcomed player's 13-byte record (`u32 id, f32 x, f32 y, u8 flags`) is encoded once per tick, indexed by player id. Interest records which ids the view emits, near then far. Pack copies those bytes. The layout does not change.
 
 A far id's `STATE` is owed from the stripe walk until a batch that copied those records is claimed. While it is owed, a non-stripe tick packs it from the visible set. That repays a stripe snapshot the slot replaced before egress took it. Near records in that tick are still this tick's positions.
 

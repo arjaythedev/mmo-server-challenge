@@ -24,6 +24,8 @@ internal sealed class SnapshotPacker
     private readonly PortScratch[] _interestWorkers;
     private readonly List<int>[] _portSlots;
     private readonly List<int> _interestSlots = new(256);
+    /// <summary>One 13-byte STATE record per player id, written once per tick.</summary>
+    private byte[] _stateRecords = Array.Empty<byte>();
 
     public SnapshotPacker()
     {
@@ -529,13 +531,11 @@ internal sealed class SnapshotPacker
             scratch.Unreliable.Clear();
             if (take > 0)
             {
-                Wire.AppendState(
+                Wire.AppendEncodedState(
                     scratch.Unreliable,
                     tick,
                     row.StateIds.AsSpan(0, stateCount),
-                    row.StateX.AsSpan(0, stateCount),
-                    row.StateY.AsSpan(0, stateCount),
-                    row.StateFlags.AsSpan(0, stateCount),
+                    _stateRecords,
                     recordOffset,
                     take);
                 recordOffset += take;
@@ -551,6 +551,37 @@ internal sealed class SnapshotPacker
                 stateBearing: take > 0,
                 scratch: scratch);
             seg++;
+        }
+    }
+
+    /// <summary>
+    /// Write each welcomed player's STATE record once. Interest stores ids; pack copies these bytes.
+    /// </summary>
+    internal void EncodeStateRecords(World world)
+    {
+        var bytes = world.SlotOf.Length * ProtocolConstants.StateRecordBytes;
+        if (_stateRecords.Length < bytes)
+        {
+            var cap = _stateRecords.Length == 0 ? 16 * ProtocolConstants.StateRecordBytes : _stateRecords.Length;
+            while (cap < bytes)
+                cap *= 2;
+            Array.Resize(ref _stateRecords, cap);
+        }
+
+        var width = ProtocolConstants.StateRecordBytes;
+        var sessions = world.Sessions;
+        var soa = world.Soa;
+        for (var i = 0; i < sessions.Count; i++)
+        {
+            if (sessions[i].Phase != SessionPhase.Welcomed)
+                continue;
+            var id = soa.PlayerId[i];
+            Wire.WriteStateRecord(
+                _stateRecords.AsSpan((int)id * width, width),
+                id,
+                soa.X[i],
+                soa.Y[i],
+                soa.Flags[i]);
         }
     }
 

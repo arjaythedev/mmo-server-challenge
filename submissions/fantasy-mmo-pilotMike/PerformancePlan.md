@@ -249,16 +249,39 @@ Timeline of this SIMD publish, Running only, shape capture (profiler moves the c
 
 The first busy bucket (93.45–95.98 s, 2.5 s, not one tick) is where CPU went from ~1100% to 1495% and the log went late 8→321, step p99 61→72. Worker time rose from 4.8 to 6.0 cores. `BuildNearBanded`'s share fell to 27.0% (its own-time rate rose 13%, the workers rose 25%). `EmitSnapshotDatagrams` stayed 17.1%. `BuildInterest` own rose to 7.5%. The frames that were under 1% in the settled window are the new cost: `GC.AllocateArray` inside `PortBatch.TakeSlot` (pinned MTU buffers crossing a high-water), `Array.Resize` in `EnsureStateCapacity`, `List.AddWithResize` on the visible lists and `EnqueueReliableScratch`, `CompactOutbound`'s `RemoveRange`, and `Wire.WriteStr`. Server `gc_pause_ms` on those seconds is ~27 ms. The tick thread's wait is the `Parallel.For` join plus `Sleep`. About 2.8 of the ~4 extra cores are outside the two worker methods, so this tree does not name the rest of the CPU jump. The kernel is not the new spend. The burst is capacity growth as the crowd arrives.
 
+## STATE encode once (kept)
+
+Each welcomed player's 13-byte record is written once per tick, indexed by player id. Interest stores the id. Pack copies those bytes into the STATE frame. The layout stays `u32 id, f32 x, f32 y, u8 flags`. The SIMD scanner stays.
+
+Short cliff, powersave, telemetry on, published binary (`fantasy-pilotmike-encode-*`). Start 10 000, step 500, max 12 000. Bot: **10 000 PASS** (tick p95/p99 40/48), **10 500 PASS** (35/45), **11 000 FAIL** (34/131, visibility 100%). Score line **10 500**. Same score as the SIMD cliff, so this does not earn a full ramp. The 11 000 miss is thinner than that cliff's 185/213: p95 stayed in the passing band, and p99 is the tail.
+
+Settled seconds with late still 0. This cliff's 11 late-0 lines in the 1.15e7–1.30e7 pair band all sit at 1.25e7–1.30e7. The SIMD cliff has one late-0 second in that slice (interest p99 25, pack 13, cell 23, far p99 180) and 29 lines across the wider band (interest p99 21, pack 13, cell 25, far p99 158). Median of the one-second lines, against that dense SIMD second:
+
+| | SIMD, 1.25e7 | Encode |
+|---|---:|---:|
+| step p50 / p99 | 25 / 42 | **22 / 40** |
+| interest wall p99 | 25 | 27 |
+| pack p99 | 13 | **7** |
+| cell CPU p50 | 23 | **20** |
+| held CPU p50 | 45 | 51 |
+| far CPU p50 / p99 | 88 / 180 | 92 / 178 |
+
+Pack is the move. The near cell scan got a little cheaper, because `AppendState` no longer reloads x, y, and flags on that walk. Far p99 did not: the stripe still writes the hits. Held did not, because a banded tick copies the middle and only appends STATE for a repay. State/pairs stayed 0.36. `slot_replace` stayed 0.
+
+On the 11 000 climb, late p99 stuck near 96 while step p50 stayed 23 and pack p99 stayed 10. The ratio-1 spike, pack p99 37, and `slot_replace` 160 are the failed step falling over, the same shape as the SIMD teardown. Do not treat them as the steady pipe. Do not revert this on that 11 000.
+
 ## Next phase
 
-12 000 misses when the crowd reaches ~1.86e7 pairs. Interest is still the base. Step p50 stays near 29 while the tail crosses 50 ms and lateness compounds. The per-port chain is no longer the tail. Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0.
+The full-ramp score is still **11 000**. This cliff's first fail is still 11 000, so do not run `run-ramp.sh fantasy` on this build. Interest is still the base (wall p99 ~27). Pack is not: p99 is 7 while late is 0. Far p99 is still the crowded stripe writing hits (~178 at 1.25e7). Step p50 stays near 22 while a tail puts late on the clock and the 11 000 window fails.
 
-What is left on that climb, from the 12 000 server log and the SIMD cliff:
+Do not put `ForceFullHeldWalk` back on close. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, or another held-id scan of the middle band. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner with another width experiment until a full ramp says the cell scan grew back.
 
-- **The distance walk moved.** Cell CPU p50 fell 32 → 25 and interest wall p99 28 → 21 while late was still 0. The keep-radius tail did not: far p99 stayed ~158. Do not replace this scanner with another width experiment until a full ramp says the cell scan grew back.
-- **STATE is built per observer.** `AppendState` reloads the slot and copies x, y, and flags for every visible id, and pack writes those bytes again. The reference server encodes each live player's record once per tick and the fan-out copies the bytes. That is the next lever: one encode, then a copy. The wire format stays the same. It removes the per-observer SoA reload. Measure it alone. The SIMD cliff's pack p99 of 97 and `slot_replace` of 96 are the failed step, not this lever.
-- **The fan-out made each session cost more CPU.** Far p50 went 77 → 101 and held p99 52 → 93 while the wall fell, because more workers read the same grid lines. A change that adds another random read per visible id spends the headroom this lever bought.
-- **Do not chase the late tails.** `udp_dup_rel` reached ~3e6 on the 12 000 step and ~4.9e6 on the 11 500 half-step: clients resending after ticks were already late. The half-step stayed at 2001 ms because late p99 stuck near 2 100. Mailbox p99 peaked ~34 and pack ~26. `slot_replace` stayed 0. State/pairs stayed ~0.49.
+What is left, from this cliff and the 12 000 server log:
+
+- **The encode removed the per-observer SoA reload.** Pack p99 fell 13 → 7 and cell CPU p50 23 → 20 at the dense end. That headroom is real. A change that adds another random read per visible id spends it.
+- **The far stripe still writes every hit.** Far p99 stayed ~178. The keep-radius bench was already the slow one, and this lever did not touch that write.
+- **The fan-out still makes each session cost more CPU.** Far p50 is ~92 here and was 101 on the full ramp, because more workers read the same grid lines.
+- **Do not chase the late tails.** On this 11 000 step, late p99 sat near 96 with `slot_replace` still 0 and state/pairs ~0.36. The earlier 12 000 step's `udp_dup_rel` was clients resending after ticks were already late. Mailbox p99 on this settled band was ~18.
 
 One lever, then the short cliff (10 000 / 500 / max 12 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff moves 12 000. Revert if a full ramp's 11 000 fails. A start-at-10 000 cliff's 11 000 step is a different hotspot minute than the full ramp.
 
@@ -271,22 +294,22 @@ Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it.
 Plan.md wins on architecture and the wire format.
 Logs and the long 2026-12-13 note are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
 
-Current conclusion: full-ramp score is still 11 000. The distance walk now
-uses one SIMD scanner (AVX-512, else AVX2, else SSE, else scalar). This laptop
-is AVX2. Keep it. A start-at-10 000 cliff failed its 11 000 step (bot tick
-185/213) on a different hotspot minute than the full ramp. Settled pairs
-1.15e7–1.30e7 with late 0: cell CPU p50 32→25, interest p99 28→21, step p99
-47→40. Far p99 stayed ~158. A Timeline of this build shows the AVX2 kernel
-inlined into BuildNearBanded (own ~30% of worker Running while late is 0).
-On the first busy bucket that share fell, and the new frames were high-water
-allocates: TakeSlot pinned buffers, EnsureStateCapacity, visible-list and
-reliable-list growth, CompactOutbound. The next lever is encode each player's
-STATE once per tick and copy it. Do not treat that cliff's pack p99 97 or
-slot_replace 96 as the steady pipe; they appear when the failed step falls over.
+Current conclusion: full-ramp score is still 11 000. Keep the SIMD scanner
+(AVX-512, else AVX2, else SSE, else scalar; this laptop is AVX2). Keep the
+once-per-tick STATE encode: interest stores ids, pack copies the 13 bytes.
+The wire layout is unchanged. A start-at-10 000 cliff of that build scored
+10 500. 11 000 failed at bot tick p95/p99 34/131, thinner than the SIMD
+cliff's 185/213, and not a pass. Do not full-ramp this build. Settled
+late-0 seconds at 1.25e7–1.30e7 pairs: pack p99 13→7, step p50 25→22, cell
+CPU p50 23→20. Interest p99 stayed ~27, far p99 ~178, held p50 45→51.
+The 11 000 climb stuck late p99 near 96 while pack p99 stayed 10 and
+slot_replace stayed 0. The ratio-1 spike and slot_replace 160 are that
+failed step falling over.
 
 Do not put the full held walk back on close. Do not partition pack below a port.
 Do not retry a per-id distance list, a keep-radius cell shell, or another
 held-id scan of the middle band. Do not widen the far-generation match unless
-state/pairs sits near 1 while slot_replace is still 0.
+state/pairs sits near 1 while slot_replace is still 0. Do not replace the
+scanner until a full ramp says the cell scan grew back.
 Revert a lever that makes a full ramp's 11 000 fail.
 ```

@@ -314,7 +314,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
                 Scratch.Dist2.Add(d2);
             }
 
-            View.AppendState(World, Session, id);
+            View.AppendState(Session, id);
         }
     }
 
