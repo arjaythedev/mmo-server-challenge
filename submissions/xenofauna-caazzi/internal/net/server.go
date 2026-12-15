@@ -92,10 +92,12 @@ type Server struct {
 
 	sockets []*socket
 
-	// sendMu serializes only the datagram enqueue sections of EndTick and the
-	// scheduler's standalone pass. Session state is built outside it, and no
-	// session lock is ever held while acquiring it.
-	sendMu sync.Mutex
+	// sendGate is the phase gate between the scheduler's standalone passes and
+	// tick commits. schedule holds the read side across due processing and
+	// enqueue; EndTick holds the write side across parallel per-socket enqueue
+	// and the lastTick/gathering update. Session state is built outside it, and
+	// no session, server or queue lock is ever held while acquiring it.
+	sendGate sync.RWMutex
 
 	mu       sync.RWMutex
 	sessions map[uint32]*session
@@ -124,10 +126,12 @@ type Server struct {
 	gaugeBuf     []*session
 	gaugeSweepAt time.Time
 
-	// commitBuf is the server-owned scratch used by EndTick to collect staged
-	// tick datagrams before enqueueing them under sendMu. Only the tick
-	// goroutine runs EndTick.
-	commitBuf []commitOut
+	// commitBuf and commitRuns are the server-owned scratch used by EndTick to
+	// collect staged tick datagrams and their per-socket contiguous ranges
+	// before enqueueing them under sendGate. Only the tick goroutine runs
+	// EndTick.
+	commitBuf  []commitOut
+	commitRuns []commitRun
 
 	// batchSend selects sendmmsg on the writer path. XF_SEND_BATCH=0 keeps
 	// the serial WriteToUDP fallback for A/B comparison and debugging.
@@ -137,8 +141,9 @@ type Server struct {
 	// writer. Buffers are capped at DgramMax and owned by the writer until it
 	// returns them. poolHook, when set by tests, observes every buffer return
 	// instead of putting it into pool.
-	pool     sync.Pool
-	poolHook func(*dgramBuf)
+	pool       sync.Pool
+	poolHook   func(*dgramBuf)
+	poolHookMu sync.Mutex
 }
 
 // socket owns one bound UDP socket, its writer queue and its reader state.
@@ -186,6 +191,14 @@ type schedEntry struct {
 type commitOut struct {
 	sock *socket
 	d    outbound
+}
+
+// commitRun is one contiguous range in commitBuf belonging to a single socket.
+// Ranges let EndTick enqueue independent sockets in parallel while preserving
+// each socket's stable session order.
+type commitRun struct {
+	sock       *socket
+	start, end int
 }
 
 // dgramBuf is the pooled unit. Storing a pointer instead of a []byte keeps
@@ -498,7 +511,11 @@ func (s *Server) writeBatchWith(sock *socket, pkts []outbound, send func([]ipv4.
 func (s *Server) putBuf(ref *dgramBuf, data []byte) {
 	ref.b = data[:0]
 	if s.poolHook != nil {
+		// Parallel per-socket commits can release victims concurrently; keep
+		// the test hook observing one return at a time.
+		s.poolHookMu.Lock()
 		s.poolHook(ref)
+		s.poolHookMu.Unlock()
 		return
 	}
 	s.pool.Put(ref)
@@ -525,41 +542,58 @@ func (s *Server) scheduler(ctx context.Context) {
 }
 
 func (s *Server) schedule(now time.Time) {
-	lockStart := time.Now()
-	s.schedMu.Lock()
-	s.obs.ObserveScheduleWait(uint64(time.Since(lockStart) / time.Microsecond))
 	passStart := time.Now()
 	defer func() {
 		s.obs.ObserveSchedule(uint64(time.Since(passStart) / time.Microsecond))
 	}()
 
-	// The open gather owns this pass: SendTick's snapshot includes every queued
-	// reliable frame, so waking sessions now would only race a standalone
-	// datagram into the same tick. A second consecutive pass is let through to
-	// keep resends and timeouts live even if the 50 ms periods drift into phase.
-	force := false
-	if s.gathering.Load() {
-		if !s.schedDeferred {
+	// Decide whether this pass runs and pop its due entries under the read side
+	// of the phase gate, so a pass starting during an EndTick commit waits for
+	// that commit and sees its new gathering/lastTick state. A gauge sweep is
+	// done with the gate released and the decision retried afterwards.
+	var dueEntries []schedEntry
+	var force bool
+	for {
+		s.sendGate.RLock()
+		lockStart := time.Now()
+		s.schedMu.Lock()
+		s.obs.ObserveScheduleWait(uint64(time.Since(lockStart) / time.Microsecond))
+
+		// The open gather owns this pass: SendTick's snapshot includes every
+		// queued reliable frame, so waking sessions now would only race a
+		// standalone datagram into the same tick. A second consecutive pass is
+		// let through to keep resends and timeouts live even if the 50 ms
+		// periods drift into phase.
+		gathering := s.gathering.Load()
+		if gathering && !s.schedDeferred {
 			s.schedDeferred = true
 			s.schedMu.Unlock()
+			s.sendGate.RUnlock()
 			return
 		}
-		s.schedDeferred = false
-		force = true
-	} else {
-		s.schedDeferred = false
+		sweepGauges := s.gaugeSweepAt.IsZero() || now.Sub(s.gaugeSweepAt) >= gaugeSweepInterval
+		if sweepGauges {
+			s.gaugeSweepAt = now
+			s.schedMu.Unlock()
+			s.sendGate.RUnlock()
+			s.refreshReliableGauges(now)
+			continue
+		}
+		if gathering {
+			s.schedDeferred = false
+			force = true
+		} else {
+			s.schedDeferred = false
+			force = false
+		}
+		dueEntries = s.schedPopDueLocked(now, nil)
+		s.schedMu.Unlock()
+		break
 	}
-	sweepGauges := s.gaugeSweepAt.IsZero() || now.Sub(s.gaugeSweepAt) >= gaugeSweepInterval
-	if sweepGauges {
-		s.gaugeSweepAt = now
-	}
-	dueEntries := s.schedPopDueLocked(now, nil)
-	s.schedMu.Unlock()
 
-	if sweepGauges {
-		s.refreshReliableGauges(now)
-	}
-
+	// Read lastTick only after the gate is held and keep the read side through
+	// every enqueue, so standalone datagrams can never overtake a newer tick
+	// commit on the same socket.
 	tick := s.lastTick.Load()
 	type schedDatagram struct {
 		sock *socket
@@ -608,13 +642,12 @@ func (s *Server) schedule(now time.Time) {
 	}
 	if len(out) > 0 {
 		at := now.UnixNano()
-		s.sendMu.Lock()
 		for i := range out {
 			out[i].d.at = at
 			out[i].sock.sendOut(out[i].d)
 		}
-		s.sendMu.Unlock()
 	}
+	s.sendGate.RUnlock()
 }
 
 // nextSchedDueLocked computes when session needs the next scheduler pass. The
@@ -846,12 +879,12 @@ func (s *Server) BeginTick(tick uint32) {
 func (s *Server) EndTick() {
 	if !s.batching.Swap(false) {
 		lockStart := time.Now()
-		s.sendMu.Lock()
+		s.sendGate.Lock()
 		lockWait := time.Since(lockStart).Microseconds()
 		s.obs.SetGauge(obs.GaugeSendLockWaitMicros, lockWait)
 		s.obs.ObserveSendLockWait(uint64(lockWait))
 		s.gathering.Store(false)
-		s.sendMu.Unlock()
+		s.sendGate.Unlock()
 		return
 	}
 	tick := s.batchTick.Load()
@@ -860,22 +893,42 @@ func (s *Server) EndTick() {
 	s.collectTick()
 
 	lockStart := time.Now()
-	s.sendMu.Lock()
+	s.sendGate.Lock()
 	lockWait := time.Since(lockStart).Microseconds()
 	s.obs.SetGauge(obs.GaugeSendLockWaitMicros, lockWait)
 	s.obs.ObserveSendLockWait(uint64(lockWait))
 
 	at := now.UnixNano()
 	outs := s.commitBuf
-	for i := range outs {
-		outs[i].d.at = at
-		outs[i].sock.sendOut(outs[i].d)
+	runs := s.commitRuns
+	if len(runs) > 1 {
+		var wg sync.WaitGroup
+		wg.Add(len(runs))
+		for i := range runs {
+			run := runs[i]
+			go func() {
+				defer wg.Done()
+				chunk := outs[run.start:run.end]
+				for j := range chunk {
+					chunk[j].d.at = at
+					run.sock.sendOut(chunk[j].d)
+				}
+			}()
+		}
+		wg.Wait()
+	} else {
+		for i := range outs {
+			outs[i].d.at = at
+			outs[i].sock.sendOut(outs[i].d)
+		}
 	}
 	clear(outs)
 	s.commitBuf = outs[:0]
+	clear(runs)
+	s.commitRuns = runs[:0]
 	s.lastTick.Store(tick)
 	s.gathering.Store(false)
-	s.sendMu.Unlock()
+	s.sendGate.Unlock()
 
 	packUs := time.Since(packStart).Microseconds()
 	s.obs.SetGauge(obs.GaugeSendPackMicros, packUs)
@@ -891,32 +944,40 @@ func (s *Server) EndTick() {
 }
 
 // collectTick visits sessions in each socket's stable append order and moves
-// their staged datagrams into the server scratch slice without any sendMu.
-// Sessions not attached to a bound socket (direct test servers) fall back to
-// the session map.
+// their staged datagrams into the server scratch slice without any sendGate.
+// It also records one contiguous commitRun per nonempty socket so EndTick can
+// enqueue different sockets in parallel. Sessions not attached to a bound
+// socket (direct test servers) fall back to the session map and a sequential
+// commit.
 func (s *Server) collectTick() {
 	s.mu.Lock()
 	out := s.commitBuf[:0]
+	runs := s.commitRuns[:0]
 	if len(s.sockets) == 0 {
 		for _, sess := range s.sessions {
 			out = s.collectSession(sess, out)
 		}
 	} else {
 		for _, sock := range s.sockets {
+			start := len(out)
 			for _, sess := range sock.sessions {
 				if sess != nil {
 					out = s.collectSession(sess, out)
 				}
 			}
+			if len(out) > start {
+				runs = append(runs, commitRun{sock: sock, start: start, end: len(out)})
+			}
 		}
 	}
 	s.mu.Unlock()
 	s.commitBuf = out
+	s.commitRuns = runs
 }
 
 // collectSession moves one session's staged datagrams into dst, or releases
 // them when the session closed between SendTick and EndTick. Caller holds s.mu
-// and does not hold sendMu.
+// and does not hold sendGate.
 func (s *Server) collectSession(sess *session, dst []commitOut) []commitOut {
 	sess.mu.Lock()
 	out := sess.staged
