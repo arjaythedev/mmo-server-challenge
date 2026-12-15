@@ -914,3 +914,128 @@ Decision: skip the sorted-grid rewrite, since `buildSnapshot` is still only
 The fixed-A1 scan is parity with c0, not a speedup, so Stage B (one-pass egress
 and bounded STATE) is the next performance lever. All host digits above are
 relative; the official 8-vCPU box is the absolute gate.
+
+### A2 send worker prebuild
+
+Commit `80936ba` `perf(game): prebuild send workers to remove per-tick
+allocations`. Worker closures, the wait group and per-tick send arguments are
+built once; `initSendWorkers` rebuilds them consistently. No sorted-grid
+rewrite (see A1 profile).
+
+- Writer gates: gofmt, build, vet, focused tests and race tests PASS.
+- `make check`: PASS (gofmt, build, vet, all Go tests, `go test -race ./...`,
+  and 11 JS tests).
+- 8k `BenchmarkTick` with `GOMAXPROCS=2`: 37.95 ms/tick, 122 B/op, 0
+  allocs/op (was 5 allocs/op).
+- Paired A/B against same-host `c0` (3 pairs, 2 s): median base 39.91 ms,
+  candidate 37.64 ms, median paired ratio 0.9923 (-0.8%), 0 vs 5 allocs.
+  Essentially flat on the engine path; removes per-tick closure churn.
+- No separate 200-bot conformance or 1k hold was run for A2 alone; the B1/B2
+  full gates below cover the combined tree.
+
+### B1 one-pass egress
+
+Commits `b136f42` `perf(net): build final tick datagrams in the send
+fan-out` and `f3aea39` `fix(net): enforce datagram size cap in SendTick
+staging`.
+
+`SendTick` now builds final DATA datagrams directly into pooled buffers during
+the send fan-out, staged per session and committed by `EndTick` in stable
+socket/session order. Removed `pendingUnrel`, `flushTick` splitting, pack
+workers, the pack barrier and the per-tick pack list rebuild. Per-datagram
+order is pending reliable, then tick reliable, then unreliable STATE and
+TICK_END. `f3aea39` closes an audit-found hole where one unreliable frame over
+1,400 bytes could exceed the datagram cap; oversized frames are dropped whole
+and cleared refs are not retained.
+
+Tests cover parser ordering across segments, multi-segment, ack-only,
+reliable-only, overflow, closed-session staged release, oversized unreliable
+drop and the 255-segment cap. Read-only audit found no blockers after the cap
+fix.
+
+- `make check`: PASS.
+- 200-bot conformance: `CONFORMANT: every core check passed.` All 24 printed
+  rows PASS, 200/200 players, jitter p50 3 / p95 8 / p99 12 ms, input p95
+  53 ms, 100% visibility (505,353 checks), 0 missed ticks, 0 drops, 0
+  protocol violations.
+- 1k hold, bot threads 1 (host-contended failure): bot `FAIL` on wall-clock
+  jitter p50 1021 / p95 1070 / p99 1189 ms and missed 1.42%, drops 0,
+  visibility 100% (2,109,416 checks), USE late 57/16307, 4,443
+  bytes/player/s (judged step 4,911). Host load rose 0.13 to 1.69 during the
+  run. Server: 83 windows, rate mean 19.7073 Hz, CPU mean 0.4643 cores / max
+  1.16, 75 missed ticks, 7 GC cycles, 0 send drops, 0 queue evictions, 0
+  state drops, 0 would-block, max queue high-water 212, queue age max 250 ms.
+  The server stayed under 0.5 core on average and had no queue pressure, so
+  this failure is the noisy 2-core host, not the egress path.
+- 8k paired A/B against `c0` (3 pairs, 2 s, `GOMAXPROCS=2`): median base
+  48.14 ms/tick, candidate 40.78 ms/tick, median paired ratio 0.8471 (-15.3%),
+  0 vs 5 allocs/op, 86 vs 288 B/op. `BenchmarkTick/8k` 34.85 ms/tick, 167
+  B/op, 0 allocs. This benchmark uses a fake transport whose BeginTick/EndTick
+  are no-ops, so the win is the engine-side merged send path, not real socket
+  encoding.
+- 8k `TestTickPercentiles`: w2 p50/p95/p99/max 36.7 / 60.1 / 150.5 / 175.1
+  ms (p99/p50 4.10); w8 38.2 / 125.8 / 178.5 / 215.9 ms. Host stalls dominate
+  the tail on this run.
+
+### B2 bounded tagged send queue and SO_SNDBUF
+
+Commits `c0ecb30` `perf(net): bound queued STATE and protect TICK_END` and
+`cf86b97` `perf(net): shrink SO_SNDBUF to 1 MiB`.
+
+Outbound tick datagrams now carry `tick`, `hasState` and `hasTickEnd`.
+`sendQueueDepth` is 2,048 per socket. On overflow, the oldest STATE-only
+datagram is evicted first, then the oldest datagram without TICK_END, then the
+oldest overall; survivors keep FIFO order and the producer never blocks. State
+evictions increment both `xenofauna_state_drops_total` / `state_drops` and the
+queue-eviction counter. Write buffer is 1 MiB, read buffer stays 4 MiB.
+
+Very thorough read-only audit found no blockers. Minor notes: `markClosed`
+returns staged buffers directly instead of through `poolHook` (test-only
+observability), the serial fallback does not record queue age, queue
+high-water is read after unlocking `outMu` so a concurrent drain can undercount
+it, and released batch entries stay referenced until overwritten. None affect
+production correctness. New tests cover all three eviction tiers, FIFO
+survivors, pooled buffer reset and exactly-once return, concurrent producer and
+writer under `-race`, and tagging across state-only, tick-end-only, combined,
+ack-only, reliable-only and plain datagrams.
+
+- `make check`: PASS.
+- 200-bot conformance: `CONFORMANT: every core check passed.` All 24 printed
+  rows PASS, 200/200 players, jitter p50 5 / p95 8 / p99 13 ms, input p95
+  53 ms / p99 57 ms, 100% visibility (0/145,864 near and 0/545,231 far
+  missed), 0 missed ticks, 0 drops, 0 protocol violations.
+- 1k hold, bot threads 1 (load 0.51 to 1.20): bot `PASS`, score 1000, valid
+  and not void, jitter p50 5 / p95 12 / p99 23 ms (gate < 30 ms), input p95
+  57 / p99 63 ms, visibility 100% (2,052,409 checks), missed 0, drops 0,
+  4,774 bytes/player/s judged step (4,337 tie-break), odds PASS. Server: 84
+  windows, window rate mean 19.9634 Hz, 0 slow and 0 missed ticks, CPU mean
+  0.3406 cores / max 0.45, 8 GC cycles, 0 send drops, 0 queue evictions, 0
+  state drops, 0 would-block, max queue high-water 101, queue age 67,963
+  samples with max 50 ms. Five 2 s windows reported about 10 Hz with missed 0;
+  snapshot-published counters and heartbeat wall windows can drift by the
+  one-second publish cadence, while the bot's own tick-slot and delivery
+  counters were clean (0 missed).
+- 8k paired A/B against `c0` (3 pairs, 2 s, `GOMAXPROCS=2`): median base
+  33.81 ms/tick, candidate 33.91 ms/tick, median paired ratio 0.9619 (-3.8%),
+  0 vs 5 allocs/op, 51 vs 236 B/op. `BenchmarkTick/8k` 31.62 ms/tick, 35
+  B/op, 0 allocs. `TestTickPercentiles` w2 p50/p95/p99/max 29.6 / 41.2 / 49.2
+  / 52.3 ms (p99/p50 1.66); w8 29.3 / 39.2 / 43.1 / 44.3 ms (p99/p50 1.47).
+- 8k profile (3 s `BenchmarkTick/8k`, `GOMAXPROCS=2`): `sendView` 74.61% flat
+  / 95.75% cumulative, `asyncPreempt` 5.67%, `appendRecord` 4.12%, inline
+  `cellCoord` 2.96%, `buildSnapshot` 2.84% cumulative, 0 allocs/op. The shape
+  is unchanged and there is no allocation or GC pressure justifying C3 pool
+  work or a `GOGC` change yet.
+- `SO_SNDBUF` A/B in throwaway worktree `/tmp/opencode/xf-sndbuf2` (512 KiB)
+  against current 1 MiB, paired back-to-back 1k holds, bot threads 1:
+  512 KiB `PASS` p50 5 / p95 16 / p99 25 ms, input p95 58 ms, 0
+  drops/evictions/state drops/would-block, high-water max 106, queue age max
+  50 ms, load 0.26 to 1.57; 1 MiB `PASS` p50 5 / p95 12 / p99 25 ms, input
+  p95 52 ms, same zero-error counters, high-water max 107, queue age max
+  50 ms, load 1.57 to 2.01. Both were clean and indistinguishable; keep 1 MiB
+  for more margin against the larger 8k per-socket burst.
+
+Stage B gate result: `make check` PASS, full conformance 24/24 PASS, 1k hold
+PASS with p99 23 ms < 30 ms, max queue high-water 101 (< 2 ticks), zero
+evictions/state drops/send drops/would-block, rate 20+ Hz, 8k -3.8% vs `c0`
+(flat/improved) with 0 allocs, ordering and eviction tests PASS. Stage B is
+green; the official box remains the absolute gate.

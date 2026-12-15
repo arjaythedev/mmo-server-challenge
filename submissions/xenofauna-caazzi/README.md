@@ -35,25 +35,32 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
 
 - One goroutine owns the world and the tick; each of the sixteen UDP sockets
   has one reader and one writer, so nothing is shared across sockets.
-- Each socket has 4 MiB send and receive buffers, `IP_MTU_DISCOVER=IP_PMTUDISC_DO`
-  (every datagram stays under 1,400 bytes) and a 4,096-datagram writer queue.
+- Each socket has a 4 MiB receive buffer and a 1 MiB send buffer,
+  `IP_MTU_DISCOVER=IP_PMTUDISC_DO` (every datagram stays under 1,400 bytes)
+  and a 2,048-datagram writer queue. On overflow the queue evicts the oldest
+  STATE-only datagram first, then the oldest without `TICK_END`, preserving
+  FIFO order for survivors instead of blocking the tick.
 - The writer drains its queue with `sendmmsg` in batches of 64;
   `XF_SEND_BATCH=0` falls back to one `sendto` per datagram. The reader drains
   up to 64 datagrams per `recvmmsg` call with the same fallback.
-- `EndTick` packs sessions in parallel across `min(GOMAXPROCS, 8)` workers when
-  there are enough sessions to amortise the fan-out. The packer reuses each
-  session's segment, chunk and datagram scratch, so a steady-state tick does
-  not allocate per player.
+- The send fan-out builds final DATA datagrams directly into pooled buffers,
+  reliable frames first, then `STATE`, then `TICK_END`. Each session stages its
+  datagrams for `EndTick`, which commits them in stable socket/session order.
+  There is no pack worker barrier or separate pack pass.
 - Snapshot frames are built in parallel: viewers are sharded across
   `min(GOMAXPROCS, 8)` workers with one scratch buffer per worker.
-- A 25-unit spatial grid partitions visibility; each viewer considers only its
-  neighbourhood and the near/far radius rules.
-- The per-viewer visibility set is open-addressed with tick stamps. A send
-  phase scans only the ids that were visible last tick, instead of iterating a
-  Go map, and the set never needs a per-tick clear.
+- A 25-unit spatial grid partitions visibility; each viewer scans the near
+  radius every tick and far cells on a 4-tick phase bucket with an occupancy
+  bitmap.
+- Visibility uses per-worker slot stamps and per-viewer visible lists, so the
+  send phase only walks ids visible on the previous pass instead of a hash set
+  or Go map, with no per-tick table clear. A leaver emits `LEAVE` on the next
+  pass within four ticks.
 - `STATE` is assembled per viewer straight from the grid and chunked at 95
-  records, so the last chunk still fits `TICK_END` in the same datagram.
-  Datagram buffers are pooled and recycled by the writer.
+  records, so the last chunk still fits `TICK_END` in the same datagram, then
+  split into datagrams by the transport in the same fan-out. Datagram buffers
+  are pooled and recycled by the writer; state drops and queue evictions are
+  counted separately in telemetry (`state_drops`, `queue_evictions`).
 - Acks ride the next tick snapshot; the reliable scheduler only wakes a session
   for a due resend or a newly queued reliable frame, and never during a gather.
 - Reliable messages use a small ordered lane with acks, resend and a 512 KB
