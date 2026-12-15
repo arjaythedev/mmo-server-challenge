@@ -660,8 +660,9 @@ func (s *Server) nextSchedDueLocked(sess *session, now time.Time) time.Time {
 		}
 		return due
 	}
-	for _, msg := range sess.inflight {
-		if d := msg.sentAt.Add(resendAfter); d.Before(due) {
+	q := &sess.inflight
+	for i := 0; i < q.len(); i++ {
+		if d := q.at(i).sentAt.Add(resendAfter); d.Before(due) {
 			due = d
 		}
 	}
@@ -839,8 +840,9 @@ func (s *Server) refreshReliableGauges(now time.Time) {
 		sess.mu.Lock()
 		if !sess.closed {
 			backlogBytes += int64(sess.backlog)
-			for _, msg := range sess.inflight {
-				if d := now.Sub(msg.sentAt); d > time.Duration(oldestMs)*time.Millisecond {
+			q := &sess.inflight
+			for i := 0; i < q.len(); i++ {
+				if d := now.Sub(q.at(i).sentAt); d > time.Duration(oldestMs)*time.Millisecond {
 					oldestMs = d.Milliseconds()
 				}
 			}
@@ -1114,7 +1116,7 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 		cur.data = proto.AppendRel(cur.data, seq, body)
 		n := binary.LittleEndian.Uint16(cur.data[proto.DataHdr-2:]) + 1
 		binary.LittleEndian.PutUint16(cur.data[proto.DataHdr-2:], n)
-		sess.inflight[seq] = &relMessage{seq: seq, body: body, sentAt: now}
+		sess.inflight.append(seq, body, now)
 	}
 	sess.pendingRel = pending[:0]
 
@@ -1150,7 +1152,7 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 		cur.data = proto.AppendRel(cur.data, seq, body)
 		n := binary.LittleEndian.Uint16(cur.data[proto.DataHdr-2:]) + 1
 		binary.LittleEndian.PutUint16(cur.data[proto.DataHdr-2:], n)
-		sess.inflight[seq] = &relMessage{seq: seq, body: body, sentAt: now}
+		sess.inflight.append(seq, body, now)
 	}
 
 	// Unreliable frames follow in their exact order, grouped at frame

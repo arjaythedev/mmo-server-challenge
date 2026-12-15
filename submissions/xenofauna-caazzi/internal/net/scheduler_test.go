@@ -253,7 +253,7 @@ func TestSchedulerFlushesPendingOutsideGather(t *testing.T) {
 	}
 	s.release(d)
 	sess.mu.Lock()
-	pending, inflight := len(sess.pendingRel), len(sess.inflight)
+	pending, inflight := len(sess.pendingRel), sess.inflight.len()
 	sess.mu.Unlock()
 	if pending != 0 || inflight != 1 {
 		t.Fatalf("pending/inflight = %d/%d, want 0/1", pending, inflight)

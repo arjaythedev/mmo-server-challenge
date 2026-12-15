@@ -126,8 +126,8 @@ func TestReliableSequenceAckResendAndRelease(t *testing.T) {
 	if sess.backlog != 0 {
 		t.Fatalf("backlog = %d after full ack, want 0", sess.backlog)
 	}
-	if len(sess.inflight) != 0 {
-		t.Fatalf("inflight = %d after full ack, want 0", len(sess.inflight))
+	if got := sess.inflight.len(); got != 0 {
+		t.Fatalf("inflight = %d after full ack, want 0", got)
 	}
 	// One ack-only reply, then silence.
 	if got := sess.flushStandalone(testNow.Add(270*time.Millisecond), 10); len(got) != 1 {

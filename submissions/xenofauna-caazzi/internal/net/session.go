@@ -3,7 +3,6 @@ package net
 import (
 	"encoding/binary"
 	"net"
-	"sort"
 	"sync"
 	"time"
 
@@ -32,6 +31,85 @@ type relMessage struct {
 	seq    uint32
 	body   []byte
 	sentAt time.Time
+}
+
+// inflightQueue stores live outbound reliable messages in ascending sequence
+// order. Sequence numbers are assigned contiguously and acks are cumulative,
+// so the live range is always [base, base+len). buf[head:] holds that range;
+// popped prefix slots are cleared and reused when the queue empties or
+// compacts. Keeping messages contiguous removes per-message heap allocations,
+// map hashing and map scans from ack, resend and gauge paths.
+type inflightQueue struct {
+	base uint32
+	buf  []relMessage
+	head int
+}
+
+// len reports the number of live inflight messages.
+func (q *inflightQueue) len() int {
+	return len(q.buf) - q.head
+}
+
+// at returns the live message at offset i in ascending sequence order.
+func (q *inflightQueue) at(i int) *relMessage {
+	return &q.buf[q.head+i]
+}
+
+// append stores the next contiguous sequence at the tail.
+func (q *inflightQueue) append(seq uint32, body []byte, sentAt time.Time) {
+	if q.len() == 0 {
+		q.base = seq
+		if q.head != 0 || len(q.buf) != 0 {
+			q.head = 0
+			q.buf = q.buf[:0]
+		}
+	}
+	if len(q.buf) == cap(q.buf) {
+		if q.head > 0 {
+			n := q.len()
+			copy(q.buf, q.buf[q.head:])
+			clear(q.buf[n:])
+			q.buf = q.buf[:n]
+			q.head = 0
+		} else {
+			newCap := cap(q.buf) * 2
+			if newCap < 8 {
+				newCap = 8
+			}
+			nb := make([]relMessage, len(q.buf), newCap)
+			copy(nb, q.buf)
+			q.buf = nb
+		}
+	}
+	q.buf = append(q.buf, relMessage{seq: seq, body: body, sentAt: sentAt})
+}
+
+// popPrefix removes up to count oldest messages, clears their body references
+// and returns the number of payload bytes removed and messages popped.
+func (q *inflightQueue) popPrefix(count int) (bytes, popped int) {
+	if count > q.len() {
+		count = q.len()
+	}
+	for i := 0; i < count; i++ {
+		msg := &q.buf[q.head+i]
+		bytes += len(msg.body)
+		*msg = relMessage{}
+	}
+	q.head += count
+	q.base += uint32(count)
+	if q.head == len(q.buf) {
+		q.buf = q.buf[:0]
+		q.head = 0
+	}
+	return bytes, count
+}
+
+// clear releases every retained body reference and the backing storage.
+func (q *inflightQueue) clear() {
+	clear(q.buf)
+	q.buf = nil
+	q.head = 0
+	q.base = 0
 }
 
 // session is one connected client. All mutable fields are guarded by mu, with
@@ -63,7 +141,7 @@ type session struct {
 	// Outbound reliable lane.
 	nextSeq    uint32
 	pendingRel [][]byte
-	inflight   map[uint32]*relMessage
+	inflight   inflightQueue
 	backlog    int
 
 	// Outbound tick datagrams built by SendTick and committed by EndTick.
@@ -91,7 +169,7 @@ func newSession(id uint32, addr *net.UDPAddr, sock *socket, nonce uint64, now ti
 		inNext:    1,
 		inBuf:     make(map[uint32][]byte),
 		nextSeq:   1,
-		inflight:  make(map[uint32]*relMessage),
+		inflight:  inflightQueue{base: 1},
 		schedIdx:  -1,
 		rateStart: now,
 	}
@@ -134,6 +212,12 @@ func (s *session) markClosed() bool {
 		clear(s.staged)
 		s.staged = s.staged[:0]
 	}
+	for i := range s.pendingRel {
+		s.pendingRel[i] = nil
+	}
+	s.pendingRel = nil
+	s.inflight.clear()
+	s.backlog = 0
 	return true
 }
 
@@ -245,16 +329,21 @@ func (s *session) applyAck(ack uint32) {
 	if ack == 0 || ack > s.nextSeq {
 		return
 	}
-	for seq, msg := range s.inflight {
-		if seq >= ack {
-			continue
-		}
-		delete(s.inflight, seq)
-		s.backlog -= len(msg.body)
-		s.obs.Add(obs.CounterReliableAcks, 1)
+	q := &s.inflight
+	if q.len() == 0 || ack <= q.base {
+		return
 	}
+	count := int(ack - q.base)
+	if count > q.len() {
+		count = q.len()
+	}
+	bytes, popped := q.popPrefix(count)
+	s.backlog -= bytes
 	if s.backlog < 0 {
 		s.backlog = 0
+	}
+	if popped > 0 {
+		s.obs.Add(obs.CounterReliableAcks, uint64(popped))
 	}
 }
 
@@ -267,8 +356,9 @@ func (s *session) hasDueLocked(now time.Time) bool {
 // hasDueResendLocked reports whether an inflight reliable message is past the
 // retransmit delay. Caller holds mu.
 func (s *session) hasDueResendLocked(now time.Time) bool {
-	for _, msg := range s.inflight {
-		if now.Sub(msg.sentAt) >= resendAfter {
+	q := &s.inflight
+	for i := 0; i < q.len(); i++ {
+		if now.Sub(q.at(i).sentAt) >= resendAfter {
 			return true
 		}
 	}
@@ -300,16 +390,15 @@ func (s *session) flushStandaloneMode(now time.Time, tick uint32, includePending
 		}
 	}
 
-	// Retransmit due messages in sequence order.
-	var due []uint32
-	for seq, msg := range s.inflight {
-		if now.Sub(msg.sentAt) >= resendAfter {
-			due = append(due, seq)
+	// Retransmit due messages in ascending sequence order directly from the
+	// ordered queue, without collecting or sorting a due list.
+	q := &s.inflight
+	resends := 0
+	for i := 0; i < q.len(); i++ {
+		msg := q.at(i)
+		if now.Sub(msg.sentAt) < resendAfter {
+			continue
 		}
-	}
-	sort.Slice(due, func(i, j int) bool { return due[i] < due[j] })
-	for _, seq := range due {
-		msg := s.inflight[seq]
 		enc := encodedRelLen(msg.body)
 		if enc > maxPayload {
 			continue
@@ -320,7 +409,10 @@ func (s *session) flushStandaloneMode(now time.Time, tick uint32, includePending
 		cur.body = proto.AppendRel(cur.body, msg.seq, msg.body)
 		cur.nrel++
 		msg.sentAt = now
-		s.obs.Add(obs.CounterReliableResends, 1)
+		resends++
+	}
+	if resends > 0 {
+		s.obs.Add(obs.CounterReliableResends, uint64(resends))
 	}
 
 	// Then any newly queued reliable messages.
@@ -340,7 +432,7 @@ func (s *session) flushStandaloneMode(now time.Time, tick uint32, includePending
 			s.nextSeq++
 			cur.body = proto.AppendRel(cur.body, seq, body)
 			cur.nrel++
-			s.inflight[seq] = &relMessage{seq: seq, body: body, sentAt: now}
+			s.inflight.append(seq, body, now)
 		}
 	}
 	flush()
