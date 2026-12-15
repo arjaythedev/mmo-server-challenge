@@ -118,6 +118,13 @@ type Engine struct {
 	rawCell []int32
 	snap    []snapPlayer
 
+	// self caches the fields sendView needs for a viewer's own player, indexed
+	// by player id and tagged with the snapshot generation. buildSnapshot fills
+	// it from the ForEachSlot pass, so sendView and the near sweep avoid a
+	// hash lookup into the world for every viewer every tick.
+	self    []selfState
+	selfGen uint32
+
 	// slotHigh is the world slot high-water mark seen by buildSnapshot. It
 	// never shrinks, so a worker's stamp array only grows before a reused slot
 	// needs stamping.
@@ -161,6 +168,17 @@ type Engine struct {
 
 	// Single-threaded scratch for paths outside the send phase.
 	extBuf []byte
+}
+
+// selfState is the compact per-player state sendView needs for TICK_END and
+// for liveness checks on near entries. gen matches Engine.selfGen only for
+// players that were live in the latest snapshot.
+type selfState struct {
+	gen     uint32
+	moveSeq uint32
+	x, y    float32
+	flags   uint8
+	layer   uint8
 }
 
 // snapPlayer is one player's state for the current tick. The STATE record is
@@ -735,6 +753,11 @@ func (e *Engine) buildSnapshot() {
 		e.snap = e.snap[:n]
 	}
 	i := 0
+	e.selfGen++
+	if e.selfGen == 0 {
+		clear(e.self)
+		e.selfGen = 1
+	}
 	e.world.ForEachSlot(func(slot int, p sim.Player) {
 		if slot >= e.slotHigh {
 			e.slotHigh = slot + 1
@@ -751,6 +774,26 @@ func (e *Engine) buildSnapshot() {
 			}
 		}
 		e.names[slot] = p.Name
+		if id := int(p.ID); id >= len(e.self) {
+			newLen := id + 1
+			if newLen <= cap(e.self) {
+				e.self = e.self[:newLen]
+			} else {
+				newCap := max(newLen, cap(e.self)*2)
+				self := make([]selfState, newLen, newCap)
+				copy(self, e.self)
+				e.self = self
+			}
+		}
+		self := &e.self[p.ID]
+		*self = selfState{
+			gen:     e.selfGen,
+			moveSeq: p.MoveSeq,
+			x:       p.X,
+			y:       p.Y,
+			flags:   p.Flags,
+			layer:   p.Layer,
+		}
 		s := &e.raw[i]
 		s.id = p.ID
 		s.slot = int32(slot)
@@ -1011,8 +1054,11 @@ func (v *viewer) renormalizeFar(sc *viewScratch) {
 // transport packs reliable frames before unreliable ones in each snapshot.
 // sc is owned by the calling worker for the whole send phase.
 func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved bool, hx, hy float32, sendBeacon bool, beaconFlags uint8) {
-	p, ok := e.world.Player(v.playerID)
-	if !ok {
+	if int(v.playerID) >= len(e.self) {
+		return
+	}
+	self := &e.self[v.playerID]
+	if self.gen != e.selfGen {
 		return
 	}
 
@@ -1121,7 +1167,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	sc.carries = sc.carries[:0]
 	sc.farLeaves = sc.farLeaves[:0]
 
-	vx, vy := p.X, p.Y
+	vx, vy := self.x, self.y
 	near2 := near * near
 	keep2 := aoiKeep * aoiKeep
 
@@ -1336,7 +1382,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			sc.leaveIDs = append(sc.leaveIDs, old.id)
 			continue
 		}
-		if _, alive := e.world.Player(old.id); !alive {
+		if int(old.id) >= len(e.self) || e.self[old.id].gen != e.selfGen {
 			sc.leaveIDs = append(sc.leaveIDs, old.id)
 			continue
 		}
@@ -1395,7 +1441,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	}
 	v.fresh = false
 
-	sc.unrelBuf = proto.AppendTickEnd(sc.unrelBuf, tick, p.MoveSeq, p.X, p.Y, p.Flags, p.Layer)
+	sc.unrelBuf = proto.AppendTickEnd(sc.unrelBuf, tick, self.moveSeq, self.x, self.y, self.flags, self.layer)
 
 	e.srv.SendTick(v.sess, sc.relBuf, sc.unrelBuf)
 }
