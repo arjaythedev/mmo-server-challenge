@@ -13,11 +13,11 @@ public sealed class WireGoldenTests
         Wire.AppendWelcome(buf, playerId: 42, tick: 7, x: 1.5f, y: 2.5f, name: "Neo");
         Wire.AppendHotspot(buf, tick: 7, x: 100f, y: 200f, radius: 200f);
         Wire.AppendTickEnd(buf, tick: 7, lastMoveSeq: 0, x: 1.5f, y: 2.5f, flags: 0, layer: 0);
-        Wire.AppendLeave(buf, tick: 7, ids: new uint[] { 42, 99 });
+        Wire.AppendLeave(buf, tick: 7, ids: new ushort[] { 42, 99 });
         Wire.AppendInfo(buf, id: 99, name: "Bob");
         Wire.AppendResult(buf, seq: 3, outcome: 1, balance: 5);
         Wire.AppendReject(buf, Opcodes.Use, ProtocolConstants.RejectUseTooSoon);
-        var ids = new uint[] { 7 };
+        var ids = new ushort[] { 7 };
         var xs = new float[] { 1f };
         var ys = new float[] { 2f };
         var flags = new byte[] { 0 };
@@ -63,6 +63,7 @@ public sealed class WireGoldenTests
             // STATE: tick + n + records
             Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[7].payload), Is.EqualTo(7u));
             Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(frames[7].payload.AsSpan(4)), Is.EqualTo(1));
+            Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(frames[7].payload.AsSpan(6)), Is.EqualTo(7u));
         }
 
     }
@@ -70,7 +71,7 @@ public sealed class WireGoldenTests
     [Test]
     public void AppendEncodedState_MatchesFieldAppend_ForALaterSegment()
     {
-        var ids = new uint[] { 4, 1, 40, 7 };
+        var ids = new ushort[] { 4, 1, 40, 7 };
         var xs = new float[] { 1.5f, -0f, 10000f, 3.25f };
         var ys = new float[] { 2.5f, 8f, 0.5f, -1f };
         var flags = new byte[] { 0, 1, 255, 4 };

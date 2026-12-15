@@ -11,9 +11,9 @@ public sealed class SessionHeadroomTests
     [Test]
     public void SparseCount_DoesNotReserve()
     {
-        var ids = new List<uint>(SessionRow.JoinSlackMinCount);
+        var ids = new List<ushort>(SessionRow.JoinSlackMinCount);
         for (var i = 0; i < SessionRow.JoinSlackMinCount - 1; i++)
-            ids.Add((uint)i);
+            ids.Add((ushort)i);
         var budget = SessionRow.JoinSlackBudgetBytes;
 
         var fit = SessionRow.TryReserve(ids, ids.Count, ref budget);
@@ -27,10 +27,10 @@ public sealed class SessionHeadroomTests
     public void WithinOneJoinOfCapacity_DoublesAndSpendsTheNewBuffer()
     {
         const int capacity = 4096;
-        var ids = new List<uint>(capacity);
+        var ids = new List<ushort>(capacity);
         var count = capacity - SessionRow.JoinSlack + 1;
         for (var i = 0; i < count; i++)
-            ids.Add((uint)i);
+            ids.Add((ushort)i);
         var budget = SessionRow.JoinSlackBudgetBytes;
 
         var fit = SessionRow.TryReserve(ids, count, ref budget);
@@ -38,7 +38,7 @@ public sealed class SessionHeadroomTests
         Assert.That(fit, Is.True);
         Assert.That(ids.Capacity, Is.EqualTo(capacity * 2));
         Assert.That(ids.Count, Is.EqualTo(count));
-        Assert.That(budget, Is.EqualTo(SessionRow.JoinSlackBudgetBytes - capacity * 2 * sizeof(uint)));
+        Assert.That(budget, Is.EqualTo(SessionRow.JoinSlackBudgetBytes - capacity * 2 * sizeof(ushort)));
     }
 
     [Test]
@@ -46,7 +46,7 @@ public sealed class SessionHeadroomTests
     {
         const int capacity = 4096;
         var count = capacity - SessionRow.JoinSlack;
-        var ids = new List<uint>(capacity);
+        var ids = new List<ushort>(capacity);
         var budget = 64;
 
         var fit = SessionRow.TryReserve(ids, count, ref budget);
@@ -60,7 +60,7 @@ public sealed class SessionHeadroomTests
     public void BudgetShorterThanTheNewBuffer_DoesNotGrow()
     {
         const int capacity = 4096;
-        var ids = new List<uint>(capacity);
+        var ids = new List<ushort>(capacity);
         var count = capacity - SessionRow.JoinSlack + 1;
         var budget = 64;
 
@@ -74,7 +74,7 @@ public sealed class SessionHeadroomTests
     [Test]
     public void StateIds_UseTheSameSlack()
     {
-        var ids = new uint[4096];
+        var ids = new ushort[4096];
         var count = ids.Length - SessionRow.JoinSlack + 1;
         var budget = SessionRow.JoinSlackBudgetBytes;
 
@@ -82,7 +82,7 @@ public sealed class SessionHeadroomTests
 
         Assert.That(fit, Is.True);
         Assert.That(ids.Length, Is.EqualTo(8192));
-        Assert.That(budget, Is.EqualTo(SessionRow.JoinSlackBudgetBytes - 8192 * sizeof(uint)));
+        Assert.That(budget, Is.EqualTo(SessionRow.JoinSlackBudgetBytes - 8192 * sizeof(ushort)));
     }
 
     [Test]

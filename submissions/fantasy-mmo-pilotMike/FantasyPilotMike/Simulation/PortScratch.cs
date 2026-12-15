@@ -20,10 +20,10 @@ internal sealed class PortScratch
     /// Stripe keep hits, split as they are found: near, the rest of the stamp band,
     /// the unchecked middle, then the keep edge. One id store. No parallel distance list.
     /// </summary>
-    internal uint[] BandNear = new uint[64];
-    internal uint[] BandStamp = new uint[64];
-    internal uint[] BandMiddle = new uint[64];
-    internal uint[] BandEdge = new uint[64];
+    internal ushort[] BandNear = new ushort[64];
+    internal ushort[] BandStamp = new ushort[64];
+    internal ushort[] BandMiddle = new ushort[64];
+    internal ushort[] BandEdge = new ushort[64];
     internal int BandNearCount;
     internal int BandStampCount;
     internal int BandMiddleCount;
@@ -95,7 +95,7 @@ internal sealed class PortScratch
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void Push(ref uint[] buf, ref int count, uint id)
+    internal static void Push(ref ushort[] buf, ref int count, ushort id)
     {
         var n = count;
         if ((uint)n < (uint)buf.Length)
@@ -109,7 +109,7 @@ internal sealed class PortScratch
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Grow(ref uint[] buf, ref int count, uint id)
+    private static void Grow(ref ushort[] buf, ref int count, ushort id)
     {
         var cap = buf.Length == 0 ? 16 : buf.Length * 2;
         Array.Resize(ref buf, cap);

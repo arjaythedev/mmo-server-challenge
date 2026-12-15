@@ -121,7 +121,7 @@ public static class Wire
         EndFrame(buf, at);
     }
 
-    public static void AppendLeave(List<byte> buf, uint tick, ReadOnlySpan<uint> ids)
+    public static void AppendLeave(List<byte> buf, uint tick, ReadOnlySpan<ushort> ids)
     {
         var max = ProtocolConstants.LeaveMaxIds;
         if (ids.Length <= max)
@@ -137,7 +137,7 @@ public static class Wire
         }
     }
 
-    private static void AppendLeaveFrame(List<byte> buf, uint tick, ReadOnlySpan<uint> ids)
+    private static void AppendLeaveFrame(List<byte> buf, uint tick, ReadOnlySpan<ushort> ids)
     {
         var at = BeginFrame(buf, Opcodes.Leave);
         AppendU32(buf, tick);
@@ -185,7 +185,7 @@ public static class Wire
     public static void AppendState(
         List<byte> buf,
         uint tick,
-        ReadOnlySpan<uint> ids,
+        ReadOnlySpan<ushort> ids,
         ReadOnlySpan<float> xs,
         ReadOnlySpan<float> ys,
         ReadOnlySpan<byte> flags,
@@ -213,7 +213,7 @@ public static class Wire
     public static void AppendEncodedState(
         List<byte> buf,
         uint tick,
-        ReadOnlySpan<uint> ids,
+        ReadOnlySpan<ushort> ids,
         ReadOnlySpan<byte> records,
         int offset,
         int count)

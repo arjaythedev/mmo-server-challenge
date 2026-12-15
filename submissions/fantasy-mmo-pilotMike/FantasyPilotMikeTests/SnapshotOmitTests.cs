@@ -77,7 +77,7 @@ public sealed class SnapshotOmitTests
         {
             Assert.That(StateIds(FramesFor(stripe, 1)), Does.Contain(farId));
             Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
-            Assert.That(visible, Does.Contain(farId));
+            Assert.That(visible, Does.Contain((ushort)farId));
             Assert.That(ctx.World.LastStep.SnapshotOmit, Is.Zero);
             Assert.That(ctx.World.LastStep.StateDatagrams, Is.GreaterThan(0));
         }
@@ -97,7 +97,7 @@ public sealed class SnapshotOmitTests
             Assert.That(StateIds(FramesFor(skip, 1)), Does.Not.Contain(farId));
             Assert.That(FramesFor(skip, 1).Any(f => f.Opcode == Opcodes.Leave), Is.False);
             Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
-            Assert.That(visible, Does.Contain(farId));
+            Assert.That(visible, Does.Contain((ushort)farId));
             Assert.That(ctx.World.LastStep.SnapshotOmit, Is.Zero);
         }
     }
@@ -121,7 +121,7 @@ public sealed class SnapshotOmitTests
             Assert.That(StateIds(FramesFor(skip, 1)), Does.Not.Contain(farId));
             Assert.That(FramesFor(skip, 1).Any(f => f.Opcode == Opcodes.Leave), Is.False);
             Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
-            Assert.That(visible, Does.Contain(farId));
+            Assert.That(visible, Does.Contain((ushort)farId));
             Assert.That(ctx.World.LastStep.SnapshotOmit, Is.Zero);
         }
     }
@@ -142,7 +142,7 @@ public sealed class SnapshotOmitTests
             Assert.That(StateIds(frames), Does.Not.Contain(farId));
             Assert.That(LeaveIds(frames), Does.Contain(farId));
             Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
-            Assert.That(visible, Does.Not.Contain(farId));
+            Assert.That(visible, Does.Not.Contain((ushort)farId));
         }
     }
 
@@ -163,7 +163,7 @@ public sealed class SnapshotOmitTests
             Assert.That(LeaveIds(frames), Does.Contain(farId));
             Assert.That(ctx.World.TryGetSession(2, out _), Is.False);
             Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
-            Assert.That(visible, Does.Not.Contain(farId));
+            Assert.That(visible, Does.Not.Contain((ushort)farId));
         }
     }
 

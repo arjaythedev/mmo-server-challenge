@@ -99,7 +99,7 @@ public sealed class EgressSlotTests
             Assert.That(StateIds(FramesFor(after, 1)), Does.Not.Contain(farId));
             Assert.That(FramesFor(after, 1).Any(f => f.Opcode == Opcodes.Leave), Is.False);
             Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
-            Assert.That(visible, Does.Contain(farId));
+            Assert.That(visible, Does.Contain((ushort)farId));
         }
     }
 
@@ -181,7 +181,7 @@ public sealed class EgressSlotTests
             Assert.That(StateIds(FramesFor(after, 1)), Does.Not.Contain(farId));
             Assert.That(FramesFor(after, 1).Any(f => f.Opcode == Opcodes.Leave), Is.False);
             Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
-            Assert.That(visible, Does.Contain(farId));
+            Assert.That(visible, Does.Contain((ushort)farId));
         }
     }
 
@@ -219,7 +219,7 @@ public sealed class EgressSlotTests
             Assert.That(StateIds(FramesFor(near, 1)), Does.Not.Contain(farId));
             Assert.That(FramesFor(near, 1).Any(f => f.Opcode == Opcodes.Leave), Is.False);
             Assert.That(ctx.World.TryGetVisible(1, out var visible), Is.True);
-            Assert.That(visible, Does.Contain(farId));
+            Assert.That(visible, Does.Contain((ushort)farId));
         }
     }
 

@@ -218,7 +218,7 @@ public sealed class World
     }
 
     /// <summary>Test seam: current visible player ids for a welcomed session (after last Step).</summary>
-    internal bool TryGetVisible(uint sessionId, out IReadOnlyList<uint> visible)
+    internal bool TryGetVisible(uint sessionId, out IReadOnlyList<ushort> visible)
     {
         if (BySession.TryGetValue(sessionId, out var slot)
             && Sessions[slot].Phase == SessionPhase.Welcomed)
@@ -227,7 +227,7 @@ public sealed class World
             return true;
         }
 
-        visible = Array.Empty<uint>();
+        visible = Array.Empty<ushort>();
         return false;
     }
 
@@ -326,6 +326,15 @@ public sealed class World
             row.ParkedHello = false;
             if (row.Phase != SessionPhase.Connected)
                 continue;
+
+            // Visible lists store ushort. Past that, welcoming would truncate the id
+            // and stamp the wrong slot. The session closes with no player id.
+            if (Sessions.NextPlayerId > SessionRow.MaxPlayerId)
+            {
+                row.Closing = true;
+                row.Phase = SessionPhase.Closing;
+                continue;
+            }
 
             Sessions.EnsurePlayerIdCapacity(Sessions.NextPlayerId);
             row.PlayerId = Sessions.NextPlayerId++;

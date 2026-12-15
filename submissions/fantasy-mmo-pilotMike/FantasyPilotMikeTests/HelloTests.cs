@@ -56,4 +56,28 @@ public sealed class HelloTests
         }
 
     }
+
+    [Test]
+    public void GameHello_PastUshortPlayerId_ClosesWithoutWelcoming()
+    {
+        var ctx = new WorldTestContext(seed: 1);
+        ctx.World.Sessions.NextPlayerId = SessionRow.MaxPlayerId;
+        ctx.Connect(sessionId: 1);
+        ctx.Connect(sessionId: 2);
+        ctx.Step(0);
+        ctx.GameHello(1, "Last");
+        ctx.GameHello(2, "Past");
+
+        ctx.Step(1);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TryGetSession(1, out var last), Is.True);
+            Assert.That(last.Phase, Is.EqualTo(SessionPhase.Welcomed));
+            Assert.That(last.PlayerId, Is.EqualTo(SessionRow.MaxPlayerId));
+            Assert.That(ctx.World.TryGetSession(2, out _), Is.False);
+            Assert.That(ctx.World.WelcomedCount, Is.EqualTo(1));
+            Assert.That(ctx.World.Sessions.NextPlayerId, Is.EqualTo(SessionRow.MaxPlayerId + 1));
+        }
+    }
 }

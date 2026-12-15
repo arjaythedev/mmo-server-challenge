@@ -74,7 +74,7 @@ public sealed class InterestTests
         {
             Assert.That(StateIds(enterFrames), Does.Contain(targetId));
             Assert.That(ctx.World.TryGetVisible(observer, out var visibleAfterEnter), Is.True);
-            Assert.That(visibleAfterEnter, Does.Contain(targetId));
+            Assert.That(visibleAfterEnter, Does.Contain((ushort)targetId));
         }
 
 
@@ -87,7 +87,7 @@ public sealed class InterestTests
             Assert.That(StateIds(skipFrames), Does.Not.Contain(targetId));
             Assert.That(skipFrames.Any(f => f.Opcode == Opcodes.Leave), Is.False);
             Assert.That(ctx.World.TryGetVisible(observer, out var visibleAfterSkip), Is.True);
-            Assert.That(visibleAfterSkip, Does.Contain(targetId));
+            Assert.That(visibleAfterSkip, Does.Contain((ushort)targetId));
         }
 
     }
@@ -110,7 +110,7 @@ public sealed class InterestTests
         var targetId = TargetPlayerId(ctx, target);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(visible, Does.Contain(targetId));
+            Assert.That(visible, Does.Contain((ushort)targetId));
 
             // Beyond keep radius (155).
             Assert.That(ctx.World.TrySetPosition(target, 5000f + 160f, 5000f), Is.True);
@@ -124,7 +124,7 @@ public sealed class InterestTests
             Assert.That(StateIds(frames), Does.Not.Contain(targetId));
             Assert.That(LeaveIds(frames), Does.Contain(targetId));
             Assert.That(ctx.World.TryGetVisible(observer, out var after), Is.True);
-            Assert.That(after, Does.Not.Contain(targetId));
+            Assert.That(after, Does.Not.Contain((ushort)targetId));
         }
 
     }
@@ -259,7 +259,7 @@ public sealed class InterestTests
             Assert.That(row.HeldCoreCount, Is.GreaterThan(row.HeldStampCount));
             Assert.That(
                 row.Visible.Skip(row.HeldStampCount).Take(row.HeldCoreCount - row.HeldStampCount),
-                Does.Contain(targetId));
+                Does.Contain((ushort)targetId));
         }
 
         var middleLen = row.HeldCoreCount - row.HeldStampCount;
@@ -275,7 +275,7 @@ public sealed class InterestTests
         {
             Assert.That(StateIds(FramesFor(repay, observer)), Does.Contain(targetId));
             Assert.That(row.StateCount, Is.GreaterThanOrEqualTo(middleLen));
-            Assert.That(row.StateIds.AsSpan(0, row.StateCount).ToArray(), Does.Contain(targetId));
+            Assert.That(row.StateIds.AsSpan(0, row.StateCount).ToArray(), Does.Contain((ushort)targetId));
             Assert.That(LeaveIds(FramesFor(repay, observer)), Does.Not.Contain(targetId));
             Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
             Assert.That(CountOf(visible, targetId), Is.EqualTo(1));
@@ -593,8 +593,8 @@ public sealed class InterestTests
             Assert.That(nearRow.StateNearCount, Is.EqualTo(1));
             Assert.That(nearRow.Visible.Count - nearRow.StateNearCount, Is.EqualTo(1));
             Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
-            Assert.That(visible, Does.Contain(nearId));
-            Assert.That(visible, Does.Contain(farId));
+            Assert.That(visible, Does.Contain((ushort)nearId));
+            Assert.That(visible, Does.Contain((ushort)farId));
             Assert.That(ctx.World.LastStep.VisHotMaxTick, Is.EqualTo(nearTick));
             Assert.That(ctx.World.LastStep.VisHotMaxStripe, Is.False);
         }
@@ -645,12 +645,13 @@ public sealed class InterestTests
         }
     }
 
-    private static int CountOf(IReadOnlyList<uint> ids, uint id)
+    private static int CountOf(IReadOnlyList<ushort> ids, uint id)
     {
+        var narrow = (ushort)id;
         var n = 0;
         for (var i = 0; i < ids.Count; i++)
         {
-            if (ids[i] == id)
+            if (ids[i] == narrow)
                 n++;
         }
 

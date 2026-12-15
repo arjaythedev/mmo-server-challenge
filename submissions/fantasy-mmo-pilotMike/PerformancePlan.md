@@ -28,6 +28,7 @@ Ubuntu laptop, 16 vCPU. Not an official `c6in.2xlarge` hold. Seed 42, `terrain.t
 | 8-core full ramp, telemetry off, atrium map (`atrium-full`, 2026-12-15) | **14 000** | Locked score. 15 000 FAIL (tick p95/p99 177/203, input p95 101, vis 100%); half 14 500 FAIL (2001/2001). Tie-break 60 926. No tick stats in the server log |
 | 8-core short cliff, telemetry on, density `terrain.txt` | **12 000** | Same binary as the atrium row. 13 000 FAIL (tick p95 81, input p95 105); half 12 500 FAIL (tick p95 1 397). Tie-break 109 446 |
 | 8-core short cliff, telemetry on, atrium draft | **16 000** | Not a locked score. 17 000 FAIL (tick p95 2 001, missed 12.77%); half 16 500 FAIL, unrecovered. Tie-break 89 093 |
+| 8-core short cliff, telemetry on, ushort id lists (`ushort-cliff`, 2026-12-15) | **14 500** | Not a locked score. Start 12 000, max 18 000. 12 000–14 000 PASS. 15 000 FAIL (tick p95/p99 158/191, input p95 99, vis 100%). Half 14 500 PASS. Tie-break 72 546 |
 | Tidepool on this box (v1) | **16 500** | Laptop relative |
 | Official Tidepool (README) | **13 000** | Pre-terrain; remeasured at official runs |
 
@@ -105,15 +106,43 @@ Score **14 000**, tie-break 60 926 bytes/player/s. First fail **15 000** (
 
 The gate passes. First fail moved 13 000 → 15 000, which is 2 000 past the previous lock. `terrain.txt` is this map. `CreateDensity` stays the square fixture. `Plan.md` Q6 describes the map. Q7 stays uniform. ADR-012 is not adopted. The 16 000 short cliff is still not the locked score. This full ramp’s first fail is 15 000, one step earlier than that cliff’s 17 000, which is the different hotspot minute a start-at-1 000 climb has.
 
-### ADR-012 draft — spawn outside the active disc (not adopted)
+### ADR-012 draft — spawn outside the active disc (closed, not adopted)
 
-**Status:** draft in this file only. The atrium map is now `terrain.txt`. `Plan.md` Q7 stays uniform. Do not change `DrawUniformSpawn` until `Plan.md` records this draft and that ramp is the only lever.
+**Status:** closed in this file. Not recorded in `Plan.md`. Q7 stays uniform. `DrawUniformSpawn` stays the uniform redraw.
 
-**Decision this draft would record:** now that the telemetry-off full ramp has locked the atrium map, replace the uniform redraw with a low-discrepancy sequence that rejects spawns inside ~525 units of every atrium center (the leader buffer). Layer 0 would stay the legal spawn set.
+**Decision this draft would have recorded:** replace the uniform redraw with a low-discrepancy sequence that rejects spawns inside ~525 units of every atrium center (the leader buffer). Layer 0 would stay the legal spawn set.
 
-**Why it is separate:** uniform redraw on this draft already lands on the nine discs, including the active one. That is not the leader policy. Spawn bias does not split swarmers who have already reached the hotspot. It only moves joins off the settle disc.
+**Why it was separate:** uniform redraw on this draft already lands on the nine discs, including the active one. That is not the leader policy. Spawn bias does not split swarmers who have already reached the hotspot. It only moves joins off the settle disc.
 
-**Not this decision:** a second spawn implementation shipped beside the terrain cliff, town NPCs, or treating the ocean as a spawn layer.
+**Not this decision:** a second spawn implementation shipped beside the terrain cliff, town NPCs, or treating the ocean as a spawn layer. A fallback that puts the empty mask back on every layer-0 cell is the same disc landing, including the active disc.
+
+### ADR-012 result (2026-12-15)
+
+No spawn change. No ramp. The filter has no legal point on this map, so a telemetry-off climb would not be a measurement of joins leaving the settle disc.
+
+Layer 0 is the nine discs. `CreateAtriumDraft` paints a cell only when its center is within `AtriumRadiusUnits` (400) of a disc center. Dock and the 3×3 locked patch are those same cells. 400 < 525, so every layer-0 cell center is inside the buffer of its own center. The farthest corner of any such cell is 412.7 units from that center (the diagonal past a center sitting on the 400 circle is at most 400 + 12.5√2 ≈ 417.7). Count: 7,173 layer-0 cells (6,372 floor + 792 dock + 9 locked), 0 with a point outside 525 of every atrium center. Centers are (2012.5, 5012.5, 8012.5) on both axes. Ocean is layer 1 and is not a spawn layer. The redraw would exhaust and throw on the first welcome.
+
+DOORBUSTER excludes a 21-cell (525-unit) disc around every hotspot cell and, when that mask is empty, falls back to every layer-0 cell. On this map the mask is empty, and the fallback welcomes onto the discs. That does not move a join off the settle disc.
+
+Do not retry the 525 rejection on this terrain. Joins outside the discs need layer-0 cells outside the buffer. That is a terrain change, and it is not open.
+
+### Ushort visible ids (2026-12-15)
+
+`Visible`, `VisibleScratch`, `StateIds`, `PendingInfoIds`, `PendingLeaveIds`, and the four band buffers store player ids as `ushort`. `HotSoA.PlayerId`, `GridId`, `Stamp`, `DropStamp`, `SlotOf`, and the session cookie stay 32-bit. `EncodeStateRecords` still writes the 13-byte record from the `uint` player id. `LEAVE` zero-extends at `AppendLeave`. A welcome past 65 535 closes that session with no player id. Ids are still not recycled. Join slack is still 1 MB/tick, so the same budget now reserves twice as many ids.
+
+**Cliff (debug, not the locked score).** One publish. `Features__LogTickTelemetry=true`. `taskset -c 0-7` server (`Cpus_allowed_list: 0-7`), `taskset -c 8-15` bot (`--threads 8`), seed 42, powersave, nofile 524 288. `--start 12000 --step 1000 --step-secs 60 --window 45 --half 500 --max 18000`. Logs: `tmp/perf/ushort-cliff-server.txt`, `tmp/perf/ushort-cliff-bot.txt`.
+
+| Players | Result | Tick p50 / p95 / p99 | Input p95 | Visibility | Chasers |
+|---|---|---|---:|---|---|
+| 12 000 | PASS | 17 / 28 / 33 | 70 | 100% | 28% |
+| 13 000 | PASS | 18 / 36 / 45 | 85 | 100% | 49% |
+| 14 000 | PASS | 12 / 28 / 38 | 93 | 100% | 51% |
+| 15 000 | FAIL | 12 / 158 / 191 | 99 | 100% | 44% |
+| 14 500 | PASS | 12 / 28 / 35 | 90 | 100% | 52% |
+
+Score **14 500**, tie-break 72 546 bytes/player/s. The bot named tick p95 and tick p99 on the 15 000 fail. Every passing step is vis 100% and PASS. 12 000 and 14 000 passed, so the lever stays.
+
+`python3 tools/ticklog.py median` on the server log, pairs 1.40e7–1.65e7, late ≤1, slot 0 (n=22): step 23/32, interest p99 21, pack 7, cell 23, held 17/57, far 50/79, mailbox 17, send 24. The all-settled median (late ≤1, slot 0, n=244) sits at pairs 8.71e6, interest p99 20, step 20/33, mailbox 15. The 15 000 miss starts at pairs 1.705e7, step 24/51, interest 27, pack 10, late 22, mailbox 27, send 34, slot 0. Late then runs (85, 125, 149) while mailbox stays under a tick. The half step comes back to late 0. Egress is not this wall. The same pair count was the old telemetry cliff's 17 000 miss. This start-at-12 000 minute reaches it at 15 000 players. Do not replace the telemetry-off 14 000 lock with this cliff.
 
 ### Track B — Temporal / zero-set AOI
 
@@ -230,10 +259,11 @@ Publish with `~/.dotnet` (or `/usr/share/dotnet` where that host pins SDK 11) fi
 
 1. **Track A confirm.** Done 2026-12-15. Telemetry-off full ramp scored **14 000** (first fail 15 000, half 14 500 FAIL). Gate passed. `terrain.txt` and Q6 are the atrium map. Q7 stays uniform. ADR-012 is not adopted.
 2. **Track B paper and the `FillBands` skip.** Done 2026-12-15. The skip was measured on `ref/fillbands-stripe-reuse` and is not on this branch. Interest p99 did not move. Do not retune it.
-3. **ADR-012.** Next lever. One telemetry-off 8-core full ramp of low-discrepancy spawn outside ~525 units of every atrium center. Update `Plan.md` Q7 in that same change only if first-fail moves by ≥1 000 and 14 000 still passes. Otherwise leave Q7 uniform and revert the spawn change.
-4. **Track C** stays closed. The debug 17 000 fail was interest, then late. The confirm ramp has no tick stats. GSO only if a later telemetry cliff shows mailbox p99 past ~50 ms while step is inside budget.
-5. Update this file with numbers. Update `Plan.md` in the same change when Q6/Q7/Q2 decisions move.
-6. Official submission / fun-round choice is separate: mid-pack “Most Players” vs polish for “Best MMO.”
+3. **ADR-012.** Closed 2026-12-15. The 525-unit rejection and layer 0 do not overlap on this map (7,173 layer-0 cells, farthest point 412.7). No ramp. Q7 stays uniform. Do not retry the filter here. A courtyard map is a different lever and is not open.
+4. **Ushort id lists.** In the tree. Telemetry-on cliff from 12 000 scored **14 500** (15 000 FAIL, half 14 500 PASS). 14 000 passed. Not the locked score. A telemetry-off full ramp from 1 000 is the confirm, and only that ramp can move the 14 000 lock.
+5. **Track C** stays closed. The debug 17 000 fail was interest, then late. The confirm ramp has no tick stats. GSO only if a later telemetry cliff shows mailbox p99 past ~50 ms while step is inside budget.
+6. Update this file with numbers. Update `Plan.md` in the same change when Q6/Q7/Q2 decisions move.
+7. Official submission / fun-round choice is separate: mid-pack “Most Players” vs polish for “Best MMO.”
 
 ## New-chat prompt
 
@@ -255,8 +285,11 @@ telemetry-on short cliff (16 000 on the draft, 12 000 on the square).
 terrain.txt is TerrainMap.CreateAtriumDraft. free 3 / hotspot 1, nine
 radius-400 discs on a 3 000 grid, layer-1 ocean, dock rim, 3×3 locked
 layer 2 in the center disc. CreateDensity is still the old square fixture.
-Plan.md Q6 describes this map. Q7 spawn stays uniform. ADR-012 is drafted
-in this file and is not adopted. Do not change DrawUniformSpawn.
+Plan.md Q6 describes this map. Q7 spawn stays uniform. ADR-012 is closed:
+7 173 layer-0 cells, all inside 525 of a disc center (farthest point 412.7).
+DrawUniformSpawn is still the uniform redraw. Do not change it. Do not
+retry the 525 rejection on this terrain. A layer-0 courtyard outside the
+buffer is a terrain lever and is not open.
 
 The confirm ramp left no tick stats. ticklog.py printed "no tick stats
 lines". Do not turn Features__LogTickTelemetry on to manufacture medians
@@ -277,15 +310,32 @@ stripe_reuse median 371. The previous atrium cliff's interest p99 was
 move the residue onto the target id, delete the per-session list, or
 skip the stripe while a batch is held.
 
-Next lever: ADR-012, and nothing else. Low-discrepancy spawn that
-rejects points inside ~525 units of every atrium center. Layer 0 stays
-the legal set. Fixtures first. Then one telemetry-off 8-core full ramp,
-start 1 000, seed 42, same pin as the 14 000 lock. Update Plan.md Q7
-in that change only if first-fail moves by at least 1 000 and 14 000
-still passes. If 14 000 fails, revert the spawn and leave Q7 uniform.
-Do not open Track C or D. Do not retry closed v1 levers. Keep the SIMD
-scanner, stripe bands, join slack, stamp generation, quiet edge, and
-burst reserve.
+Visible, VisibleScratch, StateIds, PendingInfoIds, PendingLeaveIds, and
+the four band buffers store player ids as ushort. The wire is still u32.
+EncodeStateRecords writes the 13-byte record from HotSoA.PlayerId.
+AppendLeave zero-extends. A welcome past 65535 closes with no player id.
+Ids are not recycled. Stamp, DropStamp, SlotOf, GridId, and the session
+cookie stay 32-bit. Join slack is still 1 MB/tick.
+
+That change has one telemetry-on cliff, start 12000, max 18000, 8-core
+pin, seed 42. Score 14500 (tie-break 72546). 12000–14000 passed, vis
+100%. 15000 failed (tick p95/p99 158/191, input p95 99, vis 100%,
+chasers 44%). Half 14500 passed (tick 12/28/35, vis 100%). Logs:
+tmp/perf/ushort-cliff-bot.txt and tmp/perf/ushort-cliff-server.txt.
+ticklog median at pairs 1.40e7–1.65e7, late ≤1, slot 0 (n=22): interest
+p99 21, step 23/32, pack 7, mailbox 17, send 24. The miss starts at
+pairs 1.705e7, interest 27, pack 10, late 22, mailbox 27. Late then
+runs. Mailbox stays under a tick. This cliff does not replace the
+14000 lock. The same pair count was the old 17000 telemetry miss.
+
+Next lever: one telemetry-off 8-core full ramp of this binary, start
+1000, seed 42, same pin as the 14000 lock. Features__LogTickTelemetry
+stays unset. If 14000 fails, revert the ushort lists. If 14000 passes,
+write the score into this file and move the lock only when the first
+fail is past 15000 or the 14500 half-step passes. Do not open Track C
+or D. Do not retry closed v1 levers. Do not add courtyard floor. Do
+not change spawn. Keep the SIMD scanner, stripe bands, join slack,
+stamp generation, quiet edge, and burst reserve.
 One lever per experiment. Prefer 8-core pin for scoring-shaped runs.
 Revert a lever that makes 14 000 fail.
 ```

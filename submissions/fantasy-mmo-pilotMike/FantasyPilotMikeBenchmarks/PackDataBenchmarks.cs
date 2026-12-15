@@ -37,13 +37,13 @@ public class PackDataBenchmarks
 
         var state = new List<byte>(512);
         const int records = 32;
-        var ids = new uint[records];
+        var ids = new ushort[records];
         var xs = new float[records];
         var ys = new float[records];
         var flags = new byte[records];
         for (var i = 0; i < records; i++)
         {
-            ids[i] = (uint)(i + 1);
+            ids[i] = (ushort)(i + 1);
             xs[i] = 5000f + i;
             ys[i] = 5000f;
         }

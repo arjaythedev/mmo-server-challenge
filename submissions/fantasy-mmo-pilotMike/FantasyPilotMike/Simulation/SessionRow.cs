@@ -32,9 +32,9 @@ internal sealed class SessionRow
     public List<byte> ParkedLayers { get; } = new(2);
     public List<uint> ParkedUses { get; } = new(2);
     public List<byte> PendingReply { get; } = new(32);
-    public List<uint> Visible = new(16);
+    public List<ushort> Visible = new(16);
     /// <summary>Previous visible-id buffer. Swapped with <see cref="Visible"/> after each scan.</summary>
-    public List<uint> VisibleScratch = new(16);
+    public List<ushort> VisibleScratch = new(16);
     /// <summary>
     /// <see cref="Visible"/> prefix stamped on near ticks. The last partition put these ids
     /// inside the radius that can still walk into 50 before the next stripe.
@@ -48,9 +48,10 @@ internal sealed class SessionRow
     public int HeldCoreCount = -1;
     /// <summary>Index of the first unacked outbound slot. Ack advances this; it does not shift the tail.</summary>
     public int OutboundHead;
-    public List<uint> PendingInfoIds { get; } = new(8);
-    public List<uint> PendingLeaveIds { get; } = new(8);
-    public uint[] StateIds = Array.Empty<uint>();
+    public List<ushort> PendingInfoIds { get; } = new(8);
+    public List<ushort> PendingLeaveIds { get; } = new(8);
+    /// <summary>Player ids for this tick's STATE. The frame write zero-extends each one to <c>u32</c>.</summary>
+    public ushort[] StateIds = Array.Empty<ushort>();
     public int StateCount;
     /// <summary>Leading <see cref="StateCount"/> entries that are inside 50 units. Far records follow.</summary>
     public int StateNearCount;
@@ -77,10 +78,14 @@ internal sealed class SessionRow
     /// <summary>Sparse views stay small. They never meet a join of <see cref="JoinSlack"/> ids.</summary>
     internal const int JoinSlackMinCount = 256;
 
+    /// <summary>Largest player id the visible lists can store. The wire id stays <c>u32</c>.</summary>
+    internal const uint MaxPlayerId = ushort.MaxValue;
+
     /// <summary>
     /// New buffer bytes reserved on one healthy tick. The 12 000 miss doubled crowded lists in the
     /// same second. A megabyte a tick pays that during the previous step.
     /// Join slack spends this first. Reliable bodies and datagram slots use what is left.
+    /// Each stored id is <see cref="ushort"/>, so this budget covers twice as many ids as a <c>uint</c> list.
     /// </summary>
     internal const int JoinSlackBudgetBytes = 1024 * 1024;
 
@@ -128,7 +133,7 @@ internal sealed class SessionRow
             cap *= 2;
         }
 
-        return cap * sizeof(uint);
+        return cap * sizeof(ushort);
     }
 
     /// <summary>
@@ -136,27 +141,27 @@ internal sealed class SessionRow
     /// Returns false when the new buffer does not fit in <paramref name="budget"/>;
     /// the list is unchanged and the caller should retry this session next tick.
     /// </summary>
-    internal static bool TryReserve(List<uint> ids, int count, ref int budget)
+    internal static bool TryReserve(List<ushort> ids, int count, ref int budget)
     {
         var bytes = JoinSlackBytes(count, ids.Capacity);
         if (bytes == 0)
             return true;
         if (bytes > budget)
             return false;
-        ids.Capacity = bytes / sizeof(uint);
+        ids.Capacity = bytes / sizeof(ushort);
         budget -= bytes;
         return true;
     }
 
-    /// <inheritdoc cref="TryReserve(List{uint}, int, ref int)"/>
-    internal static bool TryReserveState(ref uint[] ids, int count, ref int budget)
+    /// <inheritdoc cref="TryReserve(List{ushort}, int, ref int)"/>
+    internal static bool TryReserveState(ref ushort[] ids, int count, ref int budget)
     {
         var bytes = JoinSlackBytes(count, ids.Length);
         if (bytes == 0)
             return true;
         if (bytes > budget)
             return false;
-        Array.Resize(ref ids, bytes / sizeof(uint));
+        Array.Resize(ref ids, bytes / sizeof(ushort));
         budget -= bytes;
         return true;
     }

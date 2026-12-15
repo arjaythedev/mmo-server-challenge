@@ -46,7 +46,7 @@ internal sealed class InterestView
     /// <summary>
     /// Record an id whose bytes were encoded once for this tick. Pack copies them.
     /// </summary>
-    internal void AppendState(SessionRow session, uint id)
+    internal void AppendState(SessionRow session, ushort id)
     {
         EnsureStateCapacity(session, session.StateCount + 1);
         session.StateIds[session.StateCount++] = id;
@@ -278,7 +278,7 @@ internal sealed class InterestView
     /// One contiguous visible list: near, the rest of the stamp band, the middle, the edge.
     /// That is also near-then-far STATE order, because near is a prefix of the stamp band.
     /// </summary>
-    private static void FillBands(List<uint> dest, PortScratch scratch)
+    private static void FillBands(List<ushort> dest, PortScratch scratch)
     {
         var total = scratch.BandNearCount + scratch.BandStampCount
             + scratch.BandMiddleCount + scratch.BandEdgeCount;
@@ -299,7 +299,7 @@ internal sealed class InterestView
         CopyBand(scratch.BandEdge.AsSpan(0, scratch.BandEdgeCount), span, ref at);
     }
 
-    private static void CopyBand(ReadOnlySpan<uint> src, Span<uint> dest, ref int at)
+    private static void CopyBand(ReadOnlySpan<ushort> src, Span<ushort> dest, ref int at)
     {
         src.CopyTo(dest[at..]);
         at += src.Length;
@@ -331,8 +331,8 @@ internal sealed class InterestView
         SessionRow session,
         PortScratch scratch,
         int gen,
-        ReadOnlySpan<uint> edge,
-        List<uint> scan,
+        ReadOnlySpan<ushort> edge,
+        List<ushort> scan,
         float sx,
         float sy)
     {
@@ -396,8 +396,8 @@ internal sealed class InterestView
         SessionRow session,
         PortScratch scratch,
         int gen,
-        ReadOnlySpan<uint> ids,
-        List<uint> scan,
+        ReadOnlySpan<ushort> ids,
+        List<ushort> scan,
         bool onlyUnseen)
     {
         if (world.DropGeneration == 0 && !session.FarOwed)
@@ -427,7 +427,7 @@ internal sealed class InterestView
     /// <paramref name="ids"/> and <paramref name="dist2"/> stay parallel.
     /// Order becomes stamp band, then the unchecked middle, then the keep edge.
     /// </summary>
-    private static void PartitionBands(List<uint> ids, List<float> dist2, out int stampCount, out int coreCount)
+    private static void PartitionBands(List<ushort> ids, List<float> dist2, out int stampCount, out int coreCount)
     {
         if (dist2.Count != ids.Count)
             throw new InvalidOperationException("Interest band lists diverged.");
@@ -457,7 +457,7 @@ internal sealed class InterestView
         coreCount = core;
     }
 
-    private static void Swap(Span<uint> ids, Span<float> dist, int a, int b)
+    private static void Swap(Span<ushort> ids, Span<float> dist, int a, int b)
     {
         if (a == b)
             return;

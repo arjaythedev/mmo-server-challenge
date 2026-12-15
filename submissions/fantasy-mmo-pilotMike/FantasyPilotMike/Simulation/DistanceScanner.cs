@@ -293,7 +293,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         public int Gen;
         public bool CopyIds;
         public int SelfSlot;
-        public List<uint> Scan;
+        public List<ushort> Scan;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void OnHit(int index, float d2)
@@ -302,17 +302,18 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
             if (slot == SelfSlot)
                 return;
             var id = World.Soa.GridId[index];
+            var narrow = (ushort)id;
             if (Scratch.Stamp[id] != Gen)
-                Session.PendingInfoIds.Add(id);
+                Session.PendingInfoIds.Add(narrow);
 
             Scratch.Stamp[id] = Gen + 1;
             if (CopyIds)
             {
-                Scan.Add(id);
+                Scan.Add(narrow);
                 Scratch.Dist2.Add(d2);
             }
 
-            View.AppendState(Session, id);
+            View.AppendState(Session, narrow);
         }
     }
 
@@ -338,19 +339,20 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
             // Inside the keep radius already. The stamp decides only the 150–155 ring.
             if (d2 > InterestView.EnterR2 && seen != Gen)
                 return;
+            var narrow = (ushort)id;
             if (seen != Gen)
-                Session.PendingInfoIds.Add(id);
+                Session.PendingInfoIds.Add(narrow);
             Scratch.Stamp[id] = Gen + 1;
             // Near is a prefix of the stamp band, so this order is both the band list
             // and the near-then-far STATE list.
             if (d2 <= InterestView.NearR2)
-                PortScratch.Push(ref Scratch.BandNear, ref Scratch.BandNearCount, id);
+                PortScratch.Push(ref Scratch.BandNear, ref Scratch.BandNearCount, narrow);
             else if (d2 <= InterestView.StampR2)
-                PortScratch.Push(ref Scratch.BandStamp, ref Scratch.BandStampCount, id);
+                PortScratch.Push(ref Scratch.BandStamp, ref Scratch.BandStampCount, narrow);
             else if (d2 <= InterestView.CoreR2)
-                PortScratch.Push(ref Scratch.BandMiddle, ref Scratch.BandMiddleCount, id);
+                PortScratch.Push(ref Scratch.BandMiddle, ref Scratch.BandMiddleCount, narrow);
             else
-                PortScratch.Push(ref Scratch.BandEdge, ref Scratch.BandEdgeCount, id);
+                PortScratch.Push(ref Scratch.BandEdge, ref Scratch.BandEdgeCount, narrow);
         }
     }
 
