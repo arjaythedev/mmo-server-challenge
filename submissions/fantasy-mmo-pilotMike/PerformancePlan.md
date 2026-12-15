@@ -127,7 +127,45 @@ The gate passes. First fail moved 13 000 → 15 000, which is 2 000 past t
 2. Count: with telemetry on, how much of interest wall at settled 12 000 is stamp / visible rebuild vs cell scan vs `FillBands` (reuse v1 shape-trace conclusions; do not re-open closed reads).
 3. Prototype **only** if paper says wire-identical LEAVE/STATE cadence is possible. Gate: fixture set green, then one 8-core cliff.
 
-**Pass / fail:** a prototype that keeps visibility 100% and improves settled interest p99 at pairs ~1.2e7–1.3e7 without regressing 12 000.
+**Pass / fail:** a prototype that keeps visibility 100% and improves settled interest p99 at pairs ~1.2e7–1.3e7 without regressing 12 000. The paper below opens that gate for one skip only. This session does not prototype it.
+
+### Track B paper (2026-12-15)
+
+No ramp. No prototype. Source was not changed. The Hell Casino / DOORBUSTER / ABYSS survey maps onto the stripe already in `World.Step`. A 5-tick position ring can sit on that stripe as a proof. It is a later lever only when the proof leaves the emitted ticks the same.
+
+**Schedule.** "Survey 1/4 of viewers, nearby ticks scan 50" is `(tick & 3) == (playerId & 3)` with the **viewer** id. That tick is `BuildInterest`: the 9×9 keep walk, far enter, far `STATE`, and `LEAVE` for every previous id the scan missed. The other three ticks are `BuildNearInterest`: the 3×3 window, `STATE` only for `d ≤ 50`. A far id stays in the per-session list with no `STATE` and no `LEAVE`. `FarIntervalTicks` is 4. A compact 5-deep ring is the survey sample plus the three near ticks plus one extra sample. It does not lengthen the survey. A survey every 5th tick misses CORE's far update (at least every 4th tick).
+
+**Proof we already have.** `BandSep` is `(StepUnits + 0.25) × 2 × 3` = 31.5: both players, three hops, f32 slack. Stamp band `d ≤ 81.5` is stamped, because those ids can enter the 3×3. Middle `d ≤ 123.5` is a block copy, with no `LeavesView`. The edge is a position test against 155, and a far repay still appends `STATE` for the ids that stay. Closing ids leave the stamp and middle bands through `DropStamp`. The stripe still writes `gen` on every held id, the scan writes `gen + 1`, and leftovers are `LEAVE`. ADR-009 stands: the stamp is scratch, the per-session list is the set. One shared array cannot hold hysteresis, `INFO`, or `LEAVE`.
+
+**Count, from v1.** The atrium confirm has no tick stats. The telemetry-on atrium cliff does not split stamp, cell, and `FillBands`. The split is the v1 shape trace (Running-only, not a score). Settled window, pairs 5.1e6–6.6e6: `BuildNearBanded` 1284 ms (30.4%), `StateIds` copy 557 ms (13.2%), `FillBands` memmove 383 ms (9.1%), `CollectKeep` 97 ms, named `ScanNear` 26 ms. `BuildNearFull` was 0. Spike, pairs about 1.58e7: `BuildNearBanded` 2037 ms (31.3%), `FillBands` memmove 1585 ms (24.4%), `CollectKeep` 558 ms, `ScanNear` 171 ms, `StateIds` copy 102 ms. Stamp stores are inside those methods, not a symbol of their own. Dropping the per-observer stamp zero left interest p99 at 25 on pairs 1.22e7–1.32e7. The quiet edge then cut held p50 from 53 to 26; the wall stayed 25 on that cliff and was 19 on the full ramp. Burst-reserve settled band, pairs 1.7e7–1.9e7, late 0: interest p99 18, cell p50 25, held 31/102, far 83/124. Far is the stripe. Cell has not overtaken held. In the spike the concat is about 3× the keep scan (1585 vs 558). The crowded copy is `FillBands`. v1 already refused a second keep walk in its place.
+
+**Cadence that stays wire-identical.** A later session may add one global ring, five positions deep, one `(x, y)` pair per player per tick. On a viewer's stripe, when the keep scan queues no `INFO` and no `LEAVE`, nobody is closing, `ForceFullHeldWalk` is clear, and the ring says no current member crossed 81.5 or 123.5 since the last stripe, reuse `Visible` and skip `FillBands`. `STATE` still copies that list. The near prefix stays the near prefix, so the 255 cap still drops far records before near records. Non-stripe ticks still scan 50 and still emit near `STATE` while a batch is held. `snapshot_omit` stays 0. Far `STATE` off the stripe remains the `FarOwed` repay only. Positions in `STATE` stay this tick's SoA. The ring is not a payload.
+
+**F-SnapshotOmit.** These readings fail it:
+
+- Skipping the stripe while a batch is held. `F_SnapshotOmit_HeldStripeStillPacksFarState` requires the far id in `STATE` on that tick, and `snapshot_omit` stays 0. The M6.3 in-flight omit is already closed.
+- Rebuilding the visible list from the 50-ring on a non-stripe tick. `F_SnapshotOmit_NonStripeKeepsFarVisible_NoStateNoLeave`, `F_SnapshotOmit_HeldNonStripeKeepsFarVisible_NoStateNoLeave`, and `F_FarSkip` require the far id still listed, with no `STATE` and no `LEAVE`.
+- Emitting far `STATE` on a non-stripe tick because the ring says the id was visible. Those tests forbid that record. `NearBand_FarOwedMiddle_RepaysIntoStateIds` and the egress-slot repay are the only off-stripe far `STATE`, and they must not `LEAVE` the id.
+- A stale near prefix under the 255 cap. `F_SnapshotOmit_CapDropsFarRecordsBeforeNear` drops far records first. An id that has walked inside 50 and still sits in the edge span is dropped as far. The 81.5 proof is what keeps that prefix true.
+- Putting the survey residue on the target id. Far neighbors then get `STATE` on the viewer's non-stripe tick. `F_FarSkip` and the non-stripe omit tests fail. The residue stays the viewer id.
+
+**keep-155.** These readings emit a position past 155, or keep an id the scan would have dropped:
+
+- "Inside 155 at the last survey" treated as still inside. The pair can separate by 31.5 before the next stripe, so a member at 150 can be at 181.5. The next `STATE`, including a `FarOwed` repay of that id, is an illegal record. CORE allows none past 155.
+- Using the 5-deep ring as a 4-hop gap with core radius 123.5. Four hops are 42. That core then reaches 165.5. The extra sample is margin on the 3-hop stripe. `FarIntervalTicks` stays 4.
+- Accounting for one player's motion. The other endpoint moves. The 0.25 slack stays on top of `StepUnits` 5. Slide and the world clamp only shorten a step.
+- Letting the ring survive `TrySetPosition`, a teleport, or `ForceFullHeldWalk`. `F_Leave_BeyondKeepRadius_SameTick` and `F_SnapshotOmit_NonStripeLeave_WhenPastKeep` jump the target to 160 and require `LEAVE` on that tick, with the id absent from `STATE`. The proof holds only for a legal step.
+- Entering the 150–155 ring from the ring. The stripe already rejects a new id with `d² > 150²`. Adding everyone inside 155 issues `INFO` for the buffer and changes ADR-009's hysteresis. The enter test stays on the scan.
+
+**LEAVE.** These readings drop or delay a `LEAVE` the fixtures emit on that tick:
+
+- Waiting for the next survey. CORE allows enter and leave to take up to 4 ticks. ADR-009, `F_Leave_BeyondKeepRadius_SameTick`, and `F_SnapshotOmit_NonStripeLeave_WhenPastKeep` emit `LEAVE` on the tick the distance passes 155, including a non-stripe tick, and the id is absent from `STATE`. A delayed `LEAVE` also leaves the id in the list, so a repay writes a position past 155.
+- Using the position ring as the close signal. `F_SnapshotOmit_NonStripeLeave_WhenSessionCloses` and F-Bye require `LEAVE` on the close tick for every observer who still lists the id, including observers whose stripe is a later tick. `DropStamp` is that path. The slot is freed only after that snapshot is packed. Delaying the `LEAVE` delays the free. That is a session-table change, and this track does not take it.
+- Deleting the per-session list. The scan names who is inside now. It does not name who left, and it does not tell a keep in the 150–155 ring from a new enter. Leader "zero-set" means a viewer does not rebuild a hash set. Stamp generation already stopped zeroing the scratch. The list stays.
+- One `LEAVE` frame for every id the proof rejects. F-LeaveSplit cuts the list at 322 ids. A new `LEAVE` still goes through the existing queue.
+- `LEAVE` for a far id the stripe only skipped. The next stripe sends `INFO` again. ADR-006 is that failure, and it is the `INFO` storm the join cliffs already pay.
+
+**Gate.** Wire-identical `LEAVE` / `STATE` cadence is possible for the one `FillBands` skip above. It is not possible for a new survey period, a target-id residue, a deleted visible list, a delayed `LEAVE`, or an in-flight stripe skip. The stamp-only reading is already measured: interest p99 stayed put when the zero went away, and the spike's copy is the concat. A later session that prototypes, prototypes that skip and nothing else. Fixtures first (`F-SnapshotOmit`, `F-FarSkip`, `F-Leave`, `F-LeaveSplit`, `F-Info`, the `FarOwed` repay), then one 8-core telemetry-on cliff. Revert the skip if 14 000 fails. This paper does not adopt the lever.
 
 ### Track C — NIC egress (GSO / TX split)
 
@@ -191,8 +229,8 @@ Publish with `~/.dotnet` (or `/usr/share/dotnet` where that host pins SDK 11) fi
 ## Session order
 
 1. **Track A confirm.** Done 2026-12-15. Telemetry-off full ramp scored **14 000** (first fail 15 000, half 14 500 FAIL). Gate passed. `terrain.txt` and Q6 are the atrium map. Q7 stays uniform. ADR-012 is not adopted.
-2. **Track B paper** against fixtures and stripe rules. No ramp in that session. Code only in a later session, and only if the paper says the wire cadence stays the same.
-3. **Track C** stays closed. The debug 17 000 fail was interest, then late. This confirm ramp has no tick stats. GSO only if a later telemetry cliff shows mailbox p99 past ~50 ms while step is inside budget.
+2. **Track B paper.** Done 2026-12-15. The leader survey is the viewer stripe. Wire-identical `LEAVE` / `STATE` cadence holds for one later lever: skip `FillBands` when the stripe scan finds no `INFO` / `LEAVE` and a 5-deep position ring proves no member crossed 81.5 or 123.5. Delayed `LEAVE`, a target-id residue, a deleted visible list, and an in-flight stripe skip fail `F-SnapshotOmit`, keep-155, or `LEAVE`. The lever is not adopted.
+3. **Track C** stays closed. The debug 17 000 fail was interest, then late. The confirm ramp has no tick stats. GSO only if a later telemetry cliff shows mailbox p99 past ~50 ms while step is inside budget.
 4. Update this file with numbers. Update `Plan.md` in the same change when Q6/Q7/Q2 decisions move.
 5. Official submission / fun-round choice is separate: mid-pack “Most Players” vs polish for “Best MMO.”
 
@@ -226,12 +264,24 @@ tmp/perf/atrium-full-bot.txt. Server log: tmp/perf/atrium-full-server.txt.
 publish/terrain.txt stays stale until the next ./build.sh. A local server
 must set TERRAIN to the committed terrain.txt.
 
-Next session: Track B paper only. Map the leader survey onto the stripe
-and list what would break F-SnapshotOmit, keep-155, and LEAVE. Write the
-paper into this file. Do not run a ramp. Do not prototype. Do not open
-Track C or D. Do not adopt ADR-012. Do not retry closed v1 levers.
-Keep SIMD scanner, stripe bands, join slack, stamp generation, quiet
-edge, burst reserve.
+Track B paper is in this file (2026-12-15). The leader survey is the
+viewer stripe `(tick & 3) == (playerId & 3)`. A 5-deep ring is margin on
+the 3-hop band proof, not a longer survey. Wire-identical LEAVE/STATE
+cadence holds for one lever only: on a stripe with no INFO, no LEAVE,
+nobody closing, and no band crossing at 81.5 or 123.5, reuse Visible
+and skip FillBands. STATE still copies that list. Near STATE still
+emits every tick, including while a batch is held. Far STATE off-stripe
+stays the FarOwed repay. Same-tick LEAVE past 155 and on close stays.
+Do not adopt that lever in the paper.
+
+Next session: that one lever, or stop. Fixtures first (F-SnapshotOmit,
+F-FarSkip, F-Leave, F-LeaveSplit, F-Info, FarOwed repay), then one
+8-core telemetry-on cliff. Do not run a full ramp in that session.
+Do not open Track C or D. Do not adopt ADR-012. Do not retry closed v1
+levers. Do not delay LEAVE to the next stripe, move the residue onto
+the target id, delete the per-session list, or skip the stripe while a
+batch is held. Keep SIMD scanner, stripe bands, join slack, stamp
+generation, quiet edge, burst reserve.
 One lever per experiment. Prefer 8-core pin for scoring-shaped runs.
 Revert a lever that makes 14 000 fail.
 ```
