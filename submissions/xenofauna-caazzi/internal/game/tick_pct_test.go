@@ -195,20 +195,22 @@ func TestTickPercentiles(t *testing.T) {
 			})
 			if allocRuns > 0 {
 				allocs := testing.AllocsPerRun(allocRuns, func() { e.tick() })
-				t.Logf("tick_pct size=%d workers=%d p50_us=%d p95_us=%d p99_us=%d max_us=%d ns_per_tick=%d allocs_per_tick=%.1f",
+				t.Logf("tick_pct size=%d workers=%d p50_us=%d p95_us=%d p99_us=%d p999_us=%d max_us=%d ns_per_tick=%d allocs_per_tick=%.1f",
 					shape.size, shape.workers,
 					pctDuration(durations, 0.50).Microseconds(),
 					pctDuration(durations, 0.95).Microseconds(),
 					pctDuration(durations, 0.99).Microseconds(),
+					pctDuration(durations, 0.999).Microseconds(),
 					durations[len(durations)-1].Microseconds(),
 					total.Nanoseconds()/int64(ticks),
 					allocs)
 			} else {
-				t.Logf("tick_pct size=%d workers=%d p50_us=%d p95_us=%d p99_us=%d max_us=%d ns_per_tick=%d allocs_per_tick=skipped",
+				t.Logf("tick_pct size=%d workers=%d p50_us=%d p95_us=%d p99_us=%d p999_us=%d max_us=%d ns_per_tick=%d allocs_per_tick=skipped",
 					shape.size, shape.workers,
 					pctDuration(durations, 0.50).Microseconds(),
 					pctDuration(durations, 0.95).Microseconds(),
 					pctDuration(durations, 0.99).Microseconds(),
+					pctDuration(durations, 0.999).Microseconds(),
 					durations[len(durations)-1].Microseconds(),
 					total.Nanoseconds()/int64(ticks))
 			}
