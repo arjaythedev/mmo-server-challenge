@@ -88,7 +88,7 @@ public sealed class TerrainMap
     public const int AtriumRadiusUnits = 400;
 
     /// <summary>
-    /// Draft Track A map. Not the committed scoring file.
+    /// Committed scoring map (<c>terrain.txt</c>). <see cref="CreateDensity"/> stays the old square fixture.
     /// Nine layer-0 discs, 3×3, spaced <see cref="AtriumSpacingCells"/> cells apart.
     /// Every other cell is free layer 1, so hotspot redraw stays on the discs and a
     /// uniform layer-0 spawn lands on a disc. The disc rim also allows layer 1 (a dock).

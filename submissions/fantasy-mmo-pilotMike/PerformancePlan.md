@@ -13,7 +13,7 @@ Paste the block at the bottom into a new chat.
 - One ramp at a time on this 16-vCPU laptop. Prefer **8-core pin** (`taskset -c 0-7` server, `taskset -c 8-15 --threads 8` bot) when the question is “will this look like the scoring box?”
 - Scoring-shaped runs leave `Features__LogTickTelemetry` unset (Production default `false`). Debug cliffs may turn it on.
 - No boss bytes, no `GCHeapCount` change, no reliable-lane drops unless `docs/phase-2.md` / `Plan.md` say otherwise.
-- Revert a lever that makes the last locked 8-core full-ramp **12 000** fail.
+- Revert a lever that makes the last locked 8-core full-ramp **14 000** fail.
 - Do not re-open closed v1 levers unless a new ramp contradicts them. The closed list is in v1’s “Next phase” / new-chat prompt.
 - Timeline profiles show pipe shape. The score is an unprofiled ramp.
 
@@ -24,13 +24,14 @@ Ubuntu laptop, 16 vCPU. Not an official `c6in.2xlarge` hold. Seed 42, `terrain.t
 | Run | Score | Notes |
 |---|---|---|
 | Full ramp, 16-wide (v1 era) | **13 000** | First fail 14 000; half 13 500 FAIL |
-| 8-core full ramp, telemetry off (`fantasy-pilotmike-cpu8full`, 2026-12-14) | **12 000** | Locked score. 13 000 FAIL (842/956); half 12 500 FAIL; tie-break 98 817 B/player/s |
+| 8-core full ramp, telemetry off (`fantasy-pilotmike-cpu8full`, 2026-12-14) | **12 000** | Previous lock. 13 000 FAIL (842/956); half 12 500 FAIL; tie-break 98 817 B/player/s |
+| 8-core full ramp, telemetry off, atrium map (`atrium-full`, 2026-12-15) | **14 000** | Locked score. 15 000 FAIL (tick p95/p99 177/203, input p95 101, vis 100%); half 14 500 FAIL (2001/2001). Tie-break 60 926. No tick stats in the server log |
 | 8-core short cliff, telemetry on, density `terrain.txt` | **12 000** | Same binary as the atrium row. 13 000 FAIL (tick p95 81, input p95 105); half 12 500 FAIL (tick p95 1 397). Tie-break 109 446 |
 | 8-core short cliff, telemetry on, atrium draft | **16 000** | Not a locked score. 17 000 FAIL (tick p95 2 001, missed 12.77%); half 16 500 FAIL, unrecovered. Tie-break 89 093 |
 | Tidepool on this box (v1) | **16 500** | Laptop relative |
 | Official Tidepool (README) | **13 000** | Pre-terrain; remeasured at official runs |
 
-**Official field (AWS 5-minute holds, PR bot comments as of 2026-12-14):** Hell Casino 22 000, DOORBUSTER 20 000, Ghost Town / ABYSS 19 000, Snow Man’s Land 18 000. Top 5 currently starts near **18 000**. Openwater (Tidepool fork) 11 000. The locked 8-core ramp is mid-pack with Tidepool / Openwater, not top 5. The atrium draft’s telemetry-on short cliff scored 16 000 on this box, level with the local Tidepool number, and is not an official hold.
+**Official field (AWS 5-minute holds, PR bot comments as of 2026-12-14):** Hell Casino 22 000, DOORBUSTER 20 000, Ghost Town / ABYSS 19 000, Snow Man’s Land 18 000. Top 5 currently starts near **18 000**. Openwater (Tidepool fork) 11 000. The locked 8-core ramp is the atrium full ramp at **14 000**, still mid-pack with Tidepool / Openwater, not top 5. The telemetry-on short cliff that scored 16 000 on this box is not that lock, and it is not an official hold.
 
 Catching top 5 is unlikely from more interest-walk micro-opts of the kind already A/B’d in v1. The field’s lead is mostly **crowd shape**, **AOI bookkeeping**, and **NIC egress**.
 
@@ -42,7 +43,7 @@ Source: public PRs on `arjaythedev/mmo-server-challenge` (READMEs + official ben
 
 **What leaders do.** Multi-atrium / rooftop / desk geography so 40% swarmers do not settle in one 300 u disc. DOORBUSTER / ABYSS: nine atriums on a 3×3 grid spaced 3 000 u, free corridors, Kronecker R₂ spawns outside a ~525 u atrium buffer. Hell Casino: chip-cart desks / boarding parties within ~3 500 u of the cart. Snow Man’s Land: nine rooftops.
 
-**What we do today.** `Plan.md` Q7: **uniform spawn**. Density `terrain.txt` (`free 1` / `hotspot 1`) still recreates the §6 disc. v1 cliffs die on pairs / join at that density. [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) already exists as paper, and it still says Q7 stands until a score is locked.
+**What we do today.** `Plan.md` Q6 is the atrium map in `terrain.txt` (`free 3` / `hotspot 1`, nine radius-400 discs). Q7 stays **uniform spawn**, so a layer-0 redraw still lands on a disc. `CreateDensity` is the old square fixture and is not the committed file. v1 cliffs on that square died on pairs / join. [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) is still paper for a later map; it does not override Q6.
 
 **Investigate**
 
@@ -55,7 +56,7 @@ Source: public PRs on `arjaythedev/mmo-server-challenge` (READMEs + official ben
 
 ### Track A results (2026-12-14)
 
-The draft is `TerrainMap.CreateAtriumDraft`. It is not `terrain.txt`. Regenerate with `ATRIUM_OUT=tmp/perf/atrium-terrain.txt` on `AtriumDraft_Validates_WithoutReplacingDensity`. Header `free 3` / `hotspot 1`. Nine layer-0 discs, radius 400, centers at cells 80 / 200 / 320 (3 000 units). Every other cell is free layer 1. The disc rim is a dock (layers 0 and 1). A 3×3 patch in the center disc allows locked layer 2. Counts: 152 827 ocean, 6 372 floor, 792 dock, 9 locked. Blocked 0%. Validator empty. Spawn code is still uniform redraw onto layer 0, so new players land on the discs.
+The map is `TerrainMap.CreateAtriumDraft`, and after the confirm ramp below it is `terrain.txt`. `CreateDensity` is still the old square. Regenerate a copy with `ATRIUM_OUT=tmp/perf/atrium-terrain.txt` on `AtriumDraft_Validates_WithoutReplacingDensity`. Header `free 3` / `hotspot 1`. Nine layer-0 discs, radius 400, centers at cells 80 / 200 / 320 (3 000 units). Every other cell is free layer 1. The disc rim is a dock (layers 0 and 1). A 3×3 patch in the center disc allows locked layer 2. Counts: 152 827 ocean, 6 372 floor, 792 dock, 9 locked. Blocked 0%. Validator empty. Spawn code is still uniform redraw onto layer 0, so new players land on the discs.
 
 **Pairs model.** Swarmers still settle in one 300-disc. A 3 000 jump is a 30 s walk and the period is 60 s, so a crowd that has arrived moves as one disc. Nine atriums do not split it. Monte Carlo at 12 000 (40/40/20): density square 6.96e6 pairs, atrium steady 5.35e6. Worst-observer records 490 → 466. §6 center records at 4 800 swarmers are already 420, past the ~350-record sketch, so the hot observer stays disc-bound. The cut is the other 60%: on the density map they share the 2 000 square; on the draft, idlers stay home and wanderers use the ocean. Live pairs run higher than this model (density settled 12 000 was 1.44e7). Use the model for shape, the cliff for the score.
 
@@ -71,13 +72,44 @@ The draft is `TerrainMap.CreateAtriumDraft`. It is not `terrain.txt`. Regenerate
 
 `python3 tools/ticklog.py` on `tmp/perf/cliff-density-server.txt`, `cliff-atrium-server.txt`, and `cliff-atrium-hi-server.txt`. The 17 000 fail starts at pairs 1.69e7 with interest p99 31 and late still 32. Late then runs away. Mailbox reaches ~50 only after the tick is already seconds late. Egress is not this wall. The cliff is still interest at the settled-disc peak. The draft spends part of each period spread out (pairs troughs near 6e6–7e6 on the 14 000 climb), so the same peak arrives at a higher player count.
 
-First-fail on this short shape moved 13 000 → 17 000. That clears the ≥1 000 bar for the shape that was run. It does not replace the locked 12 000, and it does not edit Q6. The two atrium scores are different processes; a single climb from 1 000 with telemetry off is the confirm.
+First-fail on this short shape moved 13 000 → 17 000. That clears the ≥1 000 bar for the shape that was run. That short cliff did not replace the then-locked 12 000, and it did not edit Q6. The two atrium scores are different processes. The confirm is the telemetry-off climb from 1 000 below.
+
+### Track A confirm (2026-12-15)
+
+One telemetry-off full ramp of `tmp/perf/atrium-terrain.txt`. Same published binary as the cliffs above. `taskset -c 0-7` server (`Cpus_allowed_list: 0-7`), `taskset -c 8-15` bot (`--threads 8`, `tide-bot: 8 shards`). Powersave, nofile 524 288, seed 42, start 1 000, step 1 000, 60 s steps, window 45, half 500. `Features__LogTickTelemetry` was unset. Logs: `tmp/perf/atrium-full-server.txt`, `tmp/perf/atrium-full-bot.txt`.
+
+`python3 tools/ticklog.py median` and `climb` on the server log both printed `no tick stats lines`. Telemetry stayed off. There are no interest or mailbox medians for this ramp.
+
+Bot line: `SCORE (highest passing step): 14000 players | tie-break: 60926 bytes/player/s`
+
+| Players | Result | Tick p50 / p95 / p99 | Input p95 | Visibility | Chasers |
+|---|---|---|---:|---|---|
+| 1 000 | PASS | 2 / 3 / 3 | 45 | 100% | 37% |
+| 2 000 | PASS | 4 / 5 / 6 | 50 | 100% | 44% |
+| 3 000 | PASS | 5 / 8 / 10 | 53 | 100% | 40% |
+| 4 000 | PASS | 8 / 12 / 14 | 56 | 100% | 42% |
+| 5 000 | PASS | 10 / 16 / 20 | 59 | 100% | 47% |
+| 6 000 | PASS | 13 / 22 / 25 | 63 | 100% | 51% |
+| 7 000 | PASS | 16 / 27 / 31 | 69 | 100% | 48% |
+| 8 000 | PASS | 17 / 25 / 28 | 72 | 100% | 50% |
+| 9 000 | PASS | 17 / 30 / 37 | 78 | 100% | 41% |
+| 10 000 | PASS | 16 / 28 / 33 | 78 | 100% | 44% |
+| 11 000 | PASS | 15 / 32 / 40 | 83 | 100% | 35% |
+| 12 000 | PASS | 13 / 28 / 37 | 86 | 100% | 37% |
+| 13 000 | PASS | 12 / 25 / 32 | 86 | 100% | 46% |
+| 14 000 | PASS | 13 / 28 / 36 | 87 | 100% | 44% |
+| 15 000 | FAIL | 13 / 177 / 203 | 101 | 100% | 50% |
+| 14 500 | FAIL | 937 / 2001 / 2001 | 128 | 100% | 50% |
+
+Score **14 000**, tie-break 60 926 bytes/player/s. First fail **15 000** (tick p95/p99 177/203, input p95 101; the bot named those three gates). Half-step **14 500 FAIL** (2001/2001, input p95 128, input p99 151). The half-step is the unrecovered cliff. Every passing step is vis 100% and PASS, which is the chase hold folded into the bot result. 12 000 did not fail.
+
+The gate passes. First fail moved 13 000 → 15 000, which is 2 000 past the previous lock. `terrain.txt` is this map. `CreateDensity` stays the square fixture. `Plan.md` Q6 describes the map. Q7 stays uniform. ADR-012 is not adopted. The 16 000 short cliff is still not the locked score. This full ramp’s first fail is 15 000, one step earlier than that cliff’s 17 000, which is the different hotspot minute a start-at-1 000 climb has.
 
 ### ADR-012 draft — spawn outside the active disc (not adopted)
 
-**Status:** draft in this file only. `Plan.md` Q7 stays uniform. Do not change `DrawUniformSpawn` in the same change as the map.
+**Status:** draft in this file only. The atrium map is now `terrain.txt`. `Plan.md` Q7 stays uniform. Do not change `DrawUniformSpawn` until `Plan.md` records this draft and that ramp is the only lever.
 
-**Decision this draft would record:** after a telemetry-off full ramp locks the atrium map, replace the uniform redraw with a low-discrepancy sequence that rejects spawns inside ~525 units of every atrium center (the leader buffer). Layer 0 would stay the legal spawn set.
+**Decision this draft would record:** now that the telemetry-off full ramp has locked the atrium map, replace the uniform redraw with a low-discrepancy sequence that rejects spawns inside ~525 units of every atrium center (the leader buffer). Layer 0 would stay the legal spawn set.
 
 **Why it is separate:** uniform redraw on this draft already lands on the nine discs, including the active one. That is not the leader policy. Spawn bias does not split swarmers who have already reached the hotspot. It only moves joins off the settle disc.
 
@@ -118,7 +150,7 @@ The 2026-12-14 atrium cliff does not meet that bar. On the passing 16 000 seco
 
 **What leaders do.** Rust / C / Valk / Nelua → static native binaries, fat LTO, pinned workers, almost no steady-state alloc.
 
-**What we do today.** .NET 11, server GC, Akka for sockets/cookies, dedicated tick thread, ReadyToRun publish. Mid-pack is achievable (our 12 000). Top 5 may need the crowd/AOI/egress tracks more than a language rewrite.
+**What we do today.** .NET 11, server GC, Akka for sockets/cookies, dedicated tick thread, ReadyToRun publish. Mid-pack is achievable (the locked atrium ramp is 14 000). Top 5 may need the crowd/AOI/egress tracks more than a language rewrite.
 
 **Investigate**
 
@@ -138,13 +170,15 @@ Keep: SIMD scanner, once-per-tick STATE encode, stripe hit bands + concat, join 
 Full scoring-shaped local ramp (telemetry off, 8-core pin):
 
 ```bash
-# server
+# server, from submissions/fantasy-mmo-pilotMike/publish
+# TERRAIN points at the committed map. publish/terrain.txt is whatever the last ./build.sh copied.
 taskset -c 0-7 env -i HOME="$HOME" USER="$USER" PATH="/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 \
   HOTSPOT_SEED=42 PORT=7000 ASPNETCORE_ENVIRONMENT=Production DOTNET_NOLOGO=1 \
   DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false \
-  ./publish/FantasyPilotMike
+  TERRAIN="$PWD/../terrain.txt" \
+  ./FantasyPilotMike
 
-# bot (other shell)
+# bot (other shell, from the repo root)
 taskset -c 8-15 ./target/release/tide-bot --port 7000 --seed 42 --transport udp \
   --terrain submissions/fantasy-mmo-pilotMike/terrain.txt --threads 8 \
   --mode ramp --start 1000 --step 1000 --step-secs 60 --window 45 --half 500
@@ -156,9 +190,9 @@ Publish with `~/.dotnet` (or `/usr/share/dotnet` where that host pins SDK 11) fi
 
 ## Session order
 
-1. **Track A confirm.** One telemetry-off full ramp (`--start 1000`) of `tmp/perf/atrium-terrain.txt`, 8-core pin, same binary as a density control only if the draft’s first-fail is unclear. Commit the map and edit Q6 only if that ramp still moves first-fail by ≥1 000 and chase holds. Q7 stays put.
-2. **Track B paper** against fixtures and stripe rules, when a ramp is not running. Code only if wire-identical.
-3. **Track C** stays closed. The 17 000 fail was interest, then late. GSO only if a later ramp shows mailbox p99 past ~50 ms while step is inside budget.
+1. **Track A confirm.** Done 2026-12-15. Telemetry-off full ramp scored **14 000** (first fail 15 000, half 14 500 FAIL). Gate passed. `terrain.txt` and Q6 are the atrium map. Q7 stays uniform. ADR-012 is not adopted.
+2. **Track B paper** against fixtures and stripe rules. No ramp in that session. Code only in a later session, and only if the paper says the wire cadence stays the same.
+3. **Track C** stays closed. The debug 17 000 fail was interest, then late. This confirm ramp has no tick stats. GSO only if a later telemetry cliff shows mailbox p99 past ~50 ms while step is inside budget.
 4. Update this file with numbers. Update `Plan.md` in the same change when Q6/Q7/Q2 decisions move.
 5. Official submission / fun-round choice is separate: mid-pack “Most Players” vs polish for “Best MMO.”
 
@@ -172,32 +206,32 @@ Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
 Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
 Do not write a new regex for those lines.
 
-Locked score is still the telemetry-off 8-core full ramp: 12 000
-(tie-break 98 817). 13 000 failed 842/956; half 12 500 failed.
-Do not replace that with the debug cliffs below.
+Locked score is the telemetry-off 8-core full ramp of the atrium map:
+14 000 (tie-break 60 926). 15 000 failed (tick p95/p99 177/203, input p95
+101, vis 100%, chasers 50%). Half 14 500 failed (2001/2001, input p95 128).
+12 000 passed. The previous lock was 12 000 on the density square
+(tie-break 98 817, first fail 13 000). Do not replace this lock with the
+telemetry-on short cliff (16 000 on the draft, 12 000 on the square).
 
-Track A draft (not committed): TerrainMap.CreateAtriumDraft,
-tmp/perf/atrium-terrain.txt. free 3 / hotspot 1, nine radius-400
-discs on a 3 000 grid, layer-1 ocean, dock rim. Q7 spawn code is
-unchanged. Chase 200/120 s CONFORMANT (1.5 radii 79% then 99%).
+terrain.txt is TerrainMap.CreateAtriumDraft. free 3 / hotspot 1, nine
+radius-400 discs on a 3 000 grid, layer-1 ocean, dock rim, 3×3 locked
+layer 2 in the center disc. CreateDensity is still the old square fixture.
+Plan.md Q6 describes this map. Q7 spawn stays uniform. ADR-012 is drafted
+in this file and is not adopted. Do not change DrawUniformSpawn.
 
-Same binary, telemetry on, 8-core pin, start 10 000 step 1 000:
-density scored 12 000 (13 000 fail, half 12 500 fail);
-atrium scored 16 000 (17 000 fail, half 16 500 fail).
-Passing seconds sit near pairs 1.4e7–1.5e7, interest p99 ~21,
-mailbox p99 ~15. The 17 000 fail is interest, then late. Egress
-was not binding. Swarmers still share one 300-disc; the pairs cut
-is everyone else leaving the 2 000 square.
+The confirm ramp left no tick stats. ticklog.py printed "no tick stats
+lines". Do not turn Features__LogTickTelemetry on to manufacture medians
+for that ramp. Passing steps were vis 100% and PASS. Bot log:
+tmp/perf/atrium-full-bot.txt. Server log: tmp/perf/atrium-full-server.txt.
+publish/terrain.txt stays stale until the next ./build.sh. A local server
+must set TERRAIN to the committed terrain.txt.
 
-Next lever: one telemetry-off full ramp of the draft (start 1 000,
-same pin) before any Q6 edit. ADR-012 (spawn outside the disc) is
-drafted in this file and is not adopted.
-- Track B: paper only, and only when a ramp is not running.
-- Track C: closed until mailbox p99 passes ~50 ms on a healthy step.
-- Track D: no native rewrite. This cliff is above 15 000.
-
-Do not retry closed v1 levers (INFO cache, shared reliable slab,
-count-then-place walk, etc.). Keep SIMD scanner, stripe bands, join
-slack, stamp generation, quiet edge, burst reserve.
+Next session: Track B paper only. Map the leader survey onto the stripe
+and list what would break F-SnapshotOmit, keep-155, and LEAVE. Write the
+paper into this file. Do not run a ramp. Do not prototype. Do not open
+Track C or D. Do not adopt ADR-012. Do not retry closed v1 levers.
+Keep SIMD scanner, stripe bands, join slack, stamp generation, quiet
+edge, burst reserve.
 One lever per experiment. Prefer 8-core pin for scoring-shaped runs.
+Revert a lever that makes 14 000 fail.
 ```

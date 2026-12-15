@@ -4,7 +4,7 @@
 
 Architecture, the tick, and the wire format stay in `Plan.md`. If this file and `Plan.md` disagree, `Plan.md` wins. Raw ramp logs and the long 2026-12-13 working note live in `tmp/perf/` (gitignored).
 
-The block at the bottom is the v1 new-chat prompt (historical).
+The block at the bottom is the next commit prompt, written after `016ae42`. The interest-era paste it replaced is already restated in the sections above. Do not treat those sections as the active prompt. `PerformancePlan.md` remains the active plan.
 
 ## Rules for a performance session
 
@@ -596,136 +596,67 @@ The two **Shape trace** reads are in. They close the double id-move and the crow
 
 Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
 
-## New-chat prompt
+## Next commit prompt
 
 ```text
-Historical v1 prompt — use submissions/fantasy-mmo-pilotMike/PerformancePlan.md instead.
-This archive is submissions/fantasy-mmo-pilotMike/docs/PerformancePlan-v1.md.
-Plan.md wins on architecture and the wire format.
-Logs and the long 2026-12-13 note are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
+Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it.
+v1 history is submissions/fantasy-mmo-pilotMike/docs/PerformancePlan-v1.md.
+This block is the assignment. Plan.md wins on architecture and the wire format.
+Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
 Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
 Do not write a new regex for those lines.
 
-Current conclusion: full-ramp score is 13 000. Keep the SIMD scanner
-(AVX-512, else AVX2, else SSE, else scalar; this laptop is AVX2). Keep the
-once-per-tick STATE encode. Keep the stripe hit record: each keep hit is
-stored once, already in near / stamp / middle / edge order, and that order
-is the near-then-far STATE list. Pack still copies the 13 bytes. The wire
-layout is unchanged. Keep the join slack: visible, scratch, and state-id
-buffers hold 1 024 ids of room once the view has at least 256 ids, paid at
-most 1 MB of new arrays on a tick whose interest wall is under 28 ms.
-Keep the stamp generation: gen and gen+1 isolate the observer, the next
-observer takes gen+2, and the stamp array is zeroed only when the generation
-would pass int.MaxValue-2. Do not put the per-observer zero or the touched
-list back. Keep the quiet edge check: with nobody closing, the edge walk
-reads positions only and writes the kept ids in one count update. A distance
-past 155 still emits LEAVE. A closing tick still uses LeavesView. Do not put
-the session-row check back on that quiet edge. Keep the burst reserve:
-after the lists, the same 1 MB budget fills the 2 048-byte reliable bucket
-(20 bodies per welcomed session once a port has 256) and then grows the
-port's other batches up to the slot high water already paid. A shorter
-chunk stays on its own class. The start-at-12 000 cliff scored 13 500,
-tie-break 125 078. 12 000 passed at 41/50, 12 500 at 32/42, 13 000 at 20/27,
-13 500 at 17/34 (input p95 88, visibility 100%). 14 000 failed at 2001/2001
-(input p95 179, visibility 100%, missed 13.21%, chasers 0%). No half-step
-was printed. 14 000 did not pass, so the full-ramp score is still 13 000.
-Do not full-ramp until a short cliff's 14 000 passes. The steady 1.7e7–1.9e7
-band (n=58, late 0, slot_replace 0) was interest 18, pack 6, cell 25,
-held 31/102, far 83/124. The join still allocated 301 MB (gc 8, late 35,
-then 140) and recovered in 29 seconds, then 118 MB (late 225, peak 427)
-and recovered in 33 seconds. 13 000 and 13 500 still passed. The 14 000
-climb started settled (interest 15, pack 6, alloc under 1 MB) and the next
-second was alloc 4 MB, gc 0, interest 34, pack 16, late 76, and late stuck.
-Do not sample the 2001 ms collapse. Do not add another pre-warm for it.
+Commit 016ae42 archived the interest-walk plan and added
+TerrainMap.CreateAtriumDraft. The locked score is still the telemetry-off
+8-core full ramp: 12 000 (tie-break 98 817). 13 000 failed 842/956; half
+12 500 failed. A telemetry-on short cliff of the same binary scored
+12 000 on terrain.txt and 16 000 on the draft (17 000 fail, half 16 500
+fail). That short cliff is not the locked score.
 
-A Running-only shape trace (65816 ms, not a score) already separates the
-first busy bucket from that collapse. Settled snapshot 32000–35000,
-pairs about 5.1–6.6e6, late 0. Spike snapshot 47388–48704 (bucket 36),
-pairs about 1.58e7, late 22→28, interest 24→29. Worker denom settled
-4220 ms, spike 6508 ms. BuildNearBanded own 1284→2037 ms (the inlined
-AVX2 kernel). MemmoveNative under FillBands 383→1585 ms (the four band
-buffers concatenated into the visible list). EmitSnapshotDatagrams own
-505→625 ms. Tick-thread wait is the Parallel.For join (143 ms of 155 ms).
-GC wait in the spike is about 15 ms. sendmmsg own 1765 ms is concurrent
-egress. The stripe then copies that visible id list into StateIds
-(InterestView.BuildInterest, the CopyTo after FillBands). The same drill
-on both windows: settled 557.1 ms, spike 102.2 ms. The FillBands child
-in the spike is 1584.9 ms and was excluded. The second copy shrank. The
-concat is the id-move. Do not write the bands straight into the buffer
-pack already reads.
+This commit's one lever: one telemetry-off full ramp of the atrium draft.
+8-core pin. Start at 1 000. Seed 42. Do not run a second ramp beside it.
+Do not turn Features__LogTickTelemetry on. Do not change spawn. Do not
+open Track B, C, or D. Do not retry closed v1 levers.
 
-Per SnapPack worker in bucket 36, 18 threads, sums 2037.2 and 1585.0.
-BuildNearBanded busiest 179.5 / 2037.2 = 0.088. FillBands memmove
-busiest 149.7 / 1585.0 = 0.094. The wall is the copy, shared. Do not
-repartition the chunk of 64 to chase one stripe. vis_max was not taken.
-Do not re-open these two reads. Do not sample sendmmsg, a GC stack, or
-the 2001 ms collapse for them.
+Regenerate the map if tmp/perf/atrium-terrain.txt is missing:
+  ATRIUM_OUT=$PWD/tmp/perf/atrium-terrain.txt dotnet test
+  FantasyPilotMikeTests/FantasyPilotMikeTests.csproj
+  --filter FullyQualifiedName~AtriumDraft_Validates
+Publish with /usr/share/dotnet on PATH via ./build.sh when
+publish/FantasyPilotMike is missing or older than TerrainMap.cs.
+Free UDP 7000 before starting. Leave launchSettings.json and
+appsettings.json unstaged.
 
-A start-at-10 000 cliff scored 12 000. 10 000, 10 500, 11 000, 11 500,
-and 12 000 passed. 12 000 was bot tick p95/p99 22/30 (input p95 86, visibility
-100%). The previous cliff failed 12 000 at 46/165. At pairs 1.22e7–1.32e7
-with late p99 ≤ 1 (n=41, slot_replace 0): interest p99 25, pack 6, cell 24,
-held 26/93, far 74/157. Held p50 moved 53→26. The wall stayed 25. The 2.02e7
-second stayed late 0, interest 16, pack 7, held 27/86.
+Server:
+  taskset -c 0-7 env -i HOME="$HOME" USER="$USER"
+  PATH="/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8
+  HOTSPOT_SEED=42 PORT=7000 ASPNETCORE_ENVIRONMENT=Production
+  DOTNET_NOLOGO=1 DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false
+  TERRAIN=<absolute path to tmp/perf/atrium-terrain.txt>
+  ./publish/FantasyPilotMike
 
-The full ramp then scored 13 000, tie-break 106 969 bytes/player/s.
-11 000 passed at 31/49. 12 000 passed at 28/38. 13 000 passed at 22/36.
-14 000 failed at 2001/2001 (input p95 153, visibility 100%, missed 9.22%).
-The 13 500 half-step failed at 2001/2001 (missed 7.42%). That half-step is
-the unrecovered cliff. Do not full-ramp again until a short cliff's 14 000
-passes. At pairs 1.22e7–1.32e7 with late p99 ≤ 1 (n=27, slot_replace 0):
-interest p99 19, pack 7, cell 23, held 24/89, far 69/135. On the 14 000
-climb the first late line was pairs ~2.01e7, step 22/58, interest 30, pack 16,
-held 30/102, far 82/150, late 7. The next was pairs ~2.43e7, step 22/72,
-interest 40, pack 24, late 275, and late stuck. slot_replace stayed 0 until
-the step fell over. The ratio-1 spike is that failed step. An earlier 317 MB
-second around 1.78e7 went late 42 and recovered; 11 000 through 13 000
-still passed. That alloc is not the 14 000 miss.
+Bot:
+  taskset -c 8-15 ./target/release/tide-bot --port 7000 --seed 42
+  --transport udp --terrain <same file> --threads 8
+  --mode ramp --start 1000 --step 1000 --step-secs 60 --window 45 --half 500
 
-A start-at-12 000 cliff with an INFO-frame cache scored 13 000, tie-break
-116 710. 12 000 passed at 41/50, 12 500 at 30/39, 13 000 at 20/27.
-13 500 failed at 1155/2001 (missed 14.28%). 14 000 did not run. The cache
-is reverted. Settled 1.7e7–1.9e7, late 0 (n=55): interest 20, pack 7,
-cell 26, held 30/96, far 80/122. The join's last late-0 second was pairs
-1.95e7, pack 10, reliable 135 MB, alloc 197 MB. The next was pairs 2.42e7,
-interest 39, pack 23, alloc 300 MB, late 259.
+Gate: the draft moves first-fail by at least 1 000 past the locked 13 000
+fail, and the ramp's passing steps stay conformant (visibility, and the
+chase hold the bot already folds into PASS/FAIL). A 12 000 failure
+rejects the map.
 
-A start-at-12 000 cliff that shared one reliable buffer across chunks
-scored 12 500, tie-break 106 887. 12 000 passed at 39/49. 12 500 passed at
-30/40. 13 000 failed at 548/621 (input p95 130, visibility 100%). 13 500
-and 14 000 did not run. The shared body is reverted. Settled 1.7e7–1.9e7,
-late 0 (n=50): interest 16, pack 7, cell 25, held 29/95, far 79/108.
-The first fat second was pairs 1.96e7, pack 20, reliable 158 MB, alloc
-256 MB, late 3. The next was pairs 2.38e7, interest 33, pack 27, alloc
-326 MB, late 314, and late stuck.
+If the gate passes: write the draft over
+submissions/fantasy-mmo-pilotMike/terrain.txt. Keep CreateDensity as the
+old square fixture. Point the committed-file test at CreateAtriumDraft
+so it still matches terrain.txt. Update Plan.md Q6 in the same commit
+to describe this map. Q7 stays uniform. Do not adopt ADR-012.
 
-An 8-core pin of the current tree scored 11 500, tie-break 101 575.
-10 000 passed at 35/43, 10 500 at 26/33, 11 000 at 22/30, 11 500 at 17/24.
-12 000 failed at 327/423 (input p95 106, visibility 100%). The earlier
-Fantasy pin on this box scored 10 500 and failed 11 000 at 37/170.
-Recorded Tidepool on the same pin still passes 12 000 at 46/53. That
-cliff stops at 12 000, so the 16-wide full-ramp score stays 13 000.
+If the gate fails: leave terrain.txt and Plan.md Q6 as they are.
 
-Do not put the full held walk back on close. Do not put the per-observer
-stamp zero back. Do not put the session-row check back on the quiet edge.
-Do not partition pack below a port.
-Do not retry a per-id distance list, a keep-radius cell shell, another
-held-id scan of the middle band, a FarOwed middle bulk repay, a second
-far-debt sample inside the near walk, a 3/2 datagram high-water slack,
-encoding INFO once per player, a shared buffer across reliable chunks,
-or a count-then-place second keep walk. That walk scored 13 000 and
-failed 13 500 at 788/906 (missed 0.59%). Far p50 on the dense second
-was 122 against the burst reserve's 83. The concat stays.
-The 13 500 join still copied ~135 MB of reliable bytes into cold bodies
-(alloc 197 MB, then 300 MB). The shared 32 KB slab failed that same
-start's 13 000 at 548/621. That drop is a real regression. The 3/2 slot
-slack kept its score line and retained slots no batch had packed.
-Keep the burst reserve. Its start-at-12 000 cliff is the 13 500 line
-above. The 14 000 miss allocated 4 MB. Do not pre-warm further for it.
-Do not undo the one-store stripe bands.
-Do not undo the join slack. Do not widen the far-generation match unless
-state/pairs sits near 1 while slot_replace is still 0. Do not replace the
-scanner until a full ramp says the cell scan grew back. Do not switch to
-the reference every-tick 155 scan or per-id far turn unless Plan.md changes.
-Revert a lever that makes a full ramp's 13 000 fail.
+Either way: write the score, first fail, half-step, and ticklog medians
+for the settled passing step into PerformancePlan.md. Replace that
+file's new-chat prompt with what the next session should do. Commit
+those notes, plus the map and Q6 only when the gate passes. Do not
+commit launchSettings.json, appsettings.json, or __pycache__. No push.
+Revert the map in that commit if you already swapped it and 12 000 failed.
 ```

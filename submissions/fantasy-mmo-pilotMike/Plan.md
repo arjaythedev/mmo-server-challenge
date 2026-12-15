@@ -176,7 +176,7 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 | Q3 | Visible-set structure | **Closed.** ADR-009 | — |
 | Q4 | Reliable lane: port Rust or reimplement? | Reimplement from PROTOCOL.md, golden frames beside it | M3 |
 | Q5 | SoA or AoS? | **Closed.** SoA for x, y, dx, dy, layer, flags, sequences. AoS for the cold row (name, endpoint) | — |
-| Q6 | Terrain map? | **Closed at M6.** `terrain.txt`: `free 1`, `hotspot 1`, layer 0 on cells `[160, 240)`, row 239 is `3`, every other cell is `2`. The validator runs before that file is trusted. No file is the open map | — |
+| Q6 | Terrain map? | **Closed.** `terrain.txt` is `TerrainMap.CreateAtriumDraft`: `free 3`, `hotspot 1`. Nine layer-0 discs, radius 400, centers at cells 80 / 200 / 320 (3000 units). Every other cell is free layer 1. The disc rim is a dock (layers 0 and 1). A 3×3 patch in the center disc allows locked layer 2. `CreateDensity` remains the old square fixture and is not this file. The validator runs before the file is trusted. No file is the open map. Spawn stays uniform (Q7) | — |
 | Q7 | Spawn policy | **Keep uniform spawn.** Disc microbench + live pairs track §6; wanderer thinning is not the local ceiling. Towns are scenery after a score is locked (ADR-011) | after a score is locked |
 | Q8 | Web rendering | **Closed at M4.** Canvas, `requestAnimationFrame`, interpolate, camera on the player. Phase 2 does not replace this with WebGL | — |
 | Q9 | Cluster.Sharding as a learning exercise? | No | after the entry is submitted |
@@ -512,11 +512,11 @@ submissions/fantasy-mmo-pilotMike/
   Plan.md
   data/core.json              copied contract
   FantasyPilotMike.slnx
-  terrain.txt                 density map (M6). Copied to the build output
+  terrain.txt                 atrium map (Q6). Copied to the build output
   FantasyPilotMike/           console exe, net11.0, server GC
     Program.cs
     Contracts/ProtocolConstants.cs
-    Terrain/                   parser, validator, density generator
+    Terrain/                   parser, validator, map generators
     World/SpatialGrid.cs
     Simulation/World.cs
     Simulation/TickSchedule.cs
