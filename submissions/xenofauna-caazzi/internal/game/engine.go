@@ -108,11 +108,12 @@ type Engine struct {
 	// network cost while the world keeps moving.
 	gameSessions int
 
-	// Snapshot scratch, reused every tick. snap packs the id, position and
-	// pre-encoded STATE record so the AOI scan reads one cache line per
-	// candidate instead of one line per field. names stays separate because
-	// only the rare INFO path needs it.
+	// Snapshot scratch, reused every tick. raw collects live players in world
+	// slot order, then snap receives them physically sorted by cell and phase
+	// so an AOI cell range is one contiguous slice. names is indexed by world
+	// slot because only the rare INFO path needs the string.
 	names []string
+	raw   []snapPlayer
 	snap  []snapPlayer
 
 	// slotHigh is the world slot high-water mark seen by buildSnapshot. It
@@ -122,7 +123,6 @@ type Engine struct {
 
 	cellStart  []uint16
 	cellCursor []uint16
-	items      []int32
 
 	// occ marks non-empty (row, phase, column) cells for the far scan.
 	occ []uint64
@@ -164,13 +164,28 @@ type snapPlayer struct {
 
 // visEntry is one player currently visible to a viewer. A viewer keeps these
 // per slot, so the sweep compares against the worker's stamp array without
-// hashing. near records whether the entry was last seen by the near pass
-// (true) or the far pass (false). The layout is 12 bytes.
+// hashing. The high bit of slot records whether the entry was last seen by
+// the near pass (set) or the far pass (clear), keeping the layout at 8 bytes.
 type visEntry struct {
-	slot int32
+	slot int32 // low 31 bits: world slot; high bit: near flag
 	id   uint32
-	near bool
 }
+
+const (
+	visNearBit  int32 = -1 << 31
+	visSlotMask int32 = 0x7fffffff
+)
+
+func makeVisEntry(slot int32, id uint32, isNear bool) visEntry {
+	if isNear {
+		slot |= visNearBit
+	}
+	return visEntry{slot: slot, id: id}
+}
+
+func (v visEntry) slotIndex() int32 { return v.slot & visSlotMask }
+func (v visEntry) isNear() bool     { return v.slot < 0 }
+func (v *visEntry) clearNear()      { v.slot &^= visNearBit }
 
 // viewScratch holds the frame buffers owned by one send worker. A worker
 // reuses them across ticks; nothing outlives the transport queues, which copy
@@ -650,26 +665,40 @@ func (e *Engine) maybeCompactViewers() {
 
 // --------------------------------------------------------------- snapshots
 
-// buildSnapshot copies live players into one packed array and counting-sorts
-// them into 25-unit cells for the AOI scan.
+// buildSnapshot copies live players into raw in world slot order, then
+// stable-counting-sorts them physically into e.snap by 25-unit cell and phase
+// so each AOI cell range is one contiguous slice. Stability preserves the
+// exact within-cell record order.
 func (e *Engine) buildSnapshot() {
 	n := e.world.Len()
-	e.names = e.names[:0]
-	e.snap = e.snap[:0]
-	if cap(e.names) < n {
-		e.names = make([]string, 0, n)
+	if cap(e.raw) < n {
+		e.raw = make([]snapPlayer, n)
+	} else {
+		e.raw = e.raw[:n]
 	}
 	if cap(e.snap) < n {
-		e.snap = make([]snapPlayer, 0, n)
+		e.snap = make([]snapPlayer, n)
+	} else {
+		e.snap = e.snap[:n]
 	}
-	e.snap = e.snap[:n]
 	i := 0
 	e.world.ForEachSlot(func(slot int, p sim.Player) {
 		if slot >= e.slotHigh {
 			e.slotHigh = slot + 1
 		}
-		e.names = append(e.names, p.Name)
-		s := &e.snap[i]
+		if slot >= len(e.names) {
+			newLen := slot + 1
+			if newLen <= cap(e.names) {
+				e.names = e.names[:newLen]
+			} else {
+				newCap := max(newLen, cap(e.names)*2)
+				names := make([]string, newLen, newCap)
+				copy(names, e.names)
+				e.names = names
+			}
+		}
+		e.names[slot] = p.Name
+		s := &e.raw[i]
 		s.id = p.ID
 		s.slot = int32(slot)
 		s.x = p.X
@@ -694,8 +723,8 @@ func (e *Engine) buildSnapshot() {
 	}
 	clear(e.occ)
 	clear(e.cellStart)
-	for i := range e.snap {
-		s := &e.snap[i]
+	for i := range e.raw {
+		s := &e.raw[i]
 		at := cellIndex(s.x, s.y)*phases + phaseOf(s.id)
 		e.cellStart[at+1]++
 		row := at / (gridSide * phases)
@@ -708,14 +737,10 @@ func (e *Engine) buildSnapshot() {
 		e.cellStart[i+1] += e.cellStart[i]
 	}
 	copy(e.cellCursor, e.cellStart[:slots])
-	if cap(e.items) < n {
-		e.items = make([]int32, n)
-	}
-	e.items = e.items[:n]
-	for i := range e.snap {
-		s := &e.snap[i]
+	for i := range e.raw {
+		s := &e.raw[i]
 		at := cellIndex(s.x, s.y)*phases + phaseOf(s.id)
-		e.items[e.cellCursor[at]] = int32(i)
+		e.snap[e.cellCursor[at]] = *s
 		e.cellCursor[at]++
 	}
 }
@@ -891,7 +916,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	was := uint64(sc.gen) << 32
 	keptBase := uint64(sc.gen+1) << 32
 	for _, old := range v.vis {
-		sc.stamp[old.slot] = was | uint64(old.id)
+		sc.stamp[old.slotIndex()] = was | uint64(old.id)
 	}
 	sc.visNew = sc.visNew[:0]
 
@@ -921,8 +946,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		a := e.cellStart[(row+x0)*phases]
 		b := e.cellStart[(row+x1+1)*phases]
 		for k := a; k < b; k++ {
-			q := e.items[k]
-			sp := &e.snap[q]
+			sp := &e.snap[k]
 			if sp.id == v.playerID {
 				continue
 			}
@@ -936,9 +960,9 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			slot := sp.slot
 			visible := sc.stamp[slot] == was|uint64(id)
 			sc.stamp[slot] = keptBase | uint64(id)
-			sc.visNew = append(sc.visNew, visEntry{slot: slot, id: id, near: true})
+			sc.visNew = append(sc.visNew, makeVisEntry(slot, id, true))
 			if !visible {
-				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
+				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
 				sc.infoFrames++
 			}
 			e.appendRecord(sc, tick, &sp.rec)
@@ -982,8 +1006,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 				a := e.cellStart[at]
 				b := e.cellStart[at+1]
 				for k := a; k < b; k++ {
-					q := e.items[k]
-					sp := &e.snap[q]
+					sp := &e.snap[k]
 					if sp.id == v.playerID {
 						continue
 					}
@@ -1000,9 +1023,9 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 						continue
 					}
 					sc.stamp[slot] = keptBase | uint64(id)
-					sc.visNew = append(sc.visNew, visEntry{slot: slot, id: id, near: false})
+					sc.visNew = append(sc.visNew, makeVisEntry(slot, id, false))
 					if !visible {
-						sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[q])
+						sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
 						sc.infoFrames++
 					}
 					e.appendRecord(sc, tick, &sp.rec)
@@ -1014,7 +1037,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 
 	for _, old := range v.vis {
 		wantID := uint64(old.id)
-		st := sc.stamp[old.slot]
+		st := sc.stamp[old.slotIndex()]
 		if st == keptBase|wantID {
 			continue
 		}
@@ -1028,12 +1051,12 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			sc.leaveIDs = append(sc.leaveIDs, old.id)
 			continue
 		}
-		if old.near {
+		if old.isNear() {
 			if _, alive := e.world.Player(old.id); !alive {
 				sc.leaveIDs = append(sc.leaveIDs, old.id)
 				continue
 			}
-			old.near = false
+			old.clearNear()
 		}
 		sc.visNew = append(sc.visNew, old)
 	}
