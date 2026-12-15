@@ -167,7 +167,10 @@ type socket struct {
 	batch []outbound
 
 	// Reader-owned scratch reused by every batch. Only readLoop touches it.
-	rmsgs []ipv4.Message
+	rmsgs    []ipv4.Message // ipv4.ReadBatch fallback scratch
+	readMsgs []readMessage  // compact fallback batch scratch
+	rawConn  syscall.RawConn
+	rawRead  rawReadState
 }
 
 type outbound struct {
@@ -263,9 +266,13 @@ func New(cfg Config) (*Server, error) {
 			sock.pc = ipv4.NewPacketConn(conn)
 			sock.msgs = make([]ipv4.Message, sendBatchMax)
 			sock.bufs = make([][1][]byte, sendBatchMax)
-			sock.rmsgs = make([]ipv4.Message, readBatchMax)
-			for i := range sock.rmsgs {
-				sock.rmsgs[i].Buffers = [][]byte{make([]byte, readBufSize)}
+			sock.rawConn = setupRawRead(conn, sock)
+			if sock.rawConn == nil {
+				sock.rmsgs = make([]ipv4.Message, readBatchMax)
+				sock.readMsgs = make([]readMessage, readBatchMax)
+				for i := range sock.rmsgs {
+					sock.rmsgs[i].Buffers = [][]byte{make([]byte, readBufSize)}
+				}
 			}
 		}
 		s.sockets = append(s.sockets, sock)
@@ -322,13 +329,17 @@ func (s *Server) Run(ctx context.Context) error {
 }
 
 func (s *Server) readLoop(ctx context.Context, sock *socket) {
+	if sock.rawConn != nil {
+		s.readRawBatchLoop(ctx, sock)
+		return
+	}
 	if sock.pc != nil {
 		s.readBatchLoop(ctx, sock)
 		return
 	}
 	buf := make([]byte, readBufSize)
 	for {
-		n, addr, err := sock.conn.ReadFromUDP(buf)
+		n, ap, err := sock.conn.ReadFromUDPAddrPort(buf)
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
@@ -344,11 +355,16 @@ func (s *Server) readLoop(ctx context.Context, sock *socket) {
 		if n == 0 {
 			continue
 		}
+		src := addr4FromAddrPort(ap)
+		if !src.ok {
+			s.obs.Add(obs.CounterReadErrors, 1)
+			continue
+		}
 		s.obs.Add(obs.CounterDatagramsIn, 1)
 		s.obs.Add(obs.CounterBytesIn, uint64(n))
 		// Every consumer either copies what it keeps or runs synchronously,
 		// so the read buffer can be reused without a per-datagram allocation.
-		s.handleDatagram(sock, addr, buf[:n])
+		s.handleDatagram(sock, src, buf[:n])
 	}
 }
 
@@ -359,6 +375,7 @@ func (s *Server) readLoop(ctx context.Context, sock *socket) {
 // the buffers are safe to reuse on the next call.
 func (s *Server) readBatchLoop(ctx context.Context, sock *socket) {
 	msgs := sock.rmsgs
+	readMsgs := sock.readMsgs
 	for {
 		n, err := sock.pc.ReadBatch(msgs, 0)
 		if err != nil {
@@ -373,37 +390,18 @@ func (s *Server) readBatchLoop(ctx context.Context, sock *socket) {
 			}
 			continue
 		}
-		s.processReadBatch(sock, msgs, n)
-	}
-}
-
-// processReadBatch handles n datagrams returned by one ReadBatch and adds the
-// aggregate counters once per batch instead of once per datagram. A zero-length
-// message is skipped without counting; a nil address counts as a read error.
-func (s *Server) processReadBatch(sock *socket, msgs []ipv4.Message, n int) {
-	var datagrams, bytes, readErrors uint64
-	for i := 0; i < n; i++ {
-		m := &msgs[i]
-		if m.N == 0 {
-			continue
+		for i := 0; i < n; i++ {
+			m := &msgs[i]
+			rm := &readMsgs[i]
+			if len(m.Buffers) > 0 {
+				rm.buf = m.Buffers[0]
+			} else {
+				rm.buf = nil
+			}
+			rm.n = m.N
+			rm.addr = addr4FromNetAddr(m.Addr)
 		}
-		addr, _ := m.Addr.(*net.UDPAddr)
-		if addr == nil {
-			readErrors++
-			continue
-		}
-		datagrams++
-		bytes += uint64(m.N)
-		s.handleDatagram(sock, addr, m.Buffers[0][:m.N])
-	}
-	if readErrors > 0 {
-		s.obs.Add(obs.CounterReadErrors, readErrors)
-	}
-	if datagrams > 0 {
-		s.obs.Add(obs.CounterDatagramsIn, datagrams)
-	}
-	if bytes > 0 {
-		s.obs.Add(obs.CounterBytesIn, bytes)
+		s.processReadBatch(sock, readMsgs, n)
 	}
 }
 
@@ -1409,39 +1407,43 @@ func (s *Server) allocIDLocked() uint32 {
 	}
 }
 
-// handleDatagram routes one datagram by kind.
-func (s *Server) handleDatagram(sock *socket, addr *net.UDPAddr, d []byte) {
+// handleDatagram routes one datagram by kind. Only handshake/connect paths
+// materialize a *net.UDPAddr; DATA and BYE use the compact parsed source.
+func (s *Server) handleDatagram(sock *socket, src addr4, d []byte) {
 	switch d[0] {
 	case proto.KHello:
-		s.handleHello(sock, addr, d)
+		s.handleHello(sock, src, d)
 	case proto.KConnect:
-		s.handleConnect(sock, addr, d)
+		s.handleConnect(sock, src, d)
 	case proto.KData:
-		s.handleData(addr, d)
+		s.handleData(src, d)
 	case proto.KBye:
-		s.handleBye(addr, d)
+		s.handleBye(src, d)
 	default:
 		s.obs.Add(obs.CounterMalformedFrames, 1)
 	}
 }
 
-// handleHello answers a HELLO with a smaller CHALLENGE and allocates nothing.
-func (s *Server) handleHello(sock *socket, addr *net.UDPAddr, d []byte) {
+// handleHello answers a HELLO with a smaller CHALLENGE. The source address is
+// materialized only for the rare reply.
+func (s *Server) handleHello(sock *socket, src addr4, d []byte) {
 	if len(d) < proto.HelloMin {
 		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
 	}
 	nonce := binary.LittleEndian.Uint64(d[1:])
+	addr := src.udpAddr()
 	sock.send(addr, s.challengeFor(addr, nonce, s.now()))
 }
 
 // handleConnect validates the cookie and creates or replaces the session. The
 // same nonce resends the existing ACCEPT; a different nonce replaces it.
-func (s *Server) handleConnect(sock *socket, addr *net.UDPAddr, d []byte) {
+func (s *Server) handleConnect(sock *socket, src addr4, d []byte) {
 	if len(d) < 17 {
 		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
 	}
+	addr := src.udpAddr()
 	nonce := binary.LittleEndian.Uint64(d[1:])
 	cookie := binary.LittleEndian.Uint64(d[9:])
 	id, ok := s.connect(sock, addr, nonce, cookie, s.now())
@@ -1501,7 +1503,7 @@ func (s *Server) connect(sock *socket, addr *net.UDPAddr, nonce, cookie uint64, 
 
 // handleData validates the session id and address, then feeds the reliable
 // lane and dispatches released frames.
-func (s *Server) handleData(addr *net.UDPAddr, d []byte) {
+func (s *Server) handleData(src addr4, d []byte) {
 	if len(d) < proto.DataHdr || len(d) > proto.DgramMax {
 		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
@@ -1512,7 +1514,7 @@ func (s *Server) handleData(addr *net.UDPAddr, d []byte) {
 		return
 	}
 	sess := s.lookup(h.Session)
-	if sess == nil || !sameAddr(sess.addr, addr) {
+	if sess == nil || !sess.src.equal(src) {
 		return
 	}
 	released, ok := sess.receive(d, s.now())
@@ -1526,14 +1528,14 @@ func (s *Server) handleData(addr *net.UDPAddr, d []byte) {
 }
 
 // handleBye closes the session named in a BYE from its own address.
-func (s *Server) handleBye(addr *net.UDPAddr, d []byte) {
+func (s *Server) handleBye(src addr4, d []byte) {
 	if len(d) < 5 {
 		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
 	}
 	id := binary.LittleEndian.Uint32(d[1:])
 	sess := s.lookup(id)
-	if sess == nil || !sameAddr(sess.addr, addr) {
+	if sess == nil || !sess.src.equal(src) {
 		return
 	}
 	sess.touch(s.now())

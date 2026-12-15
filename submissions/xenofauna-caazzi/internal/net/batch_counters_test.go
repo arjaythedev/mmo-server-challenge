@@ -195,19 +195,19 @@ func TestProcessReadBatchCounters(t *testing.T) {
 		}
 		return d
 	}
-	mk := func(addr bool, d []byte) ipv4.Message {
-		m := ipv4.Message{Buffers: [][]byte{make([]byte, len(d))}}
-		copy(m.Buffers[0], d)
-		m.N = len(d)
+	mk := func(addr bool, d []byte) readMessage {
+		buf := make([]byte, len(d))
+		copy(buf, d)
+		m := readMessage{buf: buf, n: len(d)}
 		if addr {
-			m.Addr = testAddr("203.0.113.20", 46000)
+			m.addr = addr4FromUDPAddr(testAddr("203.0.113.20", 46000))
 		}
 		return m
 	}
 	valid1 := hello(1, 0)
 	valid2 := hello(2, 1)
 	valid3 := hello(3, 0)
-	msgs := []ipv4.Message{
+	msgs := []readMessage{
 		mk(true, hello(9, 0)),
 		mk(false, hello(10, 0)),
 		mk(true, valid1),
@@ -216,7 +216,7 @@ func TestProcessReadBatchCounters(t *testing.T) {
 		mk(true, valid3),
 		mk(true, hello(12, 0)),
 	}
-	msgs[0].N = 0
+	msgs[0].n = 0
 	// Only the first six messages are part of the batch; the seventh must be
 	// ignored even though it is a valid datagram.
 	s.processReadBatch(sock, msgs, 6)

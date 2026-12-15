@@ -117,6 +117,7 @@ func (q *inflightQueue) clear() {
 type session struct {
 	id      uint32
 	addr    *net.UDPAddr
+	src     addr4
 	addrKey string
 	sock    *socket
 	slot    int // index in sock.sessions; -1 once removed
@@ -161,6 +162,7 @@ func newSession(id uint32, addr *net.UDPAddr, sock *socket, nonce uint64, now ti
 	return &session{
 		id:        id,
 		addr:      addr,
+		src:       addr4FromUDPAddr(addr),
 		addrKey:   addr.String(),
 		sock:      sock,
 		slot:      -1,
