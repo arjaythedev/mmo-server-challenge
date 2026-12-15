@@ -1,0 +1,11 @@
+[package]
+name = "tide-bridge"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["fs", "set-header"] }
+futures-util = "0.3"
+tide = { path = "../common" }
