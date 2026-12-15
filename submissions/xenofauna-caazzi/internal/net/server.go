@@ -40,13 +40,14 @@ const readBufSize = 2048
 const gaugeSweepInterval = time.Second
 
 // sendQueueDepth is the per-socket writer backlog. Players are spread over 16
-// sockets and each sends roughly 1.5 to 3 datagrams per tick at 20,000, so one
-// tick queues about 2,000 to 3,700 datagrams per socket. 2,048 caps the
-// per-socket backlog near a tick or two of that burst. On overflow the queue
-// evicts the oldest STATE-only datagram first in O(1) time so TICK_END
-// datagrams survive a writer stall. If every queue is full the datagrams held
-// are at most depth * DgramMax per socket, about 44 MB across 16 sockets.
-const sendQueueDepth = 2048
+// sockets and each sends up to 3 datagrams per tick at 20,000, so a worst-case
+// tick queues 1,250 * 3 = 3,750 datagrams per socket. 4,096 leaves headroom
+// above a full tick burst so a momentarily behind writer does not evict within
+// one tick. On overflow the queue evicts the oldest STATE-only datagram first
+// in O(1) time so TICK_END datagrams survive a writer stall. If every queue is
+// full the datagrams held are at most depth * DgramMax per socket, about 88 MiB
+// of datagram buffers across 16 sockets plus roughly 5 MiB of queue nodes.
+const sendQueueDepth = 4096
 
 // Config configures a Server. New binds Port through Port+Ports-1 on Host.
 type Config struct {

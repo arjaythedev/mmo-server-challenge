@@ -153,6 +153,87 @@ func newQueueTestSocket(depth int) (*Server, *socket) {
 	return s, &socket{server: s, out: newOutQueue(depth)}
 }
 
+// TestSendQueueDepthFits20kTickBurst pushes a worst-case 20k-shaped tick burst:
+// 16 sockets, 1,250 sessions per socket and 3 datagrams per session (mix of
+// reliable-only, STATE-only and STATE+TICK_END). All 3,750 datagrams per socket
+// must fit at the production queue depth without eviction, and saturating one
+// queue beyond that depth must still evict its oldest STATE-only datagram.
+func TestSendQueueDepthFits20kTickBurst(t *testing.T) {
+	const (
+		sockets          = 16
+		sessionsPerSock  = 1250
+		dgramsPerSession = 3
+		burstPerSocket   = sessionsPerSock * dgramsPerSession
+	)
+	if sendQueueDepth < burstPerSocket {
+		t.Fatalf("sendQueueDepth = %d, smaller than worst-case burst %d", sendQueueDepth, burstPerSocket)
+	}
+
+	qs := make([]*outQueue, sockets)
+	for i := range qs {
+		qs[i] = newOutQueue(sendQueueDepth)
+	}
+
+	oldestState := []byte{0xAA}
+	second := []byte{0xBB}
+	other := []byte{0x01}
+	for si, q := range qs {
+		for p := 0; p < sessionsPerSock; p++ {
+			for seg := 0; seg < dgramsPerSession; seg++ {
+				d := outbound{
+					data:       other,
+					tick:       uint32(si*sessionsPerSock + p),
+					hasState:   seg >= 1,
+					hasTickEnd: seg == 2,
+				}
+				if si == 0 && p == 0 && seg == 0 {
+					// Make the very first entry STATE-only so the later
+					// overflow check can identify the priority victim.
+					d.data = oldestState
+					d.hasState = true
+				} else if si == 0 && p == 0 && seg == 1 {
+					d.data = second
+				}
+				res := q.push(d)
+				if !res.accepted || res.evicted {
+					t.Fatalf("socket %d session %d seg %d: accepted=%v evicted=%v, want accepted without eviction",
+						si, p, seg, res.accepted, res.evicted)
+				}
+			}
+		}
+		if got := q.len(); got != burstPerSocket {
+			t.Fatalf("socket %d holds %d datagrams, want %d", si, got, burstPerSocket)
+		}
+	}
+
+	// Fill one socket to capacity, then overflow it once.
+	q := qs[0]
+	for q.len() < sendQueueDepth {
+		res := q.push(outbound{data: other})
+		if !res.accepted || res.evicted {
+			t.Fatalf("fill at depth %d: accepted=%v evicted=%v", q.len(), res.accepted, res.evicted)
+		}
+	}
+	res := q.push(outbound{data: other, hasState: true, hasTickEnd: true})
+	if !res.accepted {
+		t.Fatal("overflow push was not accepted")
+	}
+	if !res.evicted || !res.stateDrop {
+		t.Fatalf("overflow push evicted=%v stateDrop=%v, want oldest STATE-only", res.evicted, res.stateDrop)
+	}
+	if len(res.victim.data) != 1 || res.victim.data[0] != oldestState[0] {
+		t.Fatalf("overflow victim = %v, want oldest STATE-only datagram", res.victim.data)
+	}
+	if got := q.len(); got != sendQueueDepth {
+		t.Fatalf("saturated queue holds %d datagrams, want %d", got, sendQueueDepth)
+	}
+	// FIFO order of the survivors is preserved: the second push is now oldest.
+	next := q.pop()
+	if len(next.data) != 1 || next.data[0] != second[0] {
+		t.Fatalf("oldest survivor = %v, want second datagram", next.data)
+	}
+}
+
 func drainLabels(t *testing.T, sock *socket, want []byte) {
 	t.Helper()
 	if got := sock.out.len(); got != len(want) {
