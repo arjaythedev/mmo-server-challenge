@@ -42,10 +42,10 @@ const gaugeSweepInterval = time.Second
 // sendQueueDepth is the per-socket writer backlog. Players are spread over 16
 // sockets and each sends roughly 1.5 to 3 datagrams per tick at 20,000, so one
 // tick queues about 2,000 to 3,700 datagrams per socket. 2,048 caps the
-// per-socket backlog near a tick or two of that burst. On overflow sendOut
-// evicts the oldest STATE-only datagram first so TICK_END datagrams survive a
-// writer stall. If every queue is full the datagrams held are at most depth *
-// DgramMax per socket, about 44 MB across 16 sockets.
+// per-socket backlog near a tick or two of that burst. On overflow the queue
+// evicts the oldest STATE-only datagram first in O(1) time so TICK_END
+// datagrams survive a writer stall. If every queue is full the datagrams held
+// are at most depth * DgramMax per socket, about 44 MB across 16 sockets.
 const sendQueueDepth = 2048
 
 // Config configures a Server. New binds Port through Port+Ports-1 on Host.
@@ -145,15 +145,8 @@ type socket struct {
 	server    *Server
 	conn      *net.UDPConn
 	pc        *ipv4.PacketConn
-	out       chan outbound
+	out       *outQueue
 	highWater atomic.Int64
-
-	// outMu serializes sendOut producers so overflow eviction picks a victim
-	// and rebuilds the channel FIFO without racing another producer. The
-	// writer only drains out, so it never needs this lock. spare is the
-	// per-socket staging scratch reused by sendOut on overflow.
-	outMu sync.Mutex
-	spare []outbound
 
 	// sessions is the stable per-socket order used by EndTick. It is guarded
 	// by Server.mu; removed sessions leave a nil slot so the survivors keep
@@ -250,7 +243,7 @@ func New(cfg Config) (*Server, error) {
 		sock := &socket{
 			server: s,
 			conn:   conn,
-			out:    make(chan outbound, sendQueueDepth),
+			out:    newOutQueue(sendQueueDepth),
 		}
 		if s.batchSend {
 			sock.pc = ipv4.NewPacketConn(conn)
@@ -385,37 +378,27 @@ func (s *Server) readBatchLoop(ctx context.Context, sock *socket) {
 
 func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 	for {
-		select {
-		case <-ctx.Done():
+		pkt, ok := sock.out.waitPop(ctx)
+		if !ok {
 			return
-		case pkt := <-sock.out:
-			if sock.pc == nil {
-				s.writeSerial(sock, pkt)
-				s.release(pkt)
-				continue
-			}
-			batch := sock.batch[:0]
-			batch = append(batch, pkt)
-		drain:
-			for len(batch) < sendBatchMax {
-				select {
-				case p := <-sock.out:
-					batch = append(batch, p)
-				default:
-					break drain
-				}
-			}
-			if at := batch[0].at; at > 0 {
-				if age := (time.Now().UnixNano() - at) / 1000; age > 0 {
-					s.obs.ObserveQueueAge(uint64(age))
-				}
-			}
-			s.writeBatch(sock, batch)
-			for _, p := range batch {
-				s.release(p)
-			}
-			sock.batch = batch
 		}
+		if sock.pc == nil {
+			s.writeSerial(sock, pkt)
+			s.release(pkt)
+			continue
+		}
+		batch := append(sock.batch[:0], pkt)
+		batch = sock.out.popBatch(batch, sendBatchMax)
+		if at := batch[0].at; at > 0 {
+			if age := (time.Now().UnixNano() - at) / 1000; age > 0 {
+				s.obs.ObserveQueueAge(uint64(age))
+			}
+		}
+		s.writeBatch(sock, batch)
+		for _, p := range batch {
+			s.release(p)
+		}
+		sock.batch = batch
 	}
 }
 
@@ -1550,94 +1533,30 @@ func (s *socket) sendOut(d outbound) {
 	if d.at == 0 {
 		d.at = time.Now().UnixNano()
 	}
-	s.outMu.Lock()
-	if cap(s.out) == 0 {
-		s.outMu.Unlock()
+	if s.out == nil {
 		s.dropOutbound(d, obs.CounterSendDrops)
 		return
 	}
-	if len(s.out) < cap(s.out) {
-		// Only the writer drains out, so the free slot cannot disappear while
-		// we hold outMu.
-		s.out <- d
-		s.outMu.Unlock()
-		s.raiseHighWater()
+	res := s.out.push(d)
+	if !res.accepted {
+		s.dropOutbound(d, obs.CounterSendDrops)
 		return
 	}
-
-	// Full. Drain the channel into reusable scratch under outMu so producers
-	// cannot interleave and survivors can be re-enqueued in order. A writer
-	// draining concurrently only frees slots, which is handled as no eviction.
-	if cap(s.spare) < cap(s.out) {
-		s.spare = make([]outbound, 0, cap(s.out))
-	}
-	spare := s.spare[:0]
-drain:
-	for {
-		select {
-		case old := <-s.out:
-			spare = append(spare, old)
-		default:
-			break drain
+	if res.evicted {
+		s.dropOutbound(res.victim, obs.CounterQueueEvictions)
+		if res.stateDrop && s.server != nil {
+			s.server.obs.Add(obs.CounterStateDrops, 1)
 		}
 	}
-	if len(spare) < cap(s.out) {
-		for _, old := range spare {
-			s.out <- old
-		}
-		s.out <- d
-		clear(spare)
-		s.spare = spare[:0]
-		s.outMu.Unlock()
-		s.raiseHighWater()
-		return
-	}
-
-	victim, stateDrop := 0, false
-	found := -1
-	for i := range spare {
-		if spare[i].hasState && !spare[i].hasTickEnd {
-			found = i
-			stateDrop = true
-			break
-		}
-	}
-	if found < 0 {
-		for i := range spare {
-			if !spare[i].hasTickEnd {
-				found = i
-				break
-			}
-		}
-	}
-	if found >= 0 {
-		victim = found
-	}
-	dropped := spare[victim]
-	for i := range spare {
-		if i == victim {
-			continue
-		}
-		s.out <- spare[i]
-	}
-	s.out <- d
-	clear(spare)
-	s.spare = spare[:0]
-	s.outMu.Unlock()
-
-	s.dropOutbound(dropped, obs.CounterQueueEvictions)
-	if stateDrop && s.server != nil {
-		s.server.obs.Add(obs.CounterStateDrops, 1)
-	}
-	s.raiseHighWater()
+	s.raiseHighWater(res.length)
 }
 
 // raiseHighWater records the queue length seen after a successful enqueue.
-func (s *socket) raiseHighWater() {
-	n := int64(len(s.out))
+func (s *socket) raiseHighWater(n int) {
+	n64 := int64(n)
 	for {
 		hw := s.highWater.Load()
-		if n <= hw || s.highWater.CompareAndSwap(hw, n) {
+		if n64 <= hw || s.highWater.CompareAndSwap(hw, n64) {
 			return
 		}
 	}

@@ -1,6 +1,7 @@
 package net
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -28,18 +29,18 @@ func tickEndFrame() []byte {
 func TestSendQueueEvictsOldest(t *testing.T) {
 	s := newTestServer(nil)
 	s.obs = obs.New(true)
-	sock := &socket{server: s, out: make(chan outbound, 4)}
+	sock := &socket{server: s, out: newOutQueue(4)}
 
 	for i := 0; i < 4; i++ {
 		sock.sendOut(outbound{data: []byte{byte(i)}})
 	}
 	sock.sendOut(outbound{data: []byte{4}})
 
-	if got := len(sock.out); got != 4 {
+	if got := sock.out.len(); got != 4 {
 		t.Fatalf("queue holds %d datagrams, want 4", got)
 	}
 	for want := byte(1); want <= 4; want++ {
-		d := <-sock.out
+		d := sock.out.pop()
 		if len(d.data) != 1 || d.data[0] != want {
 			t.Fatalf("dequeued %v, want %d", d.data, want)
 		}
@@ -55,10 +56,10 @@ func TestSendQueueEvictsOldest(t *testing.T) {
 
 	// Test sockets have no server; eviction must still make room without a
 	// recorder or a pool behind it.
-	plain := &socket{out: make(chan outbound, 1)}
+	plain := &socket{out: newOutQueue(1)}
 	plain.sendOut(outbound{data: []byte{0}})
 	plain.sendOut(outbound{data: []byte{1}})
-	if d := <-plain.out; len(d.data) != 1 || d.data[0] != 1 {
+	if d := plain.out.pop(); len(d.data) != 1 || d.data[0] != 1 {
 		t.Fatalf("plain socket dequeued %v, want [1]", d.data)
 	}
 }
@@ -66,16 +67,16 @@ func TestSendQueueEvictsOldest(t *testing.T) {
 // TestSendOutStampsAt checks the fallback stamp used by handshake and
 // between-tick traffic, and that a tick-stamped datagram keeps its value.
 func TestSendOutStampsAt(t *testing.T) {
-	sock := &socket{out: make(chan outbound, 2)}
+	sock := &socket{out: newOutQueue(2)}
 	sock.sendOut(outbound{data: []byte{1}})
-	d := <-sock.out
+	d := sock.out.pop()
 	if d.at == 0 {
 		t.Fatal("sendOut left at at zero")
 	}
 
 	fixed := time.Now().Add(-time.Second).UnixNano()
 	sock.sendOut(outbound{data: []byte{2}, at: fixed})
-	d = <-sock.out
+	d = sock.out.pop()
 	if d.at != fixed {
 		t.Fatalf("sendOut changed at: got %d, want %d", d.at, fixed)
 	}
@@ -91,7 +92,7 @@ func TestSendQueueStallKeepsNewestTick(t *testing.T) {
 	s := newTestServer(nil)
 	s.obs = obs.New(true)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, depth)}
+	sock := &socket{server: s, out: newOutQueue(depth)}
 
 	sessions := make([]*session, perTick)
 	for i := range sessions {
@@ -112,11 +113,11 @@ func TestSendQueueStallKeepsNewestTick(t *testing.T) {
 	sendTick(1)
 	sendTick(2)
 
-	if got := len(sock.out); got != depth {
+	if got := sock.out.len(); got != depth {
 		t.Fatalf("queue holds %d datagrams, want %d", got, depth)
 	}
 	for i := 0; i < depth; i++ {
-		d := <-sock.out
+		d := sock.out.pop()
 		h, ok := proto.ParseDataHeader(d.data)
 		if !ok {
 			t.Fatalf("datagram %d has an invalid DATA header", i)
@@ -149,16 +150,16 @@ func TestSendQueueStallKeepsNewestTick(t *testing.T) {
 func newQueueTestSocket(depth int) (*Server, *socket) {
 	s := newTestServer(nil)
 	s.obs = obs.New(true)
-	return s, &socket{server: s, out: make(chan outbound, depth)}
+	return s, &socket{server: s, out: newOutQueue(depth)}
 }
 
 func drainLabels(t *testing.T, sock *socket, want []byte) {
 	t.Helper()
-	if got := len(sock.out); got != len(want) {
+	if got := sock.out.len(); got != len(want) {
 		t.Fatalf("queue holds %d datagrams, want %d", got, len(want))
 	}
 	for i, w := range want {
-		d := <-sock.out
+		d := sock.out.pop()
 		if len(d.data) != 1 || d.data[0] != w {
 			t.Fatalf("entry %d = %v, want %d", i, d.data, w)
 		}
@@ -249,7 +250,7 @@ func TestSendQueueEvictedBufferReturnedOnce(t *testing.T) {
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
 	var returned []*dgramBuf
 	s.poolHook = func(ref *dgramBuf) { returned = append(returned, ref) }
-	sock := &socket{server: s, out: make(chan outbound, 4)}
+	sock := &socket{server: s, out: newOutQueue(4)}
 
 	refs := make([]*dgramBuf, 5)
 	mk := func(i int, state, tickEnd bool) outbound {
@@ -272,11 +273,11 @@ func TestSendQueueEvictedBufferReturnedOnce(t *testing.T) {
 	}
 
 	survivors := []byte{0, 2, 3, 4}
-	if got := len(sock.out); got != len(survivors) {
+	if got := sock.out.len(); got != len(survivors) {
 		t.Fatalf("queue holds %d datagrams, want %d", got, len(survivors))
 	}
 	for _, label := range survivors {
-		d := <-sock.out
+		d := sock.out.pop()
 		if len(d.data) != 1 || d.data[0] != label || d.ref != refs[label] {
 			t.Fatalf("survivor = %v ref=%p, want label %d ref %p", d.data, d.ref, label, refs[label])
 		}
@@ -301,28 +302,30 @@ func TestSendQueueEvictedBufferReturnedOnce(t *testing.T) {
 }
 
 // TestSendOutConcurrentWriter exercises overflow eviction while a writer drains
-// the queue, checking the full-queue rebuild stays race-free and non-blocking.
+// the queue, checking eviction stays race-free and non-blocking.
 func TestSendOutConcurrentWriter(t *testing.T) {
 	s := newTestServer(nil)
 	s.obs = obs.New(true)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, 8)}
+	sock := &socket{server: s, out: newOutQueue(8)}
 
-	done := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		for {
-			select {
-			case <-done:
-				for len(sock.out) > 0 {
-					s.release(<-sock.out)
+			d, ok := sock.out.waitPop(ctx)
+			if !ok {
+				for {
+					d, ok = sock.out.tryPop()
+					if !ok {
+						return
+					}
+					s.release(d)
 				}
-				return
-			case d := <-sock.out:
-				s.release(d)
 			}
+			s.release(d)
 		}
 	}()
 	for i := 0; i < 2000; i++ {
@@ -336,10 +339,10 @@ func TestSendOutConcurrentWriter(t *testing.T) {
 			hasTickEnd: i%3 == 0,
 		})
 	}
-	close(done)
+	cancel()
 	wg.Wait()
-	for len(sock.out) > 0 {
-		s.release(<-sock.out)
+	for sock.out.len() > 0 {
+		s.release(sock.out.pop())
 	}
 }
 
@@ -350,7 +353,7 @@ func TestSendTickTagsSegments(t *testing.T) {
 	s := newTestServer(nil)
 	s.obs = obs.New(true)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, 8)}
+	sock := &socket{server: s, out: newOutQueue(8)}
 	sess := newSession(1, testAddr("203.0.113.71", 45001), sock, 1, testNow)
 	s.sessions[1] = sess
 	h := &Session{sess: sess}
@@ -362,15 +365,15 @@ func TestSendTickTagsSegments(t *testing.T) {
 	s.BeginTick(77)
 	s.SendTick(h, nil, unrel)
 	s.EndTick()
-	if got := len(sock.out); got != 2 {
+	if got := sock.out.len(); got != 2 {
 		t.Fatalf("emitted %d segments, want 2", got)
 	}
-	stateOnly := <-sock.out
+	stateOnly := sock.out.pop()
 	if stateOnly.tick != 77 || !stateOnly.hasState || stateOnly.hasTickEnd {
 		t.Fatalf("state-only tag tick=%d state=%v tickEnd=%v, want 77/true/false",
 			stateOnly.tick, stateOnly.hasState, stateOnly.hasTickEnd)
 	}
-	tickEndOnly := <-sock.out
+	tickEndOnly := sock.out.pop()
 	if tickEndOnly.tick != 77 || tickEndOnly.hasState || !tickEndOnly.hasTickEnd {
 		t.Fatalf("tick-end tag tick=%d state=%v tickEnd=%v, want 77/false/true",
 			tickEndOnly.tick, tickEndOnly.hasState, tickEndOnly.hasTickEnd)
@@ -383,10 +386,10 @@ func TestSendTickTagsSegments(t *testing.T) {
 	s.BeginTick(78)
 	s.SendTick(h, nil, combined)
 	s.EndTick()
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("combined tick emitted %d segments, want 1", got)
 	}
-	both := <-sock.out
+	both := sock.out.pop()
 	if both.tick != 78 || !both.hasState || !both.hasTickEnd {
 		t.Fatalf("combined tag tick=%d state=%v tickEnd=%v, want 78/true/true",
 			both.tick, both.hasState, both.hasTickEnd)
@@ -398,10 +401,10 @@ func TestSendTickTagsSegments(t *testing.T) {
 	s.BeginTick(79)
 	s.SendTick(h, nil, nil)
 	s.EndTick()
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("ack-only tick emitted %d segments, want 1", got)
 	}
-	ackOnly := <-sock.out
+	ackOnly := sock.out.pop()
 	if ackOnly.tick != 79 || ackOnly.hasState || ackOnly.hasTickEnd {
 		t.Fatalf("ack-only tag tick=%d state=%v tickEnd=%v, want 79/false/false",
 			ackOnly.tick, ackOnly.hasState, ackOnly.hasTickEnd)
@@ -413,10 +416,10 @@ func TestSendTickTagsSegments(t *testing.T) {
 	s.BeginTick(80)
 	s.SendTick(h, nil, nil)
 	s.EndTick()
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("reliable-only tick emitted %d segments, want 1", got)
 	}
-	relOnly := <-sock.out
+	relOnly := sock.out.pop()
 	if relOnly.tick != 80 || relOnly.hasState || relOnly.hasTickEnd {
 		t.Fatalf("reliable-only tag tick=%d state=%v tickEnd=%v, want 80/false/false",
 			relOnly.tick, relOnly.hasState, relOnly.hasTickEnd)
@@ -425,7 +428,7 @@ func TestSendTickTagsSegments(t *testing.T) {
 
 	// Non-tick datagrams stay untagged.
 	sock.sendOut(outbound{data: []byte{9}})
-	plain := <-sock.out
+	plain := sock.out.pop()
 	if plain.tick != 0 || plain.hasState || plain.hasTickEnd {
 		t.Fatalf("plain tag tick=%d state=%v tickEnd=%v, want all zero",
 			plain.tick, plain.hasState, plain.hasTickEnd)

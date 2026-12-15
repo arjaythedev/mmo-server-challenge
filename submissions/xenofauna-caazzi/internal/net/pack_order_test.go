@@ -13,7 +13,7 @@ import (
 func TestEndTickStableSocketOrder(t *testing.T) {
 	s := newTestServer(nil)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, 128)}
+	sock := &socket{server: s, out: newOutQueue(128)}
 	s.sockets = []*socket{sock}
 
 	ids := []uint32{4, 1, 5, 2, 3}
@@ -28,8 +28,8 @@ func TestEndTickStableSocketOrder(t *testing.T) {
 	drain := func() []uint32 {
 		t.Helper()
 		var got []uint32
-		for len(sock.out) > 0 {
-			d := <-sock.out
+		for sock.out.len() > 0 {
+			d := sock.out.pop()
 			h, ok := proto.ParseDataHeader(d.data)
 			if !ok {
 				t.Fatalf("invalid DATA header")

@@ -23,7 +23,7 @@ func TestSchedulerDefersAckOnly(t *testing.T) {
 
 func TestSchedulerWakesForResend(t *testing.T) {
 	s := newTestServer(nil)
-	sock := &socket{out: make(chan outbound, 4)}
+	sock := &socket{out: newOutQueue(4)}
 	sess := newSession(12, testAddr("203.0.113.25", 41005), sock, 1, testNow)
 	s.sessions[12] = sess
 	if overflow := sess.queueReliable([][]byte{[]byte("hello")}); overflow {
@@ -32,11 +32,11 @@ func TestSchedulerWakesForResend(t *testing.T) {
 	s.BeginTick(1)
 	s.SendTick(&Session{sess: sess}, nil, nil)
 	s.EndTick()
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("tick emitted %d datagrams, want 1", got)
 	}
-	for len(sock.out) > 0 {
-		s.release(<-sock.out)
+	for sock.out.len() > 0 {
+		s.release(sock.out.pop())
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
@@ -50,7 +50,7 @@ func TestSchedulerWakesForResend(t *testing.T) {
 
 func TestReliableSequenceAckResendAndRelease(t *testing.T) {
 	s := newTestServer(nil)
-	sock := &socket{out: make(chan outbound, 4)}
+	sock := &socket{out: newOutQueue(4)}
 	sess := newSession(9, testAddr("203.0.113.20", 41000), sock, 1, testNow)
 	s.sessions[9] = sess
 	if overflow := sess.queueReliable([][]byte{[]byte("one"), []byte("two"), []byte("three")}); overflow {
@@ -60,10 +60,10 @@ func TestReliableSequenceAckResendAndRelease(t *testing.T) {
 	s.BeginTick(10)
 	s.SendTick(&Session{sess: sess}, nil, nil)
 	s.EndTick()
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("tick emitted %d datagrams, want 1", got)
 	}
-	dgram := <-sock.out
+	dgram := sock.out.pop()
 	h, rels := relsOf(t, dgram.data)
 	if h.Session != 9 || h.Ack != 1 || h.Tick != 10 {
 		t.Fatalf("header = session %d ack %d tick %d, want 9/1/10", h.Session, h.Ack, h.Tick)
@@ -199,17 +199,17 @@ func TestRelNextTracksSentSequence(t *testing.T) {
 	now := testNow
 	s := newTestServer(nil)
 	s.now = func() time.Time { return now }
-	sock := &socket{out: make(chan outbound, 4)}
+	sock := &socket{out: newOutQueue(4)}
 	sess := newSession(5, testAddr("203.0.113.23", 41003), sock, 1, testNow)
 	s.sessions[5] = sess
 	sess.queueReliable([][]byte{[]byte("a"), []byte("b")})
 	s.BeginTick(1)
 	s.SendTick(&Session{sess: sess}, nil, nil)
 	s.EndTick()
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("first tick emitted %d datagrams, want 1", got)
 	}
-	first := <-sock.out
+	first := sock.out.pop()
 	h, _ := relsOf(t, first.data)
 	if h.RelNext != 3 {
 		t.Fatalf("rel_next = %d, want 3", h.RelNext)
@@ -221,10 +221,10 @@ func TestRelNextTracksSentSequence(t *testing.T) {
 	s.BeginTick(2)
 	s.SendTick(&Session{sess: sess}, nil, nil)
 	s.EndTick()
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("second tick emitted %d datagrams, want 1", got)
 	}
-	second := <-sock.out
+	second := sock.out.pop()
 	h, rels := relsOf(t, second.data)
 	if h.RelNext != 4 {
 		t.Fatalf("rel_next = %d, want 4", h.RelNext)

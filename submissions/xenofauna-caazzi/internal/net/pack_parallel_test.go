@@ -14,7 +14,7 @@ import (
 func TestEndTickParallel(t *testing.T) {
 	s := newTestServer(nil)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, 2048)}
+	sock := &socket{server: s, out: newOutQueue(2048)}
 
 	const n = 1024
 	sessions := make([]*session, 0, n)
@@ -39,12 +39,12 @@ func TestEndTickParallel(t *testing.T) {
 	wg.Wait()
 	s.EndTick()
 
-	if got := len(sock.out); got != n {
+	if got := sock.out.len(); got != n {
 		t.Fatalf("EndTick queued %d datagrams, want %d", got, n)
 	}
 	seen := make(map[uint32]bool, n)
 	for i := 0; i < n; i++ {
-		d := <-sock.out
+		d := sock.out.pop()
 		h, ok := proto.ParseDataHeader(d.data)
 		if !ok {
 			t.Fatalf("datagram %d has an invalid header", i)
@@ -68,7 +68,7 @@ func TestEndTickParallel(t *testing.T) {
 func TestEndTickSerialFallback(t *testing.T) {
 	s := newTestServer(nil)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, 8)}
+	sock := &socket{server: s, out: newOutQueue(8)}
 	s.BeginTick(3)
 	for i := 0; i < 4; i++ {
 		sess := newSession(uint32(i+1), testAddr("203.0.113.60", 44100+i), sock, uint64(i+1), testNow)
@@ -76,11 +76,11 @@ func TestEndTickSerialFallback(t *testing.T) {
 		s.SendTick(&Session{sess: sess}, nil, stateFrame(16))
 	}
 	s.EndTick()
-	if got := len(sock.out); got != 4 {
+	if got := sock.out.len(); got != 4 {
 		t.Fatalf("EndTick queued %d datagrams, want 4", got)
 	}
-	for len(sock.out) > 0 {
-		s.release(<-sock.out)
+	for sock.out.len() > 0 {
+		s.release(sock.out.pop())
 	}
 }
 
@@ -95,7 +95,7 @@ func BenchmarkSendTickFanout(b *testing.B) {
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
 	socks := make([]*socket, nsock)
 	for i := range socks {
-		socks[i] = &socket{server: s, out: make(chan outbound, nsess/nsock+64)}
+		socks[i] = &socket{server: s, out: newOutQueue(nsess/nsock + 64)}
 	}
 	s.sockets = socks
 	sessions := make([]*session, 0, nsess)
@@ -116,8 +116,8 @@ func BenchmarkSendTickFanout(b *testing.B) {
 		}
 		s.EndTick()
 		for _, sock := range socks {
-			for len(sock.out) > 0 {
-				s.release(<-sock.out)
+			for sock.out.len() > 0 {
+				s.release(sock.out.pop())
 			}
 		}
 	}

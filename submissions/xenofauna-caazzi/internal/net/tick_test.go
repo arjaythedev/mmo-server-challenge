@@ -19,7 +19,7 @@ func stateFrame(payload int) []byte {
 // tick gather wait for EndTick instead of racing out as a standalone datagram.
 func TestGatherDefersSchedulerSend(t *testing.T) {
 	s := newTestServer(nil)
-	sock := &socket{out: make(chan outbound, 16)}
+	sock := &socket{out: newOutQueue(16)}
 	sess := newSession(1, testAddr("203.0.113.41", 43001), sock, 1, testNow)
 	s.sessions[1] = sess
 
@@ -27,11 +27,11 @@ func TestGatherDefersSchedulerSend(t *testing.T) {
 	s.SendReliable(1, proto.AppendWelcome(nil, 1, 5, 0, 0, "n"))
 	s.SendTick(&Session{sess: sess}, nil, nil)
 	s.schedule(testNow)
-	if got := len(sock.out); got != 0 {
+	if got := sock.out.len(); got != 0 {
 		t.Fatalf("scheduler sent %d datagrams during gather, want 0", got)
 	}
 	s.EndTick()
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("EndTick sent %d datagrams, want 1", got)
 	}
 }
@@ -41,7 +41,7 @@ func TestGatherDefersSchedulerSend(t *testing.T) {
 // due reliable messages but leaves the tick's pending queue to EndTick.
 func TestForcedSchedulerPassResendsDuringGather(t *testing.T) {
 	s := newTestServer(nil)
-	sock := &socket{out: make(chan outbound, 16)}
+	sock := &socket{out: newOutQueue(16)}
 	sess := newSession(1, testAddr("203.0.113.42", 43002), sock, 1, testNow)
 	s.sessions[1] = sess
 
@@ -49,23 +49,23 @@ func TestForcedSchedulerPassResendsDuringGather(t *testing.T) {
 	s.SendReliable(1, proto.AppendWelcome(nil, 1, 1, 0, 0, "n"))
 	s.SendTick(&Session{sess: sess}, nil, nil)
 	s.EndTick()
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("first tick sent %d datagrams, want 1", got)
 	}
-	<-sock.out
+	sock.out.pop()
 
 	s.BeginTick(2)
 	s.SendReliable(1, proto.AppendWelcome(nil, 1, 2, 0, 0, "n"))
 	later := testNow.Add(300 * time.Millisecond)
 	s.schedule(later)
-	if got := len(sock.out); got != 0 {
+	if got := sock.out.len(); got != 0 {
 		t.Fatalf("first gather pass sent %d datagrams, want 0", got)
 	}
 	s.schedule(later.Add(time.Millisecond))
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("forced pass sent %d datagrams, want 1 resend", got)
 	}
-	resend := <-sock.out
+	resend := sock.out.pop()
 	h, rels := relsOf(t, resend.data)
 	if h.RelNext != 2 || len(rels) != 1 || rels[0].Seq != 1 {
 		t.Fatalf("forced pass rel_next=%d seqs=%v, want 2 and [1]", h.RelNext, seqs(rels))
@@ -74,10 +74,10 @@ func TestForcedSchedulerPassResendsDuringGather(t *testing.T) {
 
 	s.SendTick(&Session{sess: sess}, nil, nil)
 	s.EndTick()
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("EndTick sent %d datagrams, want the pending frame", got)
 	}
-	last := <-sock.out
+	last := sock.out.pop()
 	_, rels = relsOf(t, last.data)
 	if len(rels) != 1 || rels[0].Seq != 2 {
 		t.Fatalf("EndTick seqs=%v, want [2]", seqs(rels))
@@ -89,7 +89,7 @@ func TestForcedSchedulerPassResendsDuringGather(t *testing.T) {
 // and seg counts from zero.
 func TestTickSnapshotSegmentation(t *testing.T) {
 	s := newTestServer(nil)
-	sock := &socket{out: make(chan outbound, 16)}
+	sock := &socket{out: newOutQueue(16)}
 	addr := testAddr("203.0.113.40", 43000)
 	sess := newSession(1, addr, sock, 1, testNow)
 	s.sessions[1] = sess
@@ -101,12 +101,12 @@ func TestTickSnapshotSegmentation(t *testing.T) {
 	s.SendTick(&Session{sess: sess}, nil, unrel)
 	s.EndTick()
 
-	if got := len(sock.out); got != 2 {
+	if got := sock.out.len(); got != 2 {
 		t.Fatalf("segments = %d, want 2", got)
 	}
 	datas := make([][]byte, 0, 2)
 	for i := 0; i < 2; i++ {
-		datas = append(datas, (<-sock.out).data)
+		datas = append(datas, (sock.out.pop()).data)
 	}
 	for i, d := range datas {
 		h, rels := relsOf(t, d)
@@ -137,7 +137,7 @@ func TestTickSnapshotSegmentation(t *testing.T) {
 	// Unreliable frames outside a tick are ignored.
 	s.SendTick(&Session{sess: sess}, nil, stateFrame(10))
 	s.EndTick()
-	if got := len(sock.out); got != 0 {
+	if got := sock.out.len(); got != 0 {
 		t.Fatalf("%d datagrams emitted outside a tick, want 0", got)
 	}
 }
@@ -150,7 +150,7 @@ func TestTickSnapshotSegmentation(t *testing.T) {
 func TestSendTickParserOrdering(t *testing.T) {
 	s := newTestServer(nil)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, 32)}
+	sock := &socket{server: s, out: newOutQueue(32)}
 	addr := testAddr("203.0.113.44", 43010)
 	sess := newSession(1, addr, sock, 1, testNow)
 	s.sessions[1] = sess
@@ -182,8 +182,8 @@ func TestSendTickParserOrdering(t *testing.T) {
 	s.EndTick()
 
 	var pkts []outbound
-	for len(sock.out) > 0 {
-		pkts = append(pkts, <-sock.out)
+	for sock.out.len() > 0 {
+		pkts = append(pkts, sock.out.pop())
 	}
 	if len(pkts) < 2 {
 		t.Fatalf("emitted %d datagrams, want a multi-segment tick", len(pkts))
@@ -296,10 +296,10 @@ func TestSendTickParserOrdering(t *testing.T) {
 	s.BeginTick(43)
 	s.SendTick(&Session{sess: sess}, nil, nil)
 	s.EndTick()
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("ack-only tick emitted %d datagrams, want 1", got)
 	}
-	only := <-sock.out
+	only := sock.out.pop()
 	h, ok := proto.ParseDataHeader(only.data)
 	if !ok {
 		t.Fatal("ack-only datagram has an invalid header")
@@ -324,7 +324,7 @@ func TestSendTickParserOrdering(t *testing.T) {
 func TestSendTickDropsOversizedUnreliableFrame(t *testing.T) {
 	s := newTestServer(nil)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, 8)}
+	sock := &socket{server: s, out: newOutQueue(8)}
 	sess := newSession(1, testAddr("203.0.113.47", 43013), sock, 1, testNow)
 	s.sessions[1] = sess
 	s.byAddr[sess.addrKey] = sess
@@ -348,10 +348,10 @@ func TestSendTickDropsOversizedUnreliableFrame(t *testing.T) {
 	s.SendTick(&Session{sess: sess}, nil, unrel)
 	s.EndTick()
 
-	if got := len(sock.out); got != 1 {
+	if got := sock.out.len(); got != 1 {
 		t.Fatalf("emitted %d datagrams, want 1 with the oversized frame dropped", got)
 	}
-	pkt := <-sock.out
+	pkt := sock.out.pop()
 	defer s.release(pkt)
 	if len(pkt.data) > proto.DgramMax {
 		t.Fatalf("datagram is %d bytes, over DgramMax %d", len(pkt.data), proto.DgramMax)
@@ -391,7 +391,7 @@ func TestSendTickDropsOversizedUnreliableFrame(t *testing.T) {
 func TestSendTickCapsSegmentsAt255(t *testing.T) {
 	s := newTestServer(nil)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, 300)}
+	sock := &socket{server: s, out: newOutQueue(300)}
 	sess := newSession(1, testAddr("203.0.113.48", 43014), sock, 1, testNow)
 	s.sessions[1] = sess
 	s.byAddr[sess.addrKey] = sess
@@ -426,11 +426,11 @@ func TestSendTickCapsSegmentsAt255(t *testing.T) {
 	}
 
 	s.EndTick()
-	if got := len(sock.out); got != 255 {
+	if got := sock.out.len(); got != 255 {
 		t.Fatalf("EndTick queued %d datagrams, want 255", got)
 	}
 	for i := 0; i < 255; i++ {
-		d := <-sock.out
+		d := sock.out.pop()
 		if len(d.data) > proto.DgramMax {
 			t.Fatalf("segment %d is %d bytes, over DgramMax %d", i, len(d.data), proto.DgramMax)
 		}
@@ -469,7 +469,7 @@ func TestSendTickCapsSegmentsAt255(t *testing.T) {
 func TestSendTickBacklogOverflowCloses(t *testing.T) {
 	s := newTestServer(nil)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, 8)}
+	sock := &socket{server: s, out: newOutQueue(8)}
 	sess := newSession(1, testAddr("203.0.113.45", 43011), sock, 1, testNow)
 	s.sessions[1] = sess
 	s.byAddr[sess.addrKey] = sess
@@ -488,8 +488,8 @@ func TestSendTickBacklogOverflowCloses(t *testing.T) {
 	s.SendTick(&Session{sess: sess}, run, stateFrame(16))
 	s.EndTick()
 
-	for len(sock.out) > 0 {
-		d := <-sock.out
+	for sock.out.len() > 0 {
+		d := sock.out.pop()
 		if len(d.data) > 0 && d.data[0] == proto.KData {
 			t.Fatal("overflow tick emitted a DATA datagram")
 		}
@@ -513,7 +513,7 @@ func TestSendTickBacklogOverflowCloses(t *testing.T) {
 func TestEndTickClosedSessionReleasesStaged(t *testing.T) {
 	s := newTestServer(nil)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, 8)}
+	sock := &socket{server: s, out: newOutQueue(8)}
 	sess := newSession(1, testAddr("203.0.113.46", 43012), sock, 1, testNow)
 	s.sessions[1] = sess
 	s.byAddr[sess.addrKey] = sess
@@ -523,7 +523,7 @@ func TestEndTickClosedSessionReleasesStaged(t *testing.T) {
 	s.closeSession(sess, false)
 	s.EndTick()
 
-	if got := len(sock.out); got != 0 {
+	if got := sock.out.len(); got != 0 {
 		t.Fatalf("closed session emitted %d datagrams, want 0", got)
 	}
 	sess.mu.Lock()

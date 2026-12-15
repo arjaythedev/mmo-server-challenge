@@ -1,6 +1,7 @@
 package net
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -165,16 +166,16 @@ func TestSchedulerTimeoutClosesIdleSession(t *testing.T) {
 
 func TestSchedulerResendDeadlineAndAck(t *testing.T) {
 	s := newTestServer(nil)
-	sock := &socket{out: make(chan outbound, 8)}
+	sock := &socket{out: newOutQueue(8)}
 	sess := newSession(1, testAddr("203.0.113.102", 46102), sock, 1, testNow)
 	s.sessions[1] = sess
 
 	s.SendReliable(1, proto.AppendWelcome(nil, 1, 1, 0, 0, "n"))
 	s.schedule(testNow)
-	if len(sock.out) != 1 {
-		t.Fatalf("initial flush emitted %d datagrams, want 1", len(sock.out))
+	if sock.out.len() != 1 {
+		t.Fatalf("initial flush emitted %d datagrams, want 1", sock.out.len())
 	}
-	first := <-sock.out
+	first := sock.out.pop()
 	if h, rels := relsOf(t, first.data); h.Session != 1 || !equalSeqs(seqs(rels), []uint32{1}) {
 		t.Fatalf("initial datagram session=%d seqs=%v, want 1/[1]", h.Session, seqs(rels))
 	}
@@ -192,14 +193,14 @@ func TestSchedulerResendDeadlineAndAck(t *testing.T) {
 	}
 
 	s.schedule(testNow.Add(resendAfter - time.Millisecond))
-	if len(sock.out) != 0 {
+	if sock.out.len() != 0 {
 		t.Fatal("resend fired before the 250 ms deadline")
 	}
 	s.schedule(testNow.Add(resendAfter))
-	if len(sock.out) != 1 {
-		t.Fatalf("resend at deadline emitted %d datagrams, want 1", len(sock.out))
+	if sock.out.len() != 1 {
+		t.Fatalf("resend at deadline emitted %d datagrams, want 1", sock.out.len())
 	}
-	resend := <-sock.out
+	resend := sock.out.pop()
 	if _, rels := relsOf(t, resend.data); !equalSeqs(seqs(rels), []uint32{1}) {
 		t.Fatalf("resend seqs = %v, want [1]", seqs(rels))
 	}
@@ -217,7 +218,7 @@ func TestSchedulerResendDeadlineAndAck(t *testing.T) {
 		t.Fatal("ack DATA rejected")
 	}
 	s.schedule(testNow.Add(2 * resendAfter))
-	if len(sock.out) != 0 {
+	if sock.out.len() != 0 {
 		t.Fatal("acked message was resent")
 	}
 	s.schedMu.Lock()
@@ -230,7 +231,7 @@ func TestSchedulerResendDeadlineAndAck(t *testing.T) {
 
 func TestSchedulerFlushesPendingOutsideGather(t *testing.T) {
 	s := newTestServer(nil)
-	sock := &socket{out: make(chan outbound, 8)}
+	sock := &socket{out: newOutQueue(8)}
 	sess := newSession(7, testAddr("203.0.113.103", 46103), sock, 1, testNow)
 	s.sessions[7] = sess
 
@@ -243,10 +244,10 @@ func TestSchedulerFlushesPendingOutsideGather(t *testing.T) {
 	s.schedMu.Unlock()
 
 	s.schedule(testNow)
-	if len(sock.out) != 1 {
-		t.Fatalf("schedule emitted %d datagrams, want 1", len(sock.out))
+	if sock.out.len() != 1 {
+		t.Fatalf("schedule emitted %d datagrams, want 1", sock.out.len())
 	}
-	d := <-sock.out
+	d := sock.out.pop()
 	if h, rels := relsOf(t, d.data); h.Session != 7 || !equalSeqs(seqs(rels), []uint32{1}) {
 		t.Fatalf("datagram session=%d seqs=%v, want 7/[1]", h.Session, seqs(rels))
 	}
@@ -262,7 +263,7 @@ func TestSchedulerFlushesPendingOutsideGather(t *testing.T) {
 func TestSchedulerClosedSessionRemovedAndSkipped(t *testing.T) {
 	s := newTestServer(nil)
 	s.obs = obs.New(true)
-	sock := &socket{out: make(chan outbound, 8)}
+	sock := &socket{out: newOutQueue(8)}
 	sess := newSession(9, testAddr("203.0.113.104", 46104), sock, 1, testNow)
 	s.sessions[9] = sess
 	s.byAddr[sess.addrKey] = sess
@@ -277,7 +278,7 @@ func TestSchedulerClosedSessionRemovedAndSkipped(t *testing.T) {
 		t.Fatalf("closed session left in heap: len=%d idx=%d", heapLen, sess.schedIdx)
 	}
 	s.schedule(testNow.Add(sessionTimeout + time.Second))
-	if len(sock.out) != 0 {
+	if sock.out.len() != 0 {
 		t.Fatal("schedule emitted for a closed session")
 	}
 	if got := published(s)[obs.CounterReliableTimeouts]; got != 0 {
@@ -289,7 +290,7 @@ func TestSchedulerReliableGaugesSweep(t *testing.T) {
 	rec := obs.New(true)
 	s := newTestServer(nil)
 	s.obs = rec
-	sock := &socket{out: make(chan outbound, 8)}
+	sock := &socket{out: newOutQueue(8)}
 	sess := newSession(3, testAddr("203.0.113.105", 46105), sock, 1, testNow)
 	s.sessions[3] = sess
 
@@ -310,8 +311,8 @@ func TestSchedulerReliableGaugesSweep(t *testing.T) {
 	if gauges[obs.GaugeReliableOldestMs] < 900 {
 		t.Fatalf("oldest gauge = %d ms, want roughly 1000 ms", gauges[obs.GaugeReliableOldestMs])
 	}
-	for len(sock.out) > 0 {
-		s.release(<-sock.out)
+	for sock.out.len() > 0 {
+		s.release(sock.out.pop())
 	}
 }
 
@@ -319,7 +320,7 @@ func TestSchedulerConcurrentWithSessionOps(t *testing.T) {
 	s := newTestServer(nil)
 	s.obs = obs.New(true)
 	s.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: s, out: make(chan outbound, 256)}
+	sock := &socket{server: s, out: newOutQueue(256)}
 	s.sockets = []*socket{sock}
 
 	const nSessions = 6
@@ -335,24 +336,22 @@ func TestSchedulerConcurrentWithSessionOps(t *testing.T) {
 		sessions = append(sessions, s.lookup(id))
 	}
 
-	done := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
 		for {
-			select {
-			case d := <-sock.out:
-				s.release(d)
-			case <-done:
+			d, ok := sock.out.waitPop(ctx)
+			if !ok {
 				for {
-					select {
-					case d := <-sock.out:
-						s.release(d)
-					default:
+					d, ok = sock.out.tryPop()
+					if !ok {
 						return
 					}
+					s.release(d)
 				}
 			}
+			s.release(d)
 		}
 	}()
 
@@ -417,6 +416,6 @@ func TestSchedulerConcurrentWithSessionOps(t *testing.T) {
 	}()
 
 	ops.Wait()
-	close(done)
+	cancel()
 	<-drained
 }

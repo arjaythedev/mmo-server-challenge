@@ -17,7 +17,7 @@ func newPoolTestServer(tb testing.TB) (*Server, *session, *socket) {
 		obs:      obs.New(false),
 	}
 	srv.pool.New = func() any { return &dgramBuf{b: make([]byte, 0, proto.DgramMax)} }
-	sock := &socket{server: srv, out: make(chan outbound, 8)}
+	sock := &socket{server: srv, out: newOutQueue(8)}
 	srv.sockets = []*socket{sock}
 	sess := newSession(1, testAddr("203.0.113.70", 45000), sock, 1, testNow)
 	srv.sessions[sess.id] = sess
@@ -37,8 +37,8 @@ func TestSendTickReusesStaged(t *testing.T) {
 		srv.SendTick(h, nil, frames)
 		srv.EndTick()
 		var out []outbound
-		for len(sock.out) > 0 {
-			out = append(out, <-sock.out)
+		for sock.out.len() > 0 {
+			out = append(out, sock.out.pop())
 		}
 		return out
 	}
@@ -75,8 +75,8 @@ func TestSendTickNoAllocs(t *testing.T) {
 		srv.BeginTick(tick)
 		srv.SendTick(h, nil, frames)
 		srv.EndTick()
-		for len(sock.out) > 0 {
-			srv.release(<-sock.out)
+		for sock.out.len() > 0 {
+			srv.release(sock.out.pop())
 		}
 	}
 	run(1)
@@ -98,8 +98,8 @@ func BenchmarkSendTick(b *testing.B) {
 		srv.BeginTick(tick)
 		srv.SendTick(h, nil, frames)
 		srv.EndTick()
-		for len(sock.out) > 0 {
-			srv.release(<-sock.out)
+		for sock.out.len() > 0 {
+			srv.release(sock.out.pop())
 		}
 	}
 	run(1)
