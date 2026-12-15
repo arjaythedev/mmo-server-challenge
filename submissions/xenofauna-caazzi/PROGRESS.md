@@ -1039,3 +1039,101 @@ PASS with p99 23 ms < 30 ms, max queue high-water 101 (< 2 ticks), zero
 evictions/state drops/send drops/would-block, rate 20+ Hz, 8k -3.8% vs `c0`
 (flat/improved) with 0 allocs, ordering and eviction tests PASS. Stage B is
 green; the official box remains the absolute gate.
+
+## 2026-12-15: Stage C tail removal and soak
+
+### C1 verification
+
+No code change was needed. A1 already made `drainLefts` O(leavers) through
+`byPlayer`, removed `visRemove`, and emits `LEAVE` immediately for near
+departures and on the due phase (within four ticks) for far ones.
+`TestLeaveTargeting`, `TestVisFarPhaseCadenceAndCarry` and
+`TestVisLeaveChunksKeepCapacity` cover targeting, phase carry/due tick and
+chunking.
+
+### C2 next-due scheduler heap
+
+Commit `3a02318` `perf(net): schedule resends from a next-due heap`.
+
+- The server keeps a `schedMu`-guarded next-due min-heap with one entry per
+  session via `schedIdx`. `sendReliable`, a successful `stageTick` and
+  `connect` insert or decrease deadlines; `closeSession` and replacement
+  connects remove entries. Idle sessions still carry the 5 s timeout, and the
+  250 ms resend threshold and pending reliable deadlines are unchanged.
+- `schedule()` pops due entries under the leaf heap lock, then processes
+  sessions without `schedMu` or `sendMu`, reinserting under `sess.mu` so a
+  concurrent close cannot leave stale work. `EndTick` collects staged
+  datagrams under `s.mu` and per-session locks, then takes `sendMu` only for
+  the short enqueue and `lastTick.Store`.
+- `GaugeReliableBacklogBytes` and `GaugeReliableOldestMs` refresh from a 1 s
+  scheduler sweep. `internal/net/scheduler_test.go` covers heap operations,
+  timeout closure, resend deadline/ack, pending flush, closed-session cleanup,
+  gauge refresh and concurrent schedule/send under `-race`.
+
+Evidence:
+
+- `gofmt -l` clean; `go build ./... && go vet ./...` PASS;
+  `go test ./internal/net ./internal/obs ./internal/game -count=1` PASS;
+  `go test -race ./internal/net ./internal/obs ./internal/game -count=1`
+  PASS; `make check` PASS.
+- 200-bot conformance after C2: `CONFORMANT`, 24/24 rows PASS, 200/200
+  players, jitter p50 3 / p95 8 / p99 12 ms, input p95 52 ms, visibility 100%
+  (613,049 checks), 0 missed ticks, 0 drops, 0 protocol violations.
+- 1k hold, 120 s, bot threads 1: bot `PASS`, score 1000, p50 5 / p95 11 /
+  p99 19 ms (B2: 23 ms), input p95 53 / p99 60 ms, visibility 100%, 0
+  missed/drops, 4,623 bytes/player/s. Server: 84 windows, rate mean 19.9765
+  Hz, 0 slow/missed, queue high-water max 102, 0 evictions/state drops/send
+  drops/would-block, CPU mean 0.357 / max 0.47 cores, heap max 31.57 MB /
+  last 25.66 MB, backlog max 16,829 B, oldest max 100 ms, 0 reliable
+  resends/timeouts. `schedule_us` p50max 250 us (B2: 500 us), p99max and
+  maxmax 10 ms (B2: 50 ms); `schedule_wait_us` maxmax 50 us (B2: 20 ms);
+  `send_lock_wait_us` maxmax 500 us.
+
+### C3 skipped by evidence
+
+Commit `5bedc91` `test(game): report p99.9 in the tick percentile probe`.
+
+- The 8k profile after B2 is 0 allocs/op with `sendView` at 95.75% cumulative;
+  there is no allocation pressure.
+- The C2 120 s hold had 12 GC cycles and a 525 us max pause; the 20-minute
+  soak had 44 GC cycles, a 4.389 ms max pause, a flat 24.8 MB ending heap
+  (38.6 MB peak during the join ramp) and zero reliable resends/timeouts.
+- There was no GC clustering on overrun ticks, so pooling
+  `splitReliableFrames`/`relMessage` and changing `GOGC`/`GOMEMLIMIT` are not
+  justified. Revisit only if the official probe shows GC clustering.
+
+### Stage C gate
+
+- Final-tree `make check`: PASS (gofmt, build, vet, unit tests, race tests,
+  11/11 JS tests).
+- Final-tree 200-bot conformance: `CONFORMANT`, 24/24 rows PASS, 200/200
+  players, jitter p50 4 / p95 8 / p99 12 ms, input p95 53 / p99 57 ms,
+  visibility 100% (457,067 checks), 0 protocol violations, USE odds PASS.
+- 20-minute 1k soak (`/tmp/opencode/c2/soak`, bot threads 1, seed 42): bot
+  `PASS`, score 1000, valid and not void, p50 5 / p95 12 / p99 23 ms, input
+  p95 57 / p99 63 ms, visibility 100%, 0 missed/drops/failures, 5,831
+  bytes/player/s. Server: 624 windows, mean rate 19.9983 Hz (24,958 ticks
+  over 1,248 s), 0 slow/missed/catch-up/resyncs, queue high-water max 128, 0
+  evictions/state drops/send drops/would-block, CPU mean 0.388 / max 0.59
+  cores, GC 44 cycles total and max pause 4.389 ms, heap flat at 24.81 MB
+  (24.8 MB at end), backlog max 31,750 B, oldest max 103 ms, 0 reliable
+  resends/timeouts. `tick_us` window max bucket 50 ms; `send_lock_wait_us`
+  maxmax 100 us, `schedule_us` maxmax 20 ms (p99max 20 ms),
+  `schedule_wait_us` maxmax 5 ms. The known one-second snapshot aliasing
+  still shows 35 ~10 Hz windows with `missed` 0 while cumulative rate and the
+  bot's own counters are clean.
+- 8k `TestTickPercentiles` (`GOMAXPROCS=2`, 1,000 ticks, 0 allocs/tick):
+  quiet-host w2 p50 31.0 / p95 39.8 / p99 44.6 / p99.9 76.8 ms (p99/p50
+  1.44, max 179.2 ms); w8 p50 31.4 / p95 40.9 / p99 44.9 / p99.9 77.3 ms
+  (p99/p50 1.43, max 81.9 ms). An earlier loaded-host run had w2 p50 31.5 /
+  p95 44.5 / p99 67.3 / p99.9 136.9 ms (p99/p50 2.13) from one host stall.
+  p99.9 is just above the raw 50 ms target on this slow 2-core host (8k p50
+  31 ms versus the 20 ms official 8k bucket), and under a ~2x scaled budget;
+  local results are host-bound evidence, not an official score.
+
+Stage C gate result: soak PASS, conformance/race/ordering PASS, p99/p50
+1.43-1.44, GC/heap flat. Frozen-path audit: `git diff --name-only c0..HEAD`
+is only `submissions/xenofauna-caazzi/`, including the additive
+`World.ForEachSlot` and its test; `CONTRACT.md`, `internal/proto`, `data`,
+`web` and workflows are untouched. Stage C is green locally; pushing and
+requesting the official 8k probe wait for explicit user approval.

@@ -61,8 +61,9 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
   split into datagrams by the transport in the same fan-out. Datagram buffers
   are pooled and recycled by the writer; state drops and queue evictions are
   counted separately in telemetry (`state_drops`, `queue_evictions`).
-- Acks ride the next tick snapshot; the reliable scheduler only wakes a session
-  for a due resend or a newly queued reliable frame, and never during a gather.
+- Acks ride the next tick snapshot; a next-due min-heap wakes sessions for
+  timeouts, due resends and reliable frames queued outside a gather. Neither
+  the scheduler nor `EndTick` holds the send lock across session locks.
 - Reliable messages use a small ordered lane with acks, resend and a 512 KB
   backlog cap; the rest stays fire-and-forget.
 - Extension frames are built only for game sessions: species at 5 Hz, beacon
