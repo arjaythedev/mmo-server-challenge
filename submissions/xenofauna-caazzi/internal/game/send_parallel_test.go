@@ -14,16 +14,14 @@ import (
 func TestSendAllParallel(t *testing.T) {
 	w := sim.NewWorld(sim.Config{Seed: 7})
 	e := &Engine{
-		world:      w,
-		srv:        &net.Server{},
-		obs:        obs.New(false),
-		viewers:    make(map[uint32]*viewer),
-		byPlayer:   make(map[uint32]*viewer),
-		cellStart:  make([]uint16, gridCells*phases+1),
-		cellCursor: make([]uint16, gridCells*phases),
-		workers:    4,
-		shards:     make([][]*viewer, 4),
-		scratch:    make([]*viewScratch, 4),
+		world:    w,
+		srv:      &net.Server{},
+		obs:      obs.New(false),
+		viewers:  make(map[uint32]*viewer),
+		byPlayer: make(map[uint32]*viewer),
+		workers:  4,
+		shards:   make([][]*viewer, 4),
+		scratch:  make([]*viewScratch, 4),
 	}
 	for i := range e.scratch {
 		e.scratch[i] = &viewScratch{}

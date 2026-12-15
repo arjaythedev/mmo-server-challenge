@@ -25,6 +25,37 @@ func TestVisEntryLayout(t *testing.T) {
 	}
 }
 
+// TestSnapshotPackedPhaseRanges checks that all four phase lanes in a cell
+// resolve to contiguous, stable ranges in phase order.
+func TestSnapshotPackedPhaseRanges(t *testing.T) {
+	w := sim.NewWorld(sim.Config{Seed: 1})
+	// Same cell (100,100); ids 1,3,5,7 have phases 0,1,2,3.
+	ids := []uint32{7, 5, 3, 1}
+	for i, id := range ids {
+		w.Add(id, "p", float32(101+i), 101)
+	}
+	e := &Engine{world: w}
+	e.buildSnapshot()
+	if got := len(e.snap); got != 4 {
+		t.Fatalf("snap len = %d, want 4", got)
+	}
+	want := []uint32{1, 3, 5, 7}
+	for phase := 0; phase < phases; phase++ {
+		cell := cellIndex(101, 101)
+		packed := e.cellStarts[cell]
+		a := int(uint16(packed >> uint(16*phase)))
+		var b int
+		if phase < phases-1 {
+			b = int(uint16(packed >> uint(16*(phase+1))))
+		} else {
+			b = int(uint16(e.cellStarts[cell+1]))
+		}
+		if b-a != 1 || e.snap[a].id != want[phase] {
+			t.Fatalf("phase %d range [%d,%d) id %d, want id %d", phase, a, b, e.snap[a].id, want[phase])
+		}
+	}
+}
+
 // TestSnapshotPhysicallySortedStable checks that buildSnapshot writes records
 // into contiguous cell/phase ranges in world-slot order and tracks names by
 // world slot, including after a slot is reused.
@@ -39,6 +70,18 @@ func TestSnapshotPhysicallySortedStable(t *testing.T) {
 
 	e := &Engine{world: w}
 	e.buildSnapshot()
+	rangeAt := func(x, y float32, phase int) (int, int) {
+		cell := cellIndex(x, y)
+		packed := e.cellStarts[cell]
+		a := int(uint16(packed >> uint(16*phase)))
+		var b int
+		if phase < phases-1 {
+			b = int(uint16(packed >> uint(16*(phase+1))))
+		} else {
+			b = int(uint16(e.cellStarts[cell+1]))
+		}
+		return a, b
+	}
 
 	if got := len(e.snap); got != 4 {
 		t.Fatalf("snap len = %d, want 4", got)
@@ -58,8 +101,9 @@ func TestSnapshotPhysicallySortedStable(t *testing.T) {
 		if at < lastAt {
 			t.Fatalf("snapshot not sorted by cell/phase at %d: %d < %d", k, at, lastAt)
 		}
-		if int(e.cellStart[at]) > k || k >= int(e.cellStart[at+1]) {
-			t.Fatalf("record %d not inside cellStart[%d] range [%d,%d)", k, at, e.cellStart[at], e.cellStart[at+1])
+		a, b := rangeAt(sp.x, sp.y, phaseOf(sp.id))
+		if a > k || k >= b {
+			t.Fatalf("record %d not inside cell/phase range [%d,%d)", k, a, b)
 		}
 		lastAt = at
 	}
@@ -70,8 +114,7 @@ func TestSnapshotPhysicallySortedStable(t *testing.T) {
 	// IDs 1, 9 and 17 are in the same cell and phase; world slot order is
 	// slot 1 (id 1), slot 0 (id 9), slot 2 (id 17) for this insertion order.
 	wantFirstCell := []uint32{9, 1, 17}
-	at := cellIndex(100, 100)*phases + phaseOf(1)
-	a, b := int(e.cellStart[at]), int(e.cellStart[at+1])
+	a, b := rangeAt(100, 100, phaseOf(1))
 	if b-a != len(wantFirstCell) {
 		t.Fatalf("cell range = [%d,%d), want %d entries", a, b, len(wantFirstCell))
 	}
@@ -89,8 +132,7 @@ func TestSnapshotPhysicallySortedStable(t *testing.T) {
 	if e.names[0] != "omega" {
 		t.Fatalf("reused slot name = %q, want omega", e.names[0])
 	}
-	at = cellIndex(100, 100)*phases + phaseOf(25)
-	a, b = int(e.cellStart[at]), int(e.cellStart[at+1])
+	a, b = rangeAt(100, 100, phaseOf(25))
 	wantAfterReuse := []uint32{25, 1, 17}
 	if b-a != len(wantAfterReuse) {
 		t.Fatalf("cell range after reuse = [%d,%d), want %d entries", a, b, len(wantAfterReuse))

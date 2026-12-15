@@ -146,15 +146,13 @@ func newExtEngine(t testing.TB, seed uint64) (*Engine, *fakeTransport) {
 	t.Helper()
 	ft := &fakeTransport{}
 	e := &Engine{
-		world:      sim.NewWorld(sim.Config{Seed: seed}),
-		srv:        ft,
-		obs:        obs.New(false),
-		inputs:     make(chan inputReq, 64),
-		exts:       make(chan inputReq, 64),
-		viewers:    make(map[uint32]*viewer),
-		byPlayer:   make(map[uint32]*viewer),
-		cellStart:  make([]uint16, gridCells*phases+1),
-		cellCursor: make([]uint16, gridCells*phases),
+		world:    sim.NewWorld(sim.Config{Seed: seed}),
+		srv:      ft,
+		obs:      obs.New(false),
+		inputs:   make(chan inputReq, 64),
+		exts:     make(chan inputReq, 64),
+		viewers:  make(map[uint32]*viewer),
+		byPlayer: make(map[uint32]*viewer),
 	}
 	e.initSendWorkers()
 	return e, ft

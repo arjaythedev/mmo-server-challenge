@@ -205,9 +205,7 @@ func TestNearestPlayerMovingFilter(t *testing.T) {
 	w.Move(3, 1, 1, 0)
 
 	e := &Engine{
-		world:      w,
-		cellStart:  make([]uint16, gridCells*phases+1),
-		cellCursor: make([]uint16, gridCells*phases),
+		world: w,
 	}
 	e.buildSnapshot()
 
@@ -231,9 +229,7 @@ func TestSpeciesSnapshotRange(t *testing.T) {
 	w.Add(1, "viewer", 1000, 1000)
 
 	e := &Engine{
-		world:      w,
-		cellStart:  make([]uint16, gridCells*phases+1),
-		cellCursor: make([]uint16, gridCells*phases),
+		world: w,
 	}
 	e.buildSnapshot()
 	e.creatures = []creature{
@@ -255,8 +251,6 @@ func TestSpeciesSnapshotRange(t *testing.T) {
 func TestStarterGrazerStaysNearSpawn(t *testing.T) {
 	e := &Engine{world: sim.NewWorld(sim.Config{Seed: 42})}
 	e.initSpecies()
-	e.cellStart = make([]uint16, gridCells*phases+1)
-	e.cellCursor = make([]uint16, gridCells*phases)
 	e.buildSnapshot()
 
 	var starter *creature
@@ -285,10 +279,7 @@ func TestStarterGrazerStaysNearSpawn(t *testing.T) {
 // TestGrazerDriftsTowardFarHotspot keeps the non-starter path: outside the
 // 300-unit hotspot radius a grazer walks toward the hotspot at 0.8 u/tick.
 func TestGrazerDriftsTowardFarHotspot(t *testing.T) {
-	e := &Engine{
-		cellStart:  make([]uint16, gridCells*phases+1),
-		cellCursor: make([]uint16, gridCells*phases),
-	}
+	e := &Engine{}
 	c := &creature{id: 1, kind: kindGrazer, x: 1000, y: 1000, anchorX: 1000, anchorY: 1000}
 	e.stepGrazer(c, 0, 1400, 1000)
 	if c.x < 1000.7 || c.x > 1000.9 || c.y != 1000 {
@@ -299,10 +290,7 @@ func TestGrazerDriftsTowardFarHotspot(t *testing.T) {
 // TestStriderFleeSpeed checks the no-player flee branch directly: the strider
 // advances by the flee speed, which is below player speed.
 func TestStriderFleeSpeed(t *testing.T) {
-	e := &Engine{
-		cellStart:  make([]uint16, gridCells*phases+1),
-		cellCursor: make([]uint16, gridCells*phases),
-	}
+	e := &Engine{}
 	c := &creature{
 		id: 1, kind: kindStrider, x: 1000, y: 1000, face: 0,
 		state: 1, until: 90, anchorX: 1000, anchorY: 1000,

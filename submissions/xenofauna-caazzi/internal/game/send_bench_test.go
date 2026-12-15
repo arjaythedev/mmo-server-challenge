@@ -36,15 +36,13 @@ func (d *discardTransport) Run(ctx context.Context) error {
 func benchEngine(n int) (*Engine, *discardTransport) {
 	ft := &discardTransport{}
 	e := &Engine{
-		world:      sim.NewWorld(sim.Config{Seed: 42}),
-		srv:        ft,
-		obs:        obs.New(false),
-		inputs:     make(chan inputReq, 64),
-		exts:       make(chan inputReq, 64),
-		viewers:    make(map[uint32]*viewer),
-		byPlayer:   make(map[uint32]*viewer),
-		cellStart:  make([]uint16, gridCells*phases+1),
-		cellCursor: make([]uint16, gridCells*phases),
+		world:    sim.NewWorld(sim.Config{Seed: 42}),
+		srv:      ft,
+		obs:      obs.New(false),
+		inputs:   make(chan inputReq, 64),
+		exts:     make(chan inputReq, 64),
+		viewers:  make(map[uint32]*viewer),
+		byPlayer: make(map[uint32]*viewer),
 	}
 	const golden = 2.399963229728653
 	for i := 0; i < n; i++ {

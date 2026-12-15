@@ -85,15 +85,13 @@ type crowdConfig struct {
 func newCrowdEngine(cfg crowdConfig, tr transport) (*Engine, float32, float32) {
 	w := sim.NewWorld(sim.Config{Seed: cfg.seed})
 	e := &Engine{
-		world:      w,
-		srv:        tr,
-		obs:        obs.New(false),
-		inputs:     make(chan inputReq, 64),
-		exts:       make(chan inputReq, 64),
-		viewers:    make(map[uint32]*viewer),
-		byPlayer:   make(map[uint32]*viewer),
-		cellStart:  make([]uint16, gridCells*phases+1),
-		cellCursor: make([]uint16, gridCells*phases),
+		world:    w,
+		srv:      tr,
+		obs:      obs.New(false),
+		inputs:   make(chan inputReq, 64),
+		exts:     make(chan inputReq, 64),
+		viewers:  make(map[uint32]*viewer),
+		byPlayer: make(map[uint32]*viewer),
 	}
 
 	hot := sim.NewHotspotPath(cfg.seed)

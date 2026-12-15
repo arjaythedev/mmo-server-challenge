@@ -195,6 +195,9 @@ func (e *Engine) stepSinger(c *creature, tick uint32, hx, hy float32) {
 // only players that sent a non-zero direction this tick. It uses the grid
 // built by buildSnapshot and allocates nothing.
 func (e *Engine) nearestPlayer(x, y, radius float32, movingOnly bool) (px, py float32, ok bool) {
+	if len(e.snap) == 0 {
+		return 0, 0, false
+	}
 	r2 := radius * radius
 	best := r2
 	x0 := cellCoord(x - radius)
@@ -203,8 +206,8 @@ func (e *Engine) nearestPlayer(x, y, radius float32, movingOnly bool) (px, py fl
 	y1 := cellCoord(y + radius)
 	for gy := y0; gy <= y1; gy++ {
 		row := gy * gridSide
-		a := e.cellStart[(row+x0)*phases]
-		b := e.cellStart[(row+x1+1)*phases]
+		a := uint16(e.cellStarts[row+x0])
+		b := uint16(e.cellStarts[row+x1+1])
 		for k := a; k < b; k++ {
 			sp := &e.snap[k]
 			if movingOnly && !sp.moving {

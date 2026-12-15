@@ -123,8 +123,13 @@ type Engine struct {
 	// needs stamping.
 	slotHigh int
 
-	cellStart  []uint16
-	cellCursor []uint16
+	// cellStarts packs the four phase start offsets of each cell into one
+	// uint64 (16 bits per phase, enough for 65535 players) plus a sentinel
+	// entry at gridCells. A single 64-bit add per player counts phases and a
+	// cell-granularity prefix loop replaces the four-phase flattened one,
+	// which is 4x fewer serial steps.
+	cellStarts  []uint64
+	cellCursors []uint64
 
 	// unrelCapNeed is the per-worker unreliable buffer capacity needed for the
 	// current player count: one full chunk per statePerMsg records plus room
@@ -309,17 +314,15 @@ func New(cfg Config) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{
-		cfg:        cfg,
-		world:      sim.NewWorld(sim.Config{Seed: cfg.Seed}),
-		srv:        srv,
-		obs:        cfg.Obs,
-		inputs:     make(chan inputReq, 1<<16),
-		exts:       make(chan inputReq, 1<<12),
-		viewers:    make(map[uint32]*viewer),
-		byPlayer:   make(map[uint32]*viewer),
-		cellStart:  make([]uint16, gridCells*phases+1),
-		cellCursor: make([]uint16, gridCells*phases),
-		occ:        make([]uint64, gridSide*phases*occWords),
+		cfg:      cfg,
+		world:    sim.NewWorld(sim.Config{Seed: cfg.Seed}),
+		srv:      srv,
+		obs:      cfg.Obs,
+		inputs:   make(chan inputReq, 1<<16),
+		exts:     make(chan inputReq, 1<<12),
+		viewers:  make(map[uint32]*viewer),
+		byPlayer: make(map[uint32]*viewer),
+		occ:      make([]uint64, gridSide*phases*occWords),
 	}
 	e.nextID.Store(1)
 	e.initSpecies()
@@ -762,37 +765,49 @@ func (e *Engine) buildSnapshot() {
 		i++
 	})
 
-	slots := gridCells * phases
-	if len(e.cellStart) < slots+1 {
-		e.cellStart = make([]uint16, slots+1)
+	if cap(e.cellStarts) < gridCells+1 {
+		e.cellStarts = make([]uint64, gridCells+1)
+	} else {
+		e.cellStarts = e.cellStarts[:gridCells+1]
 	}
-	if len(e.cellCursor) < slots {
-		e.cellCursor = make([]uint16, slots)
+	if cap(e.cellCursors) < gridCells {
+		e.cellCursors = make([]uint64, gridCells)
+	} else {
+		e.cellCursors = e.cellCursors[:gridCells]
 	}
 	if len(e.occ) < gridSide*phases*occWords {
 		e.occ = make([]uint64, gridSide*phases*occWords)
 	}
 	clear(e.occ)
-	clear(e.cellStart)
+	clear(e.cellStarts[:gridCells])
 	for i := range e.raw {
 		s := &e.raw[i]
 		cell := int(e.rawCell[i])
+		phase := phaseOf(s.id)
+		e.cellStarts[cell] += uint64(1) << uint(16*phase)
 		row := cell / gridSide
 		col := cell - row*gridSide
-		phase := phaseOf(s.id)
-		at := cell*phases + phase
-		e.cellStart[at+1]++
 		e.occ[(row*phases+phase)*occWords+col>>6] |= 1 << (col & 63)
 	}
-	for i := 0; i < slots; i++ {
-		e.cellStart[i+1] += e.cellStart[i]
+	var total uint32
+	for cell := 0; cell < gridCells; cell++ {
+		c := e.cellStarts[cell]
+		s0 := total
+		s1 := s0 + uint32(c&0xffff)
+		s2 := s1 + uint32((c>>16)&0xffff)
+		s3 := s2 + uint32((c>>32)&0xffff)
+		total = s3 + uint32(c>>48)
+		e.cellStarts[cell] = uint64(s0) | uint64(s1)<<16 | uint64(s2)<<32 | uint64(s3)<<48
 	}
-	copy(e.cellCursor, e.cellStart[:slots])
+	e.cellStarts[gridCells] = uint64(total) | uint64(total)<<16 | uint64(total)<<32 | uint64(total)<<48
+	copy(e.cellCursors, e.cellStarts[:gridCells])
 	for i := range e.raw {
 		s := &e.raw[i]
-		at := int(e.rawCell[i])*phases + phaseOf(s.id)
-		e.snap[e.cellCursor[at]] = *s
-		e.cellCursor[at]++
+		cell := int(e.rawCell[i])
+		shift := uint(16 * phaseOf(s.id))
+		cur := e.cellCursors[cell]
+		e.snap[(cur>>shift)&0xffff] = *s
+		e.cellCursors[cell] = cur + uint64(1)<<shift
 	}
 }
 
@@ -1129,8 +1144,8 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		x0 := cellCoord(maxf(0, vx-w))
 		x1 := cellCoord(maxf(0, vx+w))
 		row := gy * gridSide
-		a := e.cellStart[(row+x0)*phases]
-		b := e.cellStart[(row+x1+1)*phases]
+		a := uint16(e.cellStarts[row+x0])
+		b := uint16(e.cellStarts[row+x1+1])
 		for k := a; k < b; k++ {
 			sp := &e.snap[k]
 			if sp.id == v.playerID {
@@ -1221,9 +1236,15 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			for mask != 0 {
 				gx := wi<<6 + bits.TrailingZeros64(mask)
 				mask &= mask - 1
-				at := (row+gx)*phases + due
-				a := e.cellStart[at]
-				b := e.cellStart[at+1]
+				cell := row + gx
+				packed := e.cellStarts[cell]
+				a := uint16(packed >> (16 * due))
+				var b uint16
+				if due < phases-1 {
+					b = uint16(packed >> (16 * (due + 1)))
+				} else {
+					b = uint16(e.cellStarts[cell+1])
+				}
 				for k := a; k < b; k++ {
 					sp := &e.snap[k]
 					if sp.id == v.playerID {
