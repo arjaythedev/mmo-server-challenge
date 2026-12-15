@@ -1,6 +1,6 @@
 # Terrain world plan
 
-Iterative plan to replace the copied density `terrain.txt` with a Christmas fantasy map that still passes CORE validation and the chase hold. This is paper and tooling first. `docs/phase-2.md` lists **map redesign** as not in the Dec 13–26 boss window: do not swap the committed scoring map until a local score is locked and a ramp re-checks 3500. `Plan.md` stays the server spec. Q7 stands: **spawn stays uniform**; towns are scenery, not spawn points.
+Iterative plan to replace the copied density `terrain.txt` with a Christmas fantasy map that still passes CORE validation and the chase hold. This is paper and tooling first. `Plan.md` stays the server spec. Q7 still stands in code: spawn is a uniform redraw onto layer 0. The town task below grows the layer-0 floor a later near-hotspot reject would use. It does not turn that reject on.
 
 Scale Track A (atrium / multi-pocket density for measurement) is in [`../PerformancePlan.md`](../PerformancePlan.md). Draft maps for cliffs are fine; shipping a new committed `terrain.txt` still waits on validate + ramp evidence and a `Plan.md` note when Q6 moves.
 
@@ -8,7 +8,7 @@ Scale Track A (atrium / multi-pocket density for measurement) is in [`../Perform
 
 | Piece | Role |
 |---|---|
-| `terrain.txt` | Committed map. Header `free 1` / `hotspot 1`. Layer 0 on cells `[160, 240)`, row 239 is `3`, elsewhere `2` |
+| `terrain.txt` | Committed map. `TerrainMap.CreateAtriumDraft`: `free 3` / `hotspot 1`. Nine layer-0 discs, radius 400, centers at cells 80 / 200 / 320. Every other cell is free layer 1. `CreateDensity` is the old square and is not this file |
 | `FantasyPilotMike/Terrain/TerrainMap.cs` | Parse, write, `CreateDensity()` |
 | `FantasyPilotMike/Terrain/TerrainValidator.cs` | Static CORE rules 1–5 (not the 50% chase hold) |
 | Challenge `docs/CORE.md` → Terrain | File format, movement slide, validity, hotspot redraw |
@@ -26,17 +26,61 @@ Record answers in this file or in `ChristmasGame/content.md` under a short “Wo
 2. **What is a “town” on this map?** Only cell masks and later client tint — not NPC rows, not spawn bias, not lantern entities. Pass/fail: zero live entities.
 3. **Boss areas?** The boss **is** the hotspot. There is no second authored boss cell. “Boss arena” means: enough contiguous hotspot-legal cells, open approaches, and client dressing at the ring. Period identity still rotates every 1,200 ticks wherever the path lands.
 4. **Blocked cells (`0`)** — walls, cliffs, frozen rivers? Cap **≤20%**. Prefer soft shape (coasts, ridges) over mazes; rule 6 fails mazes that break the chase hold.
-5. **Locked layers** — keep `free 1` / `hotspot 1` for phase 2 (bots never unlock). A later `3`-style unlock strip is optional scenery for `REJECT 17` demos; it is not required for the boss loop.
+5. **Locked layers** — the town-and-market task uses `free 7` / `hotspot 4` so Santa can land on layer 2 without landing on the town. Bots never unlock. Layer 3 is the `REJECT 17` patch. The old `free 1` / `hotspot 1` square is `CreateDensity`, not the committed file.
 6. **Density goal** — keep a large contiguous layer-0 interior so chasers can pile up (current square `[4000,6000)²` works). Shrinking free area raises bytes/observer; measure before shipping.
 
 ### Headers
 
-| Header | Phase-2 default | Revisit when |
+| Header | Committed atrium map | Town-and-market draft |
 |---|---|---|
-| `free` | `1` (layer 0 only) | After score lock, if a free skiff-like layer is wanted |
-| `hotspot` | `1` (subset of free) | If hotspot should prefer a subset of free cells |
+| `free` | `3` (layers 0 and 1) | `7` (layers 0, 1, and 2) |
+| `hotspot` | `1` (layer 0, every disc) | `4` (layer 2, the market only) |
 
 Layer 0 must stay free. Hotspot mask ⊆ free. At least one cell must allow a hotspot layer.
+
+## Task — town floor outside Santa's landing
+
+The 525-unit reject has nowhere to send a join. `CreateAtriumDraft` paints layer 0 only when a cell center is within 400 of a disc center. Dock and the 3×3 locked patch are those same cells. 400 < 525, and the farthest corner of any such cell is 417.7 units from its disc center (400 + 12.5√2). All 7 173 layer-0 cells sit inside the bubble. Ocean is layer 1, and a welcome has to appear on layer 0, so the redraw cannot step onto the ocean either.
+
+Santa is the hotspot. This task gives him one landing, the Christmas market, and gives joins the town. The town is the center disc already in the map: cell (200, 200), world center (5012.5, 5012.5).
+
+### Why the town center cannot also be the landing
+
+`hotspot 1` means every layer-0 cell is a legal landing. A skirt just outside the 400 disc is still inside 525 of a Santa standing on the rim: the rim is at 400, and 400 + 125 = 525, so a player at 530 can be 130 units from him. Spawn floor near the town center stays legal only when those cells are not hotspot cells.
+
+Use a free layer the town does not allow:
+
+| Layer | Mask bit | Where | Who uses it |
+|---|---|---|---|
+| 0 | `1` | Town disc and the skirt just outside it | Spawn and walking. Not a hotspot layer |
+| 1 | `2` | The rest of the walkable map, including the eight outer discs | Walking only. Not spawn, not Santa |
+| 2 | `4` | The market | Santa's landing. Free, so bots can switch onto it |
+| 3 | `8` | A few cells on the town edge | Locked. Keeps a `REJECT 17` cell within a short walk of spawn |
+
+Header for the draft: `free 7` / `hotspot 4`. Layer 0 stays free. The hotspot mask is a subset of free. The eight outer discs stop being layer 0; left as layer 0, a uniform redraw still lands on them, including whichever disc Santa would have stood on.
+
+### Distances
+
+Cell size is 25. A cell is outside the reject only when **every** point of it is more than 525 from **every** point of a hotspot-legal cell. The corner slack is 12.5√2 ≈ 17.7, so a center-distance check is short by that much.
+
+Suggested draft, center disc held:
+
+- Town spawn floor: the existing radius-400 disc, plus layer 0 out to **540** units from (5012.5, 5012.5). That is the town center and a thin skirt just outside the current rim.
+- Market: layer 2, radius 400, center **60 cells east** of the town, cell (260, 200), world (6512.5, 5012.5). That is 1 500 units, about 15 seconds at a 5-unit step. The market's near edge is then about 1 100 units from the town center.
+- The 540 skirt's far corner stays past 525 from that edge (gap on the order of 1 100 − 540 − 18). A thicker skirt means sliding the market farther east. Keep the center gap under 3 000, the hotspot's own jump, so the market still reads as next to the town.
+- Market rim cells also allow layer 1 (and, on the side that faces the town, layer 0) so a bot can walk off the ocean or the skirt and switch onto layer 2. The market interior can be layer 2 alone.
+- The old 3×3 patch at cells around (200, 191) is layer 2 today (`5`). Move that locked demo to layer 3, mask `9` (layers 0 and 3), still inside the town.
+
+One market means a 3 000-unit jump misses layer 2 and the hotspot snaps back to the nearest market cell. Santa stays on the market. Chasers who are already there satisfy the 1.5-radii hold. The settled crowd is still one disc. What changes is the join: new players appear on the town, outside that disc, and walk across.
+
+### Done when
+
+Generator only. Do not replace `terrain.txt`. Do not change `DrawUniformSpawn`. `CreateDensity` stays the old square.
+
+1. A seeded function next to `CreateAtriumDraft` writes this draft and `TerrainValidator.Validate` returns empty.
+2. A test counts two sets. Spawn cells: layer 0 allowed. Landing cells: layer 2 allowed. Every spawn cell's square is more than 525 from every landing cell's square. The spawn count is the town disc plus the skirt, not the eight outer discs.
+3. The market is the only layer-2 floor, and its center is the 60-cell east offset above, or a farther east offset written down with the skirt radius that keeps the 525 gap.
+4. Chase and a ramp stay later. This task ends when the validator is empty and the count test is green.
 
 ## How to create a map
 
@@ -88,17 +132,18 @@ Run `TerrainValidator.Validate` on the candidate map (fixture or a one-shot tool
 
 ## Iterative work order
 
-1. **Decisions** — fill the design questions above (one page).
-2. **Generator sketch** — one seeded function + validate in a test; do not replace committed `terrain.txt` yet.
-3. **Preview** — dump a PNG or HTML heat-map of layer masks (optional worktree tool).
-4. **Chase sample** — 200 bots, 120 s, same seed as usual; record chase % and any `REJECT 16/17` surprises.
-5. **Score gate** — only after phase-2 measure work and a locked local score: swap committed `terrain.txt`, update README/`CreateDensity` docs, re-ramp.
-6. **Dressing hook** — hand the region legend to [`client-dressing-plan.md`](client-dressing-plan.md) (which cells tint as snow / square / wood).
+1. **Town and market** — the task above. Draft only; `terrain.txt` stays the atrium map until a ramp says otherwise.
+2. **Decisions** — fill the design questions above (one page).
+3. **Generator sketch** — one seeded function + validate in a test; do not replace committed `terrain.txt` yet.
+4. **Preview** — dump a PNG or HTML heat-map of layer masks (optional worktree tool).
+5. **Chase sample** — 200 bots, 120 s, same seed as usual; record chase % and any `REJECT 16/17` surprises.
+6. **Score gate** — swap committed `terrain.txt` only after validate, the chase hold, and a ramp that still clears the locked local score. Update `Plan.md` Q6 in that same change. Q7 stays a uniform redraw until `Plan.md` records the reject.
+7. **Dressing hook** — hand the region legend to [`client-dressing-plan.md`](client-dressing-plan.md) (town square, skirt, market, snow).
 
 ## Out of scope here
 
-- Spawning players in towns (Q7).
-- NPC townsfolk, shops, chat, or a second boss cell.
+- Turning on the 525-unit spawn reject. This file only adds the floor that reject would need. `DrawUniformSpawn` stays the uniform redraw until `Plan.md` says otherwise.
+- NPC townsfolk, shops, chat, or a second boss. Santa is the hotspot, and the market is where that hotspot lands.
 - Changing visibility cell size or movement speed.
 - Treating Docker Desktop chase % as the official hold.
 
@@ -112,5 +157,5 @@ Run `TerrainValidator.Validate` on the candidate map (fixture or a one-shot tool
 
 - Committed `terrain.txt` validates.
 - `tide-bot --mode check` CONFORMANT with that file.
-- Local ramp still clears the last good count (3500 unless a later official number replaces it).
+- Local ramp still clears the locked score in `PerformancePlan.md`.
 - Client dressing legend matches the regions (even if dressing ships later).
