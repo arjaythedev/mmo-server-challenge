@@ -104,7 +104,7 @@ func TestVisGenerationWrap(t *testing.T) {
 		sc.stamp = make([]uint64, e.slotHigh)
 	}
 	sc.stamp[peerSlot] = uint64(2)<<32 | uint64(peerID)
-	sc.gen = 0xFFFFFFFE
+	sc.gen = 0x7FFFFFFE
 
 	e.sendAll(1, false, 0, 0, false, 0)
 	if sc.gen != 2 {
@@ -277,8 +277,8 @@ func TestVisLeaveChunksKeepCapacity(t *testing.T) {
 
 	e.buildSnapshot()
 	e.sendAll(1, false, 0, 0, false, 0)
-	if len(watcher.vis) != peerCount {
-		t.Fatalf("initial vis has %d peers, want %d", len(watcher.vis), peerCount)
+	if visLen(watcher) != peerCount {
+		t.Fatalf("initial vis has %d peers, want %d", visLen(watcher), peerCount)
 	}
 
 	for _, p := range peers {

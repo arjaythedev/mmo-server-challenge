@@ -597,8 +597,8 @@ func TestLeaveTargeting(t *testing.T) {
 	if !visHas(saw, peer.playerID) {
 		t.Fatal("unrelated peer missing from saw.vis")
 	}
-	if len(blind.vis) != 0 {
-		t.Fatalf("blind viewer vis has %d entries, want 0", len(blind.vis))
+	if got := visLen(blind); got != 0 {
+		t.Fatalf("blind viewer vis has %d entries, want 0", got)
 	}
 }
 
@@ -626,12 +626,27 @@ func TestFirstTickVisibilitySet(t *testing.T) {
 }
 
 func visHas(v *viewer, id uint32) bool {
-	for _, entry := range v.vis {
+	for _, entry := range v.near {
 		if entry.id == id {
 			return true
 		}
 	}
+	for p := range v.far {
+		for _, entry := range v.far[p] {
+			if entry.id == id {
+				return true
+			}
+		}
+	}
 	return false
+}
+
+func visLen(v *viewer) int {
+	n := len(v.near)
+	for p := range v.far {
+		n += len(v.far[p])
+	}
+	return n
 }
 
 func hasOp(ops []uint8, want uint8) bool {

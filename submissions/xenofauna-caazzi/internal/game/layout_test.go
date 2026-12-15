@@ -8,8 +8,8 @@ import (
 )
 
 func TestVisEntryLayout(t *testing.T) {
-	if got := unsafe.Sizeof(visEntry{}); got != 8 {
-		t.Fatalf("sizeof(visEntry) = %d, want 8", got)
+	if got := unsafe.Sizeof(visEntry{}); got != 12 {
+		t.Fatalf("sizeof(visEntry) = %d, want 12", got)
 	}
 	for _, isNear := range []bool{false, true} {
 		e := makeVisEntry(1234, 99, isNear)

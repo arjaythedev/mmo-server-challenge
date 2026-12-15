@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/bits"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -162,13 +163,24 @@ type snapPlayer struct {
 	moving bool
 }
 
-// visEntry is one player currently visible to a viewer. A viewer keeps these
-// per slot, so the sweep compares against the worker's stamp array without
-// hashing. The high bit of slot records whether the entry was last seen by
-// the near pass (set) or the far pass (clear), keeping the layout at 8 bytes.
+// visEntry is one player currently visible to a viewer. Entries for players
+// inside the near radius live in viewer.near; far entries are partitioned by
+// phase into viewer.far, so only the near set and the due far bucket are
+// processed each tick. The high bit of slot records whether the entry was last
+// seen by the near pass (set) or the far pass (clear). Far entries also carry
+// ord, a per-viewer order key that preserves the old single-list ordering for
+// LEAVE emission without rewriting non-due buckets. The layout is 12 bytes.
 type visEntry struct {
 	slot int32 // low 31 bits: world slot; high bit: near flag
 	id   uint32
+	ord  uint32
+}
+
+// farLeave is a pending LEAVE for a far entry, carrying the entry's order key
+// so leaves collected from several buckets sort back into old visibility order.
+type farLeave struct {
+	id  uint32
+	ord uint32
 }
 
 const (
@@ -198,7 +210,11 @@ type viewScratch struct {
 	leaveIDs   []uint32
 	stamp      []uint64
 	gen        uint32
-	visNew     []visEntry
+	nearNew    []visEntry
+	farNew     []visEntry
+	carries    []visEntry
+	farLeaves  []farLeave
+	renorm     []visEntry
 	chunkAt    int
 	chunkN     int
 
@@ -242,10 +258,18 @@ type viewer struct {
 	playerID uint32
 	name     string
 	slot     int // index in Engine.viewerList; -1 once removed
-	// vis holds the ids within aoiKeep as of the last send. Each entry names
-	// the world slot and last-seen pass so the next scan can detect departures,
-	// due-phase expiry and slot reuse.
-	vis         []visEntry
+	// near holds players within near as of the last send. far splits the
+	// remaining visible players into one bucket per phase; only the bucket
+	// whose phase is due is scanned on a given tick. Each entry names the
+	// world slot and id so scans can detect departures, due-phase expiry and
+	// slot reuse; far entries also carry an order key (ord) reflecting the
+	// legacy single-list visibility order.
+	near []visEntry
+	far  [phases][]visEntry
+	// ord is the next order key to hand out for far entries. Keys increase
+	// monotonically; a tick's new entries get a contiguous block above older
+	// entries, with earlier scanned entries getting larger keys.
+	ord         uint32
 	needHotspot bool
 	fresh       bool
 
@@ -844,6 +868,66 @@ func (e *Engine) flushScratchCounters(sc *viewScratch) {
 	}
 }
 
+// takeFar removes and returns the far entry for slot/id. The caller knows the
+// phase, so this only scans the one affected bucket; it runs on slot reuse or
+// a near/far transition, never on the steady-state per-tick path.
+func (v *viewer) takeFar(slot int32, id uint32) (visEntry, bool) {
+	b := v.far[phaseOf(id)]
+	for i := range b {
+		if b[i].slotIndex() == slot && b[i].id == id {
+			e := b[i]
+			last := len(b) - 1
+			b[i] = b[last]
+			v.far[phaseOf(id)] = b[:last]
+			return e, true
+		}
+	}
+	return visEntry{}, false
+}
+
+// allocOrd reserves n consecutive order keys above every existing far entry.
+// The first key handed out is the highest, so callers assign keys in reverse
+// or in scan order as needed. On uint32 exhaustion it renumbers all far
+// entries in their current order and retries; that path is rare and keeps
+// steady-state allocation at zero.
+func (v *viewer) allocOrd(sc *viewScratch, n int) uint32 {
+	if n == 0 {
+		return v.ord
+	}
+	if uint64(v.ord)+uint64(n) > uint64(math.MaxUint32) {
+		v.renormalizeFar(sc)
+	}
+	base := v.ord
+	v.ord += uint32(n)
+	return base
+}
+
+func (v *viewer) renormalizeFar(sc *viewScratch) {
+	all := sc.renorm[:0]
+	for p := range v.far {
+		all = append(all, v.far[p]...)
+		v.far[p] = v.far[p][:0]
+	}
+	slices.SortFunc(all, func(a, b visEntry) int {
+		switch {
+		case a.ord > b.ord:
+			return -1
+		case a.ord < b.ord:
+			return 1
+		default:
+			return 0
+		}
+	})
+	m := len(all)
+	for i := range all {
+		all[i].ord = uint32(m - 1 - i)
+		p := int(phaseOf(all[i].id))
+		v.far[p] = append(v.far[p], all[i])
+	}
+	sc.renorm = all[:0]
+	v.ord = uint32(m)
+}
+
 // sendView builds one viewer's frames for tick. Reliable frames (INFO, LEAVE,
 // HOTSPOT) are queued first, then unreliable STATE chunks and TICK_END; the
 // transport packs reliable frames before unreliable ones in each snapshot.
@@ -908,17 +992,36 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			clear(sc.stamp[old:])
 		}
 	}
+	// Use 31 generation bits and reserve the top stamp bit for the old near
+	// flag, so the scans can distinguish near and far entries without a
+	// separate bitset lookup.
+	const (
+		stampNear    = uint64(1) << 63
+		stampGenMask = uint64(0x7fffffff) << 32
+	)
 	sc.gen += 2
-	if sc.gen < 2 {
+	if sc.gen >= 1<<31 {
 		clear(sc.stamp)
 		sc.gen = 2
 	}
 	was := uint64(sc.gen) << 32
+	wasNear := was | stampNear
 	keptBase := uint64(sc.gen+1) << 32
-	for _, old := range v.vis {
-		sc.stamp[old.slotIndex()] = was | uint64(old.id)
+	for i := range v.near {
+		old := v.near[i]
+		sc.stamp[old.slotIndex()] = wasNear | uint64(old.id)
 	}
-	sc.visNew = sc.visNew[:0]
+	for p := range v.far {
+		bucket := v.far[p]
+		for i := range bucket {
+			old := bucket[i]
+			sc.stamp[old.slotIndex()] = was | uint64(old.id)
+		}
+	}
+	sc.nearNew = sc.nearNew[:0]
+	sc.farNew = sc.farNew[:0]
+	sc.carries = sc.carries[:0]
+	sc.farLeaves = sc.farLeaves[:0]
 
 	vx, vy := p.X, p.Y
 	near2 := near * near
@@ -958,13 +1061,27 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			}
 			id := sp.id
 			slot := sp.slot
-			visible := sc.stamp[slot] == was|uint64(id)
-			sc.stamp[slot] = keptBase | uint64(id)
-			sc.visNew = append(sc.visNew, makeVisEntry(slot, id, true))
-			if !visible {
+			prev := sc.stamp[slot]
+			id64 := uint64(id)
+			switch {
+			case prev == wasNear|id64:
+				// Already visible in near: the common case.
+			case prev == was|id64:
+				// Far entry moved into near; remove it from its bucket.
+				v.takeFar(slot, id)
+			default:
+				if prev&stampGenMask == was && prev&stampNear == 0 {
+					// Slot reused over a far entry this pass.
+					oldID := uint32(prev)
+					if oe, ok := v.takeFar(slot, oldID); ok {
+						sc.farLeaves = append(sc.farLeaves, farLeave{id: oldID, ord: oe.ord})
+					}
+				}
 				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
 				sc.infoFrames++
 			}
+			sc.stamp[slot] = keptBase | id64
+			sc.nearNew = append(sc.nearNew, makeVisEntry(slot, id, true))
 			e.appendRecord(sc, tick, &sp.rec)
 		}
 	}
@@ -1018,16 +1135,23 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 					}
 					id := sp.id
 					slot := sp.slot
-					visible := sc.stamp[slot] == was|uint64(id)
-					if !visible && d2 > aoi*aoi {
-						continue
-					}
-					sc.stamp[slot] = keptBase | uint64(id)
-					sc.visNew = append(sc.visNew, makeVisEntry(slot, id, false))
-					if !visible {
+					id64 := uint64(id)
+					prev := sc.stamp[slot]
+					if prev&^stampNear != was|id64 {
+						if d2 > aoi*aoi {
+							continue
+						}
+						if prev&stampGenMask == was && prev&stampNear == 0 {
+							oldID := uint32(prev)
+							if oe, ok := v.takeFar(slot, oldID); ok {
+								sc.farLeaves = append(sc.farLeaves, farLeave{id: oldID, ord: oe.ord})
+							}
+						}
 						sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
 						sc.infoFrames++
 					}
+					sc.stamp[slot] = keptBase | id64
+					sc.farNew = append(sc.farNew, makeVisEntry(slot, id, false))
 					e.appendRecord(sc, tick, &sp.rec)
 				}
 			}
@@ -1035,32 +1159,84 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	}
 	e.flushChunk(sc, tick)
 
-	for _, old := range v.vis {
+	// Old due bucket: every entry of this phase was in the far scan. Anything
+	// not kept by this tick's stamp is a due-phase departure (or slot reuse
+	// whose removal already added it to farLeaves).
+	for i := range v.far[due] {
+		old := &v.far[due][i]
+		wantID := uint64(old.id)
+		if sc.stamp[old.slotIndex()] == keptBase|wantID {
+			continue
+		}
+		sc.farLeaves = append(sc.farLeaves, farLeave{id: old.id, ord: old.ord})
+	}
+	// Leave the due bucket empty until the rebuilt farNew bucket is installed,
+	// so a rare ordinal renormalization below never sees discarded entries.
+	v.far[due] = v.far[due][:0]
+
+	// Near entries are swept every tick. Survivors that left near are carried
+	// into their far phase bucket; departures keep their near-slice order.
+	for i := range v.near {
+		old := v.near[i]
 		wantID := uint64(old.id)
 		st := sc.stamp[old.slotIndex()]
 		if st == keptBase|wantID {
 			continue
 		}
-		if st != was|wantID {
-			// slot overwritten by another id this pass
+		if st != wasNear|wantID {
 			sc.leaveIDs = append(sc.leaveIDs, old.id)
 			continue
 		}
 		if phaseOf(old.id) == due {
-			// its phase was scanned and it was not seen
 			sc.leaveIDs = append(sc.leaveIDs, old.id)
 			continue
 		}
-		if old.isNear() {
-			if _, alive := e.world.Player(old.id); !alive {
-				sc.leaveIDs = append(sc.leaveIDs, old.id)
-				continue
-			}
-			old.clearNear()
+		if _, alive := e.world.Player(old.id); !alive {
+			sc.leaveIDs = append(sc.leaveIDs, old.id)
+			continue
 		}
-		sc.visNew = append(sc.visNew, old)
+		old.clearNear()
+		sc.carries = append(sc.carries, old)
 	}
-	v.vis, sc.visNew = sc.visNew, v.vis[:0]
+	v.near = append(v.near[:0], sc.nearNew...)
+
+	// Assign order keys for this tick's far scan hits and carried near
+	// entries. Far scan hits get the highest block (in scan order), then
+	// carried near entries (in old near order), then all older entries keep
+	// their existing keys.
+	total := len(sc.carries) + len(sc.farNew)
+	base := v.allocOrd(sc, total)
+	carryBase := base
+	for i := range sc.carries {
+		c := &sc.carries[i]
+		c.ord = carryBase + uint32(len(sc.carries)-1-i)
+		p := int(phaseOf(c.id))
+		v.far[p] = append(v.far[p], *c)
+	}
+	farBase := base + uint32(len(sc.carries))
+	for i := range sc.farNew {
+		f := &sc.farNew[i]
+		f.ord = farBase + uint32(len(sc.farNew)-1-i)
+	}
+	v.far[due] = append(v.far[due][:0], sc.farNew...)
+
+	// Far leaves collected from the due bucket and slot reuse are emitted in
+	// the legacy v.vis order, which is descending ord.
+	if len(sc.farLeaves) > 1 {
+		slices.SortFunc(sc.farLeaves, func(a, b farLeave) int {
+			switch {
+			case a.ord > b.ord:
+				return -1
+			case a.ord < b.ord:
+				return 1
+			default:
+				return 0
+			}
+		})
+	}
+	for _, l := range sc.farLeaves {
+		sc.leaveIDs = append(sc.leaveIDs, l.id)
+	}
 	for off := 0; off < len(sc.leaveIDs); {
 		n := min(len(sc.leaveIDs)-off, leavePerMsg)
 		sc.relBuf = proto.AppendLeave(sc.relBuf, tick, sc.leaveIDs[off:off+n])
