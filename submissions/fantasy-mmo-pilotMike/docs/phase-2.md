@@ -67,7 +67,7 @@ Settled 9,500 (pairs about 9.03e6, step p95 28, interest p99 16, pack p99 9, mai
 
 `ClockLoop` is the tick thread. Settled steps have late 0 while step stays under 30 ms. At 10,000, interest p99 is about 42 and pack about 16, step p95 about 56, and late p99 climbs past 1,300 (peak about 1,409). The step overruns its own deadline. Mailbox p99 stays about 20 ms. M6.5, already in `Plan.md`, was a different cliff: at 4,000, mailbox p99 55 ms and send p99 236 ms while interest p99 stayed about 13 ms. No `GCHeapCount` change.
 
-The bot on this ramp passed 9,500 and failed 10,000 (tick p95/p99 1,402/1,444, visibility 100%). That is the measurement pass, not a new score.
+The bot on this ramp passed 9,500 and failed 10,000 (tick p95/p99 1,402/1,444, visibility 100%). That is the measurement pass, not a new score. The later interest fan-out scored 11,000 on the full ramp. `PerformancePlan.md` is the current number.
 
 ### 2026-12-14 — Mac re-run with the frame
 

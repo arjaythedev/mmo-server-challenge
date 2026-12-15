@@ -103,8 +103,8 @@ public sealed class ServerRuntime
             {
                 var batch = batches[i];
                 datagrams += batch.Datagrams.Count;
-                foreach (var t in batch.Datagrams)
-                    bytes += t.Length;
+                for (var d = 0; d < batch.Datagrams.Count; d++)
+                    bytes += batch.Datagrams[d].Length;
 
                 batch.Publish();
                 if (World.Pool.TryArmFlush(i, stepEnd))

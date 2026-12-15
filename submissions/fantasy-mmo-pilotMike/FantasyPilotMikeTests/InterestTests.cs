@@ -10,6 +10,40 @@ namespace FantasyPilotMikeTests;
 public sealed class InterestTests
 {
     [Test]
+    public void NearState_CopiesOneEncodedRecord_ToEveryObserver()
+    {
+        var ctx = new WorldTestContext();
+        uint tick = 0;
+        var (left, next) = WelcomeOne(ctx, session: 30, tick);
+        tick = next;
+        var (right, nextRight) = WelcomeOne(ctx, session: 31, tick);
+        tick = nextRight;
+        var (target, nextTarget) = WelcomeOne(ctx, session: 32, tick);
+        tick = nextTarget;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ctx.World.TrySetPosition(left, 5000f, 5000f), Is.True);
+            Assert.That(ctx.World.TrySetPosition(right, 5010f, 5000f), Is.True);
+            Assert.That(ctx.World.TrySetPosition(target, 5020f, 5000f), Is.True);
+        }
+
+        var batches = ctx.Step(tick);
+        Assert.That(ctx.World.TryGetSession(target, out var snap), Is.True);
+        var targetId = snap.PlayerId;
+        Span<byte> expected = stackalloc byte[ProtocolConstants.StateRecordBytes];
+        Wire.WriteStateRecord(expected, targetId, snap.X, snap.Y, flags: 0);
+
+        var leftRecord = StateRecord(FramesFor(batches, left), targetId);
+        var rightRecord = StateRecord(FramesFor(batches, right), targetId);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(leftRecord, Is.EqualTo(expected.ToArray()));
+            Assert.That(rightRecord, Is.EqualTo(expected.ToArray()));
+        }
+    }
+
+    [Test]
     public void F_FarSkip_NonStripeKeepsVisible_NoStateNoLeave()
     {
         var ctx = new WorldTestContext();
@@ -133,9 +167,12 @@ public sealed class InterestTests
         Assert.That(infoIdx, Is.LessThan(stateIdx), "INFO must precede STATE");
 
         var infoId = BinaryPrimitives.ReadUInt32LittleEndian(frames[infoIdx].Payload);
+        var expectedInfo = new List<byte>();
+        Wire.AppendInfo(expectedInfo, targetId, "Tgt");
         using (Assert.EnterMultipleScope())
         {
             Assert.That(infoId, Is.EqualTo(targetId));
+            Assert.That(frames[infoIdx].Payload, Is.EqualTo(expectedInfo.Skip(3).ToArray()));
             Assert.That(StateIds(frames), Does.Contain(targetId));
         }
 
@@ -193,6 +230,55 @@ public sealed class InterestTests
             var frames = FramesFor(ctx.Step(tick++), observer);
             AssertHeldFar(ctx, observer, targetId, frames);
             Assert.That(Distance(ctx, observer, target), Is.LessThanOrEqualTo(ProtocolConstants.KeepRadius));
+        }
+    }
+
+    [Test]
+    public void NearBand_FarOwedMiddle_RepaysIntoStateIds()
+    {
+        var middle = (MathF.Sqrt(InterestView.StampR2) + MathF.Sqrt(InterestView.CoreR2)) * 0.5f;
+        var (ctx, observer, target, targetId, tick) = StripeApart(middle);
+        Assert.That(ctx.World.TryGetSession(observer, out var obs), Is.True);
+        var observerId = obs.PlayerId;
+
+        // Next stripe: publish and leave unclaimed so FarOwed sticks into the near tick.
+        while ((tick & 3) != (observerId & 3))
+        {
+            ctx.Ack(observer, ack: 2);
+            ctx.Step(tick++);
+        }
+
+        var stripe = ctx.Step(tick++);
+        Assert.That(StateIds(FramesFor(stripe, observer)), Does.Contain(targetId));
+        Assert.That(stripe[0].Publish(), Is.True);
+
+        var row = Row(ctx, observer);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(row.FarOwed, Is.True);
+            Assert.That(row.HeldCoreCount, Is.GreaterThan(row.HeldStampCount));
+            Assert.That(
+                row.Visible.Skip(row.HeldStampCount).Take(row.HeldCoreCount - row.HeldStampCount),
+                Does.Contain(targetId));
+        }
+
+        var middleLen = row.HeldCoreCount - row.HeldStampCount;
+        while ((tick & 3) == (observerId & 3))
+        {
+            ctx.Ack(observer, ack: 2);
+            ctx.Step(tick++);
+        }
+
+        var repay = ctx.Step(tick);
+        row = Row(ctx, observer);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(StateIds(FramesFor(repay, observer)), Does.Contain(targetId));
+            Assert.That(row.StateCount, Is.GreaterThanOrEqualTo(middleLen));
+            Assert.That(row.StateIds.AsSpan(0, row.StateCount).ToArray(), Does.Contain(targetId));
+            Assert.That(LeaveIds(FramesFor(repay, observer)), Does.Not.Contain(targetId));
+            Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
+            Assert.That(CountOf(visible, targetId), Is.EqualTo(1));
         }
     }
 
@@ -719,6 +805,27 @@ public sealed class InterestTests
         }
 
         return frames;
+    }
+
+    private static byte[] StateRecord(List<(byte Opcode, byte[] Payload)> frames, uint id)
+    {
+        foreach (var (op, payload) in frames)
+        {
+            if (op != Opcodes.State)
+                continue;
+            var n = BinaryPrimitives.ReadUInt16LittleEndian(payload.AsSpan(4));
+            var o = 6;
+            for (var i = 0; i < n; i++)
+            {
+                var rec = payload.AsSpan(o, ProtocolConstants.StateRecordBytes);
+                if (BinaryPrimitives.ReadUInt32LittleEndian(rec) == id)
+                    return rec.ToArray();
+                o += ProtocolConstants.StateRecordBytes;
+            }
+        }
+
+        Assert.Fail($"No STATE record for player {id}.");
+        return [];
     }
 
     private static List<uint> StateIds(List<(byte Opcode, byte[] Payload)> frames)

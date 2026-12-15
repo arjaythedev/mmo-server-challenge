@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using FantasyPilotMike.Hosting;
@@ -111,8 +111,9 @@ internal static class PortIo
         var sent = 0;
         var calls = 0;
         var failures = 0;
-        foreach (var datagram in datagrams)
+        for (int i = 0; i < datagrams.Count; i++)
         {
+            var datagram = datagrams[i];
             calls++;
             if (datagram.Buffer is null || datagram.Endpoint is null || datagram.Length <= 0)
             {

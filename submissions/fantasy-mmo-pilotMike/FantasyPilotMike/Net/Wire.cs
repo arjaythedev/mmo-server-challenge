@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using FantasyPilotMike.Contracts;
@@ -141,8 +142,8 @@ public static class Wire
         var at = BeginFrame(buf, Opcodes.Leave);
         AppendU32(buf, tick);
         AppendU16(buf, (ushort)ids.Length);
-        foreach (var id in ids)
-            AppendU32(buf, id);
+        for (var i = 0; i < ids.Length; i++)
+            AppendU32(buf, ids[i]);
         EndFrame(buf, at);
     }
 
@@ -210,6 +211,15 @@ public static class Wire
         EndFrame(buf, at);
     }
 
+    /// <summary>One STATE record: <c>u32 id, f32 x, f32 y, u8 flags</c>.</summary>
+    public static void WriteStateRecord(Span<byte> dest, uint id, float x, float y, byte flags)
+    {
+        WriteU32(dest, id);
+        WriteF32(dest.Slice(4), x);
+        WriteF32(dest.Slice(8), y);
+        dest[12] = flags;
+    }
+
     /// <summary>Append one STATE frame for <paramref name="count"/> records starting at <paramref name="offset"/>.</summary>
     public static void AppendState(
         List<byte> buf,
@@ -224,16 +234,63 @@ public static class Wire
         var at = BeginFrame(buf, Opcodes.State);
         AppendU32(buf, tick);
         AppendU16(buf, (ushort)count);
+        var width = ProtocolConstants.StateRecordBytes;
+        var dest = Extend(buf, count * width);
         for (var i = 0; i < count; i++)
         {
             var j = offset + i;
-            AppendU32(buf, ids[j]);
-            AppendF32(buf, xs[j]);
-            AppendF32(buf, ys[j]);
-            buf.Add(flags[j]);
+            WriteStateRecord(dest.Slice(i * width, width), ids[j], xs[j], ys[j], flags[j]);
         }
 
         EndFrame(buf, at);
+    }
+
+    /// <summary>
+    /// Append one STATE frame by copying records already encoded this tick.
+    /// <paramref name="records"/> is indexed by player id, <see cref="ProtocolConstants.StateRecordBytes"/> each.
+    /// </summary>
+    public static void AppendEncodedState(
+        List<byte> buf,
+        uint tick,
+        ReadOnlySpan<uint> ids,
+        ReadOnlySpan<byte> records,
+        int offset,
+        int count)
+    {
+        var at = BeginFrame(buf, Opcodes.State);
+        AppendU32(buf, tick);
+        AppendU16(buf, (ushort)count);
+        var width = ProtocolConstants.StateRecordBytes;
+        var dest = Extend(buf, count * width);
+        ref var dest0 = ref MemoryMarshal.GetReference(dest);
+        ref var src0 = ref MemoryMarshal.GetReference(records);
+        for (var i = 0; i < count; i++)
+        {
+            var src = (int)ids[offset + i] * width;
+            if ((uint)src + (uint)width > (uint)records.Length)
+                throw new InvalidOperationException("STATE record was not encoded.");
+            CopyStateRecord(ref Unsafe.Add(ref src0, src), ref Unsafe.Add(ref dest0, i * width));
+        }
+
+        EndFrame(buf, at);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CopyStateRecord(ref byte source, ref byte dest)
+    {
+        Unsafe.WriteUnaligned(ref dest, Unsafe.ReadUnaligned<ulong>(ref source));
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref dest, 8), Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, 8)));
+        Unsafe.Add(ref dest, 12) = Unsafe.Add(ref source, 12);
+    }
+
+    private static Span<byte> Extend(List<byte> buf, int count)
+    {
+        var at = buf.Count;
+        var needed = at + count;
+        if (buf.Capacity < needed)
+            buf.EnsureCapacity(needed);
+        CollectionsMarshal.SetCount(buf, needed);
+        return CollectionsMarshal.AsSpan(buf).Slice(at, count);
     }
 
     /// <summary>Total STATE frame size for <paramref name="recordCount"/> records (len + opcode + payload).</summary>

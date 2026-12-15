@@ -31,7 +31,7 @@ public sealed class PortBatchPool
 
     public PortBatchPool()
     {
-        var ports = ProtocolConstants.PortCount;
+        const int ports = ProtocolConstants.PortCount;
         _free = new Stack<PortBatch>[ports];
         _released = new ConcurrentStack<PortBatch>[ports];
         _drain = new List<PortBatch>[ports];

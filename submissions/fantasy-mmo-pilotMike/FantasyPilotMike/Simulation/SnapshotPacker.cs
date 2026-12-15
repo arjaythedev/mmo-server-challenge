@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Game;
 using FantasyPilotMike.Hosting;
@@ -8,15 +8,25 @@ using FantasyPilotMike.Transport;
 namespace FantasyPilotMike.Simulation;
 
 /// <summary>
-/// Tick-thread snapshot packing: port batches, per-port scratch, reliable chunk emit,
+/// Tick-thread snapshot packing: port batches, interest-worker scratch, reliable chunk emit,
 /// and STATE/TICK_END datagram assembly. Does not send sockets.
 /// </summary>
 internal sealed class SnapshotPacker
 {
+    /// <summary>
+    /// Sessions a worker takes before asking for another range. Matches the reference
+    /// fan-out minimum so a crowded observer does not pin one core for the rest of a port.
+    /// </summary>
+    internal const int InterestChunk = 64;
+
     private readonly PortBatchPool _pool = new();
     private readonly PortBatch[] _packed = new PortBatch[ProtocolConstants.PortCount];
     private readonly PortScratch[] _scratch;
+    private readonly PortScratch[] _interestWorkers;
     private readonly List<int>[] _portSlots;
+    private readonly List<int> _interestSlots = new(256);
+    /// <summary>One 13-byte STATE record per player id, written once per tick.</summary>
+    private byte[] _stateRecords = Array.Empty<byte>();
 
     public SnapshotPacker()
     {
@@ -27,6 +37,11 @@ internal sealed class SnapshotPacker
             _scratch[i] = new PortScratch();
             _portSlots[i] = new List<int>(64);
         }
+
+        var workers = Math.Max(1, Environment.ProcessorCount);
+        _interestWorkers = new PortScratch[workers];
+        for (var i = 0; i < workers; i++)
+            _interestWorkers[i] = new PortScratch();
     }
 
     internal PortBatchPool Pool => _pool;
@@ -35,7 +50,11 @@ internal sealed class SnapshotPacker
 
     internal PortScratch[] Scratch => _scratch;
 
+    internal PortScratch[] InterestWorkers => _interestWorkers;
+
     internal List<int>[] PortSlots => _portSlots;
+
+    internal List<int> InterestSlots => _interestSlots;
 
     internal static bool IsHotspotOnlyFrame(ReadOnlySpan<byte> body)
     {
@@ -522,13 +541,11 @@ internal sealed class SnapshotPacker
             scratch.Unreliable.Clear();
             if (take > 0)
             {
-                Wire.AppendState(
+                Wire.AppendEncodedState(
                     scratch.Unreliable,
                     tick,
                     row.StateIds.AsSpan(0, stateCount),
-                    row.StateX.AsSpan(0, stateCount),
-                    row.StateY.AsSpan(0, stateCount),
-                    row.StateFlags.AsSpan(0, stateCount),
+                    _stateRecords,
                     recordOffset,
                     take);
                 recordOffset += take;
@@ -550,19 +567,56 @@ internal sealed class SnapshotPacker
         }
     }
 
+    /// <summary>
+    /// Write each welcomed player's STATE record once. Interest stores ids; pack copies these bytes.
+    /// </summary>
+    internal void EncodeStateRecords(World world)
+    {
+        var bytes = world.SlotOf.Length * ProtocolConstants.StateRecordBytes;
+        if (_stateRecords.Length < bytes)
+        {
+            var cap = _stateRecords.Length == 0 ? 16 * ProtocolConstants.StateRecordBytes : _stateRecords.Length;
+            while (cap < bytes)
+                cap *= 2;
+            Array.Resize(ref _stateRecords, cap);
+        }
+
+        var width = ProtocolConstants.StateRecordBytes;
+        var sessions = world.Sessions;
+        var soa = world.Soa;
+        for (var i = 0; i < sessions.Count; i++)
+        {
+            if (sessions[i].Phase != SessionPhase.Welcomed)
+                continue;
+            var id = soa.PlayerId[i];
+            Wire.WriteStateRecord(
+                _stateRecords.AsSpan((int)id * width, width),
+                id,
+                soa.X[i],
+                soa.Y[i],
+                soa.Flags[i]);
+        }
+    }
+
     internal void PrepareScratchStamps(World world)
     {
         var needed = world.SlotOf.Length;
-        for (var port = 0; port < Scratch.Length; port++)
+        GrowStamps(Scratch, needed);
+        GrowStamps(InterestWorkers, needed);
+    }
+
+    private static void GrowStamps(PortScratch[] scratches, int needed)
+    {
+        for (var i = 0; i < scratches.Length; i++)
         {
-            var stamp = Scratch[port].Stamp;
+            var stamp = scratches[i].Stamp;
             if (stamp.Length >= needed)
                 continue;
             var cap = stamp.Length;
             while (cap < needed)
                 cap *= 2;
             Array.Resize(ref stamp, cap);
-            Scratch[port].Stamp = stamp;
+            scratches[i].Stamp = stamp;
         }
     }
 
@@ -649,8 +703,9 @@ internal sealed class SnapshotPacker
             row.PendingReply.Clear();
         }
 
-        foreach (var id in row.PendingInfoIds)
+        for (int i = 0; i < row.PendingInfoIds.Count; i++)
         {
+            var id = row.PendingInfoIds[i];
             var targetSlot = world.SlotOf[id];
             if (targetSlot < 0)
                 continue;

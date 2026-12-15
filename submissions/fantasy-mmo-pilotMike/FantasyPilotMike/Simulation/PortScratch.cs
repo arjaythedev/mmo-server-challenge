@@ -1,10 +1,12 @@
+using System.Runtime.CompilerServices;
 using FantasyPilotMike.Hosting;
 
 namespace FantasyPilotMike.Simulation;
 
 /// <summary>
-/// Per-port interest and pack buffers. Sixteen of these run together;
-/// a session is only touched by the scratch of its own port.
+/// Interest or pack buffers. Pack keeps one per port (frame bytes and reliable buckets).
+/// Interest keeps one per fan-out worker (stamp and distance list).
+/// A session is touched by only one interest scratch in a tick.
 /// </summary>
 internal sealed class PortScratch
 {
@@ -12,7 +14,19 @@ internal sealed class PortScratch
     private const int ReliableBucketCount = 12;
 
     public List<float> Dist2 { get; } = new(64);
-    public List<uint> Touched { get; } = new(64);
+
+    /// <summary>
+    /// Stripe keep hits, split as they are found: near, the rest of the stamp band,
+    /// the unchecked middle, then the keep edge. One id store. No parallel distance list.
+    /// </summary>
+    internal uint[] BandNear = new uint[64];
+    internal uint[] BandStamp = new uint[64];
+    internal uint[] BandMiddle = new uint[64];
+    internal uint[] BandEdge = new uint[64];
+    internal int BandNearCount;
+    internal int BandStampCount;
+    internal int BandMiddleCount;
+    internal int BandEdgeCount;
     public int[] Stamp = new int[InitialCapacity];
     public int Gen = 2;
     public List<byte> FrameScratch { get; } = new(256);
@@ -28,13 +42,13 @@ internal sealed class PortScratch
     public int MaxNseg;
     public int MaxReliable;
 
-    /// <summary>CPU time inside <c>BuildNearInterest</c> this phase, summed on this port.</summary>
+    /// <summary>CPU time inside <c>BuildNearInterest</c> this phase, summed on this scratch.</summary>
     public long NearTicks;
-    /// <summary>CPU time in the near 3×3 cell scan, summed on this port. Subset of <see cref="NearTicks"/>.</summary>
+    /// <summary>CPU time in the near 3×3 cell scan, summed on this scratch. Subset of <see cref="NearTicks"/>.</summary>
     public long NearCellTicks;
-    /// <summary>CPU time in the held-id stamp and leave passes, summed on this port. Subset of <see cref="NearTicks"/>.</summary>
+    /// <summary>CPU time in the held-id stamp and leave passes, summed on this scratch. Subset of <see cref="NearTicks"/>.</summary>
     public long NearHeldTicks;
-    /// <summary>CPU time inside <c>BuildInterest</c> (stripe / far walk) this phase, summed on this port.</summary>
+    /// <summary>CPU time inside <c>BuildInterest</c> (stripe / far walk) this phase, summed on this scratch.</summary>
     public long FarTicks;
     public int StateMax;
     public int DgramMax;
@@ -87,6 +101,36 @@ internal sealed class PortScratch
     public readonly int[] VisUnengaged = new int[ObserverHist.VisUppers.Length];
     public readonly int[] BytesEngaged = new int[ObserverHist.ByteUppers.Length];
     public readonly int[] BytesUnengaged = new int[ObserverHist.ByteUppers.Length];
+
+    internal void ResetBands()
+    {
+        BandNearCount = 0;
+        BandStampCount = 0;
+        BandMiddleCount = 0;
+        BandEdgeCount = 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Push(ref uint[] buf, ref int count, uint id)
+    {
+        var n = count;
+        if ((uint)n < (uint)buf.Length)
+        {
+            buf[n] = id;
+            count = n + 1;
+            return;
+        }
+
+        Grow(ref buf, ref count, id);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Grow(ref uint[] buf, ref int count, uint id)
+    {
+        var cap = buf.Length == 0 ? 16 : buf.Length * 2;
+        Array.Resize(ref buf, cap);
+        buf[count++] = id;
+    }
 
     internal void BeginInterestProbe()
     {
