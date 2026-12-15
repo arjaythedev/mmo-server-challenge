@@ -33,6 +33,12 @@ const readBatchMax = 64
 // 2 KiB matches the previous single-datagram buffer.
 const readBufSize = 2048
 
+// gaugeSweepInterval is how often the scheduler rescans sessions to refresh
+// the reliable backlog and oldest-inflight gauges. They are observability
+// only, so a coarse cadence avoids turning every 50 ms scheduler pass into a
+// full session scan.
+const gaugeSweepInterval = time.Second
+
 // sendQueueDepth is the per-socket writer backlog. Players are spread over 16
 // sockets and each sends roughly 1.5 to 3 datagrams per tick at 20,000, so one
 // tick queues about 2,000 to 3,700 datagrams per socket. 2,048 caps the
@@ -85,15 +91,15 @@ type Server struct {
 
 	sockets []*socket
 
-	// sendMu serializes EndTick commits with the scheduler's standalone
-	// ack/resend passes, so they do not interleave for the same session.
+	// sendMu serializes only the datagram enqueue sections of EndTick and the
+	// scheduler's standalone pass. Session state is built outside it, and no
+	// session lock is ever held while acquiring it.
 	sendMu sync.Mutex
 
 	mu       sync.RWMutex
 	sessions map[uint32]*session
 	byAddr   map[string]*session
 	nextID   uint32
-	sessBuf  []*session
 
 	batching  atomic.Bool
 	batchTick atomic.Uint32
@@ -105,11 +111,22 @@ type Server struct {
 	// extra standalone datagram.
 	gathering atomic.Bool
 
-	// schedDeferred records that the last scheduler pass was skipped because
-	// a gather was open. A second consecutive gather pass is allowed through,
-	// so resends and timeouts cannot starve if the scheduler period ever
-	// aligns with the gather window. Guarded by sendMu.
+	// schedMu guards the next-due heap and schedDeferred. It is a leaf lock:
+	// never acquire sess.mu, s.mu or outMu while holding it.
+	schedMu       sync.Mutex
+	schedHeap     []schedEntry
 	schedDeferred bool
+
+	// gaugeMu serializes gaugeBuf between concurrent scheduler calls;
+	// gaugeSweepAt is guarded by schedMu.
+	gaugeMu      sync.Mutex
+	gaugeBuf     []*session
+	gaugeSweepAt time.Time
+
+	// commitBuf is the server-owned scratch used by EndTick to collect staged
+	// tick datagrams before enqueueing them under sendMu. Only the tick
+	// goroutine runs EndTick.
+	commitBuf []commitOut
 
 	// batchSend selects sendmmsg on the writer path. XF_SEND_BATCH=0 keeps
 	// the serial WriteToUDP fallback for A/B comparison and debugging.
@@ -162,6 +179,19 @@ type outbound struct {
 	tick       uint32    // tick number for staged tick datagrams
 	hasState   bool      // tick datagram carries an unreliable STATE frame
 	hasTickEnd bool      // tick datagram carries an unreliable TICK_END frame
+}
+
+// schedEntry is one scheduler heap node. Each session has at most one entry.
+type schedEntry struct {
+	sess *session
+	due  time.Time
+}
+
+// commitOut is one staged tick datagram paired with its destination socket for
+// the EndTick enqueue section.
+type commitOut struct {
+	sock *socket
+	d    outbound
 }
 
 // dgramBuf is the pooled unit. Storing a pointer instead of a []byte keeps
@@ -475,10 +505,8 @@ func (s *Server) scheduler(ctx context.Context) {
 
 func (s *Server) schedule(now time.Time) {
 	lockStart := time.Now()
-	s.sendMu.Lock()
+	s.schedMu.Lock()
 	s.obs.ObserveScheduleWait(uint64(time.Since(lockStart) / time.Microsecond))
-	defer s.sendMu.Unlock()
-
 	passStart := time.Now()
 	defer func() {
 		s.obs.ObserveSchedule(uint64(time.Since(passStart) / time.Microsecond))
@@ -492,6 +520,7 @@ func (s *Server) schedule(now time.Time) {
 	if s.gathering.Load() {
 		if !s.schedDeferred {
 			s.schedDeferred = true
+			s.schedMu.Unlock()
 			return
 		}
 		s.schedDeferred = false
@@ -499,34 +528,35 @@ func (s *Server) schedule(now time.Time) {
 	} else {
 		s.schedDeferred = false
 	}
+	sweepGauges := s.gaugeSweepAt.IsZero() || now.Sub(s.gaugeSweepAt) >= gaugeSweepInterval
+	if sweepGauges {
+		s.gaugeSweepAt = now
+	}
+	dueEntries := s.schedPopDueLocked(now, nil)
+	s.schedMu.Unlock()
+
+	if sweepGauges {
+		s.refreshReliableGauges(now)
+	}
 
 	tick := s.lastTick.Load()
-	s.mu.Lock()
-	sessions := s.sessBuf[:0]
-	for _, sess := range s.sessions {
-		sessions = append(sessions, sess)
+	type schedDatagram struct {
+		sock *socket
+		d    outbound
 	}
-	s.sessBuf = sessions
-	s.mu.Unlock()
-
-	backlogBytes := int64(0)
-	oldestMs := int64(0)
-	for _, sess := range sessions {
-		if sess.timedOut(now) {
-			s.obs.Add(obs.CounterReliableTimeouts, 1)
-			s.closeSession(sess, false)
-			continue
-		}
+	var out []schedDatagram
+	for i := range dueEntries {
+		sess := dueEntries[i].sess
 		sess.mu.Lock()
 		if sess.closed {
 			sess.mu.Unlock()
 			continue
 		}
-		backlogBytes += int64(sess.backlog)
-		for _, msg := range sess.inflight {
-			if d := now.Sub(msg.sentAt); d > time.Duration(oldestMs)*time.Millisecond {
-				oldestMs = d.Milliseconds()
-			}
+		if now.Sub(sess.lastRecv) > sessionTimeout {
+			sess.mu.Unlock()
+			s.obs.Add(obs.CounterReliableTimeouts, 1)
+			s.closeSession(sess, false)
+			continue
 		}
 		// Acks ride the next tick snapshot, so the scheduler only wakes a
 		// session for work that cannot wait: a due resend or reliable frames
@@ -534,25 +564,237 @@ func (s *Server) schedule(now time.Time) {
 		// emitting a second datagram per player per tick. A forced pass during
 		// a gather only retransmits; the tick snapshot still owns the pending
 		// reliable queue.
+		due := false
 		if force {
-			if !sess.hasDueResendLocked(now) {
-				sess.mu.Unlock()
-				continue
-			}
-		} else if !sess.hasDueLocked(now) {
-			sess.mu.Unlock()
-			continue
+			due = sess.hasDueResendLocked(now)
+		} else {
+			due = sess.hasDueLocked(now)
 		}
-		dgrams := sess.flushStandaloneMode(now, tick, !force)
+		var dgrams []outbound
+		if due {
+			dgrams = sess.flushStandaloneMode(now, tick, !force)
+		}
+		nextDue := s.nextSchedDueLocked(sess, now)
+		// Reinsert while still holding sess.mu so a concurrent close cannot
+		// mark the session closed and miss the entry. schedMu is a leaf lock.
+		s.schedMu.Lock()
+		s.schedSetDueLocked(sess, nextDue)
+		s.schedMu.Unlock()
 		sess.mu.Unlock()
-		at := now.UnixNano()
-		for i := range dgrams {
-			dgrams[i].at = at
-		}
-		for _, d := range dgrams {
-			sess.sock.sendOut(d)
+		for j := range dgrams {
+			out = append(out, schedDatagram{sock: sess.sock, d: dgrams[j]})
 		}
 	}
+	if len(out) > 0 {
+		at := now.UnixNano()
+		s.sendMu.Lock()
+		for i := range out {
+			out[i].d.at = at
+			out[i].sock.sendOut(out[i].d)
+		}
+		s.sendMu.Unlock()
+	}
+}
+
+// nextSchedDueLocked computes when session needs the next scheduler pass. The
+// caller holds sess.mu. Idle sessions still carry a timeout deadline.
+func (s *Server) nextSchedDueLocked(sess *session, now time.Time) time.Time {
+	due := sess.lastRecv.Add(sessionTimeout)
+	if len(sess.pendingRel) > 0 {
+		if now.Before(due) {
+			return now
+		}
+		return due
+	}
+	for _, msg := range sess.inflight {
+		if d := msg.sentAt.Add(resendAfter); d.Before(due) {
+			due = d
+		}
+	}
+	return due
+}
+
+// schedLess orders heap entries by due time, breaking ties by session id so the
+// heap shape is deterministic.
+func (s *Server) schedLess(i, j int) bool {
+	a, b := &s.schedHeap[i], &s.schedHeap[j]
+	if a.due.Equal(b.due) {
+		return a.sess.id < b.sess.id
+	}
+	return a.due.Before(b.due)
+}
+
+func (s *Server) schedSwap(i, j int) {
+	s.schedHeap[i], s.schedHeap[j] = s.schedHeap[j], s.schedHeap[i]
+	s.schedHeap[i].sess.schedIdx = i
+	s.schedHeap[j].sess.schedIdx = j
+}
+
+func (s *Server) schedUp(i int) {
+	for i > 0 {
+		p := (i - 1) / 2
+		if !s.schedLess(i, p) {
+			break
+		}
+		s.schedSwap(i, p)
+		i = p
+	}
+}
+
+func (s *Server) schedDown(i int) {
+	n := len(s.schedHeap)
+	for {
+		l := 2*i + 1
+		if l >= n {
+			return
+		}
+		small := l
+		if r := l + 1; r < n && s.schedLess(r, l) {
+			small = r
+		}
+		if !s.schedLess(small, i) {
+			return
+		}
+		s.schedSwap(i, small)
+		i = small
+	}
+}
+
+// schedInsertLocked adds sess with due. Caller holds schedMu.
+func (s *Server) schedInsertLocked(sess *session, due time.Time) {
+	sess.schedIdx = len(s.schedHeap)
+	s.schedHeap = append(s.schedHeap, schedEntry{sess: sess, due: due})
+	s.schedUp(sess.schedIdx)
+}
+
+// schedSetDueLocked sets sess's due time, inserting or moving it either way.
+// Caller holds schedMu.
+func (s *Server) schedSetDueLocked(sess *session, due time.Time) {
+	idx := sess.schedIdx
+	if idx < 0 {
+		s.schedInsertLocked(sess, due)
+		return
+	}
+	old := s.schedHeap[idx].due
+	s.schedHeap[idx].due = due
+	if due.Before(old) {
+		s.schedUp(idx)
+	} else if old.Before(due) {
+		s.schedDown(idx)
+	}
+}
+
+// schedEnsureDueLocked moves sess to an earlier due time or inserts it, never
+// increasing an existing deadline. Caller holds schedMu.
+func (s *Server) schedEnsureDueLocked(sess *session, due time.Time) {
+	idx := sess.schedIdx
+	if idx < 0 {
+		s.schedInsertLocked(sess, due)
+		return
+	}
+	if due.Before(s.schedHeap[idx].due) {
+		s.schedHeap[idx].due = due
+		s.schedUp(idx)
+	}
+}
+
+// schedRemoveLocked removes sess from the heap if present. Caller holds schedMu.
+func (s *Server) schedRemoveLocked(sess *session) bool {
+	idx := sess.schedIdx
+	if idx < 0 {
+		return false
+	}
+	last := len(s.schedHeap) - 1
+	if idx != last {
+		s.schedSwap(idx, last)
+	}
+	s.schedHeap[last] = schedEntry{}
+	s.schedHeap = s.schedHeap[:last]
+	sess.schedIdx = -1
+	if idx < last {
+		if idx > 0 && s.schedLess(idx, (idx-1)/2) {
+			s.schedUp(idx)
+		} else {
+			s.schedDown(idx)
+		}
+	}
+	return true
+}
+
+// schedPopDueLocked removes every entry due at or before now and appends it to
+// dst. Caller holds schedMu.
+func (s *Server) schedPopDueLocked(now time.Time, dst []schedEntry) []schedEntry {
+	for len(s.schedHeap) > 0 && !s.schedHeap[0].due.After(now) {
+		top := s.schedHeap[0]
+		last := len(s.schedHeap) - 1
+		if last != 0 {
+			s.schedSwap(0, last)
+		}
+		s.schedHeap[last] = schedEntry{}
+		s.schedHeap = s.schedHeap[:last]
+		top.sess.schedIdx = -1
+		if last > 0 {
+			s.schedDown(0)
+		}
+		dst = append(dst, top)
+	}
+	return dst
+}
+
+// schedRemove removes sess from the scheduler heap.
+func (s *Server) schedRemove(sess *session) {
+	if sess == nil {
+		return
+	}
+	s.schedMu.Lock()
+	s.schedRemoveLocked(sess)
+	s.schedMu.Unlock()
+}
+
+// ensureSchedDue inserts sess or moves its deadline earlier to due, unless the
+// session has already closed.
+func (s *Server) ensureSchedDue(sess *session, due time.Time) {
+	if sess == nil {
+		return
+	}
+	sess.mu.Lock()
+	if !sess.closed {
+		s.schedMu.Lock()
+		s.schedEnsureDueLocked(sess, due)
+		s.schedMu.Unlock()
+	}
+	sess.mu.Unlock()
+}
+
+// refreshReliableGauges recomputes the backlog and oldest-inflight gauges from
+// a snapshot of all sessions. It runs on a coarse cadence from the scheduler.
+func (s *Server) refreshReliableGauges(now time.Time) {
+	s.gaugeMu.Lock()
+	defer s.gaugeMu.Unlock()
+
+	s.mu.RLock()
+	sessions := s.gaugeBuf[:0]
+	for _, sess := range s.sessions {
+		sessions = append(sessions, sess)
+	}
+	s.mu.RUnlock()
+
+	backlogBytes := int64(0)
+	oldestMs := int64(0)
+	for _, sess := range sessions {
+		sess.mu.Lock()
+		if !sess.closed {
+			backlogBytes += int64(sess.backlog)
+			for _, msg := range sess.inflight {
+				if d := now.Sub(msg.sentAt); d > time.Duration(oldestMs)*time.Millisecond {
+					oldestMs = d.Milliseconds()
+				}
+			}
+		}
+		sess.mu.Unlock()
+	}
+	clear(sessions)
+	s.gaugeBuf = sessions[:0]
 	s.obs.SetGauge(obs.GaugeReliableBacklogBytes, backlogBytes)
 	s.obs.SetGauge(obs.GaugeReliableOldestMs, oldestMs)
 }
@@ -581,21 +823,39 @@ func (s *Server) BeginTick(tick uint32) {
 // session order and records T as the last completed tick used by standalone
 // traffic.
 func (s *Server) EndTick() {
-	lockStart := time.Now()
-	s.sendMu.Lock()
-	defer s.sendMu.Unlock()
-	s.gathering.Store(false)
-	lockWait := time.Since(lockStart).Microseconds()
-	s.obs.SetGauge(obs.GaugeSendLockWaitMicros, lockWait)
-	s.obs.ObserveSendLockWait(uint64(lockWait))
-
 	if !s.batching.Swap(false) {
+		lockStart := time.Now()
+		s.sendMu.Lock()
+		lockWait := time.Since(lockStart).Microseconds()
+		s.obs.SetGauge(obs.GaugeSendLockWaitMicros, lockWait)
+		s.obs.ObserveSendLockWait(uint64(lockWait))
+		s.gathering.Store(false)
+		s.sendMu.Unlock()
 		return
 	}
 	tick := s.batchTick.Load()
 	packStart := time.Now()
 	now := s.now()
-	s.commitTick(now)
+	s.collectTick()
+
+	lockStart := time.Now()
+	s.sendMu.Lock()
+	lockWait := time.Since(lockStart).Microseconds()
+	s.obs.SetGauge(obs.GaugeSendLockWaitMicros, lockWait)
+	s.obs.ObserveSendLockWait(uint64(lockWait))
+
+	at := now.UnixNano()
+	outs := s.commitBuf
+	for i := range outs {
+		outs[i].d.at = at
+		outs[i].sock.sendOut(outs[i].d)
+	}
+	clear(outs)
+	s.commitBuf = outs[:0]
+	s.lastTick.Store(tick)
+	s.gathering.Store(false)
+	s.sendMu.Unlock()
+
 	packUs := time.Since(packStart).Microseconds()
 	s.obs.SetGauge(obs.GaugeSendPackMicros, packUs)
 	s.obs.ObserveSendPack(uint64(packUs))
@@ -607,40 +867,41 @@ func (s *Server) EndTick() {
 		}
 	}
 	s.obs.SetGauge(obs.GaugeSendQueueHighWater, highWater)
-
-	s.lastTick.Store(tick)
 }
 
-// commitTick visits sessions in each socket's stable append order and enqueues
-// the datagrams SendTick already built. Sessions not attached to a bound
-// socket (direct test servers) fall back to the session map.
-func (s *Server) commitTick(now time.Time) {
-	at := now.UnixNano()
+// collectTick visits sessions in each socket's stable append order and moves
+// their staged datagrams into the server scratch slice without any sendMu.
+// Sessions not attached to a bound socket (direct test servers) fall back to
+// the session map.
+func (s *Server) collectTick() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	out := s.commitBuf[:0]
 	if len(s.sockets) == 0 {
 		for _, sess := range s.sessions {
-			s.commitSession(sess, at)
+			out = s.collectSession(sess, out)
 		}
-		return
-	}
-	for _, sock := range s.sockets {
-		for _, sess := range sock.sessions {
-			if sess != nil {
-				s.commitSession(sess, at)
+	} else {
+		for _, sock := range s.sockets {
+			for _, sess := range sock.sessions {
+				if sess != nil {
+					out = s.collectSession(sess, out)
+				}
 			}
 		}
 	}
+	s.mu.Unlock()
+	s.commitBuf = out
 }
 
-// commitSession enqueues one session's staged datagrams or releases them when
-// the session closed between SendTick and EndTick.
-func (s *Server) commitSession(sess *session, at int64) {
+// collectSession moves one session's staged datagrams into dst, or releases
+// them when the session closed between SendTick and EndTick. Caller holds s.mu
+// and does not hold sendMu.
+func (s *Server) collectSession(sess *session, dst []commitOut) []commitOut {
 	sess.mu.Lock()
 	out := sess.staged
 	if len(out) == 0 {
 		sess.mu.Unlock()
-		return
+		return dst
 	}
 	if sess.closed || sess.sock == nil {
 		for i := range out {
@@ -649,18 +910,16 @@ func (s *Server) commitSession(sess *session, at int64) {
 		clear(out)
 		sess.staged = out[:0]
 		sess.mu.Unlock()
-		return
-	}
-	for i := range out {
-		out[i].at = at
+		return dst
 	}
 	sock := sess.sock
-	for _, d := range out {
-		sock.sendOut(d)
+	for i := range out {
+		dst = append(dst, commitOut{sock: sock, d: out[i]})
 	}
 	clear(out)
 	sess.staged = out[:0]
 	sess.mu.Unlock()
+	return dst
 }
 
 // Session returns an opaque handle for id, or nil if the session is gone.
@@ -694,7 +953,9 @@ func (s *Server) sendReliable(sess *session, frames []byte) {
 	s.obs.Add(obs.CounterReliableFrames, 1)
 	if sess.queueReliable(bodies) {
 		s.closeSession(sess, true)
+		return
 	}
+	s.ensureSchedDue(sess, s.now())
 }
 
 // SendTick builds and stages one session's final DATA datagrams for the tick
@@ -748,6 +1009,7 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 	// Reliable messages queued before this tick (WELCOME and other standalone
 	// producers) keep their sequence order ahead of the tick's reliable run.
 	pending := sess.pendingRel
+	addedRel := len(pending) > 0 || len(relBodies) > 0
 	sess.pendingRel = nil
 	for i := range pending {
 		body := pending[i]
@@ -887,6 +1149,9 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 		if !sess.needAck {
 			sess.staged = out[:0]
 			sess.mu.Unlock()
+			if addedRel {
+				s.ensureSchedDue(sess, now.Add(resendAfter))
+			}
 			return false
 		}
 		out = append(out, s.newTickSegment(sess, tick))
@@ -910,6 +1175,9 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 	sess.needAck = false
 	sess.staged = out
 	sess.mu.Unlock()
+	if addedRel {
+		s.ensureSchedDue(sess, now.Add(resendAfter))
+	}
 	return false
 }
 
@@ -977,6 +1245,7 @@ func (s *Server) closeSession(sess *session, sayBye bool) {
 	if sess == nil || !sess.markClosed() {
 		return
 	}
+	s.schedRemove(sess)
 	s.mu.Lock()
 	if s.sessions[sess.id] == sess {
 		delete(s.sessions, sess.id)
@@ -1134,6 +1403,7 @@ func (s *Server) connect(sock *socket, addr *net.UDPAddr, nonce, cookie uint64, 
 	if cur != nil {
 		// Already detached from the indexes; only mark and notify.
 		if cur.markClosed() {
+			s.schedRemove(cur)
 			if h := s.getHandler(); h != nil {
 				if pid, joined := cur.identity(); joined {
 					h.Left(pid)
@@ -1141,6 +1411,7 @@ func (s *Server) connect(sock *socket, addr *net.UDPAddr, nonce, cookie uint64, 
 			}
 		}
 	}
+	s.ensureSchedDue(sess, now.Add(sessionTimeout))
 	return id, true
 }
 

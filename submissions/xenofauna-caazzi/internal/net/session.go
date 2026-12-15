@@ -69,6 +69,10 @@ type session struct {
 	// Outbound tick datagrams built by SendTick and committed by EndTick.
 	staged []outbound
 
+	// schedIdx is this session's index in Server.schedHeap, or -1 when it has
+	// no entry. Guarded by Server.schedMu.
+	schedIdx int
+
 	// Rolling one-second inbound limiter.
 	rateStart  time.Time
 	rateBytes  int
@@ -88,6 +92,7 @@ func newSession(id uint32, addr *net.UDPAddr, sock *socket, nonce uint64, now ti
 		inBuf:     make(map[uint32][]byte),
 		nextSeq:   1,
 		inflight:  make(map[uint32]*relMessage),
+		schedIdx:  -1,
 		rateStart: now,
 	}
 }
