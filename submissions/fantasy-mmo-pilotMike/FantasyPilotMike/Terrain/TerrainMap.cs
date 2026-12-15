@@ -78,6 +78,95 @@ public sealed class TerrainMap
         return new TerrainMap(cells, freeMask: 1, hotspotMask: 1);
     }
 
+    /// <summary>Cell coordinate of the middle atrium. The other eight sit one spacing away.</summary>
+    public const int AtriumCenterCell = 200;
+
+    /// <summary>120 cells × 25 units. Matches the hotspot's 3,000-unit jump.</summary>
+    public const int AtriumSpacingCells = 120;
+
+    /// <summary>Layer-0 disc radius. Larger than the 300-unit settle disc so a centered hotspot fits.</summary>
+    public const int AtriumRadiusUnits = 400;
+
+    /// <summary>
+    /// Draft Track A map. Not the committed scoring file.
+    /// Nine layer-0 discs, 3×3, spaced <see cref="AtriumSpacingCells"/> cells apart.
+    /// Every other cell is free layer 1, so hotspot redraw stays on the discs and a
+    /// uniform layer-0 spawn lands on a disc. The disc rim also allows layer 1 (a dock).
+    /// A 3×3 patch in the center disc allows locked layer 2 for REJECT 17.
+    /// </summary>
+    public static TerrainMap CreateAtriumDraft()
+    {
+        const byte ocean = 2;
+        const byte floor = 1;
+        const byte dock = 3;
+        const byte locked = 5;
+        var radius2 = (long)AtriumRadiusUnits * AtriumRadiusUnits;
+        var cells = new byte[CellCount];
+        Array.Fill(cells, ocean);
+
+        var origin = AtriumCenterCell - AtriumSpacingCells;
+        for (var gy = 0; gy < 3; gy++)
+        {
+            var cr = origin + gy * AtriumSpacingCells;
+            var centerY = cr * CellUnits + CellUnits / 2.0;
+            for (var gx = 0; gx < 3; gx++)
+            {
+                var cc = origin + gx * AtriumSpacingCells;
+                var centerX = cc * CellUnits + CellUnits / 2.0;
+                var r0 = Math.Max(0, cr - AtriumRadiusUnits / CellUnits - 1);
+                var r1 = Math.Min(GridSize - 1, cr + AtriumRadiusUnits / CellUnits + 1);
+                var c0 = Math.Max(0, cc - AtriumRadiusUnits / CellUnits - 1);
+                var c1 = Math.Min(GridSize - 1, cc + AtriumRadiusUnits / CellUnits + 1);
+                for (var r = r0; r <= r1; r++)
+                {
+                    var row = r * GridSize;
+                    var dy = r * CellUnits + CellUnits / 2.0 - centerY;
+                    for (var c = c0; c <= c1; c++)
+                    {
+                        var dx = c * CellUnits + CellUnits / 2.0 - centerX;
+                        if (dx * dx + dy * dy <= radius2)
+                            cells[row + c] = floor;
+                    }
+                }
+            }
+        }
+
+        var painted = (byte[])cells.Clone();
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            for (var c = 0; c < GridSize; c++)
+            {
+                if (painted[row + c] != floor)
+                    continue;
+                if (TouchesOcean(painted, c, r, ocean))
+                    cells[row + c] = dock;
+            }
+        }
+
+        for (var r = AtriumCenterCell - 9; r <= AtriumCenterCell - 7; r++)
+        {
+            var row = r * GridSize;
+            for (var c = AtriumCenterCell - 1; c <= AtriumCenterCell + 1; c++)
+                cells[row + c] = locked;
+        }
+
+        return new TerrainMap(cells, freeMask: 3, hotspotMask: 1);
+    }
+
+    private static bool TouchesOcean(byte[] cells, int c, int r, byte ocean)
+    {
+        if (c > 0 && cells[r * GridSize + c - 1] == ocean)
+            return true;
+        if (c + 1 < GridSize && cells[r * GridSize + c + 1] == ocean)
+            return true;
+        if (r > 0 && cells[(r - 1) * GridSize + c] == ocean)
+            return true;
+        if (r + 1 < GridSize && cells[(r + 1) * GridSize + c] == ocean)
+            return true;
+        return false;
+    }
+
     public static TerrainMap FromCells(byte[] cells, byte freeMask, byte hotspotMask)
     {
         if (cells.Length != CellCount)

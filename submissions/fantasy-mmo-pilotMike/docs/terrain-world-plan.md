@@ -2,6 +2,8 @@
 
 Iterative plan to replace the copied density `terrain.txt` with a Christmas fantasy map that still passes CORE validation and the chase hold. This is paper and tooling first. `docs/phase-2.md` lists **map redesign** as not in the Dec 13–26 boss window: do not swap the committed scoring map until a local score is locked and a ramp re-checks 3500. `Plan.md` stays the server spec. Q7 stands: **spawn stays uniform**; towns are scenery, not spawn points.
 
+Scale Track A (atrium / multi-pocket density for measurement) is in [`../PerformancePlan.md`](../PerformancePlan.md). Draft maps for cliffs are fine; shipping a new committed `terrain.txt` still waits on validate + ramp evidence and a `Plan.md` note when Q6 moves.
+
 ## What exists today
 
 | Piece | Role |

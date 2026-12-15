@@ -12,7 +12,7 @@
 #
 # Override load shape:
 #   START=7500 STEP=500 STEP_SECS=60 ./docs/laptop-ci/run-ramp-profile.sh
-# Bot logs land in tmp/perf/laptop-ci/ (gitignored). See PerformancePlan.md.
+# Bot logs land in tmp/perf/laptop-ci/ (gitignored). See PerformancePlan.md (active) / docs/PerformancePlan-v1.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"

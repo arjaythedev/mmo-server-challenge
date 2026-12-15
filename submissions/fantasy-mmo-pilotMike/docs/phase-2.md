@@ -48,7 +48,7 @@ Kept from that review, and already checked against the referee: bots discard `ST
 - [x] Visible-set size: p99 / max, split hotspot vs not, and near vs far
 - [x] Worst-observer datagrams and `STATE` records per tick. `state_max` and `dgram_max` are on the tick line with `nseg_max`, `slot_replace`, and `send_ms`
 - [x] Linux tick-thread evidence: `late_ms` against interest and pack. The clock is the tick thread. No `GCHeapCount` change in this window
-- [x] Read [egress-timeline-findings.md](egress-timeline-findings.md), [../PerformancePlan.md](../PerformancePlan.md), and the M6.5 ramp before any send-path code
+- [x] Read [egress-timeline-findings.md](egress-timeline-findings.md), [../PerformancePlan.md](../PerformancePlan.md) (active) / [PerformancePlan-v1.md](PerformancePlan-v1.md) (interest/pack history), and the M6.5 ramp before any send-path code
 
 Powersave governor, seed 42, `Features__LogTickTelemetry=true`, cliff `--start 8000 --step 500 --step-secs 60 --window 45 --half 500 --max 10000`. Log: `tmp/perf/laptop-ci/fantasy-pilotmike-hist-server.txt`. Percentiles are bucket ceilings. Maxes are exact. Figures are the median of the one-second lines while `late_ms` p99 was 0.
 
@@ -67,7 +67,7 @@ Settled 9,500 (pairs about 9.03e6, step p95 28, interest p99 16, pack p99 9, mai
 
 `ClockLoop` is the tick thread. Settled steps have late 0 while step stays under 30 ms. At 10,000, interest p99 is about 42 and pack about 16, step p95 about 56, and late p99 climbs past 1,300 (peak about 1,409). The step overruns its own deadline. Mailbox p99 stays about 20 ms. M6.5, already in `Plan.md`, was a different cliff: at 4,000, mailbox p99 55 ms and send p99 236 ms while interest p99 stayed about 13 ms. No `GCHeapCount` change.
 
-The bot on this ramp passed 9,500 and failed 10,000 (tick p95/p99 1,402/1,444, visibility 100%). That is the measurement pass, not a new score. The later interest fan-out scored 11,000 on the full ramp. `PerformancePlan.md` is the current number.
+The bot on this ramp passed 9,500 and failed 10,000 (tick p95/p99 1,402/1,444, visibility 100%). That is the measurement pass, not a new score. The later interest fan-out scored 11,000 on the full ramp. See `PerformancePlan.md` (active) and `PerformancePlan-v1.md` (historical scores).
 
 ### Dec 16 — official number, if the scripts stay green
 
