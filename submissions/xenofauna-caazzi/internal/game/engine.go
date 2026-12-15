@@ -274,6 +274,10 @@ type viewer struct {
 	// legacy single-list visibility order.
 	near []visEntry
 	far  [phases][]visEntry
+	// farBits marks the world slots currently present in far. It lets the rare
+	// new-visibility path check for a non-due far entry without scanning the
+	// buckets, while the hot path still stamps only the due bucket.
+	farBits []uint64
 	// ord is the next order key to hand out for far entries. Keys increase
 	// monotonically; a tick's new entries get a contiguous block above older
 	// entries, with earlier scanned entries getting larger keys.
@@ -902,10 +906,46 @@ func (v *viewer) takeFar(slot int32, id uint32) (visEntry, bool) {
 			last := len(b) - 1
 			b[i] = b[last]
 			v.far[phaseOf(id)] = b[:last]
+			v.clearFarBit(slot)
 			return e, true
 		}
 	}
 	return visEntry{}, false
+}
+
+// takeFarOther removes a far entry for slot from any non-due bucket. Only the
+// due bucket is stamped each tick, so a new-visibility path resolves a stale
+// non-due entry (slot reuse) or a same-id near transition here.
+func (v *viewer) takeFarOther(slot int32, due int) (visEntry, bool) {
+	for p := range v.far {
+		if p == due {
+			continue
+		}
+		b := v.far[p]
+		for i := range b {
+			if b[i].slotIndex() == slot {
+				e := b[i]
+				last := len(b) - 1
+				b[i] = b[last]
+				v.far[p] = b[:last]
+				v.clearFarBit(slot)
+				return e, true
+			}
+		}
+	}
+	return visEntry{}, false
+}
+
+func (v *viewer) farBit(slot int32) bool {
+	return v.farBits[slot>>6]&(1<<(uint(slot)&63)) != 0
+}
+
+func (v *viewer) setFarBit(slot int32) {
+	v.farBits[slot>>6] |= 1 << (uint(slot) & 63)
+}
+
+func (v *viewer) clearFarBit(slot int32) {
+	v.farBits[slot>>6] &^= 1 << (uint(slot) & 63)
 }
 
 // allocOrd reserves n consecutive order keys above every existing far entry.
@@ -1035,16 +1075,31 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	was := sc.gen << 24
 	wasNear := was | stampNear
 	keptBase := (sc.gen + 1) << 24
+	due := int(-tick & (phases - 1))
+	words := (e.slotHigh + 63) >> 6
+	if len(v.farBits) < words {
+		n := len(v.farBits) * 2
+		if n < words {
+			n = words
+		}
+		if n < 4 {
+			n = 4
+		}
+		bits := make([]uint64, n)
+		copy(bits, v.farBits)
+		v.farBits = bits
+	}
 	for i := range v.near {
 		old := v.near[i]
 		sc.stamp[old.slotIndex()] = wasNear | old.id
 	}
-	for p := range v.far {
-		bucket := v.far[p]
-		for i := range bucket {
-			old := bucket[i]
-			sc.stamp[old.slotIndex()] = was | old.id
-		}
+	// Only the due far bucket is scanned by the far pass this tick, so only it
+	// needs old-generation stamps. Non-due buckets are resolved by the farBits
+	// membership test plus one bucket lookup on the rare transition path,
+	// instead of stamping every far entry on every tick.
+	for i := range v.far[due] {
+		old := v.far[due][i]
+		sc.stamp[old.slotIndex()] = was | old.id
 	}
 	sc.nearNew = sc.nearNew[:0]
 	sc.farNew = sc.farNew[:0]
@@ -1054,7 +1109,6 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	vx, vy := p.X, p.Y
 	near2 := near * near
 	keep2 := aoiKeep * aoiKeep
-	due := int(-tick & (phases - 1))
 
 	// Near pass: every id within near is scanned every tick, all phases at
 	// once because each cell's phase ranges are contiguous.
@@ -1099,14 +1153,30 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 				v.takeFar(slot, id)
 			default:
 				if prev&stampGenMask == was && prev&stampNear == 0 {
-					// Slot reused over a far entry this pass.
+					// Slot reused over a due-bucket far entry this pass.
 					oldID := prev &^ (stampNear | stampGenMask)
 					if oe, ok := v.takeFar(slot, oldID); ok {
 						sc.farLeaves = append(sc.farLeaves, farLeave{id: oldID, ord: oe.ord})
 					}
 				}
-				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
-				sc.infoFrames++
+				known := false
+				if v.farBit(slot) {
+					if _, ok := v.takeFar(slot, id); ok {
+						// Far entry in a non-due bucket moved into near.
+						known = true
+					} else if oe, ok := v.takeFarOther(slot, due); ok {
+						// Slot reused over a non-due far entry.
+						if oe.id == id {
+							known = true
+						} else {
+							sc.farLeaves = append(sc.farLeaves, farLeave{id: oe.id, ord: oe.ord})
+						}
+					}
+				}
+				if !known {
+					sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
+					sc.infoFrames++
+				}
 			}
 			sc.stamp[slot] = keptBase | id
 			sc.nearNew = append(sc.nearNew, makeVisEntry(slot, id, true))
@@ -1178,8 +1248,20 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 								sc.farLeaves = append(sc.farLeaves, farLeave{id: oldID, ord: oe.ord})
 							}
 						}
-						sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
-						sc.infoFrames++
+						known := false
+						if v.farBit(slot) {
+							if oe, ok := v.takeFarOther(slot, due); ok {
+								if oe.id == id {
+									known = true
+								} else {
+									sc.farLeaves = append(sc.farLeaves, farLeave{id: oe.id, ord: oe.ord})
+								}
+							}
+						}
+						if !known {
+							sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
+							sc.infoFrames++
+						}
 					}
 					sc.stamp[slot] = keptBase | id
 					sc.farNew = append(sc.farNew, makeVisEntry(slot, id, false))
@@ -1201,6 +1283,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		if sc.stamp[old.slotIndex()] == keptBase|old.id {
 			continue
 		}
+		v.clearFarBit(old.slotIndex())
 		sc.farLeaves = append(sc.farLeaves, farLeave{id: old.id, ord: old.ord})
 	}
 	// Leave the due bucket empty until the rebuilt farNew bucket is installed,
@@ -1244,11 +1327,13 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		c.ord = carryBase + uint32(len(sc.carries)-1-i)
 		p := int(phaseOf(c.id))
 		v.far[p] = append(v.far[p], *c)
+		v.setFarBit(c.slotIndex())
 	}
 	farBase := base + uint32(len(sc.carries))
 	for i := range sc.farNew {
 		f := &sc.farNew[i]
 		f.ord = farBase + uint32(len(sc.farNew)-1-i)
+		v.setFarBit(f.slotIndex())
 	}
 	v.far[due] = append(v.far[due][:0], sc.farNew...)
 
