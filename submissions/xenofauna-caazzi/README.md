@@ -37,9 +37,10 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
   has one reader and one writer, so nothing is shared across sockets.
 - Each socket has a 4 MiB receive buffer and a 1 MiB send buffer,
   `IP_MTU_DISCOVER=IP_PMTUDISC_DO` (every datagram stays under 1,400 bytes)
-  and a 2,048-datagram writer queue. On overflow the queue evicts the oldest
-  STATE-only datagram first, then the oldest without `TICK_END`, preserving
-  FIFO order for survivors instead of blocking the tick.
+  and a 2,048-datagram fixed-node writer queue. On overflow the queue evicts
+  the oldest STATE-only datagram first, then the oldest without `TICK_END`,
+  in O(1) time without touching survivors, preserving FIFO order instead of
+  blocking the tick.
 - The writer drains its queue with `sendmmsg` in batches of 64;
   `XF_SEND_BATCH=0` falls back to one `sendto` per datagram. The reader drains
   up to 64 datagrams per `recvmmsg` call with the same fallback.

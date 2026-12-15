@@ -1137,3 +1137,82 @@ is only `submissions/xenofauna-caazzi/`, including the additive
 `World.ForEachSlot` and its test; `CONTRACT.md`, `internal/proto`, `data`,
 `web` and workflows are untouched. Stage C is green locally; pushing and
 requesting the official 8k probe wait for explicit user approval.
+
+## 2026-12-15: Official benchmark result and Stage D writer queue fix
+
+### Official benchmark run 49536957699
+
+The official benchmark ran on head `6473eb8` (AWS `c6in.2xlarge` server,
+`c6in.8xlarge` load generator, `HOTSPOT_SEED 319223323`; hold order 10,000
+fail, 9,000 fail, 8,000 pass; ramp best step 10,000; conformance PASS).
+
+- 8,000 hold PASS: bot p50 5 / p95 19 / p99 24 ms, input p95 63 ms,
+  visibility 99.998%, 29,298 bytes/player/s tie-break. Server 20.032 Hz mean,
+  0 slow/missed/catch-up/resyncs, 2,093 evictions (all STATE drops), 0
+  send/input drops or would-block, CPU mean 3.49 / max 5.23 cores, hold heap
+  246-744 MB, 15 hold-window GC cycles with 341 us max pause, backlog max
+  1.02 MB, oldest 137 ms, 0 resends/timeouts. Official score 8,000 players.
+- 9,000 hold FAIL: bot p50 6 / p95 136 / p99 637 ms, input p95 81 ms,
+  visibility 99.974%, failures `tick p95 136ms`, `tick p99 637ms`. Server
+  19.951 Hz mean, 290 slow ticks, 0 missed/catch-up/resyncs, 26,123
+  evictions (all STATE drops), 0 send/input drops or would-block, CPU mean
+  4.11 / max 6.58 cores, hold heap 352-849 MB, 15 hold-window GC cycles with
+  386 us max pause, backlog max 2.00 MB, oldest 136 ms, 0 resends/timeouts,
+  start-lag raw max 716 ms. Bursts at roughly t+60, 120, 200, 260 s hold all
+  had 1,494-5,831 queue evictions and 12-137 slow ticks per 10 s window;
+  clean windows had 0. All 26,123 evictions were STATE-only drops.
+- 10,000 hold FAIL: bot p95/p99 2,001 ms, missed ticks 3.96%, visibility
+  99.963%. Server 18.933 Hz mean, 1,019 slow, 86 missed, 240 catch-up, 12
+  resyncs, 48,267 evictions (all STATE drops), 35,457 reliable resends,
+  backlog max 5.89 MB, oldest 1,349 ms, start-lag raw max 998 ms.
+
+The 9,000-player hold tail was not GC-driven: GC pauses were at most 386 us and 8k passed
+with the same heap-growth shape. The periodic bursts matched writer-queue
+saturation, and every overflow ran the old `sendOut` channel drain and
+re-enqueue of all 2,048 entries under `outMu`/`sendMu`. A local replica of
+that path cost 330.7 us per eviction on this host, so burst windows spent
+20-50 ms in `EndTick` and stalled tick scheduling.
+
+### Stage D: O(1) writer queue eviction
+
+Commit `66c7c4e` `perf(net): evict writer queue entries in O(1)`.
+
+- `internal/net/outqueue.go` replaces the channel with a fixed-capacity
+  intrusive doubly-linked FIFO queue: O(1) push, pop and priority eviction
+  via separate STATE-only and no-TICK_END candidate lists, an intrusive free
+  list, FIFO preservation for survivors, and the same pooled victim release
+  semantics. The writer blocks on a buffered notify channel with context
+  cancellation and pops batches under one lock.
+- Tests were updated to the queue API; `TestOutQueueRandomizedMatchesModel`
+  compares 40,000 random push/pop/evict operations against a slice model, and
+  `BenchmarkOutQueueEvictFull` measures the full-queue overflow path.
+
+Evidence:
+
+- Full-queue eviction benchmark (`go test ./internal/net -run '^$' -bench
+  BenchmarkOutQueueEvictFull -benchtime=20000x -benchmem`): 96.42 ns/op,
+  0 B/op, 0 allocs/op (old channel drain/rebuild replica: 330.7 us/eviction).
+- Final-tree `make check`: PASS (gofmt, build, vet, unit tests, race tests,
+  11/11 JS tests).
+- 200-bot conformance: `CONFORMANT`, 24/24 rows PASS, 200/200 players,
+  jitter p50 2 / p95 7 / p99 12 ms, input p95 53 ms, visibility 100%
+  (603,115 checks), 0 missed ticks/drops/protocol violations, USE odds PASS.
+- 120 s 1k hold: bot `PASS`, score 1000, p50 5 / p95 11 / p99 18 ms, input
+  p95 57 / p99 61 ms, visibility 100%, 0 missed/drops/failures, 4,587
+  bytes/player/s tie-break. Server 84 windows, 0 slow/missed/catch-up/
+  resyncs, queue high-water max 114, 0 evictions/state drops/send drops/
+  would-block/resends/timeouts, CPU mean 0.35 / max 0.48 cores, GC 12 cycles
+  max pause 1.199 ms, heap 20.53 MB at end, backlog max 460 B, oldest 100 ms.
+- 20-minute 1k soak: bot `PASS`, score 1000, p50 5 / p95 16 / p99 33 ms,
+  input p95 58 / p99 65 ms, visibility 100%, 0 missed/drops/failures, 5,039
+  bytes/player/s. Server 624 windows, 19.9975 Hz mean, queue high-water max
+  146, 0 evictions/state drops/send drops/would-block/resends/timeouts, CPU
+  mean 0.379 / max 0.59 cores, GC 44 cycles max pause 2.498 ms, heap
+  11.35-37.01 MB (34.51 MB last), backlog max 494 B, oldest 114 ms. Four
+  slow ticks and five missed ticks appeared in isolated local host-stall
+  windows (max 250 ms bucket) with zero queue errors; the bot itself saw 0
+  missed ticks.
+
+Stage D is green locally; the next official benchmark request uses this
+head. Frozen-path audit: commits since `6473eb8` touch only
+`submissions/xenofauna-caazzi/`.
