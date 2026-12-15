@@ -126,6 +126,12 @@ type Engine struct {
 	cellStart  []uint16
 	cellCursor []uint16
 
+	// unrelCapNeed is the per-worker unreliable buffer capacity needed for the
+	// current player count: one full chunk per statePerMsg records plus room
+	// for species frames and TICK_END. sendView grows a worker scratch to it
+	// once, so chunk rollover inside the hot loops never checks capacity.
+	unrelCapNeed int
+
 	// occ marks non-empty (row, phase, column) cells for the far scan.
 	occ []uint64
 
@@ -697,6 +703,15 @@ func (e *Engine) maybeCompactViewers() {
 // exact within-cell record order.
 func (e *Engine) buildSnapshot() {
 	n := e.world.Len()
+	chunks := (n + statePerMsg - 1) / statePerMsg
+	if chunks < 1 {
+		chunks = 1
+	}
+	need := chunks * (9 + statePerMsg*proto.StateRecord)
+	need += len(e.creatures)*speciesRecord + (len(e.creatures)/speciesPerFrame+1)*9 + 128
+	if need > e.unrelCapNeed {
+		e.unrelCapNeed = need
+	}
 	if cap(e.raw) < n {
 		e.raw = make([]snapPlayer, n)
 	} else {
@@ -948,6 +963,9 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 
 	sc.relBuf = sc.relBuf[:0]
 	sc.unrelBuf = sc.unrelBuf[:0]
+	if cap(sc.unrelBuf) < e.unrelCapNeed {
+		sc.unrelBuf = make([]byte, 0, e.unrelCapNeed)
+	}
 	sc.chunkN = 0
 	sc.startChunk()
 	sc.leaveIDs = sc.leaveIDs[:0]
@@ -1093,7 +1111,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			sc.stamp[slot] = keptBase | id
 			sc.nearNew = append(sc.nearNew, makeVisEntry(slot, id, true))
 			if sc.chunkN == statePerMsg {
-				e.rollChunk(sc, tick)
+				sc.rollChunk(tick)
 			}
 			sc.writeRecord(&sp.rec)
 		}
@@ -1166,7 +1184,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 					sc.stamp[slot] = keptBase | id
 					sc.farNew = append(sc.farNew, makeVisEntry(slot, id, false))
 					if sc.chunkN == statePerMsg {
-						e.rollChunk(sc, tick)
+						sc.rollChunk(tick)
 					}
 					sc.writeRecord(&sp.rec)
 				}
@@ -1302,11 +1320,28 @@ func (sc *viewScratch) writeRecord(rec *[proto.StateRecord]byte) {
 	sc.stateRecords++
 }
 
-// rollChunk closes the full chunk and reserves the next one. It runs once per
-// statePerMsg records, keeping the call out of the per-record fast path.
-func (e *Engine) rollChunk(sc *viewScratch, tick uint32) {
-	e.flushChunk(sc, tick)
-	sc.startChunk()
+// rollChunk closes a full chunk and reserves the next one. It runs once per
+// statePerMsg records, keeping the call out of the per-record fast path. Full
+// chunks always have the same length and record count, so only the tick field
+// varies. sendView pre-grows unrelBuf to unrelCapNeed, so the next chunk is
+// already in capacity and no growth check is needed here.
+func (sc *viewScratch) rollChunk(tick uint32) {
+	at := sc.chunkAt
+	buf := sc.unrelBuf
+	fullLen := uint16(9 + statePerMsg*proto.StateRecord - 2)
+	head := uint64(fullLen) | uint64(proto.SState)<<16 | uint64(tick)<<24 | uint64(statePerMsg)<<56
+	binary.LittleEndian.PutUint64(buf[at:], head)
+	buf[at+8] = 0
+	sc.chunkN = 0
+	sc.stateFrames++
+
+	next := at + 9 + statePerMsg*proto.StateRecord
+	need := next + 9 + statePerMsg*proto.StateRecord
+	buf = buf[:need]
+	buf[next+2] = proto.SState
+	sc.unrelBuf = buf
+	sc.chunkAt = next
+	sc.recPos = next + 9
 }
 
 func (e *Engine) flushChunk(sc *viewScratch, tick uint32) {
