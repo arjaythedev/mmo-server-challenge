@@ -127,7 +127,7 @@ The gate passes. First fail moved 13 000 → 15 000, which is 2 000 past t
 2. Count: with telemetry on, how much of interest wall at settled 12 000 is stamp / visible rebuild vs cell scan vs `FillBands` (reuse v1 shape-trace conclusions; do not re-open closed reads).
 3. Prototype **only** if paper says wire-identical LEAVE/STATE cadence is possible. Gate: fixture set green, then one 8-core cliff.
 
-**Pass / fail:** a prototype that keeps visibility 100% and improves settled interest p99 at pairs ~1.2e7–1.3e7 without regressing 12 000. The paper below opens that gate for one skip only. This session does not prototype it.
+**Pass / fail:** a prototype that keeps visibility 100% and improves settled interest p99 at pairs ~1.2e7–1.3e7 without regressing 12 000. The paper below opens that gate for one skip only. That prototype is on `ref/fillbands-stripe-reuse` (`817bc02`) and is not on this branch. A telemetry-on cliff from 12 000 scored 15 000 (16 000 FAIL, half 15 500 FAIL). 12 000–14 000 passed, visibility 100%. Settled interest p99 stayed 18 against the previous atrium cliff's 19. `stripe_reuse` median was 371 in the 1.2e7–1.3e7 band: quiet viewers, not the crowded disc. The interest gate failed. Do not merge that branch. Do not tune the skip again.
 
 ### Track B paper (2026-12-15)
 
@@ -229,10 +229,11 @@ Publish with `~/.dotnet` (or `/usr/share/dotnet` where that host pins SDK 11) fi
 ## Session order
 
 1. **Track A confirm.** Done 2026-12-15. Telemetry-off full ramp scored **14 000** (first fail 15 000, half 14 500 FAIL). Gate passed. `terrain.txt` and Q6 are the atrium map. Q7 stays uniform. ADR-012 is not adopted.
-2. **Track B paper.** Done 2026-12-15. The leader survey is the viewer stripe. Wire-identical `LEAVE` / `STATE` cadence holds for one later lever: skip `FillBands` when the stripe scan finds no `INFO` / `LEAVE` and a 5-deep position ring proves no member crossed 81.5 or 123.5. Delayed `LEAVE`, a target-id residue, a deleted visible list, and an in-flight stripe skip fail `F-SnapshotOmit`, keep-155, or `LEAVE`. The lever is not adopted.
-3. **Track C** stays closed. The debug 17 000 fail was interest, then late. The confirm ramp has no tick stats. GSO only if a later telemetry cliff shows mailbox p99 past ~50 ms while step is inside budget.
-4. Update this file with numbers. Update `Plan.md` in the same change when Q6/Q7/Q2 decisions move.
-5. Official submission / fun-round choice is separate: mid-pack “Most Players” vs polish for “Best MMO.”
+2. **Track B paper and the `FillBands` skip.** Done 2026-12-15. The skip was measured on `ref/fillbands-stripe-reuse` and is not on this branch. Interest p99 did not move. Do not retune it.
+3. **ADR-012.** Next lever. One telemetry-off 8-core full ramp of low-discrepancy spawn outside ~525 units of every atrium center. Update `Plan.md` Q7 in that same change only if first-fail moves by ≥1 000 and 14 000 still passes. Otherwise leave Q7 uniform and revert the spawn change.
+4. **Track C** stays closed. The debug 17 000 fail was interest, then late. The confirm ramp has no tick stats. GSO only if a later telemetry cliff shows mailbox p99 past ~50 ms while step is inside budget.
+5. Update this file with numbers. Update `Plan.md` in the same change when Q6/Q7/Q2 decisions move.
+6. Official submission / fun-round choice is separate: mid-pack “Most Players” vs polish for “Best MMO.”
 
 ## New-chat prompt
 
@@ -264,24 +265,27 @@ tmp/perf/atrium-full-bot.txt. Server log: tmp/perf/atrium-full-server.txt.
 publish/terrain.txt stays stale until the next ./build.sh. A local server
 must set TERRAIN to the committed terrain.txt.
 
-Track B paper is in this file (2026-12-15). The leader survey is the
-viewer stripe `(tick & 3) == (playerId & 3)`. A 5-deep ring is margin on
-the 3-hop band proof, not a longer survey. Wire-identical LEAVE/STATE
-cadence holds for one lever only: on a stripe with no INFO, no LEAVE,
-nobody closing, and no band crossing at 81.5 or 123.5, reuse Visible
-and skip FillBands. STATE still copies that list. Near STATE still
-emits every tick, including while a batch is held. Far STATE off-stripe
-stays the FarOwed repay. Same-tick LEAVE past 155 and on close stays.
-Do not adopt that lever in the paper.
+The FillBands skip was measured and is not in this tree. It is commit
+817bc02 on ref/fillbands-stripe-reuse. Telemetry-on cliff from 12 000
+scored 15 000 (tie-break 82 288). 16 000 failed (tick p95/p99 749/999,
+input p95 111, missed 2.10%, vis 100%). Half 15 500 failed (2001/2001).
+12 000–14 000 passed, vis 100%. Logs: tmp/perf/cliff-reuse-bot.txt and
+tmp/perf/cliff-reuse-server.txt. ticklog median at pairs 1.2e7–1.3e7,
+late ≤1, slot 0 (n=24): interest p99 18, step p99 32, mailbox p99 15.
+stripe_reuse median 371. The previous atrium cliff's interest p99 was
+19. Do not merge that branch. Do not tune the skip. Do not delay LEAVE,
+move the residue onto the target id, delete the per-session list, or
+skip the stripe while a batch is held.
 
-Next session: that one lever, or stop. Fixtures first (F-SnapshotOmit,
-F-FarSkip, F-Leave, F-LeaveSplit, F-Info, FarOwed repay), then one
-8-core telemetry-on cliff. Do not run a full ramp in that session.
-Do not open Track C or D. Do not adopt ADR-012. Do not retry closed v1
-levers. Do not delay LEAVE to the next stripe, move the residue onto
-the target id, delete the per-session list, or skip the stripe while a
-batch is held. Keep SIMD scanner, stripe bands, join slack, stamp
-generation, quiet edge, burst reserve.
+Next lever: ADR-012, and nothing else. Low-discrepancy spawn that
+rejects points inside ~525 units of every atrium center. Layer 0 stays
+the legal set. Fixtures first. Then one telemetry-off 8-core full ramp,
+start 1 000, seed 42, same pin as the 14 000 lock. Update Plan.md Q7
+in that change only if first-fail moves by at least 1 000 and 14 000
+still passes. If 14 000 fails, revert the spawn and leave Q7 uniform.
+Do not open Track C or D. Do not retry closed v1 levers. Keep the SIMD
+scanner, stripe bands, join slack, stamp generation, quiet edge, and
+burst reserve.
 One lever per experiment. Prefer 8-core pin for scoring-shaped runs.
 Revert a lever that makes 14 000 fail.
 ```
