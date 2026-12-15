@@ -407,6 +407,34 @@ Mailbox p99 was 13 and send p99 was 19. The 12 000 climb (`--pairs-min 1.9e7 -
 
 Eight dedicated cores make the short cliff tighter than the shared 16-wide laptop. Fantasy scores 10 500 and fails 11 000 on tick p99 170, while that settled band stays inside the budget (interest p99 22, pack p99 6). The join-slack cliff scored 11 500 and first failed at 12 000 (227/329). Tidepool on this same pin passes 12 000 at tick p95/p99 46/53, ahead of Fantasy from 11 000 up, and still at the top of a cliff that ends before its 16 500 full-ramp score.
 
+## 8-core cliff, current tree
+
+Measurement only. Source was not changed. The published binary is the burst-reserve tree (stamp generation, quiet edge, join slack). Same pin as the section above: server `taskset -c 0-7` (`Cpus_allowed_list: 0-7`), bot `taskset -c 8-15 --threads 8`, powersave, nofile 524 288, seed 42, telemetry on, start 10 000, step 500, 60 s steps, window 45, half 500, max 12 000. Artifacts: `tmp/perf/laptop-ci/fantasy-pilotmike-cpu8now-*`. The bot log says `tide-bot: 8 shards`. Bot wall 300 s. Tidepool was not re-run; the recorded `tidepool-cpu8` line is the comparison.
+
+**11 500**, tie-break 101 575 bytes/player/s. **10 000 PASS** (35/43), **10 500 PASS** (26/33), **11 000 PASS** (22/30, input p95 85, visibility 100%), **11 500 PASS** (17/24, input p95 86, visibility 100%), **12 000 FAIL** (327/423, input p95 106, visibility 100%). No half-step was printed. The earlier pin on this box scored 10 500 and failed 11 000 at 37/170.
+
+| | Earlier Fantasy | Current Fantasy | Recorded Tidepool |
+|---|---:|---:|---:|
+| Score | **10 500** | **11 500** | **12 000** |
+| First fail | 11 000 (37/170) | 12 000 (327/423) | none (12 000 passed) |
+| 10 000 tick p95/p99 | 36/48 | 35/43 | 33/39 |
+| 10 500 tick p95/p99 | 24/32 | 26/33 | 40/46 |
+| 11 000 tick p95/p99 | 37/170 | **22/30** | 48/56 |
+| 11 500 tick p95/p99 | did not run | **17/24** | 43/52 |
+| 12 000 tick p95/p99 | did not run | 327/423 | **46/53** |
+
+Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.22e7–1.32e7 (n=51), against that earlier pin:
+
+| | Earlier 8-core | Current 8-core |
+|---|---:|---:|
+| step p50 / p99 | 24 / 33 | 22 / 33 |
+| interest wall p99 | 22 | 21 |
+| pack p99 | 6 | 7 |
+| held CPU p50 / p99 | 36 / 59 | **20 / 61** |
+| far CPU p50 / p99 | 53 / 83 | 54 / 95 |
+
+Mailbox p99 was 16 and send p99 was 22. On the 12 000 climb the first late line was pairs 2.10e7, step 26/61, interest 41, pack 12, held 22/76, far 58/135, late 177, `slot_replace` 0. The next was pairs 2.06e7, interest 42, pack 12, late 337. This cliff stops at 12 000, so it does not move the 16-wide full-ramp score. Tidepool's recorded 12 000 pass is still one step ahead. 11 500 on this pin is inside the budget (tick p99 24) while Tidepool's 11 500 was 52.
+
 ## Stamp clear removed (kept)
 
 The per-observer stamp zero was redundant. Each observer on a worker takes `gen` and `gen + 1`, and the next observer takes `gen + 2`, so a stale mark cannot match. The array is zeroed only when the generation would pass `int.MaxValue - 2`. The touched list existed to walk those zeros, so it is gone. Membership writes stay. `Plan.md` ADR-009 records this. The SIMD scanner, the once-per-tick STATE encode, the one-store stripe bands, and the join slack stay.
@@ -518,7 +546,41 @@ Settled seconds, late p99 ≤ 1, `slot_replace` 0, pairs 1.7e7–1.9e7 (n=58), a
 
 The steady pipe did not move. State/pairs stayed 0.36. `gc_pause_ms` stayed 0. While the crowd was still connecting, alloc sat around 20–40 MB/s, which is the 1 MB budget. The join still allocated. The first fat second was pairs 1.92e7, step 21/53, interest 28, pack 19, reliable 124 MB, alloc 301 MB, gc 8, late 35, `slot_replace` 0. Late peaked at 140 and returned to 0 after 29 seconds (step 22/31, interest 18, pack 6). The next fat second was pairs 2.32e7, alloc 118 MB, reliable 165 MB, interest 37, pack 24, late 225, then 392. Late peaked at 427 and returned to 0 after 33 seconds. Those windows still passed. The reserve did not remove the 301 MB second. It did leave enough slack that those two seconds recovered inside the step.
 
-On the 14 000 climb the server was already settled: pairs 1.86e7–1.95e7, late 0, step 21/28, interest 14–16, pack 6, alloc 6–19 MB (n=31 in the 1.80e7–1.96e7 late-0 band: interest 15, pack 6, cell 26, held 32/104, far 83/118, alloc 0.8 MB). The next second was pairs 1.98e7, step 22/55, interest 34, pack 16, reliable 62 MB, alloc 4 MB, gc 0, late 76, `slot_replace` 0. Late then stuck (184, 298, 388, and on to the 2001 bot window). Mailbox p99 was 41 on that first late second, under a tick, and only later touched 60 while late was already climbing. This miss is interest and pack leaving the budget with the tick thread still near 22 ms p50. It is not an allocation spike. Do not sample it in Rider for this lever: the profiler moves the cliff, and the counters already name the miss. Do not revert the reserve on that 14 000. Do not add another pre-warm to chase it.
+On the 14 000 climb the server was already settled: pairs 1.86e7–1.95e7, late 0, step 21/28, interest 14–16, pack 6, alloc 6–19 MB (n=31 in the 1.80e7–1.96e7 late-0 band: interest 15, pack 6, cell 26, held 32/104, far 83/118, alloc 0.8 MB). The next second was pairs 1.98e7, step 22/55, interest 34, pack 16, reliable 62 MB, alloc 4 MB, gc 0, late 76, `slot_replace` 0. Late then stuck (184, 298, 388, and on to the 2001 bot window). Mailbox p99 was 41 on that first late second, under a tick, and only later touched 60 while late was already climbing. This miss is interest and pack leaving the budget with the tick thread still near 22 ms p50. It is not an allocation spike. Do not sample the 2001 ms collapse for this lever: the profiler moves the cliff, and the counters already name the miss. Do not revert the reserve on that 14 000. Do not add another pre-warm to chase it.
+
+## Shape trace
+
+A Running-only shape capture, not a score. Workers show up as `DisplayClass68_0` `b__0` / `b__1`. `FillBands` is the old `PartitionBands`. The AVX2 kernel is inlined into `BuildNearBanded`, so a missing `InsideMask` frame means that own time. Timeline **65816 ms**. Settled snapshot **32000–35000** (wall 3000 ms): late 0, step about 8–10/16–19/18–21, pairs about 5.1–6.6e6. Spike snapshot **47388–48704** (wall 1316 ms, bucket 36): first Running jump 1042%→1812%, log s≈124–125, late 22→28, interest 24→29, pairs about 1.58e7. SnapPack worker Running denom: settled **4220 ms** (2974+1247), spike **6508 ms** (5208+1300). `World.Step` inclusive Running: settled 1001 ms, spike 1142 ms. Tick thread in the spike: Running 1162 ms, Waiting 155 ms, of which the `Parallel.ForWorker` join is 143 ms. GC wait in range is about 15 ms. Server `gc_pause_ms` at s=124 is 12. `sendmmsg` own in the spike is 1765 ms and is concurrent egress.
+
+Own time, settled then spike:
+
+| Symbol | Settled own | Spike own |
+|---|---:|---:|
+| `BuildNearBanded` | 1284 ms (30.4%) | 2037 ms (31.3%), excess about 1474 ms |
+| `MemmoveNative` under `FillBands` | 383 ms (9.1%) | 1585 ms (24.4%), excess about 1417 ms |
+| `MemmoveNative` under `BuildInterest` | 557 ms (13.2%) | 102 ms |
+| `CollectKeep` | 97 ms | 558 ms |
+| `ScanNear` (named residue) | 26 ms | 171 ms |
+| `EmitSnapshotDatagrams` | 505 ms (12.0%) | 625 ms (9.6%) |
+
+`FillBands` concatenates the four band buffers into the visible list. The stripe then copies that same id list into `StateIds` (`InterestView.BuildInterest`, the `CopyTo` immediately after `FillBands`). `BuildNearFull` was 0 in the settled window.
+
+The same drill on both windows names that `StateIds` copy. Settled it is **557.1 ms**, which is the 557 ms already in the table. In bucket 36 it is **102.2 ms**. One direct `MemmoveNative` under `BuildInterest`. The `FillBands` child is separate and is **1584.9 ms** there. `FillBands` itself owns 4.0 ms; `CollectKeep` as a direct child owns 557.6 ms, which is the 558 ms in the table. The second copy shrank while the concat grew. The concat is the id-move. Do not write the bands straight into the buffer pack already reads.
+
+Bucket 36, per SnapPack worker, 18 threads. The sums match the merged totals, so the merged rows were the whole copy.
+
+| | Busiest | Sum | Busiest / sum |
+|---|---:|---:|---:|
+| `BuildNearBanded` own | 179.5 ms | 2037.2 ms | 0.088 |
+| `MemmoveNative` under `FillBands` | 149.7 ms | 1585.0 ms | 0.094 |
+
+Neither symbol sits on one worker. A crowded stripe in one chunk of 64 is not this spike. The wall is the copy, and the workers already share it. Do not repartition the chunk of 64 to chase one stripe. `vis_max` was not taken. Do not take another timeline for these two reads. Do not sample `sendmmsg`, a GC stack, or the 2001 ms collapse for them.
+
+## Failed lever (reverted): count then place
+
+The stripe counted keep hits, then walked the same cells again and wrote each id once into the visible list. That removed the four-buffer concat. Pack still copied the id list. The wire layout was unchanged. Short cliff, powersave, telemetry on, published binary (`fantasy-pilotmike-place-*`). Start 12 000, step 500, max 14 000. Bot: **12 000 PASS** (tick p95/p99 41/51), **12 500 PASS** (27/35), **13 000 PASS** (19/39, input p95 89, visibility 100%), **13 500 FAIL** (788/906/920, input p95 131, visibility 100%, missed 0.59%). Score line **13 000**, tie-break 111 174 bytes/player/s. 14 000 did not run. The burst-reserve cliff on this same start passed 13 500 at 17/34. This does not earn `run-ramp.sh fantasy`.
+
+The second walk is the regression. The 1.7e7–1.9e7 band had no late-0 second (`--late-max 1` was n=0). The one second there with late p99 ≤ 20 and `slot_replace` 0 was interest 32, pack 15, cell 24, held 28/90, far **122/208**, against the burst reserve's settled late-0 band (interest 18, pack 6, cell 25, held 31/102, far 83/124). Far p50 moved 83 → 122. The 13 500 join was pairs 2.24e7, interest 42, pack 22, far 122/263, late 295, and late stuck. Do not retry a count-then-place second keep walk. The concat stays. Do not write the bands into the buffer pack reads.
 
 ## Next phase
 
@@ -526,9 +588,9 @@ The full-ramp score is **13 000**. A start-at-12 000 cliff with the burst re
 
 The 14 000 second on the full ramp is a join. Reliable bytes went 18 MB → 164 MB while STATE went 1773 MB → 2062 MB, and pack went 7 → 16. Interest p99 went 30 then 40, pack 16 then 24, step p50 stayed 22 while p99 went 58 then 72, and late went 7 then 275 and stuck. `slot_replace` stayed 0 until the step fell over. State/pairs was 0.43 then 0.55, not 1. The INFO-frame cache's start-at-12 000 cliff failed 13 500 the same way: first second pack 10 and late 0, next second pairs 2.42e7, interest 39, pack 23, late 259. The shared-body cliff's first fat second was already late 3 at pack 20 and alloc 256 MB, and the next was late 314. Both levers are reverted.
 
-Do not put `ForceFullHeldWalk` back on close. Do not put the per-observer stamp zero back. Do not put the session-row check back on the quiet edge. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, a FarOwed middle bulk repay copy, a second far-debt sample inside the near walk, a 3/2 datagram high-water slack, encoding `INFO` once per player, or a shared buffer across reliable chunks. Keep the burst reserve. The 14 000 miss allocated 4 MB with gc 0 while interest went 14 → 34 and pack 6 → 16. Do not pre-warm further for that second. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack. Do not switch to the reference every-tick 155 scan or per-id far turn unless `Plan.md` changes.
+Do not put `ForceFullHeldWalk` back on close. Do not put the per-observer stamp zero back. Do not put the session-row check back on the quiet edge. Do not put pack onto a session partitioner. Do not retry a per-id distance list, a keep-radius cell shell, an in-place visible list, a departed-id side list, another held-id scan of the middle band, a FarOwed middle bulk repay copy, a second far-debt sample inside the near walk, a 3/2 datagram high-water slack, encoding `INFO` once per player, a shared buffer across reliable chunks, or a count-then-place second keep walk. The place cliff scored **13 000** and failed 13 500 at 788/906. Far p50 on the dense second was 122 against the burst reserve's 83. Keep the burst reserve. The concat stays. The 14 000 miss allocated 4 MB with gc 0 while interest went 14 → 34 and pack 6 → 16. Do not pre-warm further for that second. Do not widen the generation match unless a ramp shows state/pairs near 1 while `slot_replace` is still 0. Do not replace the SIMD scanner until a full ramp says the cell scan grew back. Do not undo the one-store stripe bands. Do not undo the join slack. Do not switch to the reference every-tick 155 scan or per-id far turn unless `Plan.md` changes.
 
-One lever, then the short cliff (12 000 / 500 / max 14 000, telemetry on). Full `run-ramp.sh fantasy` only if that cliff's 14 000 passes. Revert if a full ramp's 13 000 fails. A start-at-12 000 cliff is a different hotspot minute than the full ramp.
+The two **Shape trace** reads are in. They close the double id-move and the crowded chunk. The spike's id-move is the `FillBands` concat (1585 ms, shared, busiest worker 0.094 of it). The `StateIds` copy is 102 ms. Full `run-ramp.sh fantasy` only if a short cliff's 14 000 passes. Revert if a full ramp's 13 000 fails. A start-at-12 000 cliff is a different hotspot minute than the full ramp.
 
 Stay away from these unless a new ramp contradicts the table above: `sendmmsg` batching, mailbox back-pressure, datagram pooling, `GCHeapCount`, and any change whose main cost is another write per visible id. The 3×3 cell-skip stays on the shelf until a ramp shows cell CPU overtaking held.
 
@@ -571,7 +633,30 @@ then 140) and recovered in 29 seconds, then 118 MB (late 225, peak 427)
 and recovered in 33 seconds. 13 000 and 13 500 still passed. The 14 000
 climb started settled (interest 15, pack 6, alloc under 1 MB) and the next
 second was alloc 4 MB, gc 0, interest 34, pack 16, late 76, and late stuck.
-Do not sample that second. Do not add another pre-warm for it.
+Do not sample the 2001 ms collapse. Do not add another pre-warm for it.
+
+A Running-only shape trace (65816 ms, not a score) already separates the
+first busy bucket from that collapse. Settled snapshot 32000–35000,
+pairs about 5.1–6.6e6, late 0. Spike snapshot 47388–48704 (bucket 36),
+pairs about 1.58e7, late 22→28, interest 24→29. Worker denom settled
+4220 ms, spike 6508 ms. BuildNearBanded own 1284→2037 ms (the inlined
+AVX2 kernel). MemmoveNative under FillBands 383→1585 ms (the four band
+buffers concatenated into the visible list). EmitSnapshotDatagrams own
+505→625 ms. Tick-thread wait is the Parallel.For join (143 ms of 155 ms).
+GC wait in the spike is about 15 ms. sendmmsg own 1765 ms is concurrent
+egress. The stripe then copies that visible id list into StateIds
+(InterestView.BuildInterest, the CopyTo after FillBands). The same drill
+on both windows: settled 557.1 ms, spike 102.2 ms. The FillBands child
+in the spike is 1584.9 ms and was excluded. The second copy shrank. The
+concat is the id-move. Do not write the bands straight into the buffer
+pack already reads.
+
+Per SnapPack worker in bucket 36, 18 threads, sums 2037.2 and 1585.0.
+BuildNearBanded busiest 179.5 / 2037.2 = 0.088. FillBands memmove
+busiest 149.7 / 1585.0 = 0.094. The wall is the copy, shared. Do not
+repartition the chunk of 64 to chase one stripe. vis_max was not taken.
+Do not re-open these two reads. Do not sample sendmmsg, a GC stack, or
+the 2001 ms collapse for them.
 
 A start-at-10 000 cliff scored 12 000. 10 000, 10 500, 11 000, 11 500,
 and 12 000 passed. 12 000 was bot tick p95/p99 22/30 (input p95 86, visibility
@@ -611,13 +696,23 @@ The first fat second was pairs 1.96e7, pack 20, reliable 158 MB, alloc
 256 MB, late 3. The next was pairs 2.38e7, interest 33, pack 27, alloc
 326 MB, late 314, and late stuck.
 
+An 8-core pin of the current tree scored 11 500, tie-break 101 575.
+10 000 passed at 35/43, 10 500 at 26/33, 11 000 at 22/30, 11 500 at 17/24.
+12 000 failed at 327/423 (input p95 106, visibility 100%). The earlier
+Fantasy pin on this box scored 10 500 and failed 11 000 at 37/170.
+Recorded Tidepool on the same pin still passes 12 000 at 46/53. That
+cliff stops at 12 000, so the 16-wide full-ramp score stays 13 000.
+
 Do not put the full held walk back on close. Do not put the per-observer
 stamp zero back. Do not put the session-row check back on the quiet edge.
 Do not partition pack below a port.
 Do not retry a per-id distance list, a keep-radius cell shell, another
 held-id scan of the middle band, a FarOwed middle bulk repay, a second
 far-debt sample inside the near walk, a 3/2 datagram high-water slack,
-encoding INFO once per player, or a shared buffer across reliable chunks.
+encoding INFO once per player, a shared buffer across reliable chunks,
+or a count-then-place second keep walk. That walk scored 13 000 and
+failed 13 500 at 788/906 (missed 0.59%). Far p50 on the dense second
+was 122 against the burst reserve's 83. The concat stays.
 The 13 500 join still copied ~135 MB of reliable bytes into cold bodies
 (alloc 197 MB, then 300 MB). The shared 32 KB slab failed that same
 start's 13 000 at 548/621. That drop is a real regression. The 3/2 slot
