@@ -208,7 +208,7 @@ type viewScratch struct {
 	speciesBuf []byte
 	extBuf     []byte
 	leaveIDs   []uint32
-	stamp      []uint64
+	stamp      []uint32
 	gen        uint32
 	nearNew    []visEntry
 	farNew     []visEntry
@@ -985,37 +985,38 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	// viewer or to a reused world slot.
 	if len(sc.stamp) < e.slotHigh {
 		if cap(sc.stamp) < e.slotHigh {
-			sc.stamp = make([]uint64, e.slotHigh)
+			sc.stamp = make([]uint32, e.slotHigh)
 		} else {
 			old := len(sc.stamp)
 			sc.stamp = sc.stamp[:e.slotHigh]
 			clear(sc.stamp[old:])
 		}
 	}
-	// Use 31 generation bits and reserve the top stamp bit for the old near
-	// flag, so the scans can distinguish near and far entries without a
-	// separate bitset lookup.
+	// Pack the stamp into 32 bits to keep the per-worker table small: 24 bits
+	// of id, 7 bits of generation and the top bit for the old near flag. The
+	// generation steps by two per viewer (previous and current pass), so it
+	// wraps after 64 viewers; the clear is cheap at 4 bytes per slot.
 	const (
-		stampNear    = uint64(1) << 63
-		stampGenMask = uint64(0x7fffffff) << 32
+		stampNear    = uint32(1) << 31
+		stampGenMask = uint32(0x7f) << 24
 	)
 	sc.gen += 2
-	if sc.gen >= 1<<31 {
+	if sc.gen >= 1<<7 {
 		clear(sc.stamp)
 		sc.gen = 2
 	}
-	was := uint64(sc.gen) << 32
+	was := sc.gen << 24
 	wasNear := was | stampNear
-	keptBase := uint64(sc.gen+1) << 32
+	keptBase := (sc.gen + 1) << 24
 	for i := range v.near {
 		old := v.near[i]
-		sc.stamp[old.slotIndex()] = wasNear | uint64(old.id)
+		sc.stamp[old.slotIndex()] = wasNear | old.id
 	}
 	for p := range v.far {
 		bucket := v.far[p]
 		for i := range bucket {
 			old := bucket[i]
-			sc.stamp[old.slotIndex()] = was | uint64(old.id)
+			sc.stamp[old.slotIndex()] = was | old.id
 		}
 	}
 	sc.nearNew = sc.nearNew[:0]
@@ -1062,17 +1063,16 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			id := sp.id
 			slot := sp.slot
 			prev := sc.stamp[slot]
-			id64 := uint64(id)
 			switch {
-			case prev == wasNear|id64:
+			case prev == wasNear|id:
 				// Already visible in near: the common case.
-			case prev == was|id64:
+			case prev == was|id:
 				// Far entry moved into near; remove it from its bucket.
 				v.takeFar(slot, id)
 			default:
 				if prev&stampGenMask == was && prev&stampNear == 0 {
 					// Slot reused over a far entry this pass.
-					oldID := uint32(prev)
+					oldID := prev &^ (stampNear | stampGenMask)
 					if oe, ok := v.takeFar(slot, oldID); ok {
 						sc.farLeaves = append(sc.farLeaves, farLeave{id: oldID, ord: oe.ord})
 					}
@@ -1080,7 +1080,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 				sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
 				sc.infoFrames++
 			}
-			sc.stamp[slot] = keptBase | id64
+			sc.stamp[slot] = keptBase | id
 			sc.nearNew = append(sc.nearNew, makeVisEntry(slot, id, true))
 			e.appendRecord(sc, tick, &sp.rec)
 		}
@@ -1135,14 +1135,13 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 					}
 					id := sp.id
 					slot := sp.slot
-					id64 := uint64(id)
 					prev := sc.stamp[slot]
-					if prev&^stampNear != was|id64 {
+					if prev&^stampNear != was|id {
 						if d2 > aoi*aoi {
 							continue
 						}
 						if prev&stampGenMask == was && prev&stampNear == 0 {
-							oldID := uint32(prev)
+							oldID := prev &^ (stampNear | stampGenMask)
 							if oe, ok := v.takeFar(slot, oldID); ok {
 								sc.farLeaves = append(sc.farLeaves, farLeave{id: oldID, ord: oe.ord})
 							}
@@ -1150,7 +1149,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 						sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
 						sc.infoFrames++
 					}
-					sc.stamp[slot] = keptBase | id64
+					sc.stamp[slot] = keptBase | id
 					sc.farNew = append(sc.farNew, makeVisEntry(slot, id, false))
 					e.appendRecord(sc, tick, &sp.rec)
 				}
@@ -1164,8 +1163,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	// whose removal already added it to farLeaves).
 	for i := range v.far[due] {
 		old := &v.far[due][i]
-		wantID := uint64(old.id)
-		if sc.stamp[old.slotIndex()] == keptBase|wantID {
+		if sc.stamp[old.slotIndex()] == keptBase|old.id {
 			continue
 		}
 		sc.farLeaves = append(sc.farLeaves, farLeave{id: old.id, ord: old.ord})
@@ -1178,12 +1176,11 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	// into their far phase bucket; departures keep their near-slice order.
 	for i := range v.near {
 		old := v.near[i]
-		wantID := uint64(old.id)
 		st := sc.stamp[old.slotIndex()]
-		if st == keptBase|wantID {
+		if st == keptBase|old.id {
 			continue
 		}
-		if st != wasNear|wantID {
+		if st != wasNear|old.id {
 			sc.leaveIDs = append(sc.leaveIDs, old.id)
 			continue
 		}

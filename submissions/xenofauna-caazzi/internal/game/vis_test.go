@@ -101,16 +101,16 @@ func TestVisGenerationWrap(t *testing.T) {
 	peerSlot := snapSlotFor(t, e, peerID)
 	sc := e.scratch[0]
 	if len(sc.stamp) < e.slotHigh {
-		sc.stamp = make([]uint64, e.slotHigh)
+		sc.stamp = make([]uint32, e.slotHigh)
 	}
-	sc.stamp[peerSlot] = uint64(2)<<32 | uint64(peerID)
-	sc.gen = 0x7FFFFFFE
+	sc.stamp[peerSlot] = 2<<24 | peerID
+	sc.gen = 126
 
 	e.sendAll(1, false, 0, 0, false, 0)
 	if sc.gen != 2 {
 		t.Fatalf("worker gen = %d after wrap, want 2", sc.gen)
 	}
-	wantStamp := uint64(3)<<32 | uint64(peerID)
+	wantStamp := uint32(3<<24) | peerID
 	if sc.stamp[peerSlot] != wantStamp {
 		t.Fatalf("peer stamp = %#x, want %#x", sc.stamp[peerSlot], wantStamp)
 	}
