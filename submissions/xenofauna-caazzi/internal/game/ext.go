@@ -16,14 +16,70 @@ const (
 	extScanReq = 0xA3 // SCAN request, client -> server
 	extCodex   = 0xA4 // codex snapshot, reliable
 	extBeacon  = 0xA5 // shared beacon, reliable
+	extFirst   = 0xA6 // first discoverers, reliable snapshot and broadcast
 )
 
 const (
-	extVersion      = 2
+	extVersion      = 3
 	speciesRecord   = 14
 	speciesPerFrame = 64
 	codexEntry      = 5
+	maxFirstName    = 16
 )
+
+// firstDiscovery is one variant's first global scanner. Names are cleaned
+// core callsigns, already capped at 16 bytes.
+type firstDiscovery struct {
+	kind    uint8
+	variant uint8
+	name    string
+}
+
+// appendFirst encodes 0xA6 FIRST: u8 count, then count records of
+// u8 kind, u8 variant, u8 name length and name bytes. Empty names and invalid
+// kinds are skipped, and at most the nine variants are encoded.
+func appendFirst(dst []byte, entries []firstDiscovery) []byte {
+	dst, at := proto.AppendFrame(dst, extFirst)
+	countAt := len(dst)
+	dst = append(dst, 0)
+	n := 0
+	for _, fd := range entries {
+		if fd.kind >= speciesKinds || fd.variant >= speciesVariants {
+			continue
+		}
+		name := fd.name
+		if len(name) > maxFirstName {
+			name = name[:maxFirstName]
+		}
+		if len(name) == 0 {
+			continue
+		}
+		dst = append(dst, fd.kind, fd.variant, byte(len(name)))
+		dst = append(dst, name...)
+		n++
+		if n == speciesKinds*speciesVariants {
+			break
+		}
+	}
+	dst[countAt] = byte(n)
+	return proto.EndFrame(dst, at)
+}
+
+// appendFirstSnapshot encodes every recorded first discoverer in kind then
+// variant order.
+func appendFirstSnapshot(dst []byte, finders *[speciesKinds][speciesVariants]string) []byte {
+	var entries [speciesKinds * speciesVariants]firstDiscovery
+	n := 0
+	for k := 0; k < speciesKinds; k++ {
+		for v := 0; v < speciesVariants; v++ {
+			if name := finders[k][v]; name != "" {
+				entries[n] = firstDiscovery{kind: uint8(k), variant: uint8(v), name: name}
+				n++
+			}
+		}
+	}
+	return appendFirst(dst, entries[:n])
+}
 
 // appendGameAck encodes 0xA0 GAME_ACK: version and flags, bit0 game active.
 func appendGameAck(dst []byte, flags uint8) []byte {

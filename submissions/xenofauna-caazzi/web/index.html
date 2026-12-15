@@ -21,12 +21,16 @@
         <span id="conn-text">linking to basin...</span>
       </div>
       <div id="objective" class="objective" hidden>
-        <span class="objective-kicker">directive</span>
-        <span class="objective-body">scan a lifeform</span>
+        <span id="objective-kicker" class="objective-kicker">directive 1/6</span>
+        <span id="objective-body" class="objective-body">scan a lifeform</span>
       </div>
       <div class="balance">
         <span class="label">research</span>
         <strong id="balance">0</strong>
+      </div>
+      <div class="mini-actions">
+        <button id="report-open" class="mini-button" type="button" aria-label="Open field report" disabled>report</button>
+        <button id="sound-toggle" class="mini-button" type="button" aria-pressed="true">sound on</button>
       </div>
     </section>
 
@@ -40,6 +44,7 @@
         <div class="beacon-bar" aria-hidden="true">
           <div id="beacon-fill" class="beacon-fill"></div>
         </div>
+        <span id="beacon-contrib" class="beacon-contrib">you +0</span>
       </section>
 
       <section class="panel hotspot">
@@ -112,6 +117,28 @@
     </div>
   </div>
 
+  <div id="report" class="report" hidden role="dialog" aria-modal="true" aria-label="Expedition field report">
+    <div class="report-cut">
+      <div class="report-shell panel">
+        <header class="report-head">
+          <div class="report-kicker">
+            <div class="eyebrow">expedition field report</div>
+            <span class="jp" lang="ja" aria-hidden="true">調査報告</span>
+          </div>
+          <h2>Singing Basin debrief</h2>
+          <p class="report-sub">A snapshot of your survey for the crew log.</p>
+        </header>
+        <canvas id="report-canvas" class="report-canvas" width="900" height="1200" aria-label="Field report card"></canvas>
+        <div class="report-actions">
+          <button id="report-download" type="button" class="report-button">save png</button>
+          <button id="report-copy" type="button" class="report-button">copy summary</button>
+          <button id="report-close" type="button" class="report-button">close</button>
+        </div>
+        <p class="report-hint"><span>Close</span> <kbd>R</kbd> <kbd>Esc</kbd></p>
+      </div>
+    </div>
+  </div>
+
   <div id="link-banner" class="link-banner" hidden>signal lost // relinking</div>
 
   <div id="overlay" class="overlay">
@@ -136,6 +163,8 @@
         <span><kbd>space</kbd> scan</span>
         <span><kbd>E</kbd> salvage</span>
         <span><kbd>C</kbd> codex</span>
+        <span><kbd>R</kbd> report</span>
+        <span><kbd>M</kbd> sound</span>
         <span><kbd>`</kbd> debug</span>
       </div>
       <div class="overlay-footer">XENOFAUNA // FIELD SURVEY</div>
@@ -150,6 +179,8 @@
       <span class="control"><b>scan</b><kbd>space</kbd></span>
       <span class="control"><b>salvage</b><kbd>E</kbd></span>
       <span class="control"><b>codex</b><kbd>C</kbd></span>
+      <span class="control"><b>report</b><kbd>R</kbd></span>
+      <span class="control"><b>sound</b><kbd>M</kbd></span>
       <span class="control"><b>debug</b><kbd>`</kbd></span>
     </div>
     <div class="panel sector">

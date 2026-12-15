@@ -1216,3 +1216,70 @@ Evidence:
 Stage D is green locally; the next official benchmark request uses this
 head. Frozen-path audit: commits since `6473eb8` touch only
 `submissions/xenofauna-caazzi/`.
+
+## 2026-12-15: Game-design pass (extension v3 and client polish)
+
+The official score stays on `6473eb8` and the server benchmark path is
+unchanged: every addition below is either browser-only or an extension frame
+sent only to game sessions after `GAME_HELLO`.
+
+### Extension v3: `0xA6 FIRST` first-discoverer attribution
+
+- `internal/game`: the first scan of a kind/variant records the scanner's
+  cleaned callsign (1-16 bytes), sets scan flag bit3 (`0x08`), and queues one
+  `0xA6 FIRST` broadcast for game viewers only. `0xA0 GAME_ACK` reports
+  version `3`. On the first tick after `GAME_HELLO` (including a repeated
+  hello) each game viewer gets one `0xA6` snapshot of all recorded first
+  discoverers, `count=0` when none exist. Broadcast payloads are encoded once
+  per tick and appended to each game viewer's reliable run. First finders
+  persist across disconnects with the rest of the global species state.
+- `web/ext.js`: `SERVER.FIRST` and `decodeFirst` validate count, kinds,
+  variants, name length (1-16), and exact payload length.
+- `EXTENSIONS.md` is now the v3 contract; `scripts/bridge-smoke.js` checks
+  `GAME_ACK` version 3 and `0xA6` frame shape; `README.md` describes v3.
+
+### Client polish
+
+- First-discoverer codex line (`first logged by <callsign>`), live `world
+  first` toast and scan badge for `flags & 8`.
+- Synthesized WebAudio cues with no assets or network: scan, no-target,
+  logged, studied, aurora, world first, beacon resonant, first contact,
+  salvage, high salvage, and reject. Context is created on a user gesture;
+  `M` or the HUD button toggles mute and persists `xenofauna.sound`.
+- Personal beacon contribution derived from scan flags (`+1` base, `+1`
+  hotspot, `+5` world first) and clamped to the observed charge gain, so a
+  saturated beacon never overstates credit. Shown as `you +N` under the beacon
+  bar with a pulse on gain. First scan of the run also marks the report ready.
+- Progressive six-step directive chain in the identity panel: scan a lifeform,
+  log 3 variants, study a variant (3 scans), scan inside the aurora hotspot,
+  charge the beacon to first contact, complete the codex.
+- Expedition field report (`R` or HUD button): local 900 x 1200 canvas card
+  with callsign, UTC timestamp, beacon percent/stage, personal contribution,
+  codex grid with first discoverers, and own first discoveries. Downloadable
+  as PNG (`save png`) or copied as text (`copy summary`); `R` or `Escape`
+  closes it, and movement pauses while open. `C` and `R` are mutually
+  exclusive overlays.
+- Controls updated in the HUD footer and overlay hints.
+
+### Verification
+
+- `make check` PASS: gofmt, build, vet, unit tests, race tests, 12/12 JS
+  tests including `decodeFirst` malformed/valid coverage.
+- Targeted Go tests PASS: `go test ./internal/game ./internal/net
+  ./internal/sim ./internal/proto -count=1`.
+- Browser path through the official bridge: `bridge-smoke.js` PASS with
+  `game ack version=3 flags=0x1`, `flags=0x9` scan card, codex/beacon/`0xA6`
+  frames, core `USE` RESULT, and no extension frames on the core-only socket.
+- Headless Chrome probe (1600x900, software raster) PASS with 0 console
+  messages and 0 errors: initial directive `1/6`, world-first scan produced
+  `world first` + `discovery` + `+6 charge`, contribution `you +6`, directive
+  advanced to `2/6`, mute toggle persisted, codex showed `first logged by`
+  self, field report canvas rendered non-blank (148,816 lit / 5,568 amber
+  pixels), `save png` downloaded a 711,670-byte PNG, `copy summary` produced
+  the full debrief text, and `Escape` closed the report. Probe artifacts live
+  under `/tmp/opencode/xf-probe` (not committed).
+- Local 200-bot conformance re-run after the pass: `CONFORMANT`, all 24
+  rows PASS, 200/200 players, tick jitter p50 3 / p95 9 / p99 14 ms, input
+  p95 52 / p99 56 ms, visibility 100% (676,309 checks), 0 missed ticks/drops
+  and 0 protocol violations across 481,183 moves and 3,607 uses; USE odds
+  PASS.

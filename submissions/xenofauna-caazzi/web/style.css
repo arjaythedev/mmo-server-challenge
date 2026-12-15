@@ -278,6 +278,38 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.mini-actions {
+  margin-top: 0.32rem;
+  display: flex;
+  gap: 0.3rem;
+  pointer-events: auto;
+}
+
+.mini-button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--black);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 8px;
+  line-height: 1.35;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.mini-button:hover:not(:disabled) { color: var(--amber); border-color: var(--line-strong); }
+.mini-button:focus-visible { outline: 1px solid var(--amber); outline-offset: 1px; }
+.mini-button:disabled { opacity: 0.4; cursor: default; }
+.mini-button.is-muted { color: var(--amber-dim); }
+.mini-button.is-ready { color: var(--amber); border-color: var(--line-strong); }
+
 .hotspot { min-width: 9.5rem; }
 
 .hotspot-row {
@@ -706,6 +738,26 @@ kbd {
   background: linear-gradient(90deg, var(--amber-dim), var(--amber));
 }
 
+.beacon-contrib {
+  display: block;
+  margin-top: 0.24rem;
+  font-family: var(--mono);
+  font-size: 8px;
+  line-height: 1.25;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.beacon-contrib.is-pop { animation: contrib-pop 0.55s ease-out; }
+
+@keyframes contrib-pop {
+  0% { color: var(--mint); transform: translateY(-1px); }
+  100% { color: var(--muted); transform: none; }
+}
+
 .scan-ready {
   position: fixed;
   left: 50%;
@@ -1030,6 +1082,18 @@ kbd {
   min-height: 1.7em;
 }
 
+.codex-finder {
+  margin-top: 0.12rem;
+  font-family: var(--mono);
+  font-size: 8px;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  color: var(--mint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Sticky so CLOSE stays reachable when the grid outgrows the shell. */
 .codex-hint {
   position: sticky;
@@ -1042,6 +1106,122 @@ kbd {
   text-align: center;
   font-family: var(--mono);
   font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ---------- Expedition field report ---------- */
+
+.report {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+  display: grid;
+  place-content: center;
+  padding: 1.2rem;
+  background: rgba(3, 2, 2, 0.94);
+}
+
+.report[hidden] { display: none; }
+
+.report-cut {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(30rem, calc(100vw - 2.4rem));
+  max-height: min(58rem, calc(100vh - 1.6rem));
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--black);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px),
+    calc(100% - 12px) 100%, 0 100%);
+}
+
+.report-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+  padding: 1rem 1.1rem 0.8rem;
+  border: 0;
+  box-shadow: none;
+  background: var(--panel);
+  pointer-events: auto;
+}
+
+.report-head {
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.report-kicker {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.report-head h2 {
+  margin: 0.5rem 0 0.22rem;
+  font-size: 1.08rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.report-sub {
+  margin: 0;
+  font-size: 0.65rem;
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.report-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 0.8rem;
+  border: 1px solid var(--line);
+  background: var(--void);
+}
+
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.8rem;
+}
+
+.report-button {
+  flex: 1 1 7rem;
+  padding: 0.42rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--black);
+  color: var(--amber);
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  line-height: 1.2;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.report-button:hover { border-color: var(--line-strong); color: var(--ink); }
+.report-button:focus-visible { outline: 1px solid var(--amber); outline-offset: 2px; }
+
+.report-hint {
+  margin: 0.65rem 0 0;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line);
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 9px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
@@ -1345,10 +1525,13 @@ body.contacted .callsign { color: var(--amber); }
   .hotspot-arrow,
   .beacon-fill,
   .beacon-stage,
+  .beacon-contrib,
   .codex-cell,
   .scan-card,
   .scan-card-frame,
   .scan-ready,
+  .mini-button,
+  .report-button,
   .touch-key,
   .touch-scan,
   .toast,
@@ -1356,5 +1539,9 @@ body.contacted .callsign { color: var(--amber); }
   .contact-flash,
   .link-banner {
     transition: none !important;
+  }
+
+  .beacon-contrib.is-pop {
+    animation: none !important;
   }
 }

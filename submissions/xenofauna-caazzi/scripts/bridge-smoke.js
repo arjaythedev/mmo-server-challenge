@@ -21,7 +21,7 @@ const ext = require(path.join(__dirname, '..', 'web', 'ext.js'));
 const url = process.env.BRIDGE || 'ws://127.0.0.1:8080/ws';
 const deadlineMs = Number(process.env.SMOKE_TIMEOUT_MS || 15000);
 
-const EXT = { GAME_ACK: 0xa0, SPECIES: 0xa1, SCAN: 0xa2, CODEX: 0xa4, BEACON: 0xa5 };
+const EXT = { GAME_ACK: 0xa0, SPECIES: 0xa1, SCAN: 0xa2, CODEX: 0xa4, BEACON: 0xa5, FIRST: 0xa6 };
 
 function fail(msg) {
   console.error(`FAIL: ${msg}`);
@@ -56,6 +56,7 @@ let state = {
   codexFrames: 0,
   beacon: null,
   beaconFrames: 0,
+  firstFrames: 0,
   scanTarget: null,
 };
 let moveSeq = 0;
@@ -157,6 +158,24 @@ function decodeExtension(op, payload) {
     state.beaconFrames += 1;
     return true;
   }
+  if (op === EXT.FIRST) {
+    if (payload.length < 1) return false;
+    const n = payload[0];
+    if (n > 9) return false;
+    let p = 1;
+    for (let i = 0; i < n; i++) {
+      if (p + 3 > payload.length) return false;
+      const kind = payload[p];
+      const variant = payload[p + 1];
+      const nameLen = payload[p + 2];
+      p += 3;
+      if (kind > 2 || variant > 2 || nameLen < 1 || nameLen > 16 || p + nameLen > payload.length) return false;
+      p += nameLen;
+    }
+    if (p !== payload.length) return false;
+    state.firstFrames += 1;
+    return true;
+  }
   return false;
 }
 
@@ -176,7 +195,7 @@ function handleFrame(op, payload) {
       state.x = msg.x;
       state.y = msg.y;
       console.log(`welcome id=${msg.id} tick=${msg.tick} x=${msg.x} y=${msg.y} name=${msg.name}`);
-      // v2 is opt-in: no game frames arrive until GAME_HELLO is sent.
+      // v3 is opt-in: no game frames arrive until GAME_HELLO is sent.
       send(ext.encodeGameHello());
       // A second connection gives the observer someone to see, so INFO and
       // STATE are exercised on the real bridge path.
@@ -226,7 +245,7 @@ function handleFrame(op, payload) {
       if (state.ticks.length === 6 && !state.useSent) {
         moveSeq += 1;
         send(proto.encodeMove(moveSeq, 0, 0));
-        // Core USE is separate from SCAN in v2 and must still return RESULT.
+        // Core USE is separate from SCAN in v3 and must still return RESULT.
         useSeq += 1;
         send(proto.encodeUse(useSeq));
         state.useSent = true;
@@ -273,7 +292,7 @@ function finish() {
   const who = state.welcome;
   if (!who) fail('no WELCOME');
   if (!state.gameAck) fail('no GAME_ACK for GAME_HELLO');
-  if (state.gameAck.version !== 2) fail(`GAME_ACK version ${state.gameAck.version}, want 2`);
+  if (state.gameAck.version !== 3) fail(`GAME_ACK version ${state.gameAck.version}, want 3`);
   if ((state.gameAck.flags & 1) === 0) fail('GAME_ACK did not report the game active');
   if (!state.hotspot) fail('no HOTSPOT');
   if (state.infos === 0) fail('no INFO frames (the second connection was never seen)');
@@ -290,6 +309,7 @@ function finish() {
   if (state.speciesFrames === 0) fail('no 0xA1 species frames');
   if (state.codexFrames === 0) fail('no 0xA4 codex frames');
   if (state.beaconFrames === 0) fail('no 0xA5 beacon frames');
+  if (state.firstFrames === 0) fail('no 0xA6 first-discoverer frames');
   const card = state.scanCards[0];
   if (!card) fail('no 0xA2 scan card after SCAN');
   if (card.seq !== scanSeq) fail(`scan card seq ${card.seq}, want ${scanSeq}`);

@@ -94,6 +94,8 @@ type Engine struct {
 	// shared beacon. Owned by the tick goroutine.
 	creatures       []creature
 	globalScanned   [speciesKinds][speciesVariants]bool
+	firstFinder     [speciesKinds][speciesVariants]string
+	firstEvents     []firstDiscovery
 	beacon          uint16
 	stage           uint8
 	beaconDirty     bool
@@ -142,6 +144,7 @@ type Engine struct {
 	sendHy           float32
 	sendBeacon       bool
 	sendBeaconFlags  uint8
+	sendFirst        []byte // 0xA6 broadcast for discoveries made this tick
 
 	// Single-threaded scratch for paths outside the send phase.
 	extBuf []byte
@@ -234,6 +237,7 @@ type viewer struct {
 	// Extension state for this viewer.
 	game          bool
 	needGameAck   bool
+	needFirst     bool
 	scanReadyTick uint32 // first tick a SCAN is accepted on
 	scan          [speciesKinds][speciesVariants]uint16
 	codexDirty    bool
@@ -558,6 +562,7 @@ func (e *Engine) gameHello(v *viewer) {
 		e.obs.SetGauge(obs.GaugeGameSessions, int64(e.gameSessions))
 	}
 	v.needGameAck = true
+	v.needFirst = true
 	v.needBeacon = true
 	v.codexDirty = true
 	v.fresh = true
@@ -728,6 +733,14 @@ func (e *Engine) sendAll(tick uint32, hotspotMoved bool, hx, hy float32, sendBea
 	if len(e.workerFns) != e.workers {
 		e.buildWorkerFns()
 	}
+	// Encode this tick's live first-discovery broadcast once; each game
+	// viewer's worker appends the same immutable bytes. The snapshot stays in
+	// firstFinder for later GAME_HELLO joins.
+	e.sendFirst = e.sendFirst[:0]
+	if len(e.firstEvents) > 0 {
+		e.sendFirst = appendFirst(e.sendFirst, e.firstEvents)
+		e.firstEvents = e.firstEvents[:0]
+	}
 	if e.workers <= 1 || len(e.viewers) < 2 {
 		sc := e.scratch[0]
 		for _, v := range e.viewerList {
@@ -846,6 +859,14 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			sc.relBuf = append(sc.relBuf, sc.extBuf...)
 			v.codexDirty = false
 			sc.codexFrames++
+		}
+		if v.needFirst {
+			sc.extBuf = appendFirstSnapshot(sc.extBuf[:0], &e.firstFinder)
+			sc.relBuf = append(sc.relBuf, sc.extBuf...)
+			v.needFirst = false
+		}
+		if len(e.sendFirst) > 0 {
+			sc.relBuf = append(sc.relBuf, e.sendFirst...)
 		}
 	}
 

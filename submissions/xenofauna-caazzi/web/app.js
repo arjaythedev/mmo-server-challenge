@@ -49,6 +49,7 @@
   const MOVE_EVERY_MS = 50;    // 20 Hz MOVE cadence
   const MAX_PENDING = 240;
   const CALLSIGN_KEY = 'xenofauna.callsign';
+  const SOUND_KEY = 'xenofauna.sound';
 
   const CREATURE_DELAY_MS = 125;   // render creatures 100 to 150 ms behind
   const CREATURE_EXPIRE_MS = 1000; // begin fading after 1 s without an update
@@ -128,6 +129,13 @@
     } catch (err) {
       /* private mode, keep the in-memory name */
     }
+  }
+
+  let audioMuted = false;
+  try {
+    audioMuted = localStorage.getItem(SOUND_KEY) === 'off';
+  } catch (err) {
+    audioMuted = false;
   }
 
   // ---- canvas and view ----------------------------------------------------
@@ -386,9 +394,17 @@
       codex.push({ kind: k, variant: v, scanned: false, studied: false, scans: 0 });
     }
   }
+  const firstFinders = new Array(9).fill('');
+  let firstSnapshotPending = false;
   let codexOpen = false;
+  let reportOpen = false;
   let codexCount = 0;
-  let objectiveShown = false;
+  let studiedCount = 0;
+  let myContribution = 0;
+  let myScans = 0;
+  let auroraScanned = false;
+  let objectiveText = '';
+  let objectiveStep = '';
   let codexDirty = true;
   let cells = []; // DOM codex cells, built once
 
@@ -443,8 +459,11 @@
     beaconPct: byId('beacon-pct'),
     beaconStage: byId('beacon-stage'),
     beaconFill: byId('beacon-fill'),
+    beaconContrib: byId('beacon-contrib'),
     codexCount: byId('codex-count'),
     objective: byId('objective'),
+    objectiveKicker: byId('objective-kicker'),
+    objectiveBody: byId('objective-body'),
     scanCard: byId('scan-card'),
     scanSpecies: byId('scan-species'),
     scanVariant: byId('scan-variant'),
@@ -454,6 +473,13 @@
     scanReadyLabel: byId('scan-ready-label'),
     codex: byId('codex'),
     codexGrid: byId('codex-grid'),
+    report: byId('report'),
+    reportCanvas: byId('report-canvas'),
+    reportOpenBtn: byId('report-open'),
+    reportDownload: byId('report-download'),
+    reportCopy: byId('report-copy'),
+    reportClose: byId('report-close'),
+    soundToggle: byId('sound-toggle'),
     contactBanner: byId('contact-banner'),
     contactFlash: byId('contact-flash'),
   };
@@ -487,6 +513,128 @@
   function setDot(node, kind) {
     if (!node) return;
     node.className = 'dot ' + kind;
+  }
+
+  // ---- synthesized audio cues ---------------------------------------------
+  // Local WebAudio only: no assets, no network. The context is created inside
+  // a user gesture (movement, scan, touch) so autoplay policy stays happy.
+
+  let audioCtx = null;
+
+  function ensureAudio() {
+    if (audioMuted) return null;
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try {
+        audioCtx = new AC();
+      } catch (err) {
+        audioCtx = null;
+        return null;
+      }
+    }
+    if (audioCtx.state === 'suspended') {
+      try { audioCtx.resume().catch(function () {}); } catch (err) { /* ignore */ }
+    }
+    return audioCtx;
+  }
+
+  function unlockAudio() {
+    if (!audioMuted) ensureAudio();
+  }
+
+  function sfx(name) {
+    if (audioMuted) return;
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const t0 = ctx.currentTime;
+
+    function tone(freq, at, dur, type, vol, slideTo) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = t0 + at;
+      const end = start + dur;
+      osc.type = type || 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, end);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(vol || 0.04, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, end);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(end + 0.03);
+      osc.onended = function () {
+        try { osc.disconnect(); gain.disconnect(); } catch (err) { /* ignore */ }
+      };
+    }
+
+    switch (name) {
+      case 'scan':
+        tone(460, 0, 0.06, 'square', 0.012, 560);
+        break;
+      case 'noTarget':
+        tone(260, 0, 0.13, 'sine', 0.035, 190);
+        break;
+      case 'logged':
+        tone(523.25, 0, 0.09, 'triangle', 0.045);
+        tone(783.99, 0.08, 0.15, 'triangle', 0.045);
+        break;
+      case 'studied':
+        tone(523.25, 0, 0.09, 'triangle', 0.045);
+        tone(783.99, 0.08, 0.09, 'triangle', 0.045);
+        tone(1046.5, 0.17, 0.2, 'sine', 0.04);
+        break;
+      case 'aurora':
+        tone(880, 0, 0.12, 'sine', 0.035, 1174.66);
+        tone(1174.66, 0.08, 0.18, 'sine', 0.03);
+        break;
+      case 'worldFirst':
+        tone(659.25, 0, 0.1, 'triangle', 0.05);
+        tone(987.77, 0.09, 0.1, 'triangle', 0.05);
+        tone(1318.51, 0.18, 0.24, 'sine', 0.04);
+        break;
+      case 'resonant':
+        tone(440, 0, 0.14, 'sine', 0.035);
+        tone(659.25, 0.1, 0.22, 'sine', 0.03);
+        break;
+      case 'contact':
+        tone(130.81, 0, 1.0, 'sine', 0.06);
+        tone(196, 0.08, 0.95, 'sine', 0.04);
+        tone(329.63, 0.2, 0.85, 'triangle', 0.035, 392);
+        break;
+      case 'salvage':
+        tone(392, 0, 0.08, 'triangle', 0.035);
+        break;
+      case 'salvageHigh':
+        tone(523.25, 0, 0.08, 'triangle', 0.04);
+        tone(783.99, 0.07, 0.14, 'triangle', 0.035);
+        break;
+      case 'reject':
+        tone(180, 0, 0.11, 'square', 0.02, 140);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function syncSoundUI() {
+    if (!ui.soundToggle) return;
+    ui.soundToggle.textContent = audioMuted ? 'sound off' : 'sound on';
+    ui.soundToggle.setAttribute('aria-pressed', audioMuted ? 'false' : 'true');
+    ui.soundToggle.classList.toggle('is-muted', audioMuted);
+  }
+
+  function toggleSound() {
+    audioMuted = !audioMuted;
+    try {
+      localStorage.setItem(SOUND_KEY, audioMuted ? 'off' : 'on');
+    } catch (err) {
+      /* private mode, keep the in-memory setting */
+    }
+    syncSoundUI();
+    if (!audioMuted) sfx('logged');
+    toast(audioMuted ? 'sound off' : 'sound on', audioMuted ? 'warn' : 'good');
   }
 
   function connLabel() {
@@ -669,7 +817,8 @@
         case 0xa2: onScanCard(payload, now); break;
         case 0xa4: onCodex(payload); break;
         case 0xa5: onBeacon(payload, now); break;
-        default: break; // 0xA6 is reserved
+        case 0xa6: onFirst(payload); break;
+        default: break;
       }
       return;
     }
@@ -731,6 +880,7 @@
   // of retries only cover a HELLO lost or sent before the session was ready.
   function startGameHello() {
     resetGameHello();
+    firstSnapshotPending = true;
     sendGameHello();
     scheduleGameHello();
   }
@@ -794,8 +944,13 @@
 
   function recomputeCodexCount() {
     let n = 0;
-    for (let i = 0; i < codex.length; i++) if (codex[i].scanned) n++;
+    let studied = 0;
+    for (let i = 0; i < codex.length; i++) {
+      if (codex[i].scanned) n++;
+      if (codex[i].studied) studied++;
+    }
     codexCount = n;
+    studiedCount = studied;
   }
 
   function scanBadge(text, kind) {
@@ -807,6 +962,7 @@
   }
 
   function showScanCard(msg, now) {
+    const prevBeacon = beacon.charge;
     scanCard.until = now + SCAN_CARD_MS;
     scanCard.seq = msg.seq;
     scanCard.kind = msg.kind;
@@ -814,14 +970,28 @@
     scanCard.flags = msg.flags;
     scanCard.beacon = msg.beacon;
 
+    // The server pays +1, +1 inside the hotspot and +5 for a world first.
+    // Attribute only the gain that is actually visible in the returned charge,
+    // so a saturated beacon never overstates a player's contribution.
+    let gain = 1;
+    if (msg.flags & 4) gain++;
+    if (msg.flags & 8) gain += 5;
+    gain = Math.min(gain, Math.max(0, (msg.beacon | 0) - prevBeacon));
+    myContribution += gain;
+    myScans += 1;
+    if (msg.flags & 4) auroraScanned = true;
+    if (gain > 0) pulseBeaconContrib();
+
     const sp = SPECIES[msg.kind];
     if (ui.scanSpecies) ui.scanSpecies.textContent = sp.name;
     if (ui.scanVariant) ui.scanVariant.textContent = 'variant ' + VARIANTS[msg.variant];
     if (ui.scanBadges) {
       while (ui.scanBadges.firstChild) ui.scanBadges.removeChild(ui.scanBadges.firstChild);
+      if (msg.flags & 8) scanBadge('world first', 'good');
       if (msg.flags & 1) scanBadge('discovery', 'good');
       if (msg.flags & 2) scanBadge('studied', 'studied');
       if (msg.flags & 4) scanBadge('aurora scan', 'aurora');
+      if (gain > 0) scanBadge('+' + gain + ' charge', 'good');
       if (!ui.scanBadges.firstChild) scanBadge('logged', '');
     }
     if (ui.scanBeacon) ui.scanBeacon.textContent = Math.round(msg.beacon / 10) + '%';
@@ -831,6 +1001,7 @@
       void ui.scanCard.offsetWidth;
       ui.scanCard.classList.add('is-live');
     }
+    if (ui.reportOpenBtn) ui.reportOpenBtn.classList.add('is-ready');
 
     // The card itself carries the variant and current charge so the codex and
     // HUD update even before the next 0xA4/0xA5 snapshot lands.
@@ -843,6 +1014,18 @@
       codexDirty = true;
     }
     beacon.charge = clamp(msg.beacon | 0, 0, 1000);
+
+    if (msg.flags & 8) sfx('worldFirst');
+    else if (msg.flags & 2) sfx('studied');
+    else if (msg.flags & 4) sfx('aurora');
+    else sfx('logged');
+  }
+
+  function pulseBeaconContrib() {
+    if (!ui.beaconContrib) return;
+    ui.beaconContrib.classList.remove('is-pop');
+    void ui.beaconContrib.offsetWidth;
+    ui.beaconContrib.classList.add('is-pop');
   }
 
   function onScanCard(payload, now) {
@@ -863,9 +1046,10 @@
       beacon: dv.getUint16(9, true),
     };
     if (msg.kind > 2) return;
-    beacon.charge = clamp(msg.beacon | 0, 0, 1000);
     if (msg.entity === 0) {
       // Nothing within range: the server still answers, so hint instead of card.
+      beacon.charge = clamp(msg.beacon | 0, 0, 1000);
+      sfx('noTarget');
       toast('no lifeform in range, move closer', 'warn');
       return;
     }
@@ -900,6 +1084,28 @@
     codexDirty = true;
   }
 
+  function onFirst(payload) {
+    if (!ext || !ext.decodeFirst) return;
+    const decoded = ext.decodeFirst(payload);
+    if (!decoded) return;
+    // The first 0xA6 after GAME_HELLO is the full snapshot; later frames are
+    // live first-discovery broadcasts worth announcing.
+    const silent = firstSnapshotPending;
+    firstSnapshotPending = false;
+    for (let i = 0; i < decoded.entries.length; i++) {
+      const e = decoded.entries[i];
+      const idx = e.kind * 3 + e.variant;
+      if (!e.name || firstFinders[idx] === e.name) continue;
+      firstFinders[idx] = e.name;
+      codexDirty = true;
+      if (!silent) {
+        const label = SPECIES[e.kind].name + ' ' + VARIANTS[e.variant];
+        toast(e.name === me.name ? 'world first: you logged ' + label : 'world first: ' + e.name + ' logged ' + label, 'good');
+        if (e.name !== me.name) sfx('worldFirst');
+      }
+    }
+  }
+
   function applyContacted() {
     contacted = true;
     beacon.contacted = true;
@@ -924,6 +1130,7 @@
       ui.contactFlash.classList.add('is-live');
     }
     toast('beacon: first contact', 'good');
+    sfx('contact');
   }
 
   function onBeacon(payload, now) {
@@ -951,6 +1158,9 @@
       triggerFirstContact(now);
     } else if (stage === 2 && !contacted) {
       applyContacted();
+    } else if (stage === 1 && prevStage < 1) {
+      toast('beacon resonant: half charge', 'good');
+      sfx('resonant');
     }
     // flags bit0 is available for future alerting; the stage transition is the
     // idempotent trigger and survives a dropped or repeated frame.
@@ -995,8 +1205,13 @@
       codex[i].studied = false;
       codex[i].scans = 0;
     }
+    for (let i = 0; i < firstFinders.length; i++) firstFinders[i] = '';
+    myContribution = 0;
+    myScans = 0;
+    auroraScanned = false;
     recomputeCodexCount();
     codexDirty = true;
+    if (reportOpen) setReportOpen(false);
 
     if (!everWelcomed) firstWelcomeAt = now;
     welcomed = true;
@@ -1062,6 +1277,7 @@
     if (me.hasPos) {
       const high = m.outcome >= 2;
       burst(me.predX + me.offsetX, me.predY + me.offsetY, high ? 2 : 0);
+      sfx(high ? 'salvageHigh' : 'salvage');
     }
     toast('salvage: ' + outcome, m.outcome >= 2 ? 'warn' : 'good');
   }
@@ -1074,6 +1290,7 @@
 
   function onReject(m) {
     const reason = REJECT_REASONS[m.reason] || ('rejected 0x' + m.op.toString(16) + '/' + m.reason);
+    sfx('reject');
     toast(reason, 'bad');
   }
 
@@ -1205,7 +1422,7 @@
   }
 
   function inputTick() {
-    if (codexOpen) return; // codex pauses movement, network stays live
+    if (codexOpen || reportOpen) return; // overlays pause movement, network stays live
     if (!canSend()) return;
     const dir = readDir();
     if (dir[0] === 0 && dir[1] === 0) return; // zero is sent once on release
@@ -1219,7 +1436,7 @@
 
   // Core USE stays on E: it is the salvage action and never scans.
   function sendUse() {
-    if (!canSend() || codexOpen) return false;
+    if (!canSend() || codexOpen || reportOpen) return false;
     if (ws.bufferedAmount > 65536) return false;
     useSeq = (useSeq + 1) >>> 0;
     if (useSeq === 0) useSeq = 1;
@@ -1234,7 +1451,7 @@
   // Space scans. The server accepts one SCAN per 20 ticks, so keep a slightly
   // longer local cooldown to avoid silently ignored frames.
   function sendScan() {
-    if (!ext || !canSend() || codexOpen) return false;
+    if (!ext || !canSend() || codexOpen || reportOpen) return false;
     if (ws.bufferedAmount > 65536) return false;
     const at = nowMs();
     if (at < scanReadyAt) return false;
@@ -1245,9 +1462,11 @@
     } catch (err) {
       return false;
     }
+    unlockAudio();
     scanReadyAt = at + SCAN_COOLDOWN_MS;
     latestScanSeq = scanSeq;
     spawnScanPulse();
+    sfx('scan');
     return true;
   }
 
@@ -1353,24 +1572,38 @@
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
 
+    unlockAudio();
     if (e.code === 'Backquote') {
       e.preventDefault();
       toggleDebug();
       return;
     }
+    if (e.code === 'KeyM') {
+      e.preventDefault();
+      if (!e.repeat) toggleSound();
+      return;
+    }
+    if (e.code === 'KeyR') {
+      e.preventDefault();
+      if (!e.repeat) toggleReport();
+      return;
+    }
     if (e.code === 'KeyC') {
       e.preventDefault();
-      toggleCodex();
+      if (!reportOpen) toggleCodex();
       return;
     }
     if (e.code === 'Escape') {
-      if (codexOpen) {
+      if (reportOpen) {
+        e.preventDefault();
+        setReportOpen(false);
+      } else if (codexOpen) {
         e.preventDefault();
         setCodexOpen(false);
       }
       return;
     }
-    if (codexOpen) return;
+    if (codexOpen || reportOpen) return;
     if (e.code === 'Space') {
       e.preventDefault();
       if (!e.repeat) sendScan();
@@ -1402,6 +1635,7 @@
   }
 
   function setCodexOpen(open) {
+    if (open && reportOpen) setReportOpen(false);
     codexOpen = open;
     if (ui.codex) {
       ui.codex.hidden = !open;
@@ -1418,6 +1652,27 @@
 
   function toggleCodex() {
     setCodexOpen(!codexOpen);
+  }
+
+  function setReportOpen(open) {
+    if (open && !everWelcomed) return;
+    if (open && codexOpen) setCodexOpen(false);
+    reportOpen = open;
+    if (ui.report) {
+      ui.report.hidden = !open;
+      ui.report.classList.toggle('is-open', open);
+    }
+    if (open) {
+      pressed.clear();
+      touchDirs.clear();
+      touchPointers.clear();
+      sendZero();
+      renderReport();
+    }
+  }
+
+  function toggleReport() {
+    setReportOpen(!reportOpen);
   }
 
   // ---- particles ----------------------------------------------------------
@@ -2046,14 +2301,17 @@
       status.className = 'codex-status';
       const meta = document.createElement('div');
       meta.className = 'codex-meta';
+      const finder = document.createElement('div');
+      finder.className = 'codex-finder';
 
       cell.appendChild(index);
       cell.appendChild(frame);
       cell.appendChild(name);
       cell.appendChild(status);
       cell.appendChild(meta);
+      cell.appendChild(finder);
       ui.codexGrid.appendChild(cell);
-      cells.push({ cell: cell, canvas: cv, name: name, status: status, meta: meta, kind: kind, variant: variant });
+      cells.push({ cell: cell, canvas: cv, name: name, status: status, meta: meta, finder: finder, kind: kind, variant: variant });
     }
   }
 
@@ -2086,9 +2344,367 @@
       uiCell.meta.textContent = scanned
         ? (entry.scans + ' scan' + (entry.scans === 1 ? '' : 's') + (studied ? ' · studied' : ''))
         : SPECIES_BLURB[uiCell.kind];
+      const discoverer = firstFinders[uiCell.kind * 3 + uiCell.variant];
+      uiCell.finder.textContent = scanned && discoverer ? 'first logged by ' + discoverer : '';
       paintCodexCell(uiCell, uiCell.kind, uiCell.variant, scanned, studied);
     }
     if (ui.codexCount) ui.codexCount.textContent = codexCount + '/9';
+  }
+
+  // ---- expedition field report --------------------------------------------
+
+  function reportTimeUtc(d) {
+    return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+  }
+
+  function fitCanvasText(g, text, maxWidth) {
+    if (g.measureText(text).width <= maxWidth) return text;
+    let s = text;
+    while (s.length > 1 && g.measureText(s + '...').width > maxWidth) s = s.slice(0, -1);
+    return s + '...';
+  }
+
+  function beaconStageName(stage) {
+    return stage === 2 ? 'FIRST CONTACT' : stage === 1 ? 'RESONANT' : 'CHARGING';
+  }
+
+  function ownFirstDiscoveries() {
+    const out = [];
+    for (let i = 0; i < firstFinders.length; i++) {
+      const finder = firstFinders[i];
+      if (!finder || !codex[i].scanned) continue;
+      const own = finder === me.name ||
+        (me.name.length > 16 && finder === me.name.slice(0, 16));
+      if (own) out.push(SPECIES[(i / 3) | 0].name + ' ' + VARIANTS[i % 3]);
+    }
+    return out;
+  }
+
+  function renderReport() {
+    const cv = ui.reportCanvas;
+    if (!cv) return;
+    const g = cv.getContext('2d');
+    if (!g) return;
+    const W = cv.width;
+    const H = cv.height;
+    const mono = '"DejaVu Sans Mono", ui-monospace, Menlo, Consolas, monospace';
+    const display = '"Nimbus Sans Narrow", "Arial Narrow", "DejaVu Sans Condensed", Arial, sans-serif';
+    const amber = '#f08724';
+    const ink = '#f4e8dc';
+    const muted = '#b09a88';
+    const mint = '#5ee39b';
+    const line = 'rgba(240, 135, 36, 0.42)';
+    const pct = clamp(Math.round(beacon.charge / 10), 0, 100);
+
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+    g.textBaseline = 'alphabetic';
+    g.fillStyle = '#060405';
+    g.fillRect(0, 0, W, H);
+
+    const bg = g.createRadialGradient(W * 0.5, H * 0.12, 40, W * 0.5, H * 0.48, H * 0.85);
+    if (contacted) {
+      bg.addColorStop(0, '#28160b');
+      bg.addColorStop(0.55, '#130b0a');
+      bg.addColorStop(1, '#060405');
+    } else {
+      bg.addColorStop(0, '#161537');
+      bg.addColorStop(0.55, '#0c0a1b');
+      bg.addColorStop(1, '#060405');
+    }
+    g.fillStyle = bg;
+    g.fillRect(0, 0, W, H);
+
+    g.strokeStyle = 'rgba(240, 135, 36, 0.055)';
+    g.lineWidth = 1;
+    for (let x = 0; x <= W; x += 60) {
+      g.beginPath();
+      g.moveTo(x + 0.5, 0);
+      g.lineTo(x + 0.5, H);
+      g.stroke();
+    }
+    for (let y = 0; y <= H; y += 60) {
+      g.beginPath();
+      g.moveTo(0, y + 0.5);
+      g.lineTo(W, y + 0.5);
+      g.stroke();
+    }
+
+    g.strokeStyle = 'rgba(240, 135, 36, 0.55)';
+    g.lineWidth = 2;
+    g.strokeRect(28, 28, W - 56, H - 56);
+    g.strokeStyle = amber;
+    g.lineWidth = 4;
+    const tick = 38;
+    g.beginPath();
+    g.moveTo(28, 28 + tick); g.lineTo(28, 28); g.lineTo(28 + tick, 28);
+    g.moveTo(W - 28 - tick, 28); g.lineTo(W - 28, 28); g.lineTo(W - 28, 28 + tick);
+    g.moveTo(28, H - 28 - tick); g.lineTo(28, H - 28); g.lineTo(28 + tick, H - 28);
+    g.moveTo(W - 28 - tick, H - 28); g.lineTo(W - 28, H - 28); g.lineTo(W - 28, H - 28 - tick);
+    g.stroke();
+
+    // Hazard strip.
+    g.save();
+    g.beginPath();
+    g.rect(38, 38, W - 76, 12);
+    g.clip();
+    g.fillStyle = '#e31c18';
+    g.fillRect(38, 38, W - 76, 12);
+    g.fillStyle = '#060405';
+    for (let x = 26; x < W; x += 24) {
+      g.beginPath();
+      g.moveTo(x, 50);
+      g.lineTo(x + 8, 50);
+      g.lineTo(x + 20, 38);
+      g.lineTo(x + 12, 38);
+      g.closePath();
+      g.fill();
+    }
+    g.restore();
+
+    g.textAlign = 'left';
+    g.fillStyle = amber;
+    g.font = '600 18px ' + mono;
+    g.fillText('XENOFAUNA // SINGING BASIN', 58, 102);
+    g.textAlign = 'right';
+    g.fillStyle = muted;
+    g.fillText('FIELD REPORT', W - 58, 102);
+    g.textAlign = 'left';
+
+    g.fillStyle = ink;
+    g.font = '700 46px ' + display;
+    g.fillText(fitCanvasText(g, (me.name || callsign).toUpperCase(), 560), 58, 158);
+    g.fillStyle = muted;
+    g.font = '500 16px ' + mono;
+    g.fillText(reportTimeUtc(new Date()), 58, 188);
+    g.textAlign = 'right';
+    g.fillText('GRID 10K / AURORA BASIN', W - 58, 188);
+    g.textAlign = 'left';
+    g.strokeStyle = line;
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(58, 204.5);
+    g.lineTo(W - 58, 204.5);
+    g.stroke();
+
+    // Beacon panel.
+    const bx = 58;
+    const by = 226;
+    const bw = W - 116;
+    const bh = 236;
+    g.fillStyle = 'rgba(11, 7, 9, 0.84)';
+    g.fillRect(bx, by, bw, bh);
+    g.strokeStyle = line;
+    g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    g.fillStyle = amber;
+    g.fillRect(bx, by, 3, bh);
+
+    g.font = '600 15px ' + mono;
+    g.fillText('SHARED BEACON', bx + 24, by + 36);
+    g.fillStyle = ink;
+    g.font = '700 112px ' + display;
+    g.fillText(pct + '%', bx + 20, by + 148);
+
+    g.textAlign = 'right';
+    g.fillStyle = beacon.stage === 2 || beacon.stage === 1 ? mint : muted;
+    g.font = '600 17px ' + mono;
+    g.fillText(beaconStageName(beacon.stage), bx + bw - 24, by + 58);
+    g.fillStyle = muted;
+    g.font = '500 13px ' + mono;
+    g.fillText('SURVEY PROGRESS ' + codexCount + '/9', bx + bw - 24, by + 84);
+    g.textAlign = 'left';
+
+    const barX = bx + 24;
+    const barY = by + 168;
+    const barW = bw - 48;
+    const barH = 18;
+    g.fillStyle = '#030202';
+    g.fillRect(barX, barY, barW, barH);
+    g.strokeStyle = line;
+    g.strokeRect(barX + 0.5, barY + 0.5, barW - 1, barH - 1);
+    g.fillStyle = amber;
+    g.fillRect(barX + 1, barY + 1, Math.max(0, (barW - 2) * pct / 100), barH - 2);
+    g.fillStyle = '#060405';
+    for (let i = 1; i < 12; i++) {
+      g.fillRect(barX + Math.round(barW * i / 12), barY + 1, 1, barH - 2);
+    }
+
+    g.fillStyle = muted;
+    g.font = '500 15px ' + mono;
+    g.fillText(
+      'YOUR CHARGE +' + myContribution + '  //  ' + myScans + ' SCAN' + (myScans === 1 ? '' : 'S') +
+        '  //  CODEX ' + codexCount + '/9',
+      bx + 24,
+      by + 214
+    );
+
+    g.fillStyle = amber;
+    g.font = '600 15px ' + mono;
+    g.fillText('FIELD CODEX // ' + codexCount + ' OF 9 LOGGED', 58, 508);
+    g.textAlign = 'right';
+    g.fillStyle = muted;
+    g.fillText(studiedCount + ' STUDIED', W - 58, 508);
+    g.textAlign = 'left';
+
+    const gx = 58;
+    const gy = 528;
+    const gap = 12;
+    const cellW = (W - 116 - gap * 2) / 3;
+    const cellH = 146;
+    for (let i = 0; i < 9; i++) {
+      const col = i % 3;
+      const row = (i / 3) | 0;
+      const x = gx + col * (cellW + gap);
+      const y = gy + row * (cellH + gap);
+      const kind = (i / 3) | 0;
+      const variant = i % 3;
+      const entry = codex[i];
+      const scanned = entry.scanned;
+      const studied = entry.studied;
+
+      g.fillStyle = 'rgba(11, 7, 9, 0.84)';
+      g.fillRect(x, y, cellW, cellH);
+      g.strokeStyle = studied
+        ? 'rgba(94, 227, 155, 0.72)'
+        : scanned
+          ? 'rgba(240, 135, 36, 0.55)'
+          : 'rgba(240, 135, 36, 0.16)';
+      g.lineWidth = 1;
+      g.strokeRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
+
+      g.font = '600 12px ' + mono;
+      g.fillStyle = studied ? mint : scanned ? amber : '#6c5c50';
+      g.fillText(String(i + 1).padStart(2, '0'), x + 14, y + 24);
+      g.textAlign = 'right';
+      g.fillStyle = studied ? mint : scanned ? amber : '#6c5c50';
+      g.fillText(!scanned ? 'NO SIGNAL' : studied ? 'STUDIED' : 'LOGGED', x + cellW - 14, y + 24);
+      g.textAlign = 'left';
+
+      g.save();
+      g.translate(x + 50, y + 88);
+      g.scale(2.35, 2.35);
+      drawCreatureShape(g, kind, variant, 0, 0, 0.6, scanned ? 1 : 0.42, !scanned);
+      g.restore();
+
+      const textX = x + 98;
+      const textW = cellW - 110;
+      g.fillStyle = scanned ? ink : '#8a786c';
+      g.font = '700 17px ' + display;
+      g.fillText(
+        fitCanvasText(g, scanned ? (SPECIES[kind].name + ' ' + VARIANTS[variant]).toUpperCase() : 'UNRECORDED', textW),
+        textX,
+        y + 68
+      );
+
+      g.fillStyle = muted;
+      g.font = '500 12px ' + mono;
+      const meta = scanned
+        ? entry.scans + ' SCAN' + (entry.scans === 1 ? '' : 'S') + (studied ? ' / STUDIED' : '')
+        : SPECIES_BLURB[kind];
+      g.fillText(fitCanvasText(g, meta.toUpperCase(), textW), textX, y + 90);
+
+      const finder = firstFinders[i];
+      if (scanned && finder) {
+        g.fillStyle = mint;
+        g.font = '500 11px ' + mono;
+        g.fillText(fitCanvasText(g, 'FIRST ' + finder.toUpperCase(), textW), textX, y + 112);
+      }
+    }
+
+    const footY = 1044;
+    g.strokeStyle = line;
+    g.beginPath();
+    g.moveTo(58, footY + 0.5);
+    g.lineTo(W - 58, footY + 0.5);
+    g.stroke();
+    const firsts = ownFirstDiscoveries();
+    g.fillStyle = amber;
+    g.font = '600 14px ' + mono;
+    g.fillText('YOUR FIRST DISCOVERIES', 58, footY + 34);
+    g.fillStyle = firsts.length ? ink : muted;
+    g.font = '500 14px ' + mono;
+    g.fillText(
+      fitCanvasText(g, firsts.length ? firsts.join(' / ').toUpperCase() : 'NONE YET', W - 116),
+      58,
+      footY + 58
+    );
+
+    g.fillStyle = muted;
+    g.font = '500 13px ' + mono;
+    g.fillText('A LIVING BASIN ON AN ALIEN WORLD / XENOFAUNA', 58, 1132);
+    g.textAlign = 'right';
+    g.fillText('MMO SERVER CHALLENGE', W - 58, 1132);
+    g.textAlign = 'left';
+  }
+
+  function reportSummary() {
+    const pct = Math.round(beacon.charge / 10);
+    const logged = [];
+    for (let i = 0; i < codex.length; i++) {
+      if (!codex[i].scanned) continue;
+      const label = SPECIES[(i / 3) | 0].name + ' ' + VARIANTS[i % 3];
+      logged.push(label + (codex[i].studied ? '*' : ''));
+    }
+    const firsts = ownFirstDiscoveries();
+    return [
+      'Xenofauna field report // ' + (me.name || callsign),
+      'Beacon ' + pct + '% (' + beaconStageName(beacon.stage).toLowerCase() + '), your charge +' +
+        myContribution + ' from ' + myScans + ' scan' + (myScans === 1 ? '' : 's'),
+      'Codex ' + codexCount + '/9 (' + studiedCount + ' studied)' +
+        (logged.length ? ': ' + logged.join(', ') : ''),
+      'First discoveries: ' + (firsts.length ? firsts.join(', ') : 'none yet'),
+      reportTimeUtc(new Date()),
+    ].join('\n');
+  }
+
+  function legacyCopy(text) {
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      return ok;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function copyReportSummary() {
+    const text = reportSummary();
+    const fallback = function () {
+      const ok = legacyCopy(text);
+      toast(ok ? 'field report summary copied' : 'could not copy summary', ok ? 'good' : 'bad');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        toast('field report summary copied', 'good');
+      }, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function downloadReport() {
+    if (!ui.reportCanvas) return;
+    try {
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 13);
+      const safeName = (me.name || callsign || 'surveyor').replace(/[^A-Za-z0-9._-]+/g, '_');
+      const link = document.createElement('a');
+      link.download = 'xenofauna-report-' + safeName + '-' + stamp + '.png';
+      link.href = ui.reportCanvas.toDataURL('image/png');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      toast('field report saved', 'good');
+    } catch (err) {
+      toast('could not save report image', 'bad');
+    }
   }
 
   // ---- rendering ----------------------------------------------------------
@@ -2702,6 +3318,7 @@
       'remotes   ' + remote.size + '   labels ' + labelCount,
       'creatures ' + creatures.size + ' (' + creatureKinds[0] + '/' + creatureKinds[1] + '/' + creatureKinds[2] + ') drawn ' + creatureDrawn + '   nearest ' + (nearestCreature ? Math.round(nearestDistance) : '-'),
       'codex     ' + codexCount + '/9   beacon ' + Math.round(beacon.charge / 10) + '% stage ' + beacon.stage + '   contact events ' + contactEvents,
+      'contribution +' + myContribution + ' charge   ' + myScans + ' scans   aurora scanned ' + (auroraScanned ? 'yes' : 'no'),
       'game      ' + (gameActive ? 'active' : 'off') + '   scan seq ' + scanSeq + '   outstanding ' + latestScanSeq + '   hello retries ' + gameHelloRetries,
       'camera    ' + Math.round(cam.x) + ', ' + Math.round(cam.y) + '   zoom ' + view.zoom.toFixed(2),
       'frame p50 ' + frameP50.toFixed(1) + ' p95 ' + frameP95.toFixed(1) + ' p99 ' + frameP99.toFixed(1) + ' ms, long ' + longFrames + '/' + frameFilled,
@@ -2710,6 +3327,16 @@
       'pending moves ' + pending.length,
     ];
     ui.debug.textContent = lines.join('\n');
+  }
+
+  function currentObjective() {
+    if (codexCount < 1) return { step: '1', text: 'scan a lifeform' };
+    if (codexCount < 3) return { step: '2', text: 'log 3 variants (' + codexCount + '/3)' };
+    if (studiedCount < 1) return { step: '3', text: 'study a variant: scan it 3 times' };
+    if (!auroraScanned) return { step: '4', text: 'scan inside the aurora hotspot' };
+    if (beacon.stage < 2) return { step: '5', text: 'charge the beacon to first contact' };
+    if (codexCount < 9) return { step: '6', text: 'complete the codex (' + codexCount + '/9)' };
+    return { step: '6', text: 'codex complete: basin survey logged' };
   }
 
   function updateHud(now, dt) {
@@ -2734,16 +3361,33 @@
       ui.beaconStage.className = 'beacon-stage' +
         (beacon.stage === 2 ? ' is-contact' : beacon.stage === 1 ? ' is-resonant' : '');
     }
+    if (ui.beaconContrib) {
+      const contribLabel = 'you +' + myContribution;
+      if (ui.beaconContrib.textContent !== contribLabel) ui.beaconContrib.textContent = contribLabel;
+    }
     if (ui.codexCount) ui.codexCount.textContent = codexCount + '/9';
 
-    const showObjective = welcomed && codexCount === 0;
-    if (showObjective !== objectiveShown) {
-      objectiveShown = showObjective;
-      if (ui.objective) ui.objective.hidden = !showObjective;
+    if (ui.objective) {
+      const showObjective = welcomed;
+      if (ui.objective.hidden === welcomed) ui.objective.hidden = !showObjective;
+      if (showObjective) {
+        const obj = currentObjective();
+        if (obj.text !== objectiveText || obj.step !== objectiveStep) {
+          objectiveText = obj.text;
+          objectiveStep = obj.step;
+          if (ui.objectiveKicker) ui.objectiveKicker.textContent = 'directive ' + obj.step + '/6';
+          if (ui.objectiveBody) ui.objectiveBody.textContent = obj.text;
+        }
+      }
+    }
+
+    if (ui.reportOpenBtn) {
+      ui.reportOpenBtn.disabled = !everWelcomed;
+      ui.reportOpenBtn.classList.toggle('is-ready', codexCount > 0 || beacon.stage >= 2);
     }
 
     if (ui.scanReady) {
-      const show = !!nearestScannable && !codexOpen;
+      const show = !!nearestScannable && !codexOpen && !reportOpen;
       ui.scanReady.hidden = !show;
       if (show && ui.scanReadyLabel) {
         ui.scanReadyLabel.textContent = now < scanReadyAt
@@ -2857,11 +3501,37 @@
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('pointerdown', unlockAudio, { passive: true });
   bindTouchControls();
   window.addEventListener('blur', releaseAll);
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) releaseAll();
   });
+
+  if (ui.soundToggle) {
+    ui.soundToggle.addEventListener('click', function (e) {
+      toggleSound();
+      if (e.currentTarget && e.currentTarget.blur) e.currentTarget.blur();
+    });
+  }
+  syncSoundUI();
+  if (ui.reportOpenBtn) {
+    ui.reportOpenBtn.addEventListener('click', function (e) {
+      setReportOpen(true);
+      if (e.currentTarget && e.currentTarget.blur) e.currentTarget.blur();
+    });
+  }
+  if (ui.reportClose) {
+    ui.reportClose.addEventListener('click', function () {
+      setReportOpen(false);
+    });
+  }
+  if (ui.reportDownload) {
+    ui.reportDownload.addEventListener('click', downloadReport);
+  }
+  if (ui.reportCopy) {
+    ui.reportCopy.addEventListener('click', copyReportSummary);
+  }
 
   if (ui.callsign) ui.callsign.textContent = callsign;
   updateConnUI();

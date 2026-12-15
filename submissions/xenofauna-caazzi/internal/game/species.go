@@ -326,6 +326,8 @@ func (e *Engine) scanSpecies(v *viewer, seq uint32) []byte {
 	if !e.globalScanned[c.kind][c.variant] {
 		e.globalScanned[c.kind][c.variant] = true
 		flags |= 8
+		e.firstFinder[c.kind][c.variant] = v.name
+		e.firstEvents = append(e.firstEvents, firstDiscovery{kind: c.kind, variant: c.variant, name: v.name})
 	}
 
 	gain := uint16(1)

@@ -1,5 +1,5 @@
 /*
- * Xenofauna game extension codec, browser side, v2.
+ * Xenofauna game extension codec, browser side, v3.
  *
  * The game layer sits on top of the frozen core frames in proto.js and reuses
  * the same envelope: u16 little-endian length (opcode included), u8 opcode,
@@ -18,9 +18,47 @@
     SCAN: 0xa3,       // client to server, u32 sequence
   };
 
-  const GAME_ACK = 0xa0; // same opcode, server to client
+  const SERVER = {
+    GAME_ACK: 0xa0, // u8 version, u8 flags
+    SPECIES: 0xa1,
+    SCAN: 0xa2,
+    CODEX: 0xa4,
+    BEACON: 0xa5,
+    FIRST: 0xa6,    // u8 count, count * (kind, variant, name length, name)
+  };
+
+  const GAME_ACK = SERVER.GAME_ACK;
   const ACK_BYTES = 2;   // u8 version, u8 flags
   const SCAN_BYTES = 4;  // u32 seq
+  const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
+
+  function decodeName(bytes) {
+    if (decoder) return decoder.decode(bytes);
+    let out = '';
+    for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+    return out;
+  }
+
+  /** Decode server 0xA6 FIRST. Malformed payloads return null. */
+  function decodeFirst(payload) {
+    if (!payload || payload.length < 1) return null;
+    const count = payload[0];
+    if (count > 9) return null;
+    let p = 1;
+    const entries = [];
+    for (let i = 0; i < count; i++) {
+      if (p + 3 > payload.length) return null;
+      const kind = payload[p];
+      const variant = payload[p + 1];
+      const nameLen = payload[p + 2];
+      p += 3;
+      if (kind > 2 || variant > 2 || nameLen < 1 || nameLen > 16 || p + nameLen > payload.length) return null;
+      entries.push({ kind: kind, variant: variant, name: decodeName(payload.subarray(p, p + nameLen)) });
+      p += nameLen;
+    }
+    if (p !== payload.length) return null;
+    return { entries: entries };
+  }
 
   function frame(op, payload) {
     const body = payload || new Uint8Array(0);
@@ -51,6 +89,7 @@
 
   const api = {
     OP,
+    SERVER,
     GAME_ACK,
     ACK_BYTES,
     SCAN_BYTES,
@@ -58,6 +97,7 @@
     encodeGameHello,
     encodeScan,
     decodeGameAck,
+    decodeFirst,
   };
 
   root.XenoExt = api;

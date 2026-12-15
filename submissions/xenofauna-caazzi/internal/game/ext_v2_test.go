@@ -165,6 +165,7 @@ func addExtViewer(e *Engine, session, id uint32, x, y float32, game bool) *viewe
 	v := &viewer{
 		session:  session,
 		playerID: id,
+		name:     "p",
 		slot:     len(e.viewerList),
 		game:     game,
 	}
@@ -220,17 +221,17 @@ func TestGameHelloIdempotent(t *testing.T) {
 	if !v.game || e.gameSessions != 1 {
 		t.Fatalf("after hello: game %v sessions %d", v.game, e.gameSessions)
 	}
-	if !v.needGameAck || !v.needBeacon || !v.codexDirty || !v.fresh {
+	if !v.needGameAck || !v.needFirst || !v.needBeacon || !v.codexDirty || !v.fresh {
 		t.Fatalf("hello did not arm the full state: %+v", v)
 	}
 
-	v.needBeacon, v.codexDirty, v.fresh = false, false, false
+	v.needFirst, v.needBeacon, v.codexDirty, v.fresh = false, false, false, false
 	e.ExtInput(1, extHello, nil)
 	e.drainInputs()
 	if e.gameSessions != 1 {
 		t.Fatalf("repeat hello counted twice: sessions %d", e.gameSessions)
 	}
-	if !v.needBeacon || !v.codexDirty || !v.fresh {
+	if !v.needFirst || !v.needBeacon || !v.codexDirty || !v.fresh {
 		t.Fatalf("repeat hello did not re-arm: %+v", v)
 	}
 
@@ -340,6 +341,110 @@ func TestScanRange(t *testing.T) {
 	}
 }
 
+// firstFramesFor extracts decoded 0xA6 FIRST entries from a viewer's reliable
+// runs, in emission order.
+func firstFramesFor(t *testing.T, ft *fakeTransport, sess *net.Session) [][]firstDiscovery {
+	t.Helper()
+	var out [][]firstDiscovery
+	for _, fr := range ft.reliableFramesFor(t, sess) {
+		if fr.op != extFirst {
+			continue
+		}
+		p := fr.payload
+		if len(p) < 1 {
+			t.Fatal("empty FIRST payload")
+		}
+		n := int(p[0])
+		p = p[1:]
+		entries := make([]firstDiscovery, 0, n)
+		for i := 0; i < n; i++ {
+			if len(p) < 3 {
+				t.Fatalf("short FIRST record %d: % x", i, p)
+			}
+			kind, variant, nameLen := p[0], p[1], int(p[2])
+			p = p[3:]
+			if len(p) < nameLen {
+				t.Fatalf("short FIRST name %d: % x", i, p)
+			}
+			entries = append(entries, firstDiscovery{kind: kind, variant: variant, name: string(p[:nameLen])})
+			p = p[nameLen:]
+		}
+		if len(p) != 0 {
+			t.Fatalf("trailing FIRST bytes: % x", p)
+		}
+		out = append(out, entries)
+	}
+	return out
+}
+
+// TestFirstDiscoveryBroadcastAndSnapshot checks that a first global scan is
+// broadcast once to game viewers, never to core-only viewers, and included in
+// a later GAME_HELLO snapshot.
+func TestFirstDiscoveryBroadcastAndSnapshot(t *testing.T) {
+	e, ft := newExtEngine(t, 7)
+	scanner := addExtViewer(e, 1, 3, 1000, 1000, true)
+	scanner.name = "Mira-7"
+	scanner.sess = &net.Session{}
+	peer := addExtViewer(e, 2, 5, 3000, 3000, true)
+	peer.name = "Kite-2"
+	peer.sess = &net.Session{}
+	core := addExtViewer(e, 3, 7, 5000, 5000, false)
+	core.sess = &net.Session{}
+	e.gameSessions = 2
+	e.creatures = []creature{{id: 1, kind: kindGrazer, variant: 1, x: 1030, y: 1000}}
+
+	e.applyScan(scanner, binary.LittleEndian.AppendUint32(nil, 11))
+	if e.firstFinder[kindGrazer][1] != "Mira-7" {
+		t.Fatalf("first finder = %q, want Mira-7", e.firstFinder[kindGrazer][1])
+	}
+
+	e.buildSnapshot()
+	e.sendAll(1, false, 1000, 1000, false, 0)
+
+	for _, v := range []*viewer{scanner, peer} {
+		frames := firstFramesFor(t, ft, v.sess)
+		if len(frames) != 1 || len(frames[0]) != 1 {
+			t.Fatalf("viewer %d FIRST frames = %v, want one live entry", v.playerID, frames)
+		}
+		if got := frames[0][0]; got.kind != kindGrazer || got.variant != 1 || got.name != "Mira-7" {
+			t.Fatalf("viewer %d broadcast = %+v", v.playerID, got)
+		}
+	}
+	for _, fr := range ft.reliableFramesFor(t, core.sess) {
+		if fr.op >= proto.ExtFirst {
+			t.Fatalf("core-only viewer got extension op %#x", fr.op)
+		}
+	}
+
+	// A second scan of the same variant is not a first discovery and sends no
+	// new broadcast; no live frame should be emitted on the next tick.
+	ft.reset()
+	e.tickNow.Store(20)
+	e.applyScan(scanner, binary.LittleEndian.AppendUint32(nil, 12))
+	if len(e.firstEvents) != 0 {
+		t.Fatalf("repeat scan queued %d first events", len(e.firstEvents))
+	}
+	e.buildSnapshot()
+	e.sendAll(2, false, 1000, 1000, false, 0)
+	if len(firstFramesFor(t, ft, peer.sess)) != 0 {
+		t.Fatal("repeat scan emitted a live FIRST broadcast")
+	}
+
+	// A later game session gets the full snapshot once on hello.
+	ft.reset()
+	late := addExtViewer(e, 4, 9, 3000, 3000, false)
+	late.sess = &net.Session{}
+	e.gameSessions++
+	e.ExtInput(4, extHello, nil)
+	e.drainInputs()
+	e.buildSnapshot()
+	e.sendAll(3, false, 1000, 1000, false, 0)
+	snap := firstFramesFor(t, ft, late.sess)
+	if len(snap) != 1 || len(snap[0]) != 1 || snap[0][0].name != "Mira-7" {
+		t.Fatalf("late viewer snapshot = %v", snap)
+	}
+}
+
 // TestCoreUseDoesNotScan checks that core USE keeps the core result and never
 // produces an extension frame or beacon charge.
 func TestCoreUseDoesNotScan(t *testing.T) {
@@ -419,7 +524,7 @@ func TestSimulationRunsWithoutGameSessions(t *testing.T) {
 	for _, op := range ft.frames(t) {
 		seen[op] = true
 	}
-	for _, op := range []uint8{extHello, extSpecies, extCodex, extBeacon} {
+	for _, op := range []uint8{extHello, extSpecies, extCodex, extBeacon, extFirst} {
 		if !seen[op] {
 			t.Fatalf("rejoin snapshot missing %#x (ops %v)", op, seen)
 		}

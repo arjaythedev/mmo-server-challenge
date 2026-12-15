@@ -57,6 +57,42 @@ func TestCodexBytes(t *testing.T) {
 	}
 }
 
+// TestFirstBytes freezes the 0xA6 FIRST layout: count, then kind, variant,
+// name length and ASCII name bytes in the supplied order.
+func TestFirstBytes(t *testing.T) {
+	got := appendFirst(nil, []firstDiscovery{
+		{kind: kindSinger, variant: 2, name: "Mira-7"},
+		{kind: kindGrazer, variant: 0, name: "ThisNameIsLongerThan16"},
+		{kind: 9, variant: 0, name: "ignored"},
+		{kind: kindStrider, variant: 1, name: ""},
+	})
+	want := []byte{
+		30, 0, // length: opcode + count + 2 records
+		extFirst,
+		2,
+		2, 2, 6, 'M', 'i', 'r', 'a', '-', '7',
+		0, 0, 16, 'T', 'h', 'i', 's', 'N', 'a', 'm', 'e', 'I', 's', 'L', 'o', 'n', 'g', 'e', 'r',
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("first = % x, want % x", got, want)
+	}
+
+	var finders [speciesKinds][speciesVariants]string
+	finders[kindGrazer][1] = "Nova"
+	finders[kindSinger][2] = "Echo"
+	snap := appendFirstSnapshot(nil, &finders)
+	wantSnap := []byte{
+		16, 0,
+		extFirst,
+		2,
+		0, 1, 4, 'N', 'o', 'v', 'a',
+		2, 2, 4, 'E', 'c', 'h', 'o',
+	}
+	if !bytes.Equal(snap, wantSnap) {
+		t.Fatalf("first snapshot = % x, want % x", snap, wantSnap)
+	}
+}
+
 // TestSpeciesFrameBytes checks the 14-byte record and frame header.
 func TestSpeciesFrameBytes(t *testing.T) {
 	recs := binary.LittleEndian.AppendUint16(nil, 42)

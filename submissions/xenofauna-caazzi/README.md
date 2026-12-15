@@ -9,16 +9,19 @@ for first contact.
 
 ## Status
 
-Feature complete for v1 and conformant. The Go server passes the official
-200-bot check locally: every row PASS (`CONFORMANT`), with 100% tick slots,
-jitter p95 6 ms / p99 11 ms, 0 of 481,178 movement errors, 0 USE errors of
-3,784 checks, 0 protocol violations and 100% visibility across 532,830 checks. A
-second independent run is the freeze gate; both are on a 2-core laptop, so the
-official benchmark box has not been measured.
+Feature complete and conformant. The Go server passes the official 200-bot
+check (`CONFORMANT`, all rows PASS). Official benchmark run `49536957699`
+scored **8,000 players** on commit `6473eb8`: 8,000 hold PASS with tick p95
+19 ms / p99 24 ms, visibility 99.998%, 29,298 bytes/player/s, 0 missed ticks.
+The 9,000 and 10,000 holds failed on that tree because writer-queue overflow
+re-enqueued the whole channel; the current head replaces that path with O(1)
+intrusive eviction (`66c7c4e`, local validation in `PROGRESS.md`).
 
 The game layer is client-driven. The browser client sends `GAME_HELLO` after
-the handshake, then scans fauna, fills a 3 x 3 codex and charges the shared
-beacon. Only game sessions receive extension frames or cause species, beacon,
+the handshake, then scans fauna, fills a 3 x 3 codex, tracks world-first
+discoverers, and charges the shared beacon with visible personal contribution,
+progressive directives, synthesized audio cues, and an expedition field report
+(`R`). Only game sessions receive extension frames or cause species, beacon,
 or codex work; a core-only session, including the official benchmark bots,
 does none. The opt-in is a normal action available to every connection, not a
 bot check. Exact layouts are in `EXTENSIONS.md`.
@@ -147,10 +150,11 @@ missed ticks, a flat 29 MB heap, 41 goroutines, 161 GC cycles, 0 send drops and
 before the post-freeze package. The meaningful figure is per-core cost, about
 0.45 of an Ivy Bridge core per 1,000 players, with traffic at the
 one-datagram-per-player-per-tick floor (206 bytes per datagram, 4.2 KB/s per
-player at that density). Ten thousand players extrapolate to roughly 4 to 5
-Ivy Bridge cores, well inside the official 8-vCPU box, and about 42 MB/s of
-egress against a 12.5 Gbps link. The official benchmark box is still
-unmeasured.
+player at that density). On the official AWS benchmark box, the 8,000-player
+hold held 20.03 Hz mean with CPU mean 3.49 / max 5.23 cores, heap 246 to 744 MB,
+GC pauses capped at 341 us, and 0 resends, timeouts, or missed ticks. Official
+9,000 and 10,000 holds exposed the old writer-queue overflow path; the O(1)
+queue in `66c7c4e` addresses it, and the next official run measures that head.
 
 The exact CI path was rehearsed in a clean `ubuntu:24.04` container:
 `install.sh` as root, `build.sh` as a normal user, `run.sh` with host
@@ -178,13 +182,15 @@ networking, then the official 200-bot check. PASS, jitter p95 5 / p99 8 ms,
 - `Space`: scan the nearest creature
 - `E`: core use (salvage)
 - `C`: codex, `Escape` closes it
+- `R`: expedition field report (save PNG or copy summary)
+- `M`: toggle synthesized audio cues
 - `` ` ``: debug panel
 
 ## Design documents
 
 - `CONTRACT.md`: exact wire format and bot rules.
-- `EXTENSIONS.md`: the v2 extension frames, opt-in, and species/beacon
-  behavior.
+- `EXTENSIONS.md`: the v3 extension frames, opt-in, first-discoverer
+  attribution, and species/beacon behavior.
 - `../../PLAN-v2.md`: the compressed project plan.
 - `../../research/`: research archive for the server, client, fun loop and
   multi-agent process.

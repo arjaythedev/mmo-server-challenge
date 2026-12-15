@@ -1,15 +1,15 @@
-# Xenofauna extension contract v2
+# Xenofauna extension contract v3
 
 This file defines the game extension frames that sit on top of the core
 protocol in `CONTRACT.md`. The core bytes are unchanged: extension frames use
 the same envelope (`u16 frame length, u8 opcode, payload`), and core
 conformance never depends on them.
 
-v2 is client-driven. A session becomes a game session only by sending
+v3 is client-driven. A session becomes a game session only by sending
 `0xA0 GAME_HELLO`. Core-only sessions, including the official benchmark bots,
 send no extension frames and receive none. The server always runs the species
-simulation and the beacon; the per-viewer species, codex, and beacon sends go
-only to game sessions.
+simulation and the beacon; the per-viewer species, codex, beacon, and
+first-discoverer sends go only to game sessions.
 
 The server does not detect or special-case bots. The opt-in is a normal game
 action available to every connection. This is the Tidepool pattern: bots never
@@ -21,8 +21,7 @@ Opcodes:
 
 - Client to server: `0xA0 GAME_HELLO`, `0xA3 SCAN`.
 - Server to client: `0xA0 GAME_ACK`, `0xA1 SPECIES`, `0xA2 SCAN`, `0xA4 CODEX`,
-  `0xA5 BEACON`.
-- `0xA6` remains reserved.
+  `0xA5 BEACON`, `0xA6 FIRST`.
 
 All integers are little-endian. Records are packed with no padding.
 
@@ -39,15 +38,17 @@ All integers are little-endian. Records are packed with no padding.
    checks IP, port, name, timing, or behavior to decide whether to run the
    game.
 5. The game simulation runs continuously, with or without a game session.
-   Species state, beacon charge, and the global first-scan bits persist. On
-   rejoin the viewer gets a full beacon, codex, and species snapshot.
+   Species state, beacon charge, the global first-scan bits, and the first
+   discoverer callsigns persist. On rejoin the viewer gets a full beacon,
+   codex, species, and first-discoverer snapshot.
 6. Extension frames obey the traffic budget (100 KB and 100 datagrams per
-   player per second). `0xA1` is unreliable at 5 Hz. `0xA2`, `0xA4`, and
-   `0xA5` are reliable. A scan card is sent at most once per second per game
-   session.
-7. The codex is per session. A disconnect loses that session's codex in v2.
-   The beacon and the global first-scan bits are shared by all game sessions
-   and survive a disconnect.
+   player per second). `0xA1` is unreliable at 5 Hz. `0xA2`, `0xA4`, `0xA5`,
+   and `0xA6` are reliable. A scan card is sent at most once per second per
+   game session. `0xA6` broadcasts only when a variant is first scanned on the
+   server, at most nine times per run, plus one snapshot per `GAME_HELLO`.
+7. The codex is per session. A disconnect loses that session's codex in v3.
+   The beacon, the global first-scan bits, and the first discoverer callsigns
+   are shared by all game sessions and survive a disconnect.
 
 ## 0xA0 GAME_HELLO (client to server)
 
@@ -55,7 +56,8 @@ Payload: empty.
 
 Marks the session as a game session. Idempotent. The client sends it after
 `WELCOME`. The server replies with `0xA0 GAME_ACK` on the reliable lane and
-arms the full beacon, codex, and species snapshot for the next tick.
+arms the full beacon, codex, species, and first-discoverer snapshot for the
+next tick.
 
 ## 0xA3 SCAN (client to server)
 
@@ -77,7 +79,7 @@ scan requests but never MOVE or USE from any session.
 Payload: 2 bytes.
 
 ```
-u8 version    2
+u8 version    3
 u8 flags      bit0 game active
 ```
 
@@ -154,17 +156,30 @@ contact, and otherwise when charge changes at most every 0.5 s. Never more than
 once per viewer per tick. Charge rises only from species scans. Stage 2 is
 permanent for the run and marks the first-contact event.
 
+## 0xA6 FIRST (server to client)
+
+Payload: `u8 count, count * (u8 kind, u8 variant, u8 name length, name bytes)`,
+`0 <= count <= 9`. Names are the cleaned core callsigns, 1 to 16 bytes.
+
+The first scan of a variant on the server records the scanner's callsign as
+that variant's first discoverer. On the tick a first discovery happens, the
+server broadcasts a `0xA6` with one entry to every game session. On the first
+tick after a `GAME_HELLO` (including a repeated hello), the server sends one
+`0xA6` snapshot listing every recorded first discoverer in kind then variant
+order, or `count=0` when none exist. Core-only sessions never receive it.
+
 ## Simulation and delivery
 
 The species simulation runs at 20 Hz on the engine goroutine, with or without
 a game session. Snapshots are batched at 5 Hz and sent only to game sessions.
 `stepSpecies` and `beaconUpdate` keep the world moving; `sendView` gates every
-extension frame on the viewer's opt-in. The core world, hotspot, movement,
-visibility, and `USE` are unchanged.
+extension frame on the viewer's opt-in. First-discovery broadcasts are encoded
+once per tick and appended to each game viewer's reliable run. The core world,
+hotspot, movement, visibility, and `USE` are unchanged.
 
-Species state, beacon charge, and the global first-scan bits persist across
-disconnects. A rejoin receives the current state rather than a reset, so a
-disconnect cannot farm a fresh beacon.
+Species state, beacon charge, the global first-scan bits, and the first
+discoverer callsigns persist across disconnects. A rejoin receives the current
+state rather than a reset, so a disconnect cannot farm a fresh beacon.
 
 The forty creatures and their motion are unchanged from v1: 16 grazers, 14
 striders, and 10 singers, seeded from the server seed. Their motion is
@@ -175,7 +190,16 @@ cosmetic and never changes a player position.
 The browser client always sends `GAME_HELLO` after `WELCOME`. Space sends
 `SCAN` with a client sequence and a 1.05 s local cooldown. Core `USE` stays on
 `E`. The client accepts a scan card only for its latest outstanding scan
-sequence and shows a no-target hint when `entity=0`.
+sequence and shows a no-target hint when `entity=0`. The codex shows each
+scanned variant's first discoverer callsign, and live first discoveries raise
+a toast and a `world first` scan badge.
+
+The HUD tracks personal beacon charge from scan flags, shows progressive
+survey directives, and offers synthesized WebAudio cues with an `M` mute
+toggle. `R` opens an expedition field report with current codex, beacon, and
+first-discovery data, rendered locally to a PNG or copied as text. All of
+these are browser-only; they add no frames and no server work beyond the
+existing extension path.
 
 The official bots never send `GAME_HELLO`, so they never receive any of these
 frames and never trigger the simulation.

@@ -27,6 +27,28 @@ test('decodes GAME_ACK version and flags', () => {
   assert.equal(ext.decodeGameAck(new Uint8Array(0)), null);
 });
 
+test('decodes FIRST discoverer entries and rejects malformed payloads', () => {
+  const payload = new Uint8Array([
+    2,
+    0, 1, 6, 77, 105, 114, 97, 45, 55, // grazer 1, "Mira-7"
+    2, 2, 4, 69, 99, 104, 111,         // singer 2, "Echo"
+  ]);
+  assert.deepEqual(ext.decodeFirst(payload), {
+    entries: [
+      { kind: 0, variant: 1, name: 'Mira-7' },
+      { kind: 2, variant: 2, name: 'Echo' },
+    ],
+  });
+  assert.deepEqual(ext.decodeFirst(new Uint8Array([0])), { entries: [] });
+  assert.equal(ext.decodeFirst(new Uint8Array(0)), null);
+  assert.equal(ext.decodeFirst(new Uint8Array([10])), null);
+  assert.equal(ext.decodeFirst(new Uint8Array([1, 0, 1, 5, 65])), null);
+  assert.equal(ext.decodeFirst(new Uint8Array([1, 3, 0, 1, 65])), null);
+  assert.equal(ext.decodeFirst(new Uint8Array([1, 0, 0, 0])), null);
+  assert.equal(ext.decodeFirst(new Uint8Array([1, 0, 0, 17, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81])), null);
+  assert.equal(ext.decodeFirst(new Uint8Array([0, 1])), null);
+});
+
 test('extension frames use the core envelope', () => {
   const stream = proto.concat([ext.encodeGameHello(), ext.encodeScan(0x01020304)]);
   const { frames, consumed } = proto.decodeFrames(stream);
