@@ -1283,3 +1283,121 @@ sent only to game sessions after `GAME_HELLO`.
   p95 52 / p99 56 ms, visibility 100% (676,309 checks), 0 missed ticks/drops
   and 0 protocol violations across 481,183 moves and 3,607 uses; USE odds
   PASS.
+
+## 2026-12-15: Stage D 20k performance slices
+
+The official score stays 8,000 players on `6473eb8`; no benchmark request was
+made for this batch. The commits after the writer queue fix (`66c7c4e`) keep
+the core benchmark path, wire ordering and exact frames unchanged while
+attacking the 20k per-tick budgets: `sendAll` under 25 ms on 8 workers,
+`EndTick`/`send_pack` under 3 ms, `buildSnapshot` under 1.5 ms.
+
+### Telemetry, snapshots and transport foundations
+
+- `ca874b2` `perf(obs): refine tail buckets and track alloc and GC totals`:
+  histogram tail buckets resolve the 10-30 ms bucket, and heartbeat/window
+  telemetry tracks `total_alloc_bytes` plus GC pause totals.
+- `77bdd5d` `perf(game): store snapshots sorted and shrink visibility entries`:
+  `raw` collects live players in world-slot order and a stable counting sort
+  fills `snap` physically by cell and phase; `visEntry` packs the near flag
+  into the slot sign bit (8 bytes); `names` is indexed by world slot and only
+  touched by the rare INFO path.
+- `79c7c50` `perf(net): batch RX and TX telemetry counters per syscall`:
+  aggregate counters are published once per batch rather than once per
+  datagram.
+- `1a06d1a` `perf(net): size writer queues for a 20k tick burst`: per-socket
+  queue depth raised from 2,048 to 4,096 to hold a worst-case 3,750-datagram
+  tick burst with headroom.
+- `5b05f70` `test(game): freeze STATE chunk bytes and order`: pins chunk
+  layout, record order and boundaries.
+- `9caa69b` `perf(net): commit tick datagrams in parallel per socket`: a
+  `sendGate` read/write barrier replaces `sendMu`; `schedule` holds the read
+  side across due processing and enqueue, and `EndTick` takes the write side
+  for parallel per-socket enqueue plus the `lastTick`/`gathering` update while
+  preserving stable output order.
+- `049a1fe` `perf(net): store reliable inflight messages in sequence order`:
+  contiguous `inflightQueue` keyed by base plus offset, arithmetic prefix pop
+  on cumulative ack, direct ascending iteration for resend/gauge/scheduler.
+  `BenchmarkReliableTickAck`: 3,078/2,451/2,758 ns/op, 513 B/op,
+  8 allocs/op -> 1,552/2,849/1,505 ns/op, 1 B/op, 0 allocs/op.
+  `BenchmarkReliableResendFlush`: 2,859/2,462/1,606 ns/op, 1,416 B/op,
+  12 allocs/op -> 4,592/2,411/2,459 ns/op, 1,304 B/op, 7 allocs/op.
+- `37ad45a` `perf(net): receive UDP batches without per-datagram allocations`:
+  linux/amd64 raw `recvmmsg` via `SyscallConn().Read` with `MSG_DONTWAIT`, a
+  compact `addr4` source and handshake-only `*net.UDPAddr` materialization;
+  other linux/amd64 layouts use `ipv4.ReadBatch`. Loopback
+  `BenchmarkReadBatch64` (`GOMAXPROCS=2 -benchtime=3000x -count=5`):
+  `ipv4.ReadBatch` 47,673-55,001 ns/op, 3,331-3,336 B/op, 128 allocs/op vs
+  raw 32,464-34,305 ns/op, 0 B/op, 0 allocs/op (about 1.44x faster).
+- `f279d58` adds the reliable and raw receive benchmarks.
+- `57059f4` `fix(net): reset recvmmsg controllen before each batch`: resets
+  `msghdr.Controllen` in `prepare` with a regression test.
+
+### Visibility and snapshot build
+
+- `a140e7e` `perf(game): process only due far visibility buckets`: viewers
+  keep `near` plus a 4-phase far bucket slice; only the due far bucket is
+  rebuilt, with `ord` keys preserving legacy `v.vis` order and slot reuse /
+  ordinal renormalization tests. Pinned A/B: 49.1/49.2/61.2 ms/tick ->
+  46.6/41.4/43.8 ms/tick with identical 9,632,128 unrelB/tick, 0 B/op and
+  0 allocs/op.
+- `a375922` `perf(game): pack visibility stamp into 32 bits`: 24-bit id,
+  7-bit generation and top near bit; pinned median 39.9 vs 41.3 ms/tick.
+- `a6a183b` `perf(game): inline STATE record writes into reserved chunks`:
+  reserves a full 9-byte-header plus 105-slot chunk and copies pre-encoded
+  records through inlined `writeRecord`; pinned A/B 40.8/41.3/39.1 ->
+  36.2/37.4/35.6 ms/tick.
+- `31598d2` `perf(game): cache snapshot cell indices across grid passes`.
+- `04e7450` `perf(game): pre-grow scratch and simplify full chunk rollover`.
+- `29e540d` `perf(game): stamp only the due far bucket each tick`: non-due
+  far entries rely on `farBits` membership plus slot lookup on rare
+  transitions.
+- `8715d84` `perf(game): update farBits only when far membership changes`;
+  `TestVisNearToFarOnDueTick` covers the near-to-far transition on a due
+  tick, which was a bug in the first attempt.
+- `8ebf448` `perf(game): pack phase start offsets per cell`: one `uint64` per
+  cell holds four 16-bit phase offsets plus the end sentinel instead of
+  separate `cellStart`/`cellCursor` slices. Pinned A/B (60x, 3 alternating
+  runs): static 8k 32.59/32.14/32.35 -> 30.69/30.74/30.99 ms/tick (~5%);
+  moving 8k 42.83/42.73/43.02 -> 41.78/41.59/41.73 ms/tick (~2.6%), with
+  identical 575,474 relB and 8,731,315 unrelB per tick.
+- `882fcf6` `perf(game): cache per-player send state in snapshot`: tagged
+  `self []selfState` indexed by player id, filled during the snapshot pass,
+  removes the `World.Player` map lookup from `sendView` and near-sweep
+  liveness checks. Pinned A/B: static 8k ~30.75-30.98 -> ~30.21 ms/tick
+  (one outlier run), moving 8k 41.43/41.85/42.22 -> 40.65/40.59/40.75
+  ms/tick (~2.5-3%), identical counters and allocations.
+
+Experiments rejected after measurement: splitting pre-encoded records out of
+`snapPlayer` (about 2% slower), hoisting `unrelBuf`/`recPos`/`chunkN` in
+locals across both scans (about 6-8% slower), and moving the far self-id check
+(noise-dominated). Latest pinned 8k profile at `882fcf6`: `sendView` 3.36 s
+flat / 3.84 s cum (82.76% / 94.58%), inlined `writeRecord` 0.15 s (3.69%),
+`buildSnapshot` 0.14 s flat / 0.19 s cum; the map lookup hotspot is gone.
+
+Exactness and allocation evidence:
+
+- `TestVisibilityExactScenario` full ordered frame-stream SHA-256
+  `a3f46a7c166c14dfd2fa65d35cc702898c0780c58ae991143ffe12daa566fd1c`
+  stays unchanged across every visibility rewrite, covering dense movement,
+  joins, leaves, slot reuse, multiple viewers and far transitions.
+- `TestStateWireChunkBytesAndOrder` freezes STATE chunk bytes and order.
+- Static 8k crowd benchmark stays at 0 B/op and 0 allocs/op throughout.
+
+### Stage D local gate (head `57059f4`, game identical since `882fcf6`)
+
+- `make check` PASS (gofmt, build, vet, unit tests, race tests, JS tests).
+- 200-bot conformance on rebuilt `bin/xenofauna`: `CONFORMANT`, all 24 rows
+  PASS, 200/200 players, jitter p50 3 / p95 7 / p99 10 ms, input p95 51 ms,
+  visibility 100% (538,594 checks), 0 missed ticks/drops/violations across
+  481,236 moves and 3,600 uses; USE odds PASS.
+- 120 s 1k hold (port 7611, seed 42, threads 1): bot `PASS`, score 1000,
+  jitter p50 5 / p95 12 / p99 24 ms, input p95 56 ms, visibility 100%
+  (2,049,214 checks), 0 missed/drops, 4,411 bytes/player/s tie-break. Server
+  heartbeat: 0 slow ticks, 1 missed tick during startup before players
+  arrived, 0 evictions/state drops/send drops/input drops/would-block/resends/
+  timeouts, last heap 29.11 MB, 8 GC cycles. Artifacts: `/tmp/opencode/hold-1k-57059f4.log`,
+  `/tmp/opencode/hold-1k-57059f4.json`.
+- Frozen-path audit: commits `6473eb8..57059f4` touch only
+  `submissions/xenofauna-caazzi/`. Pushing this batch and requesting the next
+  official benchmark both require explicit approval.

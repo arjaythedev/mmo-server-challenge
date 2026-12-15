@@ -15,7 +15,9 @@ scored **8,000 players** on commit `6473eb8`: 8,000 hold PASS with tick p95
 19 ms / p99 24 ms, visibility 99.998%, 29,298 bytes/player/s, 0 missed ticks.
 The 9,000 and 10,000 holds failed on that tree because writer-queue overflow
 re-enqueued the whole channel; the current head replaces that path with O(1)
-intrusive eviction (`66c7c4e`, local validation in `PROGRESS.md`).
+intrusive eviction (`66c7c4e`) and adds the local 20k-scaling slices recorded
+in `PROGRESS.md`. The official score remains 8,000 players on `6473eb8` until
+a new approved official run passes.
 
 The game layer is client-driven. The browser client sends `GAME_HELLO` after
 the handshake, then scans fauna, fills a 3 x 3 codex, tracks world-first
@@ -46,22 +48,28 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
   blocking the tick.
 - The writer drains its queue with `sendmmsg` in batches of 64;
   `XF_SEND_BATCH=0` falls back to one `sendto` per datagram. The reader drains
-  up to 64 datagrams per `recvmmsg` call with the same fallback.
+  up to 64 datagrams per `recvmmsg` call with the same fallback;
+  linux/amd64 uses a zero-allocation raw `recvmmsg` batch loop with ABI layout
+  checks, while other platforms use `ipv4.ReadBatch`.
 - The send fan-out builds final DATA datagrams directly into pooled buffers,
   reliable frames first, then `STATE`, then `TICK_END`. Each session stages its
-  datagrams for `EndTick`, which commits them in stable socket/session order.
+  datagrams for `EndTick`, which commits socket batches in parallel per socket
+  behind a write-side gate while preserving stable socket/session order.
   There is no pack worker barrier or separate pack pass.
 - Snapshot frames are built in parallel: viewers are sharded across
   `min(GOMAXPROCS, 8)` workers with one scratch buffer per worker.
 - A 25-unit spatial grid partitions visibility; each viewer scans the near
   radius every tick and far cells on a 4-tick phase bucket with an occupancy
-  bitmap.
-- Visibility uses per-worker slot stamps and per-viewer visible lists, so the
-  send phase only walks ids visible on the previous pass instead of a hash set
-  or Go map, with no per-tick table clear. A leaver emits `LEAVE` on the next
-  pass within four ticks.
-- `STATE` is assembled per viewer straight from the grid and chunked at 95
-  records, so the last chunk still fits `TICK_END` in the same datagram, then
+  bitmap. The four phase start offsets of each cell are packed into one
+  `uint64`, and snapshots are built by a cell/phase counting sort in world-slot
+  order.
+- Visibility uses packed 32-bit per-worker slot stamps and per-viewer visible
+  lists, so the send phase only walks ids visible on the previous pass instead
+  of a hash set or Go map, with no per-tick table clear. Only the due far
+  bucket is stamped each tick and `farBits` is updated only when far membership
+  changes. A leaver emits `LEAVE` on the next pass within four ticks.
+- `STATE` is assembled per viewer straight from the grid and chunked at 105
+  records, writing pre-encoded records directly into reserved chunks, then
   split into datagrams by the transport in the same fan-out. Datagram buffers
   are pooled and recycled by the writer; state drops and queue evictions are
   counted separately in telemetry (`state_drops`, `queue_evictions`).
@@ -69,7 +77,8 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
   timeouts, due resends and reliable frames queued outside a gather. Neither
   the scheduler nor `EndTick` holds the send lock across session locks.
 - Reliable messages use a small ordered lane with acks, resend and a 512 KB
-  backlog cap; the rest stays fire-and-forget.
+  backlog cap; in-flight messages live in a contiguous sequence-ordered slice
+  and the rest stays fire-and-forget.
 - Extension frames are built only for game sessions: species at 5 Hz, beacon
   charge at most every 0.5 s except stage changes. The species simulation and
   beacon run continuously so the world stays live, but a core-only session
@@ -154,7 +163,8 @@ player at that density). On the official AWS benchmark box, the 8,000-player
 hold held 20.03 Hz mean with CPU mean 3.49 / max 5.23 cores, heap 246 to 744 MB,
 GC pauses capped at 341 us, and 0 resends, timeouts, or missed ticks. Official
 9,000 and 10,000 holds exposed the old writer-queue overflow path; the O(1)
-queue in `66c7c4e` addresses it, and the next official run measures that head.
+queue in `66c7c4e` addresses it, and the local perf slices after it target the
+20k send, snapshot and receive budgets (details in `PROGRESS.md`).
 
 The exact CI path was rehearsed in a clean `ubuntu:24.04` container:
 `install.sh` as root, `build.sh` as a normal user, `run.sh` with host
