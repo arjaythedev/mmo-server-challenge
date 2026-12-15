@@ -9,9 +9,13 @@ func TestHistogramBuckets(t *testing.T) {
 	}{
 		{0, 0}, {50, 0}, {51, 1}, {100, 1}, {101, 2}, {250, 2}, {251, 3},
 		{500, 3}, {501, 4}, {1000, 4}, {1001, 5}, {2000, 5}, {2001, 6},
-		{5000, 6}, {5001, 7}, {10000, 7}, {10001, 8}, {20000, 8},
-		{20001, 9}, {50000, 9}, {50001, 10}, {100000, 10}, {100001, 11},
-		{250000, 11}, {250001, 12}, {1 << 20, 12},
+		{5000, 6}, {5001, 7}, {10000, 7}, {10001, 8}, {15000, 8},
+		{15001, 9}, {20000, 9}, {20001, 10}, {30000, 10}, {30001, 11},
+		{40000, 11}, {40001, 12}, {50000, 12}, {50001, 13}, {75000, 13},
+		{75001, 14}, {100000, 14}, {100001, 15}, {150000, 15},
+		{150001, 16}, {200000, 16}, {200001, 17}, {250000, 17},
+		{250001, 18}, {500000, 18}, {500001, 19}, {1000000, 19},
+		{1000001, 20}, {2000000, 20}, {2000001, overflowBucket},
 	}
 	for _, c := range cases {
 		var h Histogram
@@ -72,12 +76,12 @@ func TestHistogramPercentile(t *testing.T) {
 		{0.26, 250},
 		{0.5, 250},
 		{0.75, 5000},
-		{0.76, 100000},
-		{0.95, 100000},
-		{0.99, 100000},
-		{1, 100000},
+		{0.76, 75000},
+		{0.95, 75000},
+		{0.99, 75000},
+		{1, 75000},
 		{-1, 50},
-		{2, 100000},
+		{2, 75000},
 	}
 	for _, c := range cases {
 		if got := h.Percentile(c.q); got != c.want {
@@ -88,8 +92,38 @@ func TestHistogramPercentile(t *testing.T) {
 
 func TestHistogramPercentileOverflow(t *testing.T) {
 	var h Histogram
-	h.Observe(300001)
-	if got := h.Percentile(0.5); got != 300001 {
-		t.Fatalf("overflow percentile = %d, want Max 300001", got)
+	h.Observe(3_000_001)
+	if got := h.Percentile(0.5); got != 3_000_001 {
+		t.Fatalf("overflow percentile = %d, want Max 3000001", got)
+	}
+}
+
+func TestHistogramTailResolution(t *testing.T) {
+	// Samples in the 10-100 ms transition and the 100 ms-2 s tail must land in
+	// distinct buckets so percentiles do not collapse them into 50/100 ms.
+	samples := []struct {
+		us     uint64
+		bucket int
+	}{
+		{12_000, 8},  // 10-15 ms
+		{25_000, 10}, // 20-30 ms
+		{35_000, 11}, // 30-40 ms
+		{45_000, 12}, // 40-50 ms
+		{65_000, 13}, // 50-75 ms
+		{90_000, 14}, // 75-100 ms
+		{120_000, 15},
+		{300_000, 18},
+		{750_000, 19},
+		{1_500_000, 20},
+		{2_000_000, 20},
+		{2_000_001, overflowBucket},
+	}
+	for _, c := range samples {
+		var h Histogram
+		h.Observe(c.us)
+		if h.Buckets[c.bucket] != 1 {
+			t.Errorf("Observe(%d): bucket %d = %d, want 1 (all buckets %v)",
+				c.us, c.bucket, h.Buckets[c.bucket], h.Buckets)
+		}
 	}
 }

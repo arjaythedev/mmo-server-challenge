@@ -42,6 +42,7 @@ func TestRunHeartbeat(t *testing.T) {
 			"queue_evictions", "state_drops",
 			"reliable_resends", "interval_p95_us", "lateness_us", "slow_total",
 			"start_lag_us", "process_cpu_seconds",
+			"total_alloc_bytes", "gc_pause_total_us",
 		} {
 			if _, ok := v[key]; !ok {
 				t.Fatalf("heartbeat line missing %q: %q", key, line)
@@ -59,6 +60,7 @@ func TestRunHeartbeat(t *testing.T) {
 				"queue_age_us", "queue_high_water", "catchup", "resyncs", "slow",
 				"queue_evictions", "state_drops",
 				"gc_cycles", "cpu_cores", "would_block",
+				"alloc_bytes", "gc_pause_total_us",
 			} {
 				if _, ok := win[key]; !ok {
 					t.Fatalf("heartbeat window missing %q: %q", key, line)

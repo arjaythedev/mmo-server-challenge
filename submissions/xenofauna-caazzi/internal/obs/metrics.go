@@ -62,8 +62,10 @@ func (r *Recorder) writeMetrics(w *bufio.Writer) {
 	fmt.Fprintf(w, "xenofauna_heap_alloc_bytes %d\n", s.HeapAlloc)
 	fmt.Fprintf(w, "xenofauna_heap_inuse_bytes %d\n", s.HeapInuse)
 	fmt.Fprintf(w, "xenofauna_heap_sys_bytes %d\n", s.HeapSys)
+	fmt.Fprintf(w, "xenofauna_total_alloc_bytes %d\n", s.TotalAlloc)
 	fmt.Fprintf(w, "xenofauna_gc_cycles_total %d\n", s.GCCycles)
 	fmt.Fprintf(w, "xenofauna_gc_pause_last_microseconds %d\n", s.GCPauseLastMicros)
+	fmt.Fprintf(w, "xenofauna_gc_pause_total_microseconds %d\n", s.GCPauseTotalMicros)
 	fmt.Fprintf(w, "xenofauna_process_cpu_seconds %g\n", s.ProcessCPUSeconds)
 
 	for i := 0; i < int(NumCounters); i++ {

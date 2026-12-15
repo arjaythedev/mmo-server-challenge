@@ -99,11 +99,11 @@ func TestSubHist(t *testing.T) {
 	a.Observe(60_000)
 
 	h := subHist(a, b)
-	if h.Count != 1 || h.Sum != 60_000 || h.Buckets[10] != 1 {
-		t.Fatalf("delta = count %d sum %d bucket10 %d, want 1/60000/1", h.Count, h.Sum, h.Buckets[10])
+	if h.Count != 1 || h.Sum != 60_000 || h.Buckets[13] != 1 {
+		t.Fatalf("delta = count %d sum %d bucket13 %d, want 1/60000/1", h.Count, h.Sum, h.Buckets[13])
 	}
-	if h.Max != 100_000 {
-		t.Fatalf("delta max = %d, want 100000 (bucket bound)", h.Max)
+	if h.Max != 75_000 {
+		t.Fatalf("delta max = %d, want 75000 (bucket bound)", h.Max)
 	}
 }
 

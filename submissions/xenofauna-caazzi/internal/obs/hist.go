@@ -4,17 +4,28 @@ package obs
 // concurrent use; the tick histograms have a single writer (the tick
 // goroutine) and are copied by value at publication time.
 type Histogram struct {
-	Buckets [13]uint64
+	Buckets [numBuckets]uint64
 	Count   uint64
 	Sum     uint64
 	Max     uint64
 }
 
-// bounds holds the inclusive upper bound of every non-overflow bucket.
-// Buckets[12] is the overflow bucket for values above bounds[11]. The
-// 100 ms and 250 ms buckets keep the 2,000-player tail resolvable instead of
-// collapsing everything above 50 ms into Max.
-var bounds = [12]uint64{50, 100, 250, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 250000}
+const (
+	// overflowBucket is the index of the bucket for values above the last
+	// bound. It equals len(bounds).
+	overflowBucket = numBuckets - 1
+	numBuckets     = len(bounds) + 1
+)
+
+// bounds holds the inclusive upper bound of every non-overflow bucket, in
+// microseconds. The buckets between 10 ms and 100 ms resolve the slow-tick
+// transition, and the buckets up to 2 s keep multi-second stalls visible
+// instead of collapsing everything above 250 ms into the overflow bucket.
+var bounds = [...]uint64{
+	50, 100, 250, 500, 1000, 2000, 5000,
+	10000, 15000, 20000, 30000, 40000, 50000, 75000, 100000,
+	150000, 200000, 250000, 500000, 1000000, 2000000,
+}
 
 // Observe records one sample in microseconds.
 func (h *Histogram) Observe(us uint64) {
@@ -29,7 +40,7 @@ func (h *Histogram) Observe(us uint64) {
 			return
 		}
 	}
-	h.Buckets[12]++
+	h.Buckets[overflowBucket]++
 }
 
 // Percentile returns the upper bound of the bucket containing the requested
@@ -59,7 +70,7 @@ func (h Histogram) Percentile(q float64) uint64 {
 	for i, n := range h.Buckets {
 		cum += n
 		if cum >= rank {
-			if i == len(bounds) {
+			if i == overflowBucket {
 				return h.Max
 			}
 			return bounds[i]

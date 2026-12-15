@@ -96,31 +96,33 @@ const (
 // Snapshot is an immutable copy of the published measurements. Runtime fields
 // are filled by Latest.
 type Snapshot struct {
-	Enabled           bool
-	UptimeSeconds     float64
-	Players           int64
-	Sessions          int64
-	Goroutines        int
-	GOMAXPROCS        int
-	HeapAlloc         uint64
-	HeapInuse         uint64
-	HeapSys           uint64
-	GCCycles          uint32
-	GCPauseLastMicros uint64
-	GCPauseMaxMicros  uint64
-	ProcessCPUSeconds float64
-	Counters          [NumCounters]uint64
-	Gauges            [NumGauges]int64
-	Tick              Histogram
-	Interval          Histogram
-	Lateness          Histogram
-	StartLag          Histogram
-	Phases            [NumPhases]Histogram
-	SendLockWait      Histogram
-	SendPack          Histogram
-	ScheduleWait      Histogram
-	Schedule          Histogram
-	QueueAge          Histogram
+	Enabled            bool
+	UptimeSeconds      float64
+	Players            int64
+	Sessions           int64
+	Goroutines         int
+	GOMAXPROCS         int
+	HeapAlloc          uint64
+	HeapInuse          uint64
+	HeapSys            uint64
+	TotalAlloc         uint64
+	GCCycles           uint32
+	GCPauseLastMicros  uint64
+	GCPauseMaxMicros   uint64
+	GCPauseTotalMicros uint64
+	ProcessCPUSeconds  float64
+	Counters           [NumCounters]uint64
+	Gauges             [NumGauges]int64
+	Tick               Histogram
+	Interval           Histogram
+	Lateness           Histogram
+	StartLag           Histogram
+	Phases             [NumPhases]Histogram
+	SendLockWait       Histogram
+	SendPack           Histogram
+	ScheduleWait       Histogram
+	Schedule           Histogram
+	QueueAge           Histogram
 }
 
 // Recorder owns the telemetry state. The zero value is a disabled recorder.
@@ -412,7 +414,9 @@ func (r *Recorder) Latest() Snapshot {
 	s.HeapAlloc = m.HeapAlloc
 	s.HeapInuse = m.HeapInuse
 	s.HeapSys = m.HeapSys
+	s.TotalAlloc = m.TotalAlloc
 	s.GCCycles = m.NumGC
+	s.GCPauseTotalMicros = m.PauseTotalNs / 1000
 	if m.NumGC > 0 {
 		s.GCPauseLastMicros = m.PauseNs[(m.NumGC+255)%256] / 1000
 		n := m.NumGC

@@ -28,15 +28,17 @@ func viewOf(h Histogram) histView {
 }
 
 type runtimeView struct {
-	Goroutines        int     `json:"goroutines"`
-	GOMAXPROCS        int     `json:"gomaxprocs"`
-	HeapAllocBytes    uint64  `json:"heap_alloc_bytes"`
-	HeapInuseBytes    uint64  `json:"heap_inuse_bytes"`
-	HeapSysBytes      uint64  `json:"heap_sys_bytes"`
-	GCCycles          uint32  `json:"gc_cycles"`
-	GCPauseLastMicros uint64  `json:"gc_pause_last_micros"`
-	GCPauseMaxMicros  uint64  `json:"gc_pause_max_micros"`
-	ProcessCPUSeconds float64 `json:"process_cpu_seconds"`
+	Goroutines         int     `json:"goroutines"`
+	GOMAXPROCS         int     `json:"gomaxprocs"`
+	HeapAllocBytes     uint64  `json:"heap_alloc_bytes"`
+	HeapInuseBytes     uint64  `json:"heap_inuse_bytes"`
+	HeapSysBytes       uint64  `json:"heap_sys_bytes"`
+	TotalAllocBytes    uint64  `json:"total_alloc_bytes"`
+	GCCycles           uint32  `json:"gc_cycles"`
+	GCPauseLastMicros  uint64  `json:"gc_pause_last_micros"`
+	GCPauseMaxMicros   uint64  `json:"gc_pause_max_micros"`
+	GCPauseTotalMicros uint64  `json:"gc_pause_total_micros"`
+	ProcessCPUSeconds  float64 `json:"process_cpu_seconds"`
 }
 
 type dumpView struct {
@@ -83,15 +85,17 @@ func (r *Recorder) DumpJSON(w io.Writer) error {
 		Counters:       make(map[string]uint64, NumCounters),
 		Gauges:         make(map[string]int64, NumGauges),
 		Runtime: runtimeView{
-			Goroutines:        s.Goroutines,
-			GOMAXPROCS:        s.GOMAXPROCS,
-			HeapAllocBytes:    s.HeapAlloc,
-			HeapInuseBytes:    s.HeapInuse,
-			HeapSysBytes:      s.HeapSys,
-			GCCycles:          s.GCCycles,
-			GCPauseLastMicros: s.GCPauseLastMicros,
-			GCPauseMaxMicros:  s.GCPauseMaxMicros,
-			ProcessCPUSeconds: s.ProcessCPUSeconds,
+			Goroutines:         s.Goroutines,
+			GOMAXPROCS:         s.GOMAXPROCS,
+			HeapAllocBytes:     s.HeapAlloc,
+			HeapInuseBytes:     s.HeapInuse,
+			HeapSysBytes:       s.HeapSys,
+			TotalAllocBytes:    s.TotalAlloc,
+			GCCycles:           s.GCCycles,
+			GCPauseLastMicros:  s.GCPauseLastMicros,
+			GCPauseMaxMicros:   s.GCPauseMaxMicros,
+			GCPauseTotalMicros: s.GCPauseTotalMicros,
+			ProcessCPUSeconds:  s.ProcessCPUSeconds,
 		},
 	}
 	for i := 0; i < int(NumPhases); i++ {
@@ -137,6 +141,8 @@ type windowView struct {
 	Catchup        uint64              `json:"catchup"`
 	Resyncs        uint64              `json:"resyncs"`
 	GCCycles       uint32              `json:"gc_cycles"`
+	AllocBytes     uint64              `json:"alloc_bytes"`
+	GCPauseTotalUS uint64              `json:"gc_pause_total_us"`
 	CPUSeconds     float64             `json:"cpu_seconds"`
 	CPUCores       float64             `json:"cpu_cores"`
 	InputDrops     uint64              `json:"input_drops"`
@@ -169,9 +175,11 @@ type heartbeatView struct {
 	ProcessCPUSeconds   float64             `json:"process_cpu_seconds"`
 	HeapMB              float64             `json:"heap_mb"`
 	HeapSysMB           float64             `json:"heap_sys_mb"`
+	TotalAllocBytes     uint64              `json:"total_alloc_bytes"`
 	GCCycles            uint32              `json:"gc_cycles"`
 	GCPauseLastUS       uint64              `json:"gc_pause_last_us"`
 	GCPauseMaxUS        uint64              `json:"gc_pause_max_us"`
+	GCPauseTotalUS      uint64              `json:"gc_pause_total_us"`
 	Goroutines          int                 `json:"goroutines"`
 	GOMAXPROCS          int                 `json:"gomaxprocs"`
 	SendLockWait        histView            `json:"send_lock_wait_us"`
@@ -249,6 +257,8 @@ func (r *Recorder) heartbeatLine(s Snapshot, prev *Snapshot, seconds float64) []
 			Catchup:        s.Counters[CounterCatchupTicks] - prev.Counters[CounterCatchupTicks],
 			Resyncs:        s.Counters[CounterResyncs] - prev.Counters[CounterResyncs],
 			GCCycles:       s.GCCycles - prev.GCCycles,
+			AllocBytes:     subUint64(s.TotalAlloc, prev.TotalAlloc),
+			GCPauseTotalUS: subUint64(s.GCPauseTotalMicros, prev.GCPauseTotalMicros),
 			CPUSeconds:     math.Round(cpuSeconds*1000) / 1000,
 			CPUCores:       math.Round(cores*100) / 100,
 			InputDrops:     s.Counters[CounterInputDrops] - prev.Counters[CounterInputDrops],
@@ -285,9 +295,11 @@ func (r *Recorder) heartbeatLine(s Snapshot, prev *Snapshot, seconds float64) []
 		ProcessCPUSeconds:   math.Round(s.ProcessCPUSeconds*1000) / 1000,
 		HeapMB:              heapMB,
 		HeapSysMB:           heapSysMB,
+		TotalAllocBytes:     s.TotalAlloc,
 		GCCycles:            s.GCCycles,
 		GCPauseLastUS:       s.GCPauseLastMicros,
 		GCPauseMaxUS:        s.GCPauseMaxMicros,
+		GCPauseTotalUS:      s.GCPauseTotalMicros,
 		Goroutines:          s.Goroutines,
 		GOMAXPROCS:          s.GOMAXPROCS,
 		SendLockWait:        viewOf(s.SendLockWait),
@@ -315,6 +327,14 @@ func (r *Recorder) heartbeatLine(s Snapshot, prev *Snapshot, seconds float64) []
 	return b
 }
 
+// subUint64 returns a minus b, saturating at zero.
+func subUint64(a, b uint64) uint64 {
+	if a > b {
+		return a - b
+	}
+	return 0
+}
+
 // subHist returns a minus b over the same fixed buckets, saturating at zero.
 // The exact maximum of a difference is not recoverable, so Max is the upper
 // bound of the highest occupied bucket.
@@ -340,7 +360,7 @@ func subHist(a, b Histogram) Histogram {
 		if h.Buckets[i] == 0 {
 			continue
 		}
-		if i == len(bounds) {
+		if i == overflowBucket {
 			h.Max = bounds[len(bounds)-1] + 1
 		} else {
 			h.Max = bounds[i]
