@@ -217,6 +217,7 @@ type viewScratch struct {
 	renorm     []visEntry
 	chunkAt    int
 	chunkN     int
+	recPos     int
 
 	// Per-worker telemetry accumulated during one send phase and flushed once
 	// at the end. Counting records on the shared atomic counters made every
@@ -941,6 +942,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	sc.relBuf = sc.relBuf[:0]
 	sc.unrelBuf = sc.unrelBuf[:0]
 	sc.chunkN = 0
+	sc.startChunk()
 	sc.leaveIDs = sc.leaveIDs[:0]
 
 	if v.game && v.needGameAck {
@@ -1082,7 +1084,10 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 			}
 			sc.stamp[slot] = keptBase | id
 			sc.nearNew = append(sc.nearNew, makeVisEntry(slot, id, true))
-			e.appendRecord(sc, tick, &sp.rec)
+			if sc.chunkN == statePerMsg {
+				e.rollChunk(sc, tick)
+			}
+			sc.writeRecord(&sp.rec)
 		}
 	}
 
@@ -1151,7 +1156,10 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 					}
 					sc.stamp[slot] = keptBase | id
 					sc.farNew = append(sc.farNew, makeVisEntry(slot, id, false))
-					e.appendRecord(sc, tick, &sp.rec)
+					if sc.chunkN == statePerMsg {
+						e.rollChunk(sc, tick)
+					}
+					sc.writeRecord(&sp.rec)
 				}
 			}
 		}
@@ -1257,26 +1265,52 @@ func (e *Engine) sendReliable(sess *net.Session, frames []byte) {
 	e.srv.SendTick(sess, frames, nil)
 }
 
-func (e *Engine) appendRecord(sc *viewScratch, tick uint32, rec *[proto.StateRecord]byte) {
-	if sc.chunkN == 0 {
-		// Reserve the STATE frame header: u16 length, u8 opcode, u32 tick,
-		// u16 count. flushChunk patches all three fields.
-		sc.chunkAt = len(sc.unrelBuf)
-		sc.unrelBuf = append(sc.unrelBuf, 0, 0, proto.SState, 0, 0, 0, 0, 0, 0)
+// startChunk reserves one full STATE frame in unrelBuf: a 9-byte header
+// followed by statePerMsg record slots. Records are written into the reserved
+// slots without per-record append growth checks; flushChunk truncates a
+// partial final chunk or an unused empty chunk and patches the header fields.
+func (sc *viewScratch) startChunk() {
+	sc.chunkAt = len(sc.unrelBuf)
+	const chunkBytes = statePerMsg * proto.StateRecord
+	need := sc.chunkAt + 9 + chunkBytes
+	if cap(sc.unrelBuf) < need {
+		grow := make([]byte, sc.chunkAt, need*2)
+		copy(grow, sc.unrelBuf[:sc.chunkAt])
+		sc.unrelBuf = grow
 	}
-	sc.unrelBuf = append(sc.unrelBuf, rec[:]...)
-	sc.stateRecords++
+	sc.unrelBuf = sc.unrelBuf[:need]
+	sc.unrelBuf[sc.chunkAt+2] = proto.SState
+	sc.recPos = sc.chunkAt + 9
+}
+
+// writeRecord copies one pre-encoded STATE record into the reserved chunk.
+// It is small enough to inline so the near/far scans do not pay a call and
+// register spill for every record.
+func (sc *viewScratch) writeRecord(rec *[proto.StateRecord]byte) {
+	copy(sc.unrelBuf[sc.recPos:sc.recPos+proto.StateRecord], rec[:])
+	sc.recPos += proto.StateRecord
 	sc.chunkN++
-	if sc.chunkN >= statePerMsg {
-		e.flushChunk(sc, tick)
-	}
+	sc.stateRecords++
+}
+
+// rollChunk closes the full chunk and reserves the next one. It runs once per
+// statePerMsg records, keeping the call out of the per-record fast path.
+func (e *Engine) rollChunk(sc *viewScratch, tick uint32) {
+	e.flushChunk(sc, tick)
+	sc.startChunk()
 }
 
 func (e *Engine) flushChunk(sc *viewScratch, tick uint32) {
 	if sc.chunkN == 0 {
+		// An unused chunk was reserved at viewer start; drop it.
+		sc.unrelBuf = sc.unrelBuf[:sc.chunkAt]
 		return
 	}
-	binary.LittleEndian.PutUint16(sc.unrelBuf[sc.chunkAt:], uint16(len(sc.unrelBuf)-sc.chunkAt-2))
+	end := sc.chunkAt + 9 + sc.chunkN*proto.StateRecord
+	if len(sc.unrelBuf) != end {
+		sc.unrelBuf = sc.unrelBuf[:end]
+	}
+	binary.LittleEndian.PutUint16(sc.unrelBuf[sc.chunkAt:], uint16(end-sc.chunkAt-2))
 	binary.LittleEndian.PutUint32(sc.unrelBuf[sc.chunkAt+3:], tick)
 	binary.LittleEndian.PutUint16(sc.unrelBuf[sc.chunkAt+7:], uint16(sc.chunkN))
 	sc.chunkN = 0
