@@ -359,20 +359,37 @@ func (s *Server) readBatchLoop(ctx context.Context, sock *socket) {
 			}
 			continue
 		}
-		for i := 0; i < n; i++ {
-			m := &msgs[i]
-			if m.N == 0 {
-				continue
-			}
-			addr, _ := m.Addr.(*net.UDPAddr)
-			if addr == nil {
-				s.obs.Add(obs.CounterReadErrors, 1)
-				continue
-			}
-			s.obs.Add(obs.CounterDatagramsIn, 1)
-			s.obs.Add(obs.CounterBytesIn, uint64(m.N))
-			s.handleDatagram(sock, addr, m.Buffers[0][:m.N])
+		s.processReadBatch(sock, msgs, n)
+	}
+}
+
+// processReadBatch handles n datagrams returned by one ReadBatch and adds the
+// aggregate counters once per batch instead of once per datagram. A zero-length
+// message is skipped without counting; a nil address counts as a read error.
+func (s *Server) processReadBatch(sock *socket, msgs []ipv4.Message, n int) {
+	var datagrams, bytes, readErrors uint64
+	for i := 0; i < n; i++ {
+		m := &msgs[i]
+		if m.N == 0 {
+			continue
 		}
+		addr, _ := m.Addr.(*net.UDPAddr)
+		if addr == nil {
+			readErrors++
+			continue
+		}
+		datagrams++
+		bytes += uint64(m.N)
+		s.handleDatagram(sock, addr, m.Buffers[0][:m.N])
+	}
+	if readErrors > 0 {
+		s.obs.Add(obs.CounterReadErrors, readErrors)
+	}
+	if datagrams > 0 {
+		s.obs.Add(obs.CounterDatagramsIn, datagrams)
+	}
+	if bytes > 0 {
+		s.obs.Add(obs.CounterBytesIn, bytes)
 	}
 }
 
@@ -423,7 +440,15 @@ func (s *Server) writeSerial(sock *socket, pkt outbound) {
 // is retried for the remainder; whatever still cannot be sent is counted and
 // dropped, because every reliable datagram is retransmitted.
 func (s *Server) writeBatch(sock *socket, pkts []outbound) {
+	s.writeBatchWith(sock, pkts, sock.pc.WriteBatch)
+}
+
+// writeBatchWith is writeBatch with the send syscall injectable for tests. It
+// accumulates the per-datagram and per-attempt counters and publishes each
+// nonzero counter once when the attempt loop finishes.
+func (s *Server) writeBatchWith(sock *socket, pkts []outbound, send func([]ipv4.Message, int) (int, error)) {
 	off := 0
+	var datagrams, bytes, writeErrors, wouldBlocks uint64
 	for attempt := 0; attempt < 3 && off < len(pkts); attempt++ {
 		rest := pkts[off:]
 		msgs := sock.msgs[:len(rest)]
@@ -434,21 +459,33 @@ func (s *Server) writeBatch(sock *socket, pkts []outbound) {
 			msgs[i].N = 0
 			msgs[i].NN = 0
 		}
-		n, err := sock.pc.WriteBatch(msgs, 0)
+		n, err := send(msgs, 0)
 		for i := 0; i < n && i < len(rest); i++ {
-			s.obs.Add(obs.CounterDatagramsOut, 1)
-			s.obs.Add(obs.CounterBytesOut, uint64(len(rest[i].data)))
+			datagrams++
+			bytes += uint64(len(rest[i].data))
 		}
 		off += n
 		if err == nil {
 			continue
 		}
-		s.obs.Add(obs.CounterWriteErrors, 1)
+		writeErrors++
 		if !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EWOULDBLOCK) {
 			break
 		}
-		s.obs.Add(obs.CounterWouldBlock, 1)
+		wouldBlocks++
 		time.Sleep(100 * time.Microsecond)
+	}
+	if datagrams > 0 {
+		s.obs.Add(obs.CounterDatagramsOut, datagrams)
+	}
+	if bytes > 0 {
+		s.obs.Add(obs.CounterBytesOut, bytes)
+	}
+	if writeErrors > 0 {
+		s.obs.Add(obs.CounterWriteErrors, writeErrors)
+	}
+	if wouldBlocks > 0 {
+		s.obs.Add(obs.CounterWouldBlock, wouldBlocks)
 	}
 	if off < len(pkts) {
 		s.obs.Add(obs.CounterSendDrops, uint64(len(pkts)-off))
