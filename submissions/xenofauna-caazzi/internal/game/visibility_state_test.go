@@ -219,6 +219,82 @@ func TestVisNearFarTransitions(t *testing.T) {
 	}
 }
 
+// TestVisNearToFarOnDueTick covers a near player crossing the near radius on
+// a tick whose phase bucket is due. That path skips the far pass discovery
+// block, so the farBits mark must still be set for the far entry; otherwise a
+// later non-due far-to-near transition fails to remove it and emits a spurious
+// INFO.
+func TestVisNearToFarOnDueTick(t *testing.T) {
+	e, ft := newExtEngine(t, 7)
+	e.workers = 1
+	watcher := addExtViewer(e, 1, 1, 1000, 1000, false)
+	watcher.sess = &net.Session{}
+	peerID := uint32(3) // phase 1
+	if phaseOf(peerID) != 1 {
+		t.Fatalf("peer phase = %d, want 1", phaseOf(peerID))
+	}
+	if !e.world.Add(peerID, "peer", 1035, 1000) {
+		t.Fatal("add peer")
+	}
+	phase := phaseOf(peerID)
+
+	inNear := func() bool {
+		for _, en := range watcher.near {
+			if en.id == peerID {
+				return true
+			}
+		}
+		return false
+	}
+	inFar := func() bool {
+		for _, en := range watcher.far[phase] {
+			if en.id == peerID {
+				return true
+			}
+		}
+		return false
+	}
+	send := func(tick uint32, dx float32) {
+		e.world.Move(peerID, tick+1, dx, 0)
+		e.world.Step()
+		ft.reset()
+		sendTickForTest(e, tick)
+	}
+
+	// Start 35 units away and move right 5 units/tick so the near radius is
+	// crossed on tick 3, when due=1 and peer phase=1.
+	for tick := uint32(0); tick <= 2; tick++ {
+		send(tick, 1)
+		if !inNear() || inFar() {
+			t.Fatalf("tick %d: near=%v far=%v, want near", tick, inNear(), inFar())
+		}
+	}
+	send(3, 1)
+	if inNear() || !inFar() {
+		t.Fatalf("tick 3: near=%v far=%v, want far on due tick", inNear(), inFar())
+	}
+	if infoIDSet(ft.reliableFramesFor(t, watcher.sess))[peerID] {
+		t.Fatal("near-to-far on due tick emitted INFO")
+	}
+	if len(watcher.far[phase]) != 1 || !watcher.farBit(watcher.far[phase][0].slotIndex()) {
+		t.Fatal("near-to-far on due tick did not mark farBits")
+	}
+
+	// Tick 4 is due phase0, so the peer's phase1 bucket is non-due. Moving left
+	// puts it back in near; the far entry must be recognized and removed without
+	// another INFO.
+	send(4, -1)
+	if !inNear() || inFar() {
+		t.Fatalf("tick 4: near=%v far=%v, want near", inNear(), inFar())
+	}
+	if infoIDSet(ft.reliableFramesFor(t, watcher.sess))[peerID] {
+		t.Fatal("far-to-near transition emitted a second INFO")
+	}
+	if runner := watcher.far[phase]; len(runner) != 0 {
+		t.Fatalf("far bucket still has %d entries after far-to-near", len(runner))
+	}
+}
+
 func TestVisOrdRenormalization(t *testing.T) {
 	e, ft := newExtEngine(t, 7)
 	e.workers = 1

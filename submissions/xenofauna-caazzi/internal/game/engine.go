@@ -1242,6 +1242,7 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 						if d2 > aoi*aoi {
 							continue
 						}
+
 						if prev&stampGenMask == was && prev&stampNear == 0 {
 							oldID := prev &^ (stampNear | stampGenMask)
 							if oe, ok := v.takeFar(slot, oldID); ok {
@@ -1262,6 +1263,14 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 							sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
 							sc.infoFrames++
 						}
+						// New to far: slots refreshed from the old due bucket already
+						// carry their farBits mark; only new, reused or near-to-far
+						// entries need to set it.
+						v.setFarBit(slot)
+					} else if prev&stampNear != 0 {
+						// Near entry moved out to far: near entries carry no farBits
+						// mark, so set it for the farNew rebuild.
+						v.setFarBit(slot)
 					}
 					sc.stamp[slot] = keptBase | id
 					sc.farNew = append(sc.farNew, makeVisEntry(slot, id, false))
@@ -1333,7 +1342,6 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	for i := range sc.farNew {
 		f := &sc.farNew[i]
 		f.ord = farBase + uint32(len(sc.farNew)-1-i)
-		v.setFarBit(f.slotIndex())
 	}
 	v.far[due] = append(v.far[due][:0], sc.farNew...)
 
