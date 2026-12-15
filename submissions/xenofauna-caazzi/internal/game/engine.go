@@ -113,9 +113,10 @@ type Engine struct {
 	// slot order, then snap receives them physically sorted by cell and phase
 	// so an AOI cell range is one contiguous slice. names is indexed by world
 	// slot because only the rare INFO path needs the string.
-	names []string
-	raw   []snapPlayer
-	snap  []snapPlayer
+	names   []string
+	raw     []snapPlayer
+	rawCell []int32
+	snap    []snapPlayer
 
 	// slotHigh is the world slot high-water mark seen by buildSnapshot. It
 	// never shrinks, so a worker's stamp array only grows before a reused slot
@@ -701,6 +702,11 @@ func (e *Engine) buildSnapshot() {
 	} else {
 		e.raw = e.raw[:n]
 	}
+	if cap(e.rawCell) < n {
+		e.rawCell = make([]int32, n)
+	} else {
+		e.rawCell = e.rawCell[:n]
+	}
 	if cap(e.snap) < n {
 		e.snap = make([]snapPlayer, n)
 	} else {
@@ -733,6 +739,7 @@ func (e *Engine) buildSnapshot() {
 		binary.LittleEndian.PutUint32(s.rec[4:], math.Float32bits(p.X))
 		binary.LittleEndian.PutUint32(s.rec[8:], math.Float32bits(p.Y))
 		s.rec[12] = 0
+		e.rawCell[i] = int32(cellCoord(p.Y)*gridSide + cellCoord(p.X))
 		i++
 	})
 
@@ -750,13 +757,13 @@ func (e *Engine) buildSnapshot() {
 	clear(e.cellStart)
 	for i := range e.raw {
 		s := &e.raw[i]
-		at := cellIndex(s.x, s.y)*phases + phaseOf(s.id)
+		cell := int(e.rawCell[i])
+		row := cell / gridSide
+		col := cell - row*gridSide
+		phase := phaseOf(s.id)
+		at := cell*phases + phase
 		e.cellStart[at+1]++
-		row := at / (gridSide * phases)
-		lane := at % (gridSide * phases)
-		col := lane / phases
-		phase := lane % phases
-		e.occ[(row*phases+phase)*occWords+col/64] |= 1 << (col & 63)
+		e.occ[(row*phases+phase)*occWords+col>>6] |= 1 << (col & 63)
 	}
 	for i := 0; i < slots; i++ {
 		e.cellStart[i+1] += e.cellStart[i]
@@ -764,7 +771,7 @@ func (e *Engine) buildSnapshot() {
 	copy(e.cellCursor, e.cellStart[:slots])
 	for i := range e.raw {
 		s := &e.raw[i]
-		at := cellIndex(s.x, s.y)*phases + phaseOf(s.id)
+		at := int(e.rawCell[i])*phases + phaseOf(s.id)
 		e.snap[e.cellCursor[at]] = *s
 		e.cellCursor[at]++
 	}
@@ -1033,7 +1040,8 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 
 	// Near pass: every id within near is scanned every tick, all phases at
 	// once because each cell's phase ranges are contiguous.
-	for gy := cellCoord(vy - near); gy <= cellCoord(vy+near); gy++ {
+	gy0, gy1 := cellCoord(vy-near), cellCoord(vy+near)
+	for gy := gy0; gy <= gy1; gy++ {
 		top := float32(gy) * cellSize
 		bot := top + cellSize
 		var dy float32
@@ -1095,7 +1103,8 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	// per farEvery ticks. Cells are 25 units wide, so the near pass above owns
 	// everything within near and this pass skips it. The occupancy bitmap skips
 	// empty cells.
-	for gy := cellCoord(vy - aoiKeep); gy <= cellCoord(vy+aoiKeep); gy++ {
+	gy0, gy1 = cellCoord(vy-aoiKeep), cellCoord(vy+aoiKeep)
+	for gy := gy0; gy <= gy1; gy++ {
 		top := float32(gy) * cellSize
 		bot := top + cellSize
 		var dy float32
