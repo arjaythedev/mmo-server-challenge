@@ -32,6 +32,23 @@ func TestRawSockaddrParse(t *testing.T) {
 	}
 }
 
+func TestRawPrepareResetsCallFields(t *testing.T) {
+	var r rawReadState
+	r.init()
+	r.hdrs[0].Hdr.Namelen = 0
+	r.hdrs[0].Hdr.Flags = syscall.MSG_TRUNC
+	r.hdrs[0].Hdr.Controllen = 7
+	r.hdrs[0].Len = 99
+	r.addrs[0].Family = syscall.AF_INET6
+	r.prepare()
+	h := &r.hdrs[0]
+	if h.Hdr.Namelen != uint32(sizeofRawSockaddrInet4) || h.Hdr.Flags != 0 ||
+		h.Hdr.Controllen != 0 || h.Len != 0 || r.addrs[0] != (syscall.RawSockaddrInet4{}) {
+		t.Fatalf("prepare left fields: namelen=%d flags=%d controllen=%d len=%d addr=%+v",
+			h.Hdr.Namelen, h.Hdr.Flags, h.Hdr.Controllen, h.Len, r.addrs[0])
+	}
+}
+
 func TestRawBatchParseDataNoAllocs(t *testing.T) {
 	s := newTestServer(nil)
 	s.obs = obs.New(true)

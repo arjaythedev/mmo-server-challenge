@@ -127,6 +127,7 @@ func (r *rawReadState) prepare() {
 		h := &r.hdrs[i]
 		h.Hdr.Namelen = uint32(sizeofRawSockaddrInet4)
 		h.Hdr.Flags = 0
+		h.Hdr.Controllen = 0
 		h.Len = 0
 		r.addrs[i] = syscall.RawSockaddrInet4{}
 	}
