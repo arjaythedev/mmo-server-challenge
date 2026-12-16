@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
-	"math/bits"
 	"runtime"
 	"slices"
 	"strings"
@@ -32,8 +31,7 @@ const (
 	cellSize    = float32(25)
 	gridSide    = int(sim.WorldSize / cellSize) // 400
 	gridCells   = gridSide * gridSide
-	phases      = 4 // far record buckets; one bucket is due each tick
-	occWords    = (gridSide + 63) / 64
+	phases      = 4   // far record buckets; one bucket is due each tick
 	statePerMsg = 105 // 105 * 13 plus the STATE header fills one DATA payload
 	leavePerMsg = 256
 )
@@ -144,8 +142,15 @@ type Engine struct {
 	// once, so chunk rollover inside the hot loops never checks capacity.
 	unrelCapNeed int
 
-	// occ marks non-empty (row, phase, column) cells for the far scan.
-	occ []uint64
+	// Far scan layout. snap above is cell-major so the near pass reads all
+	// phases across a row's cells in one contiguous range. The far pass only
+	// reads one phase per tick, so farSnap lays each row out phase-major and
+	// column-contiguous; farStarts packs the four phase start offsets per
+	// cell, and farRowEnds holds each row's phase ends for the last column.
+	farSnap    []snapPlayer
+	farStarts  []uint64
+	farRowEnds []uint64
+	farCursors []uint64
 
 	// Snapshot send workers. Viewers are sharded across them every tick and
 	// each worker owns one scratch, so the send phase scales with cores.
@@ -340,7 +345,6 @@ func New(cfg Config) (*Engine, error) {
 		exts:     make(chan inputReq, 1<<12),
 		viewers:  make(map[uint32]*viewer),
 		byPlayer: make(map[uint32]*viewer),
-		occ:      make([]uint64, gridSide*phases*occWords),
 	}
 	e.nextID.Store(1)
 	e.initSpecies()
@@ -752,6 +756,11 @@ func (e *Engine) buildSnapshot() {
 	} else {
 		e.snap = e.snap[:n]
 	}
+	if cap(e.farSnap) < n {
+		e.farSnap = make([]snapPlayer, n)
+	} else {
+		e.farSnap = e.farSnap[:n]
+	}
 	i := 0
 	e.selfGen++
 	if e.selfGen == 0 {
@@ -818,19 +827,52 @@ func (e *Engine) buildSnapshot() {
 	} else {
 		e.cellCursors = e.cellCursors[:gridCells]
 	}
-	if len(e.occ) < gridSide*phases*occWords {
-		e.occ = make([]uint64, gridSide*phases*occWords)
+	if cap(e.farStarts) < gridCells {
+		e.farStarts = make([]uint64, gridCells)
+	} else {
+		e.farStarts = e.farStarts[:gridCells]
 	}
-	clear(e.occ)
+	if cap(e.farRowEnds) < gridSide {
+		e.farRowEnds = make([]uint64, gridSide)
+	} else {
+		e.farRowEnds = e.farRowEnds[:gridSide]
+	}
+	if cap(e.farCursors) < gridCells {
+		e.farCursors = make([]uint64, gridCells)
+	} else {
+		e.farCursors = e.farCursors[:gridCells]
+	}
 	clear(e.cellStarts[:gridCells])
 	for i := range e.raw {
 		s := &e.raw[i]
 		cell := int(e.rawCell[i])
 		phase := phaseOf(s.id)
 		e.cellStarts[cell] += uint64(1) << uint(16*phase)
-		row := cell / gridSide
-		col := cell - row*gridSide
-		e.occ[(row*phases+phase)*occWords+col>>6] |= 1 << (col & 63)
+	}
+	// farStarts packs absolute farSnap offsets per (row, phase, column). Each
+	// phase of a row is a contiguous column-ordered range, so a far scan reads
+	// [start(x0), start(x1+1)) in one loop with no occupancy walk or per-cell
+	// range decode. The per-cell phase counts are packed 16-bit fields, so one
+	// uint64 add advances all four running offsets until a total reaches 65535.
+	var farTotal uint32
+	for gy := 0; gy < gridSide; gy++ {
+		rowCells := gy * gridSide
+		var sum uint64
+		for col := 0; col < gridSide; col++ {
+			sum += e.cellStarts[rowCells+col]
+		}
+		var b uint64
+		b0 := farTotal
+		b1 := b0 + uint32(sum&0xffff)
+		b2 := b1 + uint32((sum>>16)&0xffff)
+		b3 := b2 + uint32((sum>>32)&0xffff)
+		farTotal = b3 + uint32(sum>>48)
+		b = uint64(b0) | uint64(b1)<<16 | uint64(b2)<<32 | uint64(b3)<<48
+		for col := 0; col < gridSide; col++ {
+			e.farStarts[rowCells+col] = b
+			b += e.cellStarts[rowCells+col]
+		}
+		e.farRowEnds[gy] = b
 	}
 	var total uint32
 	for cell := 0; cell < gridCells; cell++ {
@@ -851,6 +893,15 @@ func (e *Engine) buildSnapshot() {
 		cur := e.cellCursors[cell]
 		e.snap[(cur>>shift)&0xffff] = *s
 		e.cellCursors[cell] = cur + uint64(1)<<shift
+	}
+	copy(e.farCursors, e.farStarts)
+	for i := range e.raw {
+		s := &e.raw[i]
+		cell := int(e.rawCell[i])
+		shift := uint(16 * phaseOf(s.id))
+		cur := e.farCursors[cell]
+		e.farSnap[(cur>>shift)&0xffff] = *s
+		e.farCursors[cell] = cur + uint64(1)<<shift
 	}
 }
 
@@ -1250,8 +1301,11 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 
 	// Far pass: one record bucket per tick, so every far id is recorded once
 	// per farEvery ticks. Cells are 25 units wide, so the near pass above owns
-	// everything within near and this pass skips it. The occupancy bitmap skips
-	// empty cells.
+	// everything within near and this pass skips it. farSnap lays each row out
+	// phase-major and column-contiguous, so all due-phase players inside the
+	// row's horizontal extent are one contiguous scan. The self check is owned
+	// by d2 <= near2 below since self distance is zero.
+	farShift := uint(16 * due)
 	gy0, gy1 = cellCoord(vy-aoiKeep), cellCoord(vy+aoiKeep)
 	for gy := gy0; gy <= gy1; gy++ {
 		top := float32(gy) * cellSize
@@ -1269,84 +1323,65 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		x0 := cellCoord(maxf(0, vx-w))
 		x1 := cellCoord(maxf(0, vx+w))
 		row := gy * gridSide
-		bitsAt := (gy*phases + due) * occWords
-		w0, w1 := x0>>6, x1>>6
-		for wi := w0; wi <= w1; wi++ {
-			mask := e.occ[bitsAt+wi]
-			if wi == w0 {
-				mask &= ^uint64(0) << uint(x0&63)
+		start := int(uint16(e.farStarts[row+x0] >> farShift))
+		var endPacked uint64
+		if x1 < gridSide-1 {
+			endPacked = e.farStarts[row+x1+1]
+		} else {
+			endPacked = e.farRowEnds[gy]
+		}
+		end := int(uint16(endPacked >> farShift))
+		for k := start; k < end; k++ {
+			sp := &e.farSnap[k]
+			dx := sp.x - vx
+			dy2 := sp.y - vy
+			d2 := dx*dx + dy2*dy2
+			if d2 <= near2 || d2 > keep2 {
+				continue
 			}
-			if wi == w1 {
-				mask &= ^uint64(0) >> uint(63-x1&63)
-			}
-			for mask != 0 {
-				gx := wi<<6 + bits.TrailingZeros64(mask)
-				mask &= mask - 1
-				cell := row + gx
-				packed := e.cellStarts[cell]
-				a := uint16(packed >> (16 * due))
-				var b uint16
-				if due < phases-1 {
-					b = uint16(packed >> (16 * (due + 1)))
-				} else {
-					b = uint16(e.cellStarts[cell+1])
+			id := sp.id
+			slot := sp.slot
+			prev := sc.stamp[slot]
+			if prev&^stampNear != was|id {
+				if d2 > aoi*aoi {
+					continue
 				}
-				for k := a; k < b; k++ {
-					sp := &e.snap[k]
-					if sp.id == v.playerID {
-						continue
-					}
-					dx := sp.x - vx
-					dy2 := sp.y - vy
-					d2 := dx*dx + dy2*dy2
-					if d2 <= near2 || d2 > keep2 {
-						continue
-					}
-					id := sp.id
-					slot := sp.slot
-					prev := sc.stamp[slot]
-					if prev&^stampNear != was|id {
-						if d2 > aoi*aoi {
-							continue
-						}
 
-						if prev&stampGenMask == was && prev&stampNear == 0 {
-							oldID := prev &^ (stampNear | stampGenMask)
-							if oe, ok := v.takeFar(slot, oldID); ok {
-								sc.farLeaves = append(sc.farLeaves, farLeave{id: oldID, ord: oe.ord})
-							}
-						}
-						known := false
-						if v.farBit(slot) {
-							if oe, ok := v.takeFarOther(slot, due); ok {
-								if oe.id == id {
-									known = true
-								} else {
-									sc.farLeaves = append(sc.farLeaves, farLeave{id: oe.id, ord: oe.ord})
-								}
-							}
-						}
-						if !known {
-							sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
-							sc.infoFrames++
-						}
-						// New to far: slots refreshed from the old due bucket already
-						// carry their farBits mark; only new, reused or near-to-far
-						// entries need to set it.
-						v.setFarBit(slot)
-					} else if prev&stampNear != 0 {
-						// Near entry moved out to far: near entries carry no farBits
-						// mark, so set it for the farNew rebuild.
-						v.setFarBit(slot)
+				if prev&stampGenMask == was && prev&stampNear == 0 {
+					oldID := prev &^ (stampNear | stampGenMask)
+					if oe, ok := v.takeFar(slot, oldID); ok {
+						sc.farLeaves = append(sc.farLeaves, farLeave{id: oldID, ord: oe.ord})
 					}
-					sc.stamp[slot] = keptBase | id
-					sc.farNew = append(sc.farNew, makeVisEntry(slot, id, false))
-					if sc.chunkN == statePerMsg {
-						sc.rollChunk(tick)
-					}
-					sc.writeRecord(&sp.rec)
 				}
+				known := false
+				if v.farBit(slot) {
+					if oe, ok := v.takeFarOther(slot, due); ok {
+						if oe.id == id {
+							known = true
+						} else {
+							sc.farLeaves = append(sc.farLeaves, farLeave{id: oe.id, ord: oe.ord})
+						}
+					}
+				}
+				if !known {
+					sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
+					sc.infoFrames++
+				}
+				// New to far: slots refreshed from the old due bucket already
+				// carry their farBits mark; only new, reused or near-to-far
+				// entries need to set it.
+				v.setFarBit(slot)
+			} else if prev&stampNear != 0 {
+				// Near entry moved out to far: near entries carry no farBits
+				// mark, so set it for the farNew rebuild.
+				v.setFarBit(slot)
 			}
+			sc.stamp[slot] = keptBase | id
+			sc.farNew = append(sc.farNew, makeVisEntry(slot, id, false))
+			if sc.chunkN == statePerMsg {
+				sc.rollChunk(tick)
+			}
+			sc.writeRecord(&sp.rec)
 		}
 	}
 	e.flushChunk(sc, tick)

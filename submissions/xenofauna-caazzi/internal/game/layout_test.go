@@ -56,6 +56,85 @@ func TestSnapshotPackedPhaseRanges(t *testing.T) {
 	}
 }
 
+// TestSnapshotFarLayoutMatchesCellOrder checks that the far layout groups
+// entries by row, phase and column while preserving snap's world-slot order
+// within every cell and phase.
+func TestSnapshotFarLayoutMatchesCellOrder(t *testing.T) {
+	w := sim.NewWorld(sim.Config{Seed: 1})
+	// Scatter players across rows, columns and phases, including several in
+	// the same cell and phase so stable slot order is exercised.
+	adds := []struct {
+		id        uint32
+		x, y      float32
+		phaseWant int
+	}{
+		{1, 101, 101, 0},
+		{9, 104, 103, 0},
+		{17, 107, 102, 0},
+		{3, 110, 101, 1},
+		{11, 102, 130, 1},
+		{5, 126, 104, 2},
+		{13, 126, 127, 2},
+		{7, 351, 102, 3},
+		{15, 101, 352, 3},
+	}
+	for _, a := range adds {
+		if phase := phaseOf(a.id); phase != a.phaseWant {
+			t.Fatalf("id %d phase = %d, want %d", a.id, phase, a.phaseWant)
+		}
+		if !w.Add(a.id, "p", a.x, a.y) {
+			t.Fatalf("world.Add(%d) failed", a.id)
+		}
+	}
+	e := &Engine{world: w}
+	e.buildSnapshot()
+	if got := len(e.farSnap); got != len(adds) {
+		t.Fatalf("farSnap len = %d, want %d", got, len(adds))
+	}
+	for gy := 0; gy < gridSide; gy++ {
+		for phase := 0; phase < phases; phase++ {
+			shift := uint(16 * phase)
+			var got []uint32
+			for col := 0; col < gridSide; col++ {
+				cell := gy*gridSide + col
+				a := int(uint16(e.farStarts[cell] >> shift))
+				var b int
+				if col < gridSide-1 {
+					b = int(uint16(e.farStarts[cell+1] >> shift))
+				} else {
+					b = int(uint16(e.farRowEnds[gy] >> shift))
+				}
+				for k := a; k < b; k++ {
+					got = append(got, e.farSnap[k].id)
+				}
+			}
+			var want []uint32
+			for col := 0; col < gridSide; col++ {
+				cell := gy*gridSide + col
+				packed := e.cellStarts[cell]
+				a := int(uint16(packed >> shift))
+				var b int
+				if phase < phases-1 {
+					b = int(uint16(packed >> uint(16*(phase+1))))
+				} else {
+					b = int(uint16(e.cellStarts[cell+1]))
+				}
+				for k := a; k < b; k++ {
+					want = append(want, e.snap[k].id)
+				}
+			}
+			if len(got) != len(want) {
+				t.Fatalf("row %d phase %d far ids %v, want %v", gy, phase, got, want)
+			}
+			for i := range want {
+				if got[i] != want[i] {
+					t.Fatalf("row %d phase %d far ids %v, want %v", gy, phase, got, want)
+				}
+			}
+		}
+	}
+}
+
 // TestSnapshotPhysicallySortedStable checks that buildSnapshot writes records
 // into contiguous cell/phase ranges in world-slot order and tracks names by
 // world slot, including after a slot is reused.
