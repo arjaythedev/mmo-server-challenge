@@ -1401,3 +1401,105 @@ Exactness and allocation evidence:
 - Frozen-path audit: commits `6473eb8..57059f4` touch only
   `submissions/xenofauna-caazzi/`. Pushing this batch and requesting the next
   official benchmark both require explicit approval.
+
+## 2026-12-16: Official benchmark run 49804678844 and hotspot-jump fixes
+
+### Official benchmark result
+
+Run `49804678844` ran on head `f407340` (AWS `c6in.2xlarge` server,
+`c6in.8xlarge` load generator, `HOTSPOT_SEED 971657955`). Conformance check
+PASS; ramp best step 12,000 (13,000 and 12,500 failed in the ramp).
+
+- 12,000 hold FAIL: bot p50 1,015 / p95 1,596 / p99 1,902 ms, input p95 116 /
+  p99 142 ms, missed ticks 1.64%, drops 0, visibility 100.00%, 33,692
+  bytes/player/s. Failures: tick p95, tick p99, input p95, missed ticks.
+- 11,000 hold FAIL: p50 8 / p95 478 / p99 765 ms, input p95 94 / p99 119 ms,
+  14 missed ticks, drops 0, visibility 100.00%, 31,690 bytes/player/s.
+  Failures: tick p95, tick p99.
+- 10,000 hold PASS: p50 7 / p95 25 / p99 97 ms, input p95 74 / p99 93 ms,
+  0 missed ticks, drops 0, visibility 100.00%, 29,225 bytes/player/s, USE
+  odds PASS. Official score: 10,000 players.
+
+### Diagnosis: periodic 60-second hotspot-jump stalls
+
+The 11,000 hold heartbeat shows periodic spikes at the same second every 60
+seconds (13:59:45, 14:00:45, 14:01:45, 14:02:45 and 14:03:45 UTC), aligned
+with the hotspot period change at 1,200 ticks:
+
+- `alloc_bytes` 430 to 698 MB per 10 s window vs a steady median of 45 MB.
+- CPU 5.67 to 6.16 cores vs about 3.8 cores in steady windows.
+- `slow` 41 to 87 ticks per window; `start_lag_us` max 250 to 1,000 ms.
+- Reliable backlog 1.7 to 2.4 MB (oldest 125 to 139 ms), `send` p95 40 to
+  50 ms, `send_pack` p95 30 ms.
+- No resync/catchup and no drops; emitted rate 17.2 to 18.8 Hz in jump windows.
+- The next window after each jump was still elevated at 124 to 201 MB/10 s
+  and 4.4 to 4.7 cores, then returned to steady state.
+
+The passing 10,000 hold saw the same 60-second spikes (14:16:06 to 14:18:06
+UTC: `alloc_bytes` 431 to 547 MB/10 s, CPU 5.4 to 5.7 cores, `slow` 23 to 39,
+backlog up to 1.1 MB), but stayed inside the pass gates at p95 25 / p99 97 ms.
+The 11,000 join ramp also allocated 235 to 491 MB/10 s during warmup.
+
+An isolated engine-only hotspot-jump probe at 11,000 players allocated 0 bytes
+in `buildSnapshot` plus `sendAll(1200, true, ...)` and on the next tick. A
+local 1,500-bot run was host-bound and VOID, but the `alloc-50` to `alloc-75`
+profile diff during hotspot churn pointed at recurring reliable and scheduler
+allocations: `splitReliableFrames` 10.75 MB / 410,974 objects,
+`schedPopDueLocked` 5.54 MB, and `session.receive` 1.02 MB.
+
+### Local performance slices
+
+- `5be194a` `perf(game): index far snapshot by row phase and column`:
+  paired A/B at 11,000 players 5/5 faster, median 49.49 to 46.20 ms/tick
+  (paired median ratio -6.0%), 0 allocs/op, identical wire hash.
+- `92e8fb3` `perf(game): split far starts into phase-major uint16 slices`:
+  paired A/B 5/5 faster, median 47.39 to 43.59 ms/tick (paired median ratio
+  -7.0%), 0 allocs/op, wire hash
+  `3baa128e4bb34832127a1cecf419969f3286dc9e3079ee68fc6b3f3d6eac8e10`,
+  bytes 9,995,785. Profile at 11k single worker: 44.14 ms/op, 0 B/op;
+  `sendView` 78.62% flat / 94.50% cumulative, `buildSnapshot` 2.88% flat,
+  `cellCoord` 2.75%.
+- `6bb44e7` `perf(net): reuse reliable body arena and scheduler scratch`:
+  session-owned reliable byte arena with direct frame-run staging in
+  `stageTick` and `sendReliable`; reusable scheduler due/out scratch under
+  `scheduleMu`; reader-owned receive scratch with two-pass `proto.EachRel`.
+  Paired single-CPU A/B against `92e8fb3`:
+  - `BenchmarkHotspotReliableTick` (512 sessions): 1,183,169 ns/op,
+    124,029 B/op, 2,048 allocs/op to 283,335 ns/op, 0 B/op, 0 allocs/op.
+  - `BenchmarkReliableFrameChurn`: 917.8 ns/op, 168 B/op, 3 allocs/op to
+    723.7 ns/op, 0 B/op, 0 allocs/op.
+  - `BenchmarkScheduleDueBurst` (512 due): 454,900 ns/op, 37,440 B/op,
+    9 allocs/op to 179,917 ns/op, 0 B/op, 0 allocs/op.
+  - `BenchmarkReceiveReliable`: 87.44 ns/op, 0 B/op, 0 allocs/op on the final
+    receive scratch path.
+- Rejected: the 16-byte `snapPlayer` experiment regressed consistently; the
+  pre-encoded 32-byte entry stays.
+
+### Local gate on `6bb44e7`
+
+- `make check`: PASS (gofmt, build, vet, unit tests, race tests, 12/12 JS
+  tests).
+- 200-bot, 120 s conformance: PASS, 200/200 players, tick jitter p50 3 /
+  p95 17 / p99 35 ms, input p95 54 ms, visibility 100% (581,173 checks), 0
+  missed ticks, 0 drops, 0 protocol violations; USE odds PASS.
+- 1,000-bot, 120 s hold (quiet host, threads 1): bot PASS, score 1000, p50 5 /
+  p95 15 / p99 31 ms, input p95 58 / p99 69 ms, visibility 100% (2,221,070
+  checks), 0 missed ticks, 0 drops, 4,763 bytes/player/s tie-break, odds PASS.
+  Server heartbeat: CPU mean 0.352 / max 0.63 cores, 0 resends, timeouts,
+  evictions, state drops, send drops, input drops or would-block, 6 GC cycles
+  with max pause 727 us, 6 slow ticks and 1 server missed tick (bot saw 0
+  missed). An earlier run at host load 2.36 was VOID/FAIL (load generator
+  overloaded, 112 missed ticks, 2 resyncs) and was discarded as host
+  contention.
+- Tick percentiles (`GOMAXPROCS=2`, 100 ticks, 10 allocation runs): 8k w2 p50
+  16.9 / p95 30.1 / p99 36.1 / max 38.2 ms; 11k w2 27.0 / 33.1 / 35.5 /
+  35.5 ms; 12k w2 34.6 / 49.1 / 60.4 / 63.1 ms; 0 allocs/tick at all three
+  sizes.
+- Wire equivalence: 1,500-player 25-tick crowd probe SHA-256
+  `3baa128e4bb34832127a1cecf419969f3286dc9e3079ee68fc6b3f3d6eac8e10`,
+  bytes 9,995,785, identical to the pre-fix tree; `TestVisibilityExactScenario`
+  PASS.
+- Frozen-path audit: commits `f407340..6bb44e7` touch only
+  `submissions/xenofauna-caazzi/`. `CONTRACT.md`, `internal/proto`,
+  `internal/sim`, `data/core.json`, `web/proto.js` and `web/proto.test.js`
+  have no diff.

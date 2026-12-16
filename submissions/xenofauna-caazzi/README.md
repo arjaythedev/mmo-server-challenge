@@ -10,14 +10,15 @@ for first contact.
 ## Status
 
 Feature complete and conformant. The Go server passes the official 200-bot
-check (`CONFORMANT`, all rows PASS). Official benchmark run `49536957699`
-scored **8,000 players** on commit `6473eb8`: 8,000 hold PASS with tick p95
-19 ms / p99 24 ms, visibility 99.998%, 29,298 bytes/player/s, 0 missed ticks.
-The 9,000 and 10,000 holds failed on that tree because writer-queue overflow
-re-enqueued the whole channel; the current head replaces that path with O(1)
-intrusive eviction (`66c7c4e`) and adds the local 20k-scaling slices recorded
-in `PROGRESS.md`. The official score remains 8,000 players on `6473eb8` until
-a new approved official run passes.
+check (`CONFORMANT`, all rows PASS). Official benchmark run `49804678844`
+scored **10,000 players** on commit `f407340`: 10,000 hold PASS with tick p95
+25 ms / p99 97 ms, visibility 100%, 29,225 bytes/player/s. The 11,000 and
+12,000 holds failed on periodic 60-second tick stalls aligned with the hotspot
+jump, with large allocation bursts and send/pack tails. The current branch
+adds three local performance slices (`5be194a`, `92e8fb3`, `6bb44e7`)
+targeting the far snapshot layout and reliable/scheduler churn, with local A/B
+evidence recorded in `PROGRESS.md`. The official score remains 10,000 players
+on `f407340` until a new approved official run passes.
 
 The game layer is client-driven. The browser client sends `GAME_HELLO` after
 the handshake, then scans fauna, fills a 3 x 3 codex, tracks world-first
@@ -159,12 +160,14 @@ missed ticks, a flat 29 MB heap, 41 goroutines, 161 GC cycles, 0 send drops and
 before the post-freeze package. The meaningful figure is per-core cost, about
 0.45 of an Ivy Bridge core per 1,000 players, with traffic at the
 one-datagram-per-player-per-tick floor (206 bytes per datagram, 4.2 KB/s per
-player at that density). On the official AWS benchmark box, the 8,000-player
-hold held 20.03 Hz mean with CPU mean 3.49 / max 5.23 cores, heap 246 to 744 MB,
-GC pauses capped at 341 us, and 0 resends, timeouts, or missed ticks. Official
-9,000 and 10,000 holds exposed the old writer-queue overflow path; the O(1)
-queue in `66c7c4e` addresses it, and the local perf slices after it target the
-20k send, snapshot and receive budgets (details in `PROGRESS.md`).
+player at that density). On the official AWS benchmark box, run `49804678844`
+on `f407340` lifted the official score to 10,000 players: the 10,000 hold
+passed at p95 25 / p99 97 ms, 100% visibility and 29,225 bytes/player/s. The
+11,000 and 12,000 holds failed on periodic 60-second stalls aligned with the
+hotspot jump, with heartbeat allocation spikes, CPU at 5.7 to 6.2 cores and
+1.7 to 2.4 MB reliable backlog. The local slices in `5be194a`, `92e8fb3` and
+`6bb44e7` reduce far-snapshot work and eliminate recurring reliable and
+scheduler allocations; details and A/B numbers are in `PROGRESS.md`.
 
 The exact CI path was rehearsed in a clean `ubuntu:24.04` container:
 `install.sh` as root, `build.sh` as a normal user, `run.sh` with host
