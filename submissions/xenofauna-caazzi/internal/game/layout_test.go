@@ -91,45 +91,46 @@ func TestSnapshotFarLayoutMatchesCellOrder(t *testing.T) {
 	if got := len(e.farSnap); got != len(adds) {
 		t.Fatalf("farSnap len = %d, want %d", got, len(adds))
 	}
-	for gy := 0; gy < gridSide; gy++ {
-		for phase := 0; phase < phases; phase++ {
-			shift := uint(16 * phase)
-			var got []uint32
+	farStride := gridCells + 1
+	for phase := 0; phase < phases; phase++ {
+		shift := uint(16 * phase)
+		base := phase * farStride
+		for gy := 0; gy < gridSide; gy++ {
 			for col := 0; col < gridSide; col++ {
 				cell := gy*gridSide + col
-				a := int(uint16(e.farStarts[cell] >> shift))
-				var b int
-				if col < gridSide-1 {
-					b = int(uint16(e.farStarts[cell+1] >> shift))
-				} else {
-					b = int(uint16(e.farRowEnds[gy] >> shift))
-				}
+				a := int(e.farStarts[base+cell])
+				b := int(e.farStarts[base+cell+1])
+				var got []uint32
 				for k := a; k < b; k++ {
 					got = append(got, e.farSnap[k].id)
 				}
-			}
-			var want []uint32
-			for col := 0; col < gridSide; col++ {
-				cell := gy*gridSide + col
 				packed := e.cellStarts[cell]
-				a := int(uint16(packed >> shift))
-				var b int
+				sa := int(uint16(packed >> shift))
+				var sb int
 				if phase < phases-1 {
-					b = int(uint16(packed >> uint(16*(phase+1))))
+					sb = int(uint16(packed >> uint(16*(phase+1))))
 				} else {
-					b = int(uint16(e.cellStarts[cell+1]))
+					sb = int(uint16(e.cellStarts[cell+1]))
 				}
-				for k := a; k < b; k++ {
+				var want []uint32
+				for k := sa; k < sb; k++ {
 					want = append(want, e.snap[k].id)
 				}
-			}
-			if len(got) != len(want) {
-				t.Fatalf("row %d phase %d far ids %v, want %v", gy, phase, got, want)
-			}
-			for i := range want {
-				if got[i] != want[i] {
-					t.Fatalf("row %d phase %d far ids %v, want %v", gy, phase, got, want)
+				if len(got) != len(want) {
+					t.Fatalf("row %d col %d phase %d far ids %v, want %v", gy, col, phase, got, want)
 				}
+				for i := range want {
+					if got[i] != want[i] {
+						t.Fatalf("row %d col %d phase %d far ids %v, want %v", gy, col, phase, got, want)
+					}
+				}
+			}
+			// A row's horizontal far scan uses cell boundaries across the row,
+			// so the next row's first start must equal this row's last end.
+			first := int(e.farStarts[base+gy*gridSide])
+			next := int(e.farStarts[base+(gy+1)*gridSide])
+			if first > next {
+				t.Fatalf("row %d phase %d range [%d,%d) is inverted", gy, phase, first, next)
 			}
 		}
 	}

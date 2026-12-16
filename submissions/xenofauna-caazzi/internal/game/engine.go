@@ -143,14 +143,15 @@ type Engine struct {
 	unrelCapNeed int
 
 	// Far scan layout. snap above is cell-major so the near pass reads all
-	// phases across a row's cells in one contiguous range. The far pass only
-	// reads one phase per tick, so farSnap lays each row out phase-major and
-	// column-contiguous; farStarts packs the four phase start offsets per
-	// cell, and farRowEnds holds each row's phase ends for the last column.
+	// phases across a row's cells in one contiguous range. The far pass reads
+	// only one phase per tick, so farSnap lays each phase out in row-major,
+	// column-contiguous order and farStarts holds one uint16 start offset per
+	// phase and cell, with a sentinel at the end of each phase section. Only
+	// the due phase's 320 KB starts slice is touched per tick, and a row range
+	// is two adjacent uint16 loads with no boundary branch.
 	farSnap    []snapPlayer
-	farStarts  []uint64
-	farRowEnds []uint64
-	farCursors []uint64
+	farStarts  []uint16
+	farCursors []uint16
 
 	// Snapshot send workers. Viewers are sharded across them every tick and
 	// each worker owns one scratch, so the send phase scales with cores.
@@ -827,52 +828,52 @@ func (e *Engine) buildSnapshot() {
 	} else {
 		e.cellCursors = e.cellCursors[:gridCells]
 	}
-	if cap(e.farStarts) < gridCells {
-		e.farStarts = make([]uint64, gridCells)
+	// farStarts is phase-major with one sentinel per phase, so the due phase
+	// slice is contiguous and its 16-bit offsets fit 65535 players.
+	farLen := phases * (gridCells + 1)
+	if cap(e.farStarts) < farLen {
+		e.farStarts = make([]uint16, farLen)
 	} else {
-		e.farStarts = e.farStarts[:gridCells]
+		e.farStarts = e.farStarts[:farLen]
 	}
-	if cap(e.farRowEnds) < gridSide {
-		e.farRowEnds = make([]uint64, gridSide)
+	if cap(e.farCursors) < farLen {
+		e.farCursors = make([]uint16, farLen)
 	} else {
-		e.farRowEnds = e.farRowEnds[:gridSide]
-	}
-	if cap(e.farCursors) < gridCells {
-		e.farCursors = make([]uint64, gridCells)
-	} else {
-		e.farCursors = e.farCursors[:gridCells]
+		e.farCursors = e.farCursors[:farLen]
 	}
 	clear(e.cellStarts[:gridCells])
+	var phaseCounts [phases]uint32
 	for i := range e.raw {
 		s := &e.raw[i]
 		cell := int(e.rawCell[i])
 		phase := phaseOf(s.id)
 		e.cellStarts[cell] += uint64(1) << uint(16*phase)
+		phaseCounts[phase]++
 	}
-	// farStarts packs absolute farSnap offsets per (row, phase, column). Each
-	// phase of a row is a contiguous column-ordered range, so a far scan reads
-	// [start(x0), start(x1+1)) in one loop with no occupancy walk or per-cell
-	// range decode. The per-cell phase counts are packed 16-bit fields, so one
-	// uint64 add advances all four running offsets until a total reaches 65535.
+	// One cell pass writes each phase's absolute farSnap starts while packing
+	// the same counts into cellStarts for snap below. Phase sections are
+	// contiguous, so each phase's last start is also the start of the next
+	// row's first cell and a single sentinel closes the section.
+	farStride := gridCells + 1
 	var farTotal uint32
-	for gy := 0; gy < gridSide; gy++ {
-		rowCells := gy * gridSide
-		var sum uint64
-		for col := 0; col < gridSide; col++ {
-			sum += e.cellStarts[rowCells+col]
-		}
-		var b uint64
-		b0 := farTotal
-		b1 := b0 + uint32(sum&0xffff)
-		b2 := b1 + uint32((sum>>16)&0xffff)
-		b3 := b2 + uint32((sum>>32)&0xffff)
-		farTotal = b3 + uint32(sum>>48)
-		b = uint64(b0) | uint64(b1)<<16 | uint64(b2)<<32 | uint64(b3)<<48
-		for col := 0; col < gridSide; col++ {
-			e.farStarts[rowCells+col] = b
-			b += e.cellStarts[rowCells+col]
-		}
-		e.farRowEnds[gy] = b
+	for phase := 0; phase < phases; phase++ {
+		farTotal += phaseCounts[phase]
+		e.farStarts[phase*farStride+gridCells] = uint16(farTotal)
+	}
+	f0 := uint32(0)
+	f1 := f0 + phaseCounts[0]
+	f2 := f1 + phaseCounts[1]
+	f3 := f2 + phaseCounts[2]
+	for cell := 0; cell < gridCells; cell++ {
+		c := e.cellStarts[cell]
+		e.farStarts[cell] = uint16(f0)
+		e.farStarts[farStride+cell] = uint16(f1)
+		e.farStarts[2*farStride+cell] = uint16(f2)
+		e.farStarts[3*farStride+cell] = uint16(f3)
+		f0 += uint32(c & 0xffff)
+		f1 += uint32((c >> 16) & 0xffff)
+		f2 += uint32((c >> 32) & 0xffff)
+		f3 += uint32(c >> 48)
 	}
 	var total uint32
 	for cell := 0; cell < gridCells; cell++ {
@@ -897,11 +898,10 @@ func (e *Engine) buildSnapshot() {
 	copy(e.farCursors, e.farStarts)
 	for i := range e.raw {
 		s := &e.raw[i]
-		cell := int(e.rawCell[i])
-		shift := uint(16 * phaseOf(s.id))
-		cur := e.farCursors[cell]
-		e.farSnap[(cur>>shift)&0xffff] = *s
-		e.farCursors[cell] = cur + uint64(1)<<shift
+		at := int(phaseOf(s.id))*farStride + int(e.rawCell[i])
+		cur := e.farCursors[at]
+		e.farSnap[cur] = *s
+		e.farCursors[at] = cur + 1
 	}
 }
 
@@ -1301,11 +1301,11 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 
 	// Far pass: one record bucket per tick, so every far id is recorded once
 	// per farEvery ticks. Cells are 25 units wide, so the near pass above owns
-	// everything within near and this pass skips it. farSnap lays each row out
-	// phase-major and column-contiguous, so all due-phase players inside the
+	// everything within near and this pass skips it. farSnap lays the due phase
+	// out row-major and column-contiguous, so all due-phase players inside the
 	// row's horizontal extent are one contiguous scan. The self check is owned
 	// by d2 <= near2 below since self distance is zero.
-	farShift := uint(16 * due)
+	farScanBase := due * (gridCells + 1)
 	gy0, gy1 = cellCoord(vy-aoiKeep), cellCoord(vy+aoiKeep)
 	for gy := gy0; gy <= gy1; gy++ {
 		top := float32(gy) * cellSize
@@ -1323,14 +1323,8 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		x0 := cellCoord(maxf(0, vx-w))
 		x1 := cellCoord(maxf(0, vx+w))
 		row := gy * gridSide
-		start := int(uint16(e.farStarts[row+x0] >> farShift))
-		var endPacked uint64
-		if x1 < gridSide-1 {
-			endPacked = e.farStarts[row+x1+1]
-		} else {
-			endPacked = e.farRowEnds[gy]
-		}
-		end := int(uint16(endPacked >> farShift))
+		start := int(e.farStarts[farScanBase+row+x0])
+		end := int(e.farStarts[farScanBase+row+x1+1])
 		for k := start; k < end; k++ {
 			sp := &e.farSnap[k]
 			dx := sp.x - vx
