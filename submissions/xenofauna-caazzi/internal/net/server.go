@@ -120,6 +120,13 @@ type Server struct {
 	schedHeap     []schedEntry
 	schedDeferred bool
 
+	// scheduleMu serializes scheduler passes so the scratch slices below are
+	// owned by one pass at a time. schedDue reuses the popped entry backing
+	// across passes; schedOut reuses the standalone enqueue list.
+	scheduleMu sync.Mutex
+	schedDue   []schedEntry
+	schedOut   []schedDatagram
+
 	// gaugeMu serializes gaugeBuf between concurrent scheduler calls;
 	// gaugeSweepAt is guarded by schedMu.
 	gaugeMu      sync.Mutex
@@ -167,10 +174,11 @@ type socket struct {
 	batch []outbound
 
 	// Reader-owned scratch reused by every batch. Only readLoop touches it.
-	rmsgs    []ipv4.Message // ipv4.ReadBatch fallback scratch
-	readMsgs []readMessage  // compact fallback batch scratch
-	rawConn  syscall.RawConn
-	rawRead  rawReadState
+	rmsgs      []ipv4.Message // ipv4.ReadBatch fallback scratch
+	readMsgs   []readMessage  // compact fallback batch scratch
+	rxReleased [][]byte       // released reliable bodies per DATA datagram
+	rawConn    syscall.RawConn
+	rawRead    rawReadState
 }
 
 type outbound struct {
@@ -187,6 +195,12 @@ type outbound struct {
 type schedEntry struct {
 	sess *session
 	due  time.Time
+}
+
+// schedDatagram is one standalone scheduler datagram waiting for the send gate.
+type schedDatagram struct {
+	sock *socket
+	d    outbound
 }
 
 // commitOut is one staged tick datagram paired with its destination socket for
@@ -540,16 +554,23 @@ func (s *Server) scheduler(ctx context.Context) {
 }
 
 func (s *Server) schedule(now time.Time) {
+	s.scheduleMu.Lock()
+	defer s.scheduleMu.Unlock()
 	passStart := time.Now()
+	dueEntries := s.schedDue[:0]
+	out := s.schedOut[:0]
 	defer func() {
 		s.obs.ObserveSchedule(uint64(time.Since(passStart) / time.Microsecond))
+		clear(dueEntries)
+		s.schedDue = dueEntries[:0]
+		clear(out)
+		s.schedOut = out[:0]
 	}()
 
 	// Decide whether this pass runs and pop its due entries under the read side
 	// of the phase gate, so a pass starting during an EndTick commit waits for
 	// that commit and sees its new gathering/lastTick state. A gauge sweep is
 	// done with the gate released and the decision retried afterwards.
-	var dueEntries []schedEntry
 	var force bool
 	for {
 		s.sendGate.RLock()
@@ -584,7 +605,7 @@ func (s *Server) schedule(now time.Time) {
 			s.schedDeferred = false
 			force = false
 		}
-		dueEntries = s.schedPopDueLocked(now, nil)
+		dueEntries = s.schedPopDueLocked(now, dueEntries[:0])
 		s.schedMu.Unlock()
 		break
 	}
@@ -593,11 +614,6 @@ func (s *Server) schedule(now time.Time) {
 	// every enqueue, so standalone datagrams can never overtake a newer tick
 	// commit on the same socket.
 	tick := s.lastTick.Load()
-	type schedDatagram struct {
-		sock *socket
-		d    outbound
-	}
-	var out []schedDatagram
 	for i := range dueEntries {
 		sess := dueEntries[i].sess
 		sess.mu.Lock()
@@ -1028,12 +1044,12 @@ func (s *Server) sendReliable(sess *session, frames []byte) {
 	if sess == nil || len(frames) == 0 {
 		return
 	}
-	bodies := splitReliableFrames(frames)
-	if len(bodies) == 0 {
+	bodies, overflow := sess.queueReliableFrames(frames)
+	if bodies == 0 && !overflow {
 		return
 	}
 	s.obs.Add(obs.CounterReliableFrames, 1)
-	if sess.queueReliable(bodies) {
+	if overflow {
 		s.closeSession(sess, true)
 		return
 	}
@@ -1060,16 +1076,13 @@ func (s *Server) SendTick(h *Session, reliable, unreliable []byte) {
 		}
 		return
 	}
-	var bodies [][]byte
-	if len(reliable) > 0 {
-		bodies = splitReliableFrames(reliable)
-		if len(bodies) > 0 {
-			s.obs.Add(obs.CounterReliableFrames, 1)
-		}
-	}
 	tick := s.batchTick.Load()
 	now := s.now()
-	if s.stageTick(sess, bodies, unreliable, tick, now) {
+	overflow, bodies := s.stageTick(sess, reliable, unreliable, tick, now)
+	if bodies > 0 || overflow {
+		s.obs.Add(obs.CounterReliableFrames, 1)
+	}
+	if overflow {
 		s.closeSession(sess, true)
 	}
 }
@@ -1078,11 +1091,11 @@ func (s *Server) SendTick(h *Session, reliable, unreliable []byte) {
 // buffers and leaves them staged for EndTick. It returns true on reliable
 // backlog overflow after releasing every staged buffer; the caller closes the
 // session once mu is unlocked.
-func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte, tick uint32, now time.Time) (overflow bool) {
+func (s *Server) stageTick(sess *session, reliable, unreliable []byte, tick uint32, now time.Time) (overflow bool, relBodies int) {
 	sess.mu.Lock()
 	if sess.closed {
 		sess.mu.Unlock()
-		return false
+		return false, 0
 	}
 	out := sess.staged[:0]
 	var cur outbound
@@ -1091,7 +1104,7 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 	// Reliable messages queued before this tick (WELCOME and other standalone
 	// producers) keep their sequence order ahead of the tick's reliable run.
 	pending := sess.pendingRel
-	addedRel := len(pending) > 0 || len(relBodies) > 0
+	addedRel := len(pending) > 0
 	sess.pendingRel = nil
 	for i := range pending {
 		body := pending[i]
@@ -1099,6 +1112,7 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 		enc := encodedRelLen(body)
 		if enc > maxPayload {
 			sess.backlog -= len(body)
+			sess.relArenaDirty = true
 			continue
 		}
 		if !curActive {
@@ -1118,8 +1132,13 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 	}
 	sess.pendingRel = pending[:0]
 
-	for _, body := range relBodies {
-		if sess.backlog+len(body) > maxBacklog {
+	// Parse the tick's reliable frame run directly into session-arena bodies.
+	// Grouping matches splitReliableFrames: consecutive frames pack into one
+	// body up to proto.RelMax, and a zero length, truncated tail or oversized
+	// single frame is dropped.
+	bodyStart, bodyLen := -1, 0
+	finalize := func() bool {
+		if sess.backlog+bodyLen > maxBacklog {
 			if curActive {
 				s.release(cur)
 			}
@@ -1128,15 +1147,12 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 			}
 			clear(out)
 			sess.staged = out[:0]
-			sess.mu.Unlock()
-			return true
+			sess.relArena = sess.relArena[:bodyStart]
+			return false
 		}
-		sess.backlog += len(body)
-		enc := encodedRelLen(body)
-		if enc > maxPayload {
-			sess.backlog -= len(body)
-			continue
-		}
+		owned := sess.takeRelBodyLocked(bodyStart)
+		sess.backlog += bodyLen
+		enc := proto.RelHdr + bodyLen
 		if !curActive {
 			cur = s.newTickSegment(sess, tick)
 			curActive = true
@@ -1147,10 +1163,47 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 		}
 		seq := sess.nextSeq
 		sess.nextSeq++
-		cur.data = proto.AppendRel(cur.data, seq, body)
-		n := binary.LittleEndian.Uint16(cur.data[proto.DataHdr-2:]) + 1
-		binary.LittleEndian.PutUint16(cur.data[proto.DataHdr-2:], n)
-		sess.inflight.append(seq, body, now)
+		cur.data = proto.AppendRel(cur.data, seq, owned)
+		cnt := binary.LittleEndian.Uint16(cur.data[proto.DataHdr-2:]) + 1
+		binary.LittleEndian.PutUint16(cur.data[proto.DataHdr-2:], cnt)
+		sess.inflight.append(seq, owned, now)
+		relBodies++
+		addedRel = true
+		bodyStart, bodyLen = -1, 0
+		return true
+	}
+	for p := 0; p+2 <= len(reliable); {
+		n := int(binary.LittleEndian.Uint16(reliable[p:]))
+		if n == 0 {
+			break
+		}
+		end := p + 2 + n
+		if end > len(reliable) {
+			break
+		}
+		frameLen := end - p
+		if frameLen > proto.RelMax {
+			p = end
+			continue
+		}
+		if bodyStart >= 0 && bodyLen+frameLen > proto.RelMax {
+			if !finalize() {
+				sess.mu.Unlock()
+				return true, relBodies
+			}
+		}
+		if bodyStart < 0 {
+			bodyStart = sess.beginRelBodyLocked()
+		}
+		sess.relArena = append(sess.relArena, reliable[p:end]...)
+		bodyLen += frameLen
+		p = end
+	}
+	if bodyStart >= 0 {
+		if !finalize() {
+			sess.mu.Unlock()
+			return true, relBodies
+		}
 	}
 
 	// Unreliable frames follow in their exact order, grouped at frame
@@ -1234,7 +1287,7 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 			if addedRel {
 				s.ensureSchedDue(sess, now.Add(resendAfter))
 			}
-			return false
+			return false, relBodies
 		}
 		out = append(out, s.newTickSegment(sess, tick))
 	}
@@ -1260,7 +1313,7 @@ func (s *Server) stageTick(sess *session, relBodies [][]byte, unreliable []byte,
 	if addedRel {
 		s.ensureSchedDue(sess, now.Add(resendAfter))
 	}
-	return false
+	return false, relBodies
 }
 
 // newTickSegment acquires one pooled datagram with its DATA header space
@@ -1416,7 +1469,7 @@ func (s *Server) handleDatagram(sock *socket, src addr4, d []byte) {
 	case proto.KConnect:
 		s.handleConnect(sock, src, d)
 	case proto.KData:
-		s.handleData(src, d)
+		s.handleDataInto(src, d, &sock.rxReleased)
 	case proto.KBye:
 		s.handleBye(src, d)
 	default:
@@ -1504,6 +1557,13 @@ func (s *Server) connect(sock *socket, addr *net.UDPAddr, nonce, cookie uint64, 
 // handleData validates the session id and address, then feeds the reliable
 // lane and dispatches released frames.
 func (s *Server) handleData(src addr4, d []byte) {
+	s.handleDataInto(src, d, nil)
+}
+
+// handleDataInto is handleData with a reader-owned scratch slice appended with
+// released bodies. Production passes the socket scratch; the wrapper above
+// leaves it nil for direct test callers.
+func (s *Server) handleDataInto(src addr4, d []byte, scratch *[][]byte) {
 	if len(d) < proto.DataHdr || len(d) > proto.DgramMax {
 		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
@@ -1517,13 +1577,21 @@ func (s *Server) handleData(src addr4, d []byte) {
 	if sess == nil || !sess.src.equal(src) {
 		return
 	}
-	released, ok := sess.receive(d, s.now())
+	var released [][]byte
+	if scratch != nil {
+		released, ok = sess.receiveInto(d, s.now(), (*scratch)[:0])
+	} else {
+		released, ok = sess.receive(d, s.now())
+	}
 	if !ok {
 		s.obs.Add(obs.CounterMalformedFrames, 1)
 		return
 	}
 	for _, body := range released {
 		s.dispatch(sess, body)
+	}
+	if scratch != nil {
+		*scratch = released[:0]
 	}
 }
 

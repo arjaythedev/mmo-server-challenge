@@ -145,6 +145,15 @@ type session struct {
 	inflight   inflightQueue
 	backlog    int
 
+	// relArena owns copies of pending and inflight reliable bodies. Bodies are
+	// appended and released in FIFO order; relArenaHead tracks the dead prefix
+	// and relArenaDirty marks holes left by dropped oversized bodies. The
+	// arena is reset when both queues empty, so steady reliable churn does not
+	// allocate per body.
+	relArena      []byte
+	relArenaHead  int
+	relArenaDirty bool
+
 	// Outbound tick datagrams built by SendTick and committed by EndTick.
 	staged []outbound
 
@@ -220,7 +229,83 @@ func (s *session) markClosed() bool {
 	s.pendingRel = nil
 	s.inflight.clear()
 	s.backlog = 0
+	s.relArena = nil
+	s.relArenaHead = 0
+	s.relArenaDirty = false
 	return true
+}
+
+// relArenaRetainCap bounds the arena capacity kept by an idle session. Larger
+// arenas came from an exceptional backlog spike and are dropped on empty so
+// their memory returns to the heap.
+const relArenaRetainCap = 4096
+
+// resetRelArenaLocked clears the arena once no pending or inflight body refers
+// to it. Caller holds s.mu.
+func (s *session) resetRelArenaLocked() {
+	if cap(s.relArena) > relArenaRetainCap {
+		s.relArena = nil
+	} else {
+		s.relArena = s.relArena[:0]
+	}
+	s.relArenaHead = 0
+	s.relArenaDirty = false
+}
+
+// compactRelArenaLocked moves every live body to the front of the arena and
+// relinks the pending and inflight references. Inflight bodies always precede
+// pending bodies in sequence order, matching their append order. Caller holds
+// s.mu.
+func (s *session) compactRelArenaLocked() {
+	q := &s.inflight
+	write := 0
+	for i := q.head; i < len(q.buf); i++ {
+		body := q.buf[i].body
+		if len(body) == 0 {
+			q.buf[i].body = s.relArena[write:write]
+			continue
+		}
+		copy(s.relArena[write:], body)
+		q.buf[i].body = s.relArena[write : write+len(body)]
+		write += len(body)
+	}
+	for i := range s.pendingRel {
+		body := s.pendingRel[i]
+		if len(body) == 0 {
+			s.pendingRel[i] = s.relArena[write:write]
+			continue
+		}
+		copy(s.relArena[write:], body)
+		s.pendingRel[i] = s.relArena[write : write+len(body)]
+		write += len(body)
+	}
+	s.relArena = s.relArena[:write]
+	s.relArenaHead = 0
+	s.relArenaDirty = false
+}
+
+// beginRelBodyLocked prepares the arena for one new body and returns the
+// offset where its bytes start. Caller holds s.mu and appends the body's
+// accepted frames directly before calling takeRelBodyLocked.
+func (s *session) beginRelBodyLocked() int {
+	if s.relArenaDirty || (s.relArenaHead > 0 && len(s.relArena)+proto.RelMax > cap(s.relArena)) {
+		s.compactRelArenaLocked()
+	}
+	return len(s.relArena)
+}
+
+// takeRelBodyLocked returns the body accumulated from start to the arena tail.
+// Caller holds s.mu.
+func (s *session) takeRelBodyLocked(start int) []byte {
+	return s.relArena[start:len(s.relArena)]
+}
+
+// appendRelArenaLocked copies body into the session arena and returns the
+// owned copy. Caller holds s.mu.
+func (s *session) appendRelArenaLocked(body []byte) []byte {
+	start := s.beginRelBodyLocked()
+	s.relArena = append(s.relArena, body...)
+	return s.takeRelBodyLocked(start)
 }
 
 // identity returns the player id and whether Join succeeded.
@@ -242,28 +327,90 @@ func (s *session) queueReliable(bodies [][]byte) (overflow bool) {
 		if s.backlog+len(body) > maxBacklog {
 			return true
 		}
-		s.pendingRel = append(s.pendingRel, body)
+		owned := s.appendRelArenaLocked(body)
+		s.pendingRel = append(s.pendingRel, owned)
 		s.backlog += len(body)
 	}
 	return false
+}
+
+// queueReliableFrames parses a run of encoded frames, grouping frames into
+// bodies at most proto.RelMax bytes each and copying them into the session
+// arena. It reports how many bodies were queued and whether the backlog cap
+// would be exceeded.
+func (s *session) queueReliableFrames(frames []byte) (bodies int, overflow bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0, false
+	}
+	bodyStart, bodyLen := -1, 0
+	finalize := func() bool {
+		if s.backlog+bodyLen > maxBacklog {
+			s.relArena = s.relArena[:bodyStart]
+			return false
+		}
+		owned := s.takeRelBodyLocked(bodyStart)
+		s.pendingRel = append(s.pendingRel, owned)
+		s.backlog += bodyLen
+		bodies++
+		bodyStart, bodyLen = -1, 0
+		return true
+	}
+	for p := 0; p+2 <= len(frames); {
+		n := int(binary.LittleEndian.Uint16(frames[p:]))
+		if n == 0 {
+			break
+		}
+		end := p + 2 + n
+		if end > len(frames) {
+			break
+		}
+		frameLen := end - p
+		if frameLen > proto.RelMax {
+			p = end
+			continue
+		}
+		if bodyStart >= 0 && bodyLen+frameLen > proto.RelMax {
+			if !finalize() {
+				return bodies, true
+			}
+		}
+		if bodyStart < 0 {
+			bodyStart = s.beginRelBodyLocked()
+		}
+		s.relArena = append(s.relArena, frames[p:end]...)
+		bodyLen += frameLen
+		p = end
+	}
+	if bodyStart >= 0 {
+		if !finalize() {
+			return bodies, true
+		}
+	}
+	return bodies, false
 }
 
 // receive updates the session from one valid DATA datagram and returns the
 // reliable bodies that became deliverable, in sequence order. Caller does not
 // hold mu. A truncated datagram is rejected without applying its ack.
 func (s *session) receive(d []byte, now time.Time) (released [][]byte, ok bool) {
+	return s.receiveInto(d, now, nil)
+}
+
+// receiveInto is receive appending released bodies into dst. The returned
+// slice aliases dst, so callers must consume it before reusing dst. Production
+// callers pass a reader-owned scratch slice to avoid a per-datagram allocation.
+func (s *session) receiveInto(d []byte, now time.Time, dst [][]byte) (released [][]byte, ok bool) {
 	h, hok := proto.ParseDataHeader(d)
 	if !hok {
 		return nil, false
 	}
 
-	// Parse the whole reliable region before mutating anything so a truncated
-	// datagram cannot half-apply.
-	rels := make([]proto.RelMsg, 0, h.NRel)
-	if !proto.EachRel(d, h, func(seq uint32, body []byte) bool {
-		rels = append(rels, proto.RelMsg{Seq: seq, Body: body})
-		return true
-	}) {
+	// Validate the whole reliable region before mutating anything so a
+	// truncated datagram cannot half-apply. The apply pass below walks the
+	// same already-validated region without building a temporary RelMsg slice.
+	if !proto.EachRel(d, h, func(uint32, []byte) bool { return true }) {
 		return nil, false
 	}
 
@@ -287,37 +434,41 @@ func (s *session) receive(d []byte, now time.Time) (released [][]byte, ok bool) 
 	}
 
 	s.applyAck(h.Ack)
+	released = dst[:0]
 
-	for _, rm := range rels {
+	if !proto.EachRel(d, h, func(seq uint32, body []byte) bool {
 		switch {
-		case rm.Seq == 0:
+		case seq == 0:
 			// Sequence numbers start at 1; ignore reserved zero.
-		case rm.Seq < s.inNext:
+		case seq < s.inNext:
 			// Already delivered: a late ack caused the peer to resend.
-		case rm.Seq == s.inNext:
-			released = append(released, rm.Body)
+		case seq == s.inNext:
+			released = append(released, body)
 			s.inNext++
 			for {
-				body, exists := s.inBuf[s.inNext]
+				buf, exists := s.inBuf[s.inNext]
 				if !exists {
 					break
 				}
 				delete(s.inBuf, s.inNext)
-				s.inBufBytes -= len(body)
-				released = append(released, body)
+				s.inBufBytes -= len(buf)
+				released = append(released, buf)
 				s.inNext++
 			}
 		default:
-			if _, exists := s.inBuf[rm.Seq]; exists {
+			if _, exists := s.inBuf[seq]; exists {
 				break
 			}
-			if s.inBufBytes+len(rm.Body) > maxInboundBuffer {
+			if s.inBufBytes+len(body) > maxInboundBuffer {
 				break
 			}
-			body := append([]byte(nil), rm.Body...)
-			s.inBuf[rm.Seq] = body
-			s.inBufBytes += len(body)
+			owned := append([]byte(nil), body...)
+			s.inBuf[seq] = owned
+			s.inBufBytes += len(owned)
 		}
+		return true
+	}) {
+		return nil, false
 	}
 
 	// Any valid DATA advances the ack (the next expected sequence), so always
@@ -343,6 +494,12 @@ func (s *session) applyAck(ack uint32) {
 	s.backlog -= bytes
 	if s.backlog < 0 {
 		s.backlog = 0
+	}
+	if !s.relArenaDirty {
+		s.relArenaHead += bytes
+	}
+	if q.len() == 0 && len(s.pendingRel) == 0 {
+		s.resetRelArenaLocked()
 	}
 	if popped > 0 {
 		s.obs.Add(obs.CounterReliableAcks, uint64(popped))
@@ -425,6 +582,10 @@ func (s *session) flushStandaloneMode(now time.Time, tick uint32, includePending
 			enc := encodedRelLen(body)
 			if enc > maxPayload {
 				s.backlog -= len(body)
+				s.relArenaDirty = true
+				if s.inflight.len() == 0 && len(s.pendingRel) == 0 {
+					s.resetRelArenaLocked()
+				}
 				continue
 			}
 			if len(cur.body)+enc > maxPayload {
