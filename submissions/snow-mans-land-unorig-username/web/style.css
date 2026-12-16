@@ -1,0 +1,46 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #dfe8ef; font-family: system-ui, sans-serif; color: #12202b; }
+canvas { display: block; width: 100vw; height: 100vh; }
+/* The title: a pixel TV (canvas) filling the page, with real inputs on its screen styled as pixel art. */
+#title { position: fixed; inset: 0; background: radial-gradient(ellipse at 50% 35%, #2c3c50, #121a24 75%); font: 700 14px/1.35 ui-monospace, Menlo, Consolas, monospace; text-transform: uppercase; }
+#title[hidden] { display: none; }
+#title .tv { position: absolute; inset: 0; width: 100%; height: 100%; }
+#title .screen { position: absolute; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: center; justify-content: center; gap: 12px 3%; padding: 18px 4%; box-sizing: border-box; overflow: auto; }
+#title .col { display: flex; flex-direction: column; align-items: center; gap: 10px; flex: 1 1 340px; max-width: 560px; }
+#title canvas:not(.tv) { height: auto; image-rendering: pixelated; max-width: 100%; }
+#title canvas[hidden] { display: none; }
+/* words drawn as pixel art keep a visually hidden copy for screen readers; if the art failed, the copy shows instead */
+#title .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#title canvas[hidden] + .sr { position: static; width: auto; height: auto; clip-path: none; white-space: normal; }
+#title h1 { margin: 0; line-height: 0; }
+#title .tag { margin-top: -4px; }
+#title .strip { padding: 6px 10px; background: rgba(244, 248, 251, 0.92); border: 3px solid #12202b; box-shadow: 4px 4px 0 #12202b; }
+#title .ways, #title .keys { padding: 8px 10px; background: rgba(18, 32, 43, 0.72); border: 3px solid #12202b; box-shadow: 4px 4px 0 rgba(18, 32, 43, 0.5); }
+/* the name field: a real input whose letters the pixel font draws (ui.js paintName) on the canvas under it; its own
+   text is transparent, in a monospace font whose 0.6 em advance matches a 6-art-pixel glyph cell at --px CSS px each */
+#title .nm { position: relative; width: 100%; }
+#title .nmart { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); pointer-events: none; z-index: 1; }
+#title input[type=text] { display: block; width: 100%; box-sizing: border-box; padding: 9px 10px; font: 400 calc(var(--px, 2) * 10px)/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0; text-transform: uppercase; color: transparent; caret-color: #12202b; background: #f4f8fb; border: 3px solid #12202b; border-radius: 0; box-shadow: inset 3px 3px 0 #c8d6e2; outline: none; }
+#title input[type=text]::placeholder { color: transparent; }
+#title input[type=text]::selection { color: transparent; background: #a8eaff; }
+#title .nmart[hidden] + input[type=text] { color: #12202b; }
+#title .nmart[hidden] + input[type=text]::placeholder { color: #8a9fae; }
+#title input[type=text]:focus { border-color: #2F5BD3; }
+/* the title's toast, the HUD's pixel plate under the shorter column, on whole device pixels */
+#title .ttoast { position: absolute; left: 0; top: 0; pointer-events: none; } /* placed by ui.js placeToast */
+.teams { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: 100%; }
+.team { text-align: left; padding: 6px 8px; background: #f4f8fb; border: 3px solid #12202b; border-radius: 0; box-shadow: 3px 3px 0 #12202b; cursor: pointer; font: inherit; color: inherit; }
+/* picked: a white ring then an ink ring hugging the team-colour border, so no team's border (Yellow Snow's amber
+   included) can pass for it; keyboard focus: a separate ink ring further out, so focus and pick never read as each other */
+.team[aria-pressed=true] { background: #fff; transform: translate(2px, 2px); box-shadow: 0 0 0 3px #ffffff, 0 0 0 6px #12202b; }
+.team:focus-visible { outline: 3px dashed #12202b; outline-offset: 3px; box-shadow: 3px 3px 0 #12202b, 0 0 0 6px #ffffff; }
+.team[aria-pressed=true]:focus-visible { outline-offset: 7px; box-shadow: 0 0 0 3px #ffffff, 0 0 0 6px #12202b, 0 0 0 10px #ffffff; }
+.play:focus-visible { outline: 3px solid #ffffff; outline-offset: 3px; }
+.play canvas { margin: 0 auto; }
+.play { width: 100%; padding: 10px; font: inherit; text-transform: inherit; font-size: 22px; letter-spacing: 0.15em; color: #fff; background: #D55E00; border: 3px solid #12202b; border-radius: 0; box-shadow: inset -4px -4px 0 #8a3d00, inset 4px 4px 0 #f08a3c, 4px 4px 0 #12202b; text-shadow: 2px 2px 0 #12202b; cursor: pointer; }
+.play:active { transform: translate(2px, 2px); box-shadow: inset -4px -4px 0 #8a3d00, inset 4px 4px 0 #f08a3c, 2px 2px 0 #12202b; }
+.shelf { width: 100%; box-sizing: border-box; padding: 8px 6px 6px; background: rgba(244, 248, 251, 0.92); border: 3px solid #12202b; box-shadow: 3px 3px 0 #12202b; text-align: center; }
+.shelf ul { display: grid; grid-template-columns: repeat(5, auto); justify-content: center; gap: 6px 6px; margin: 0; padding: 0; list-style: none; }
+.shelf .small { display: flex; justify-content: center; margin: 6px 0 0; }
+#banner { position: fixed; left: 50%; top: 38%; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 10px 18px; background: rgba(150, 30, 20, 0.9); color: #fff; border-radius: 8px; font-size: 18px; font-weight: 600; text-align: center; pointer-events: none; }
+/* the toast is drawn on the HUD (hud.js); this is its screen-reader copy, visually hidden */
+#toast { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
