@@ -1732,3 +1732,68 @@ allocations: `splitReliableFrames` 10.75 MB / 410,974 objects,
   (`verdict.json`, `verdict.md`, logs, telemetry summary, hold artifacts).
   The ledger records the baseline, both rejected histories, and the accepted
   promotion run. Local evidence only, not an official score.
+
+## 2026-12-17: Candidate B snapshot lazy reset promotion gate
+
+### What changed
+
+- `e2c8156` prep (test-only): added `BenchmarkBuildSnapshot` in
+  `internal/game/snapshot_bench_test.go` with `8k`, `10k5`, and `11k`
+  sub-benchmarks using the bot crowd engine and `XF_OBS` handling, warmup,
+  and 0 allocs/op baseline.
+- `8a6bd19` performance: replaced the full `cellStarts` clear, the full
+  `cellCursors` copy, and the full `farCursors` copy in `buildSnapshot` with
+  reused `touchedCells`/`touchedFar` reset lists sized once to the player
+  count, relative far placement cursors, and a combined `farStarts` +
+  `cellStarts` prefix pass. Added `snapshot_lazy_reset_test.go` comparing
+  repeated builds across cell moves, phase changes, slot reuse, an empty tick,
+  and repopulation against a fresh engine build. Output layouts and semantics
+  are unchanged; steady-state allocations remain 0/tick.
+
+### Gate result
+
+- `2026-12-17-cand-b-snapshot-8a6bd19` (promotion, base `e2c8156`,
+  candidate `8a6bd19`, prereg sha256
+  `3771dc6aa5c9f3b20ac5285d04eca23083be68853710b84c17e069c25b6371d6`)
+  accepted exit 0 from 19:43:29Z to 19:51:51Z, preflight load1 0.22.
+- Preflight: 2 changed paths within `submissions/xenofauna-caazzi/`, 16
+  frozen files identical, `make check` exit 0, `build.sh` exit 0.
+- Conformance seed 42 / bot seed 42 PASS: p50/p95/p99 4/11/15 ms, input p95
+  51 ms, 100% visibility over 559,181 checks, moves 481,154, uses 3,473, odds
+  PASS. Held-out seed 1337 / bot seed 20261217 PASS: p50/p95/p99 4/10/15 ms,
+  input p95 53 ms, 100% visibility over 489,228 checks, moves 481,191, uses
+  3,286, odds PASS.
+
+### Measurements
+
+- 1k hold PASS: p50/p95/p99 5/16/27 ms, input p95/p99 57/65 ms, missed 0.00%
+  and drops 0.00%, visibility 100.000% over 2,544,827 checks, moves 2,406,777,
+  uses 17,909, odds PASS, 0 violations.
+- Hold telemetry: 76 windows, slow 0, missed 0, failing anomaly totals zero
+  (0 resends, timeouts, drops, read/write errors, malformed frames, queue
+  evictions or state drops). CPU peak 0.69 cores, tick p99/max 50/50 ms,
+  start lag p99 10 ms, backlog max 19,460 bytes; late 1,531 and `udp_no_ports`
+  5 match the benign pattern in Candidate A (late 1,511, `udp_no_ports` 1).
+  Post-run load1 1.35 recorded as a warning only. Hold bot jitter matches
+  Candidate A; the paired A/B is the controlled performance signal.
+- Percentile probes (`GOMAXPROCS=2`, 100 ticks, 10 allocation runs), p50/p95/p99
+  in ms; all sizes 0 allocs/tick:
+
+  | Bots | `XF_OBS=0` p50/p95/p99 | `XF_OBS=1` p50/p95/p99 |
+  |---:|---|---|
+  | 8k | 15.3 / 21.3 / 23.2 | 15.7 / 20.4 / 22.8 |
+  | 10.5k | 23.5 / 31.8 / 34.6 | 23.6 / 33.5 / 35.1 |
+  | 11k | 25.1 / 37.6 / 41.6 | 25.3 / 34.4 / 36.8 |
+  | 12k | 30.0 / 41.5 / 44.4 | 29.2 / 40.8 / 42.3 |
+
+  Guards passed: `pct.off.12000.p99_us` 44,424 <= 55,000 and
+  `pct.obs.12000.p99_us` 42,270 <= 55,000; both 12k probes 0 allocs/tick.
+- Paired A/B `BenchmarkBuildSnapshot/8k` (`XF_OBS=1`, 5 alternating pairs,
+  benchtime 3 s, GOMAXPROCS=2): median base 2.25 ms/tick, median candidate
+  1.91 ms/tick, median paired ratio candidate/base 0.8456 (-15.4%), 5/5 pairs
+  favoring (0.8518, 0.8456, 0.8850, 0.8189, 0.8412), 0 B/op and 0 allocs/op on
+  both sides. Prereg accept: ratio <= 0.97, favoring >= 4, candidate allocs 0.
+- Artifacts: `bench-results/loop/2026-12-17-cand-b-snapshot-8a6bd19/`
+  (`verdict.json`, `verdict.md`, logs, telemetry summary, hold artifacts).
+  The ledger appends this accepted run after the baseline and Candidate A
+  history. Local evidence only, not an official score.

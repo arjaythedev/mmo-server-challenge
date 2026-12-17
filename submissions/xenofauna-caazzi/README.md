@@ -181,9 +181,17 @@ noise) and 0 allocs/tick. Candidate A (`a8cc9f1`, `98a08da`, test-only
 histograms and skips disabled-path clock reads. Its local promotion gate
 passed: paired `BenchmarkObserverContention` ratio 0.131 (-86.9%, 5/5 pairs),
 1k hold p50/p95/p99 5/16/27 ms with 0 missed ticks, 0 drops, 100% visibility
-and 0 telemetry anomalies, conformance at seed 42 and held-out seed 1337, and
-0 allocs/tick in 8k/10.5k/11k/12k probes with telemetry off and on. Local
-results are evidence only, not a score.
+and 0 slow/resend/timeout/drop/error totals, conformance at seed 42 and
+held-out seed 1337, and 0 allocs/tick in 8k/10.5k/11k/12k probes with
+telemetry off and on. Candidate B (`e2c8156` prep, `8a6bd19` implementation)
+removes full snapshot clear and cursor-copy passes from `buildSnapshot` with
+reused touched-entry reset lists and relative placement cursors, preserving
+exact snapshot output. Its local promotion gate passed: paired
+`BenchmarkBuildSnapshot/8k` ratio 0.8456 (-15.4%, 5/5 pairs) with 0 allocs/op,
+1k hold p50/p95/p99 5/16/27 ms with 0 missed ticks, 0 drops and 100%
+visibility, conformance at seed 42 and held-out seed 1337, and 0 allocs/tick
+in 8k/10.5k/11k/12k probes with telemetry off and on. Local results are
+evidence only, not a score.
 
 The exact CI path was rehearsed in a clean `ubuntu:24.04` container:
 `install.sh` as root, `build.sh` as a normal user, `run.sh` with host
