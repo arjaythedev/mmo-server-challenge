@@ -229,11 +229,13 @@ func TestConcurrentAdd(t *testing.T) {
 func TestConcurrentSchedulerHistograms(t *testing.T) {
 	r := New(true)
 	stop := make(chan struct{})
+	started := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
+			first := true
 			for {
 				select {
 				case <-stop:
@@ -243,8 +245,15 @@ func TestConcurrentSchedulerHistograms(t *testing.T) {
 				r.ObserveScheduleWait(uint64(100 + i))
 				r.ObserveSchedule(uint64(200 + i))
 				r.ObserveQueueAge(uint64(300 + i))
+				if first {
+					first = false
+					started <- struct{}{}
+				}
 			}
 		}(i)
+	}
+	for i := 0; i < 4; i++ {
+		<-started
 	}
 
 	for i := 0; i < 50; i++ {
@@ -255,6 +264,10 @@ func TestConcurrentSchedulerHistograms(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+
+	r.BeginTick(time.Now())
+	r.lastPublish = time.Now().Add(-2 * time.Second)
+	r.EndTick()
 
 	s := r.Latest()
 	if s.ScheduleWait.Count == 0 || s.Schedule.Count == 0 || s.QueueAge.Count == 0 {
