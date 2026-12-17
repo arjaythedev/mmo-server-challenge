@@ -26,9 +26,11 @@ Pending benchmark request heuristic (deliberately conservative):
     past-tense report words (scored, result, completed, failed, ...).
   * Pending requests are walked in chronological order.  A later bot comment
     resolves pending requests if the bot comment has no SHA, if the request has
-    no target SHA, or if the two SHAs are prefix-compatible.  Remaining pending
-    requests fail the check and their comment ids and shortened bodies are
-    reported.
+    no target SHA, or if the two SHAs are prefix-compatible.  A later request
+    comment that explicitly supersedes earlier request(s) also resolves pending
+    requests whose target SHA is prefix-compatible with a SHA in its supersede
+    clause.  Remaining pending requests fail the check and their comment ids
+    and shortened bodies are reported.
 
 CLI:
   python3 scripts/loop/headlock.py --worktree PATH --repo OWNER/REPO --pr N \\
@@ -61,6 +63,7 @@ _BOT_RESULT_RE = re.compile(
 )
 _COMMIT_SHA_RE = re.compile(r"\bCommit\s+`?([0-9a-fA-F]{7,40})`?", re.IGNORECASE)
 _TARGET_SHA_RE = re.compile(r"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{7})(?![0-9a-fA-F])")
+_SUPERSEDE_RE = re.compile(r"\bsupersed(?:e|es|ed|ing)\b[^.\n]*", re.IGNORECASE)
 _REQUEST_PATTERNS = [
     re.compile(r"^\s*/benchmark\b"),
     re.compile(r"\b(please|kindly|can you|could you|would you)\b[^\n]{0,80}\bbenchmark\b"),
@@ -208,6 +211,15 @@ def _classify_comment(body: str) -> tuple[str, Any]:
     return "other", None
 
 
+def _superseded_shas(body: str) -> list[str]:
+    shas: list[str] = []
+    for match in _SUPERSEDE_RE.finditer(body or ""):
+        for sha in _extract_target_shas(match.group(0)):
+            if sha not in shas:
+                shas.append(sha)
+    return shas
+
+
 def _shas_compatible(event_sha: str | None, target_shas: list[str]) -> bool:
     if not event_sha or not target_shas:
         return True
@@ -258,6 +270,17 @@ def _run_comment_heuristic(comments: list[dict[str, Any]]) -> tuple[bool, str]:
                     remaining.append(request)
             pending = remaining
         elif kind == "request":
+            superseded_shas = _superseded_shas(body)
+            if superseded_shas and pending:
+                remaining = []
+                for request in pending:
+                    if request["shas"] and any(
+                        _shas_compatible(sha, request["shas"]) for sha in superseded_shas
+                    ):
+                        resolved_count += 1
+                    else:
+                        remaining.append(request)
+                pending = remaining
             request_count += 1
             pending.append(
                 {

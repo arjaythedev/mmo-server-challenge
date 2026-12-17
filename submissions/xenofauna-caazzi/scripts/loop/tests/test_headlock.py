@@ -272,6 +272,65 @@ class HeadlockPassTests(HeadlockTestBase):
         self.assertIn("1 request(s) detected", check["detail"])
         self.assertIn("1 resolved", check["detail"])
 
+    def test_superseded_request_resolved_by_later_request_and_bot_start(self):
+        comments = [
+            {
+                "id": 7620216850,
+                "created_at": "2026-12-16T00:00:00Z",
+                "body": "Please run the benchmark on `2e93969`.",
+            },
+            {
+                "id": 7683164980,
+                "created_at": "2026-12-16T00:10:00Z",
+                "body": (
+                    "Please run the benchmark on `8e011f0`. "
+                    "This supersedes the earlier rerun request on `2e93969`."
+                ),
+            },
+            {
+                "id": 7683999999,
+                "created_at": "2026-12-16T00:11:00Z",
+                "body": "Official benchmark started for `8e011f0` (log).",
+            },
+        ]
+        report, code = self.run_checks(api=self.make_api(comments=comments))
+        self.assertEqual(code, 0)
+        check = self.check_by_name(report, "pending_benchmark_request")
+        self.assertTrue(check["ok"])
+        self.assertIn("2 request(s) detected", check["detail"])
+        self.assertIn("2 resolved", check["detail"])
+
+    def test_superseded_multi_sha_request_resolved_by_later_request_and_bot_start(self):
+        comments = [
+            {
+                "id": 7786924410,
+                "created_at": "2026-12-16T02:00:00Z",
+                "body": (
+                    "Please add the benchmark label for `b1a424a` "
+                    "(older commits `f407340`, `5be194a`, `92e8fb3`, `6bb44e7`)."
+                ),
+            },
+            {
+                "id": 7800735622,
+                "created_at": "2026-12-16T03:00:00Z",
+                "body": (
+                    "Please add the benchmark label for `e4db7ba`. "
+                    "This supersedes the pending `b1a424a` request."
+                ),
+            },
+            {
+                "id": 7800999999,
+                "created_at": "2026-12-16T03:01:00Z",
+                "body": "Official benchmark started for `e4db7ba` (log).",
+            },
+        ]
+        report, code = self.run_checks(api=self.make_api(comments=comments))
+        self.assertEqual(code, 0)
+        check = self.check_by_name(report, "pending_benchmark_request")
+        self.assertTrue(check["ok"])
+        self.assertIn("2 request(s) detected", check["detail"])
+        self.assertIn("2 resolved", check["detail"])
+
     def test_result_comment_alone_is_not_a_request(self):
         comments = [
             {
@@ -444,6 +503,34 @@ class HeadlockFailureTests(HeadlockTestBase):
         report, code = self.run_checks(api=self.make_api(comments=comments))
         self.assertEqual(code, 0)
         self.assertTrue(self.check_by_name(report, "pending_benchmark_request")["ok"])
+
+    def test_supersede_result_sha_does_not_resolve_unrelated_request(self):
+        comments = [
+            {
+                "id": 900,
+                "created_at": "2026-12-16T04:00:00Z",
+                "body": "Please add the benchmark label for `abcdef1`.",
+            },
+            {
+                "id": 901,
+                "created_at": "2026-12-16T04:05:00Z",
+                "body": (
+                    "Please add the benchmark label for `fedcba9`. "
+                    "This supersedes the earlier benchmark result on `f407340`."
+                ),
+            },
+            {
+                "id": 902,
+                "created_at": "2026-12-16T04:06:00Z",
+                "body": "Official benchmark started for `fedcba9` (log).",
+            },
+        ]
+        report, code = self.run_checks(api=self.make_api(comments=comments))
+        self.assertEqual(code, 1)
+        check = self.check_by_name(report, "pending_benchmark_request")
+        self.assertFalse(check["ok"])
+        self.assertIn("id=900", check["detail"])
+        self.assertIn("1 pending", check["detail"])
 
     def test_past_report_comment_not_treated_as_request(self):
         comments = [
