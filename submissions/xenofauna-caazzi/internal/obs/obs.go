@@ -74,6 +74,15 @@ const (
 	CounterCatchupTicks
 	CounterResyncs
 	CounterStateDrops
+	CounterInfoBytes
+	CounterLeaveBytes
+	CounterHotspotFrames
+	CounterHotspotBytes
+	CounterReliablePayloadBytes
+	CounterSchedulerPasses
+	CounterSchedulerDue
+	CounterReliableArenaCompactions
+	CounterReliableArenaCompactedBytes
 	NumCounters
 )
 
@@ -123,7 +132,41 @@ type Snapshot struct {
 	ScheduleWait       Histogram
 	Schedule           Histogram
 	QueueAge           Histogram
+	SendSyscall        Histogram
+	SendBatch          Histogram
+	ReadSyscall        Histogram
+	ReadProcess        Histogram
 }
+
+// slowTick is one candidate tick kept in the fixed top-5 ring.
+type slowTick struct {
+	tick       uint64
+	intervalUs uint64
+	totalUs    uint64
+	missed     uint64
+	players    int64
+	backlog    int64
+	oldestMs   int64
+	queueHW    int64
+	inputHW    int64
+	phases     [NumPhases]uint64
+}
+
+// jumpEvent is one hotspot jump awaiting emission by the observer goroutine.
+type jumpEvent struct {
+	period uint64
+	tick   uint32
+	x, y   float32
+}
+
+const (
+	// slowRingSize is the number of slowest ticks kept per heartbeat window.
+	slowRingSize = 5
+	// slowThresholdUs is the total or interval threshold for a candidate tick.
+	slowThresholdUs = 50_000
+	// jumpQueueSize bounds unobserved MarkHotspotJump events.
+	jumpQueueSize = 8
+)
 
 // Recorder owns the telemetry state. The zero value is a disabled recorder.
 type Recorder struct {
@@ -138,6 +181,13 @@ type Recorder struct {
 	phaseStart  time.Time
 	current     Phase
 	lastPublish time.Time
+
+	// Per-tick scratch owned by the tick goroutine. curPhases is the phase
+	// duration array for the tick in flight; it is copied into the slow ring
+	// only on candidate ticks.
+	curPhases   [NumPhases]uint64
+	curInterval uint64
+	curMissed   uint64
 
 	tick     Histogram
 	interval Histogram
@@ -155,6 +205,24 @@ type Recorder struct {
 	scheduleWait Histogram
 	schedulePass Histogram
 	queueAge     Histogram
+	sendSyscall  Histogram
+	sendBatch    Histogram
+	readSyscall  Histogram
+	readProcess  Histogram
+
+	// Slow-tick ring shared between the tick goroutine (rare candidate insert)
+	// and the heartbeat goroutine (window drain).
+	slowMu    sync.Mutex
+	slowRing  [slowRingSize]slowTick
+	slowCount int
+
+	// Hotspot jump wakeup. MarkHotspotJump stores the event under jumpMu and
+	// nudges the heartbeat goroutine through a non-blocking send.
+	jumpMu      sync.Mutex
+	jumpPending [jumpQueueSize]jumpEvent
+	jumpHead    int
+	jumpCount   int
+	jumpWake    chan struct{}
 
 	counters [NumCounters]atomic.Uint64
 	gauges   [NumGauges]atomic.Int64
@@ -168,6 +236,7 @@ func New(enabled bool) *Recorder {
 	r := &Recorder{enabled: enabled}
 	if enabled {
 		r.start = time.Now()
+		r.jumpWake = make(chan struct{}, 1)
 	}
 	return r
 }
@@ -185,6 +254,9 @@ func (r *Recorder) BeginTick(now time.Time) {
 		return
 	}
 
+	r.curPhases = [NumPhases]uint64{}
+	r.curInterval = 0
+	r.curMissed = 0
 	r.counters[CounterTicks].Add(1)
 	if r.havePrev {
 		d := now.Sub(r.lastBegin)
@@ -193,6 +265,7 @@ func (r *Recorder) BeginTick(now time.Time) {
 		}
 		us := uint64(d / time.Microsecond)
 		r.interval.Observe(us)
+		r.curInterval = us
 
 		const tickEvery = 50 * time.Millisecond
 		if d > tickEvery {
@@ -203,6 +276,7 @@ func (r *Recorder) BeginTick(now time.Time) {
 			missed := (excessUs + 25_000) / 50_000
 			if missed > 0 {
 				r.counters[CounterMissedTicks].Add(missed)
+				r.curMissed = missed
 			}
 		}
 	}
@@ -231,7 +305,9 @@ func (r *Recorder) Mark(p Phase) {
 	if d < 0 {
 		d = 0
 	}
-	r.phases[r.current].Observe(uint64(d / time.Microsecond))
+	us := uint64(d / time.Microsecond)
+	r.curPhases[r.current] = us
+	r.phases[r.current].Observe(us)
 
 	r.current = p
 	r.phaseStart = now
@@ -250,15 +326,32 @@ func (r *Recorder) EndTick() {
 	if d < 0 {
 		d = 0
 	}
-	r.phases[r.current].Observe(uint64(d / time.Microsecond))
+	phaseUs := uint64(d / time.Microsecond)
+	r.curPhases[r.current] = phaseUs
+	r.phases[r.current].Observe(phaseUs)
 
 	total := now.Sub(r.tickStart)
 	if total < 0 {
 		total = 0
 	}
-	r.tick.Observe(uint64(total / time.Microsecond))
+	totalUs := uint64(total / time.Microsecond)
+	r.tick.Observe(totalUs)
 	if total > 50*time.Millisecond {
 		r.counters[CounterSlowTicks].Add(1)
+	}
+	if totalUs > slowThresholdUs || r.curInterval > slowThresholdUs {
+		r.recordSlow(slowTick{
+			tick:       r.counters[CounterTicks].Load(),
+			intervalUs: r.curInterval,
+			totalUs:    totalUs,
+			missed:     r.curMissed,
+			players:    r.gauges[GaugePlayers].Load(),
+			backlog:    r.gauges[GaugeReliableBacklogBytes].Load(),
+			oldestMs:   r.gauges[GaugeReliableOldestMs].Load(),
+			queueHW:    r.gauges[GaugeSendQueueHighWater].Load(),
+			inputHW:    r.gauges[GaugeInputQueueHighWater].Load(),
+			phases:     r.curPhases,
+		})
 	}
 	r.tickOpen = false
 
@@ -266,6 +359,55 @@ func (r *Recorder) EndTick() {
 		r.publish()
 		r.lastPublish = now
 	}
+}
+
+// recordSlow inserts st into the fixed top-5 ring, ranked by severity. The
+// caller is the tick goroutine and this runs only on candidate ticks.
+func (r *Recorder) recordSlow(st slowTick) {
+	r.slowMu.Lock()
+	defer r.slowMu.Unlock()
+
+	score := func(s slowTick) uint64 {
+		if s.totalUs > s.intervalUs {
+			return s.totalUs
+		}
+		return s.intervalUs
+	}
+	myScore := score(st)
+	// Keep descending severity order; a new candidate enters only when it
+	// beats the weakest retained tick or when the ring has room.
+	pos := r.slowCount
+	if pos == slowRingSize {
+		last := r.slowRing[slowRingSize-1]
+		lastScore := score(last)
+		if myScore < lastScore || (myScore == lastScore && st.totalUs <= last.totalUs) {
+			return
+		}
+		pos = slowRingSize - 1
+	} else {
+		r.slowCount++
+	}
+	for pos > 0 {
+		prev := r.slowRing[pos-1]
+		prevScore := score(prev)
+		if prevScore > myScore || (prevScore == myScore && prev.totalUs >= st.totalUs) {
+			break
+		}
+		r.slowRing[pos] = prev
+		pos--
+	}
+	r.slowRing[pos] = st
+}
+
+// takeSlow removes and returns the retained slow ticks for the preceding
+// heartbeat window.
+func (r *Recorder) takeSlow() ([slowRingSize]slowTick, int) {
+	r.slowMu.Lock()
+	defer r.slowMu.Unlock()
+	ring := r.slowRing
+	n := r.slowCount
+	r.slowCount = 0
+	return ring, n
 }
 
 // publish copies the tick-owned histograms and the atomic counters into a
@@ -278,6 +420,10 @@ func (r *Recorder) publish() {
 	scheduleWait := r.scheduleWait
 	schedulePass := r.schedulePass
 	queueAge := r.queueAge
+	sendSyscall := r.sendSyscall
+	sendBatch := r.sendBatch
+	readSyscall := r.readSyscall
+	readProcess := r.readProcess
 	r.schedMu.Unlock()
 
 	s := &Snapshot{
@@ -294,6 +440,10 @@ func (r *Recorder) publish() {
 		ScheduleWait: scheduleWait,
 		Schedule:     schedulePass,
 		QueueAge:     queueAge,
+		SendSyscall:  sendSyscall,
+		SendBatch:    sendBatch,
+		ReadSyscall:  readSyscall,
+		ReadProcess:  readProcess,
 	}
 	for i := 0; i < int(NumCounters); i++ {
 		s.Counters[i] = r.counters[i].Load()
@@ -382,6 +532,91 @@ func (r *Recorder) ObserveQueueAge(us uint64) {
 	r.schedMu.Lock()
 	r.queueAge.Observe(us)
 	r.schedMu.Unlock()
+}
+
+// ObserveSendSyscall records one sendmmsg syscall attempt duration in
+// microseconds. Safe from the socket writer goroutines.
+func (r *Recorder) ObserveSendSyscall(us uint64) {
+	if r == nil || !r.enabled {
+		return
+	}
+	r.schedMu.Lock()
+	r.sendSyscall.Observe(us)
+	r.schedMu.Unlock()
+}
+
+// ObserveSendBatch records how long one writer batch took to send, in
+// microseconds. Safe from the socket writer goroutines.
+func (r *Recorder) ObserveSendBatch(us uint64) {
+	if r == nil || !r.enabled {
+		return
+	}
+	r.schedMu.Lock()
+	r.sendBatch.Observe(us)
+	r.schedMu.Unlock()
+}
+
+// ObserveReadSyscall records one receive syscall wait/batch duration in
+// microseconds. Safe from the socket reader goroutines.
+func (r *Recorder) ObserveReadSyscall(us uint64) {
+	if r == nil || !r.enabled {
+		return
+	}
+	r.schedMu.Lock()
+	r.readSyscall.Observe(us)
+	r.schedMu.Unlock()
+}
+
+// ObserveReadProcess records how long one received batch took to process, in
+// microseconds. Safe from the socket reader goroutines.
+func (r *Recorder) ObserveReadProcess(us uint64) {
+	if r == nil || !r.enabled {
+		return
+	}
+	r.schedMu.Lock()
+	r.readProcess.Observe(us)
+	r.schedMu.Unlock()
+}
+
+// MarkHotspotJump records a real hotspot period change for prompt emission by
+// the heartbeat goroutine. Period 0 is the initial placement and is ignored.
+// It only stores the event and performs a non-blocking wakeup, so it is safe
+// from the tick goroutine without allocating.
+func (r *Recorder) MarkHotspotJump(period uint64, tick uint32, x, y float32) {
+	if r == nil || !r.enabled || period == 0 {
+		return
+	}
+	ev := jumpEvent{period: period, tick: tick, x: x, y: y}
+	r.jumpMu.Lock()
+	if r.jumpCount == jumpQueueSize {
+		// Overwrite the oldest pending event rather than growing the queue.
+		r.jumpHead = (r.jumpHead + 1) % jumpQueueSize
+		r.jumpCount--
+	}
+	idx := (r.jumpHead + r.jumpCount) % jumpQueueSize
+	r.jumpPending[idx] = ev
+	r.jumpCount++
+	r.jumpMu.Unlock()
+	if r.jumpWake != nil {
+		select {
+		case r.jumpWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// takeJump pops one pending hotspot jump event.
+func (r *Recorder) takeJump() (jumpEvent, bool) {
+	r.jumpMu.Lock()
+	defer r.jumpMu.Unlock()
+	if r.jumpCount == 0 {
+		return jumpEvent{}, false
+	}
+	ev := r.jumpPending[r.jumpHead]
+	r.jumpPending[r.jumpHead] = jumpEvent{}
+	r.jumpHead = (r.jumpHead + 1) % jumpQueueSize
+	r.jumpCount--
+	return ev, true
 }
 
 // Latest returns the published snapshot with current runtime fields filled in.

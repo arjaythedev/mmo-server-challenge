@@ -267,6 +267,13 @@ type viewScratch struct {
 	gameAcks       uint64
 	beaconFrames   uint64
 	codexFrames    uint64
+
+	// Frame-byte counters for the reliable core frames, accumulated with len
+	// deltas so no extra proto work is needed.
+	hotspotFrames uint64
+	hotspotBytes  uint64
+	infoBytes     uint64
+	leaveBytes    uint64
 }
 
 type joinReq struct {
@@ -508,8 +515,11 @@ func (e *Engine) tick() {
 	e.buildSnapshot()
 
 	e.obs.Mark(obs.PhaseHotspot)
-	hx, hy, _ := e.world.Hotspot()
+	hx, hy, period := e.world.Hotspot()
 	moved := e.world.HotspotMoved()
+	if moved && period > 0 {
+		e.obs.MarkHotspotJump(period, tick, hx, hy)
+	}
 
 	// The species simulation and the beacon always run, so the world keeps
 	// moving with no game session. Extension frames still go only to game
@@ -963,8 +973,9 @@ func (e *Engine) sendAll(tick uint32, hotspotMoved bool, hx, hy float32, sendBea
 	e.sendWG.Wait()
 }
 
-// flushScratchCounters publishes one worker's telemetry totals with six atomic
-// adds instead of one per record. It runs after the worker's last viewer.
+// flushScratchCounters publishes one worker's telemetry totals with one atomic
+// add per metric instead of one per record. It runs after the worker's last
+// viewer.
 func (e *Engine) flushScratchCounters(sc *viewScratch) {
 	if sc.infoFrames > 0 {
 		e.obs.Add(obs.CounterInfoFrames, sc.infoFrames)
@@ -1001,6 +1012,22 @@ func (e *Engine) flushScratchCounters(sc *viewScratch) {
 	if sc.codexFrames > 0 {
 		e.obs.Add(obs.CounterCodexFrames, sc.codexFrames)
 		sc.codexFrames = 0
+	}
+	if sc.hotspotFrames > 0 {
+		e.obs.Add(obs.CounterHotspotFrames, sc.hotspotFrames)
+		sc.hotspotFrames = 0
+	}
+	if sc.hotspotBytes > 0 {
+		e.obs.Add(obs.CounterHotspotBytes, sc.hotspotBytes)
+		sc.hotspotBytes = 0
+	}
+	if sc.infoBytes > 0 {
+		e.obs.Add(obs.CounterInfoBytes, sc.infoBytes)
+		sc.infoBytes = 0
+	}
+	if sc.leaveBytes > 0 {
+		e.obs.Add(obs.CounterLeaveBytes, sc.leaveBytes)
+		sc.leaveBytes = 0
 	}
 }
 
@@ -1128,7 +1155,10 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 		sc.gameAcks++
 	}
 	if v.needHotspot || hotspotMoved {
+		before := len(sc.relBuf)
 		sc.relBuf = proto.AppendHotspot(sc.relBuf, tick, hx, hy, sim.HotspotRadius)
+		sc.hotspotFrames++
+		sc.hotspotBytes += uint64(len(sc.relBuf) - before)
 		v.needHotspot = false
 	}
 
@@ -1286,8 +1316,10 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 					}
 				}
 				if !known {
+					before := len(sc.relBuf)
 					sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
 					sc.infoFrames++
+					sc.infoBytes += uint64(len(sc.relBuf) - before)
 				}
 			}
 			sc.stamp[slot] = keptBase | id
@@ -1358,8 +1390,10 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 					}
 				}
 				if !known {
+					before := len(sc.relBuf)
 					sc.relBuf = proto.AppendInfo(sc.relBuf, id, e.names[slot])
 					sc.infoFrames++
+					sc.infoBytes += uint64(len(sc.relBuf) - before)
 				}
 				// New to far: slots refreshed from the old due bucket already
 				// carry their farBits mark; only new, reused or near-to-far
@@ -1460,8 +1494,10 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	}
 	for off := 0; off < len(sc.leaveIDs); {
 		n := min(len(sc.leaveIDs)-off, leavePerMsg)
+		before := len(sc.relBuf)
 		sc.relBuf = proto.AppendLeave(sc.relBuf, tick, sc.leaveIDs[off:off+n])
 		sc.leaveFrames++
+		sc.leaveBytes += uint64(len(sc.relBuf) - before)
 		off += n
 	}
 

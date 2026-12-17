@@ -52,6 +52,15 @@ var counterNames = [NumCounters]string{
 	"catchup_ticks",
 	"resyncs",
 	"state_drops",
+	"info_bytes",
+	"leave_bytes",
+	"hotspot_frames",
+	"hotspot_bytes",
+	"reliable_payload_bytes",
+	"scheduler_passes",
+	"scheduler_due",
+	"reliable_arena_compactions",
+	"reliable_arena_compacted_bytes",
 }
 
 // gaugeNames is indexed by Gauge.

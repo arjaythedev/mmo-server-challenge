@@ -353,7 +353,9 @@ func (s *Server) readLoop(ctx context.Context, sock *socket) {
 	}
 	buf := make([]byte, readBufSize)
 	for {
+		readStart := time.Now()
 		n, ap, err := sock.conn.ReadFromUDPAddrPort(buf)
+		s.obs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
@@ -391,7 +393,9 @@ func (s *Server) readBatchLoop(ctx context.Context, sock *socket) {
 	msgs := sock.rmsgs
 	readMsgs := sock.readMsgs
 	for {
+		readStart := time.Now()
 		n, err := sock.pc.ReadBatch(msgs, 0)
+		s.obs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
@@ -426,7 +430,9 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 			return
 		}
 		if sock.pc == nil {
+			start := time.Now()
 			s.writeSerial(sock, pkt)
+			s.obs.ObserveSendBatch(uint64(time.Since(start) / time.Microsecond))
 			s.release(pkt)
 			continue
 		}
@@ -437,7 +443,9 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 				s.obs.ObserveQueueAge(uint64(age))
 			}
 		}
+		start := time.Now()
 		s.writeBatch(sock, batch)
+		s.obs.ObserveSendBatch(uint64(time.Since(start) / time.Microsecond))
 		for _, p := range batch {
 			s.release(p)
 		}
@@ -450,7 +458,9 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 func (s *Server) writeSerial(sock *socket, pkt outbound) {
 	// A dropped datagram is fine: reliable traffic is retransmitted and
 	// handshake traffic is retried by the client.
+	start := time.Now()
 	n, err := sock.conn.WriteToUDP(pkt.data, pkt.addr)
+	s.obs.ObserveSendSyscall(uint64(time.Since(start) / time.Microsecond))
 	if err != nil {
 		s.obs.Add(obs.CounterWriteErrors, 1)
 		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
@@ -485,7 +495,9 @@ func (s *Server) writeBatchWith(sock *socket, pkts []outbound, send func([]ipv4.
 			msgs[i].N = 0
 			msgs[i].NN = 0
 		}
+		sendStart := time.Now()
 		n, err := send(msgs, 0)
+		s.obs.ObserveSendSyscall(uint64(time.Since(sendStart) / time.Microsecond))
 		for i := 0; i < n && i < len(rest); i++ {
 			datagrams++
 			bytes += uint64(len(rest[i].data))
@@ -554,6 +566,7 @@ func (s *Server) scheduler(ctx context.Context) {
 }
 
 func (s *Server) schedule(now time.Time) {
+	s.obs.Add(obs.CounterSchedulerPasses, 1)
 	s.scheduleMu.Lock()
 	defer s.scheduleMu.Unlock()
 	passStart := time.Now()
@@ -606,6 +619,9 @@ func (s *Server) schedule(now time.Time) {
 			force = false
 		}
 		dueEntries = s.schedPopDueLocked(now, dueEntries[:0])
+		if n := len(dueEntries); n > 0 {
+			s.obs.Add(obs.CounterSchedulerDue, uint64(n))
+		}
 		s.schedMu.Unlock()
 		break
 	}
@@ -1048,7 +1064,10 @@ func (s *Server) sendReliable(sess *session, frames []byte) {
 	if bodies == 0 && !overflow {
 		return
 	}
+	// Count accepted frame-run attempts (overflow still counts attempted
+	// bytes). Empty, closed and invalid-frame runs return above uncounted.
 	s.obs.Add(obs.CounterReliableFrames, 1)
+	s.obs.Add(obs.CounterReliablePayloadBytes, uint64(len(frames)))
 	if overflow {
 		s.closeSession(sess, true)
 		return
@@ -1080,7 +1099,11 @@ func (s *Server) SendTick(h *Session, reliable, unreliable []byte) {
 	now := s.now()
 	overflow, bodies := s.stageTick(sess, reliable, unreliable, tick, now)
 	if bodies > 0 || overflow {
+		// Same accepted-attempt semantics as sendReliable; overflow still
+		// counts attempted bytes. Non-batching SendTick forwards above and is
+		// counted once by sendReliable instead.
 		s.obs.Add(obs.CounterReliableFrames, 1)
+		s.obs.Add(obs.CounterReliablePayloadBytes, uint64(len(reliable)))
 	}
 	if overflow {
 		s.closeSession(sess, true)

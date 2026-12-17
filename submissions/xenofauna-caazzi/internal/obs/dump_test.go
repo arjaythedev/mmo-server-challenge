@@ -74,9 +74,19 @@ func TestDumpJSON(t *testing.T) {
 		"input_drops", "game_hellos", "scans",
 		"scan_cards", "game_acks", "beacon_frames", "codex_frames",
 		"send_queue_evictions", "state_drops",
+		"info_bytes", "leave_bytes", "hotspot_frames", "hotspot_bytes",
+		"reliable_payload_bytes", "scheduler_passes", "scheduler_due",
+		"reliable_arena_compactions", "reliable_arena_compacted_bytes",
 	} {
 		if _, ok := counters[key]; !ok {
 			t.Errorf("counters missing %q", key)
+		}
+	}
+	for _, key := range []string{
+		"send_syscall_us", "send_batch_us", "read_syscall_us", "read_process_us",
+	} {
+		if _, ok := top[key]; !ok {
+			t.Errorf("dump missing top-level %q", key)
 		}
 	}
 
@@ -112,6 +122,10 @@ func TestSendDetailHistograms(t *testing.T) {
 	r.ObserveSendLockWait(120)
 	r.ObserveSendLockWait(700)
 	r.ObserveSendPack(3000)
+	r.ObserveSendSyscall(150)
+	r.ObserveSendBatch(900)
+	r.ObserveReadSyscall(250)
+	r.ObserveReadProcess(450)
 	r.BeginTick(time.Now())
 	r.EndTick()
 
@@ -121,6 +135,11 @@ func TestSendDetailHistograms(t *testing.T) {
 	}
 	if s.SendPack.Count != 1 || s.SendPack.Max != 3000 {
 		t.Fatalf("pack = count %d max %d, want 1/3000", s.SendPack.Count, s.SendPack.Max)
+	}
+	if s.SendSyscall.Count != 1 || s.SendSyscall.Max != 150 ||
+		s.SendBatch.Max != 900 || s.ReadSyscall.Max != 250 || s.ReadProcess.Max != 450 {
+		t.Fatalf("network histograms = %+v %+v %+v %+v",
+			s.SendSyscall, s.SendBatch, s.ReadSyscall, s.ReadProcess)
 	}
 }
 

@@ -279,21 +279,20 @@ func TestHeartbeatLineEnabled(t *testing.T) {
 	if line == nil {
 		t.Fatal("HeartbeatLine = nil")
 	}
-	var v map[string]any
+	var v []any
 	if err := json.Unmarshal(line, &v); err != nil {
 		t.Fatalf("heartbeat is not JSON: %v", err)
 	}
-	for _, key := range []string{
-		"ts", "players", "sessions", "tick_p50_us", "tick_p95_us", "tick_p99_us",
-		"tick_max_us", "tick_rate_hz", "late_total", "missed_total", "heap_mb",
-		"goroutines", "backlog_bytes", "oldest_ms", "schedule_us",
-		"schedule_wait_us", "queue_age_us", "catchup_total", "resync_total",
-	} {
-		if _, ok := v[key]; !ok {
-			t.Errorf("heartbeat missing %q", key)
-		}
+	if len(v) != 106 {
+		t.Fatalf("heartbeat len = %d, want 106", len(v))
 	}
-	if v["players"].(float64) != 2 {
-		t.Errorf("players = %v, want 2", v["players"])
+	if v[0].(float64) != 1 || v[1] != "w" || v[2].(float64) != 1 {
+		t.Fatalf("heartbeat header = %v", v[:3])
+	}
+	if v[6].(float64) != 2 {
+		t.Errorf("players = %v, want 2", v[6])
+	}
+	if v[32].(float64) != 1234 || v[33].(float64) != 56 {
+		t.Errorf("backlog/oldest = %v/%v, want 1234/56", v[32], v[33])
 	}
 }

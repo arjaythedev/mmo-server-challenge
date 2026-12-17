@@ -282,6 +282,8 @@ func (s *session) compactRelArenaLocked() {
 	s.relArena = s.relArena[:write]
 	s.relArenaHead = 0
 	s.relArenaDirty = false
+	s.obs.Add(obs.CounterReliableArenaCompactions, 1)
+	s.obs.Add(obs.CounterReliableArenaCompactedBytes, uint64(write))
 }
 
 // beginRelBodyLocked prepares the arena for one new body and returns the
