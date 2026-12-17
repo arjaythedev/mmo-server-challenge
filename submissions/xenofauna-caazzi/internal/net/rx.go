@@ -94,10 +94,14 @@ func (s *Server) readRawBatch(sock *socket) (int, error) {
 // readRawBatchLoop drains up to readBatchMax datagrams per recvmmsg call.
 // Error handling and backoff match readBatchLoop and the single-datagram loop.
 func (s *Server) readRawBatchLoop(ctx context.Context, sock *socket) {
+	if sock.readObs == nil {
+		sock.readObs = s.obs.Observer()
+	}
+	readObs := sock.readObs
 	for {
 		readStart := time.Now()
 		n, err := s.readRawBatch(sock)
-		s.obs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
+		readObs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
@@ -119,6 +123,10 @@ func (s *Server) readRawBatchLoop(ctx context.Context, sock *socket) {
 // zero-length message is skipped without counting; a nil or malformed source
 // address counts as a read error.
 func (s *Server) processReadBatch(sock *socket, msgs []readMessage, n int) {
+	readObs := sock.readObs
+	if readObs == nil {
+		readObs = s.obs.Observer()
+	}
 	start := time.Now()
 	var datagrams, bytes, readErrors uint64
 	for i := 0; i < n; i++ {
@@ -143,5 +151,5 @@ func (s *Server) processReadBatch(sock *socket, msgs []readMessage, n int) {
 	if bytes > 0 {
 		s.obs.Add(obs.CounterBytesIn, bytes)
 	}
-	s.obs.ObserveReadProcess(uint64(time.Since(start) / time.Microsecond))
+	readObs.ObserveReadProcess(uint64(time.Since(start) / time.Microsecond))
 }

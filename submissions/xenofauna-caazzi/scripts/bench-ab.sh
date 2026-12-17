@@ -9,7 +9,8 @@
 #                         /tmp/opencode/xf-a1/submissions/xenofauna-caazzi
 #   ./scripts/bench-ab.sh <base-dir> <candidate-dir> --pairs 5 --benchtime 3s
 #
-# Environment: GOMAXPROCS (default 2), BENCH_REGEX (default ^BenchmarkTick/8k$).
+# Environment: GOMAXPROCS (default 2), BENCH_REGEX (default ^BenchmarkTick/8k$),
+# BENCH_PKG (default ./internal/game).
 set -euo pipefail
 
 usage() {
@@ -17,11 +18,12 @@ usage() {
 usage: ./scripts/bench-ab.sh <base-dir> <candidate-dir> [--pairs N] [--benchtime D]
 
   base-dir, candidate-dir  submission directories, or any Go module roots that
-                           contain ./internal/game
+                           contain the BENCH_PKG package (default ./internal/game)
   --pairs N                alternating base/candidate pairs (default 3)
   --benchtime D            go test -benchtime value (default 2s)
 
-Environment: GOMAXPROCS (default 2), BENCH_REGEX (default ^BenchmarkTick/8k$).
+Environment: GOMAXPROCS (default 2), BENCH_REGEX (default ^BenchmarkTick/8k$),
+BENCH_PKG (default ./internal/game).
 EOF
 }
 
@@ -30,6 +32,7 @@ CAND=""
 PAIRS=3
 BENCHTIME="2s"
 BENCH_REGEX="${BENCH_REGEX:-^BenchmarkTick/8k$}"
+BENCH_PKG="${BENCH_PKG:-./internal/game}"
 GOMAXPROCS="${GOMAXPROCS:-2}"
 
 while [ "$#" -gt 0 ]; do
@@ -70,9 +73,10 @@ abs_dir() {
 
 BASE="$(abs_dir "$BASE")"
 CAND="$(abs_dir "$CAND")"
+PKG_DIR="${BENCH_PKG#./}"
 for dir in "$BASE" "$CAND"; do
-  if [ ! -f "$dir/go.mod" ] || [ ! -d "$dir/internal/game" ]; then
-    echo "$dir is not a Go module with internal/game" >&2
+  if [ ! -f "$dir/go.mod" ] || [ ! -d "$dir/$PKG_DIR" ]; then
+    echo "$dir is not a Go module with $PKG_DIR" >&2
     exit 2
   fi
 done
@@ -80,9 +84,9 @@ done
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-echo "compiling game test binaries"
-(cd "$BASE" && go test -c -o "$tmp/base.test" ./internal/game)
-(cd "$CAND" && go test -c -o "$tmp/cand.test" ./internal/game)
+echo "compiling ${BENCH_PKG##*/} test binaries"
+(cd "$BASE" && go test -c -o "$tmp/base.test" "$BENCH_PKG")
+(cd "$CAND" && go test -c -o "$tmp/cand.test" "$BENCH_PKG")
 
 extract_metrics() {
   awk '

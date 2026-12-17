@@ -230,6 +230,100 @@ type Recorder struct {
 	pub atomic.Pointer[Snapshot]
 }
 
+// Observer is a per-caller handle for the hot tick-independent histograms.
+// It currently forwards to the Recorder-owned histograms under schedMu; a
+// later change can replace the storage with per-handle shards without touching
+// callers. All methods are nil-safe.
+type Observer struct {
+	r *Recorder
+}
+
+// Observer returns a handle for the hot histograms, or nil when the recorder
+// is nil or disabled.
+func (r *Recorder) Observer() *Observer {
+	if r == nil || !r.enabled {
+		return nil
+	}
+	return &Observer{r: r}
+}
+
+// ObserveScheduleWait records how long the scheduler waited for sendMu, in
+// microseconds.
+func (o *Observer) ObserveScheduleWait(us uint64) {
+	if o == nil || o.r == nil || !o.r.enabled {
+		return
+	}
+	o.r.schedMu.Lock()
+	o.r.scheduleWait.Observe(us)
+	o.r.schedMu.Unlock()
+}
+
+// ObserveSchedule records how long one scheduler pass held sendMu, in
+// microseconds.
+func (o *Observer) ObserveSchedule(us uint64) {
+	if o == nil || o.r == nil || !o.r.enabled {
+		return
+	}
+	o.r.schedMu.Lock()
+	o.r.schedulePass.Observe(us)
+	o.r.schedMu.Unlock()
+}
+
+// ObserveQueueAge records the age of the oldest datagram in a writer batch, in
+// microseconds.
+func (o *Observer) ObserveQueueAge(us uint64) {
+	if o == nil || o.r == nil || !o.r.enabled {
+		return
+	}
+	o.r.schedMu.Lock()
+	o.r.queueAge.Observe(us)
+	o.r.schedMu.Unlock()
+}
+
+// ObserveSendSyscall records one sendmmsg syscall attempt duration in
+// microseconds.
+func (o *Observer) ObserveSendSyscall(us uint64) {
+	if o == nil || o.r == nil || !o.r.enabled {
+		return
+	}
+	o.r.schedMu.Lock()
+	o.r.sendSyscall.Observe(us)
+	o.r.schedMu.Unlock()
+}
+
+// ObserveSendBatch records how long one writer batch took to send, in
+// microseconds.
+func (o *Observer) ObserveSendBatch(us uint64) {
+	if o == nil || o.r == nil || !o.r.enabled {
+		return
+	}
+	o.r.schedMu.Lock()
+	o.r.sendBatch.Observe(us)
+	o.r.schedMu.Unlock()
+}
+
+// ObserveReadSyscall records one receive syscall wait/batch duration in
+// microseconds.
+func (o *Observer) ObserveReadSyscall(us uint64) {
+	if o == nil || o.r == nil || !o.r.enabled {
+		return
+	}
+	o.r.schedMu.Lock()
+	o.r.readSyscall.Observe(us)
+	o.r.schedMu.Unlock()
+}
+
+// ObserveReadProcess records how long one received batch took to process, in
+// microseconds.
+func (o *Observer) ObserveReadProcess(us uint64) {
+	if o == nil || o.r == nil || !o.r.enabled {
+		return
+	}
+	o.r.schedMu.Lock()
+	o.r.readProcess.Observe(us)
+	o.r.schedMu.Unlock()
+}
+
 // New returns a recorder. A disabled recorder allocates no goroutines and
 // never calls runtime.ReadMemStats.
 func New(enabled bool) *Recorder {

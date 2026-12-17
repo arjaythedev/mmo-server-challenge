@@ -83,9 +83,10 @@ type handlerBox struct{ h Handler }
 
 // Server is the UDP transport for all bound ports.
 type Server struct {
-	cfg Config
-	now func() time.Time
-	obs *obs.Recorder
+	cfg      Config
+	now      func() time.Time
+	obs      *obs.Recorder
+	schedObs *obs.Observer
 
 	handler atomic.Value // *handlerBox
 	key     [cookieKeySize]byte
@@ -167,6 +168,11 @@ type socket struct {
 	sessions []*session
 	live     int
 	dead     int
+
+	// Per-caller observer handles for the hot histograms. The reader goroutine
+	// owns readObs and the writer goroutine owns writeObs.
+	readObs  *obs.Observer
+	writeObs *obs.Observer
 
 	// Writer-owned scratch reused by every batch. Only writeLoop touches it.
 	msgs  []ipv4.Message
@@ -250,6 +256,7 @@ func New(cfg Config) (*Server, error) {
 		byAddr:    make(map[string]*session),
 		batchSend: os.Getenv("XF_SEND_BATCH") != "0",
 	}
+	s.schedObs = s.obs.Observer()
 	if _, err := rand.Read(s.key[:]); err != nil {
 		return nil, fmt.Errorf("net: cookie key: %w", err)
 	}
@@ -272,9 +279,11 @@ func New(cfg Config) (*Server, error) {
 		_ = conn.SetWriteBuffer(1 << 20)
 		tuneSocket(conn)
 		sock := &socket{
-			server: s,
-			conn:   conn,
-			out:    newOutQueue(sendQueueDepth),
+			server:   s,
+			conn:     conn,
+			out:      newOutQueue(sendQueueDepth),
+			readObs:  s.obs.Observer(),
+			writeObs: s.obs.Observer(),
 		}
 		if s.batchSend {
 			sock.pc = ipv4.NewPacketConn(conn)
@@ -343,6 +352,10 @@ func (s *Server) Run(ctx context.Context) error {
 }
 
 func (s *Server) readLoop(ctx context.Context, sock *socket) {
+	if sock.readObs == nil {
+		sock.readObs = s.obs.Observer()
+	}
+	readObs := sock.readObs
 	if sock.rawConn != nil {
 		s.readRawBatchLoop(ctx, sock)
 		return
@@ -355,7 +368,7 @@ func (s *Server) readLoop(ctx context.Context, sock *socket) {
 	for {
 		readStart := time.Now()
 		n, ap, err := sock.conn.ReadFromUDPAddrPort(buf)
-		s.obs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
+		readObs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
@@ -390,12 +403,16 @@ func (s *Server) readLoop(ctx context.Context, sock *socket) {
 // Each message owns its buffer, and consumers copy or run synchronously, so
 // the buffers are safe to reuse on the next call.
 func (s *Server) readBatchLoop(ctx context.Context, sock *socket) {
+	if sock.readObs == nil {
+		sock.readObs = s.obs.Observer()
+	}
+	readObs := sock.readObs
 	msgs := sock.rmsgs
 	readMsgs := sock.readMsgs
 	for {
 		readStart := time.Now()
 		n, err := sock.pc.ReadBatch(msgs, 0)
-		s.obs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
+		readObs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
@@ -424,6 +441,10 @@ func (s *Server) readBatchLoop(ctx context.Context, sock *socket) {
 }
 
 func (s *Server) writeLoop(ctx context.Context, sock *socket) {
+	if sock.writeObs == nil {
+		sock.writeObs = s.obs.Observer()
+	}
+	writeObs := sock.writeObs
 	for {
 		pkt, ok := sock.out.waitPop(ctx)
 		if !ok {
@@ -432,7 +453,7 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 		if sock.pc == nil {
 			start := time.Now()
 			s.writeSerial(sock, pkt)
-			s.obs.ObserveSendBatch(uint64(time.Since(start) / time.Microsecond))
+			writeObs.ObserveSendBatch(uint64(time.Since(start) / time.Microsecond))
 			s.release(pkt)
 			continue
 		}
@@ -440,12 +461,12 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 		batch = sock.out.popBatch(batch, sendBatchMax)
 		if at := batch[0].at; at > 0 {
 			if age := (time.Now().UnixNano() - at) / 1000; age > 0 {
-				s.obs.ObserveQueueAge(uint64(age))
+				writeObs.ObserveQueueAge(uint64(age))
 			}
 		}
 		start := time.Now()
 		s.writeBatch(sock, batch)
-		s.obs.ObserveSendBatch(uint64(time.Since(start) / time.Microsecond))
+		writeObs.ObserveSendBatch(uint64(time.Since(start) / time.Microsecond))
 		for _, p := range batch {
 			s.release(p)
 		}
@@ -456,11 +477,15 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 // writeSerial sends one datagram with a plain syscall. It is the fallback when
 // batching is disabled.
 func (s *Server) writeSerial(sock *socket, pkt outbound) {
+	writeObs := sock.writeObs
+	if writeObs == nil {
+		writeObs = s.obs.Observer()
+	}
 	// A dropped datagram is fine: reliable traffic is retransmitted and
 	// handshake traffic is retried by the client.
 	start := time.Now()
 	n, err := sock.conn.WriteToUDP(pkt.data, pkt.addr)
-	s.obs.ObserveSendSyscall(uint64(time.Since(start) / time.Microsecond))
+	writeObs.ObserveSendSyscall(uint64(time.Since(start) / time.Microsecond))
 	if err != nil {
 		s.obs.Add(obs.CounterWriteErrors, 1)
 		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
@@ -483,6 +508,10 @@ func (s *Server) writeBatch(sock *socket, pkts []outbound) {
 // accumulates the per-datagram and per-attempt counters and publishes each
 // nonzero counter once when the attempt loop finishes.
 func (s *Server) writeBatchWith(sock *socket, pkts []outbound, send func([]ipv4.Message, int) (int, error)) {
+	writeObs := sock.writeObs
+	if writeObs == nil {
+		writeObs = s.obs.Observer()
+	}
 	off := 0
 	var datagrams, bytes, writeErrors, wouldBlocks uint64
 	for attempt := 0; attempt < 3 && off < len(pkts); attempt++ {
@@ -497,7 +526,7 @@ func (s *Server) writeBatchWith(sock *socket, pkts []outbound, send func([]ipv4.
 		}
 		sendStart := time.Now()
 		n, err := send(msgs, 0)
-		s.obs.ObserveSendSyscall(uint64(time.Since(sendStart) / time.Microsecond))
+		writeObs.ObserveSendSyscall(uint64(time.Since(sendStart) / time.Microsecond))
 		for i := 0; i < n && i < len(rest); i++ {
 			datagrams++
 			bytes += uint64(len(rest[i].data))
@@ -569,11 +598,15 @@ func (s *Server) schedule(now time.Time) {
 	s.obs.Add(obs.CounterSchedulerPasses, 1)
 	s.scheduleMu.Lock()
 	defer s.scheduleMu.Unlock()
+	if s.schedObs == nil {
+		s.schedObs = s.obs.Observer()
+	}
+	schedObs := s.schedObs
 	passStart := time.Now()
 	dueEntries := s.schedDue[:0]
 	out := s.schedOut[:0]
 	defer func() {
-		s.obs.ObserveSchedule(uint64(time.Since(passStart) / time.Microsecond))
+		schedObs.ObserveSchedule(uint64(time.Since(passStart) / time.Microsecond))
 		clear(dueEntries)
 		s.schedDue = dueEntries[:0]
 		clear(out)
@@ -589,7 +622,7 @@ func (s *Server) schedule(now time.Time) {
 		s.sendGate.RLock()
 		lockStart := time.Now()
 		s.schedMu.Lock()
-		s.obs.ObserveScheduleWait(uint64(time.Since(lockStart) / time.Microsecond))
+		schedObs.ObserveScheduleWait(uint64(time.Since(lockStart) / time.Microsecond))
 
 		// The open gather owns this pass: SendTick's snapshot includes every
 		// queued reliable frame, so waking sessions now would only race a
