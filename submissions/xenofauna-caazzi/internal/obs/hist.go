@@ -27,6 +27,20 @@ var bounds = [...]uint64{
 	150000, 200000, 250000, 500000, 1000000, 2000000,
 }
 
+// merge adds other into h: buckets, Count and Sum are summed and Max keeps
+// the larger maximum. The histograms are cumulative, so merging preserves
+// exact totals across per-handle buffers.
+func (h *Histogram) merge(other Histogram) {
+	for i := range h.Buckets {
+		h.Buckets[i] += other.Buckets[i]
+	}
+	h.Count += other.Count
+	h.Sum += other.Sum
+	if other.Max > h.Max {
+		h.Max = other.Max
+	}
+}
+
 // Observe records one sample in microseconds.
 func (h *Histogram) Observe(us uint64) {
 	if us > h.Max {

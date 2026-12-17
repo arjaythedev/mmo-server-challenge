@@ -366,9 +366,14 @@ func (s *Server) readLoop(ctx context.Context, sock *socket) {
 	}
 	buf := make([]byte, readBufSize)
 	for {
-		readStart := time.Now()
+		var readStart time.Time
+		if readObs != nil {
+			readStart = time.Now()
+		}
 		n, ap, err := sock.conn.ReadFromUDPAddrPort(buf)
-		readObs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
+		if readObs != nil {
+			readObs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
+		}
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
@@ -409,10 +414,17 @@ func (s *Server) readBatchLoop(ctx context.Context, sock *socket) {
 	readObs := sock.readObs
 	msgs := sock.rmsgs
 	readMsgs := sock.readMsgs
+	var readStart time.Time
 	for {
-		readStart := time.Now()
+		if readObs != nil && readStart.IsZero() {
+			readStart = time.Now()
+		}
 		n, err := sock.pc.ReadBatch(msgs, 0)
-		readObs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
+		var readEnd time.Time
+		if readObs != nil {
+			readEnd = time.Now()
+			readObs.ObserveReadSyscall(uint64(readEnd.Sub(readStart) / time.Microsecond))
+		}
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
@@ -423,6 +435,7 @@ func (s *Server) readBatchLoop(ctx context.Context, sock *socket) {
 				return
 			case <-time.After(10 * time.Millisecond):
 			}
+			readStart = time.Time{}
 			continue
 		}
 		for i := 0; i < n; i++ {
@@ -436,7 +449,11 @@ func (s *Server) readBatchLoop(ctx context.Context, sock *socket) {
 			rm.n = m.N
 			rm.addr = addr4FromNetAddr(m.Addr)
 		}
-		s.processReadBatch(sock, readMsgs, n)
+		if readObs != nil {
+			readStart = s.processReadBatchTimed(sock, readObs, readMsgs, n, readEnd)
+		} else {
+			s.processReadBatchOn(sock, readMsgs, n)
+		}
 	}
 }
 
@@ -451,22 +468,32 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 			return
 		}
 		if sock.pc == nil {
-			start := time.Now()
-			s.writeSerial(sock, pkt)
-			writeObs.ObserveSendBatch(uint64(time.Since(start) / time.Microsecond))
+			if writeObs != nil {
+				batchStart := time.Now()
+				end := s.writeSerial(sock, pkt, writeObs, batchStart)
+				writeObs.ObserveSendBatch(uint64(end.Sub(batchStart) / time.Microsecond))
+			} else {
+				s.writeSerial(sock, pkt, nil, time.Time{})
+			}
 			s.release(pkt)
 			continue
 		}
 		batch := append(sock.batch[:0], pkt)
 		batch = sock.out.popBatch(batch, sendBatchMax)
-		if at := batch[0].at; at > 0 {
-			if age := (time.Now().UnixNano() - at) / 1000; age > 0 {
-				writeObs.ObserveQueueAge(uint64(age))
+		if writeObs != nil {
+			batchStart := time.Now()
+			if at := batch[0].at; at > 0 {
+				if age := (batchStart.UnixNano() - at) / 1000; age > 0 {
+					writeObs.ObserveQueueAge(uint64(age))
+				}
 			}
+			end := s.writeBatchCore(sock, batch, sock.pc.WriteBatch, writeObs, nil, batchStart)
+			if !end.IsZero() {
+				writeObs.ObserveSendBatch(uint64(end.Sub(batchStart) / time.Microsecond))
+			}
+		} else {
+			s.writeBatchCore(sock, batch, sock.pc.WriteBatch, nil, nil, time.Time{})
 		}
-		start := time.Now()
-		s.writeBatch(sock, batch)
-		writeObs.ObserveSendBatch(uint64(time.Since(start) / time.Microsecond))
 		for _, p := range batch {
 			s.release(p)
 		}
@@ -475,26 +502,28 @@ func (s *Server) writeLoop(ctx context.Context, sock *socket) {
 }
 
 // writeSerial sends one datagram with a plain syscall. It is the fallback when
-// batching is disabled.
-func (s *Server) writeSerial(sock *socket, pkt outbound) {
-	writeObs := sock.writeObs
-	if writeObs == nil {
-		writeObs = s.obs.Observer()
-	}
+// batching is disabled. When writeObs is non-nil, start is the writer batch
+// start and the returned completion timestamp reuses that clock read for both
+// the syscall and batch samples.
+func (s *Server) writeSerial(sock *socket, pkt outbound, writeObs *obs.Observer, start time.Time) time.Time {
 	// A dropped datagram is fine: reliable traffic is retransmitted and
 	// handshake traffic is retried by the client.
-	start := time.Now()
 	n, err := sock.conn.WriteToUDP(pkt.data, pkt.addr)
-	writeObs.ObserveSendSyscall(uint64(time.Since(start) / time.Microsecond))
+	var end time.Time
+	if writeObs != nil {
+		end = time.Now()
+		writeObs.ObserveSendSyscall(uint64(end.Sub(start) / time.Microsecond))
+	}
 	if err != nil {
 		s.obs.Add(obs.CounterWriteErrors, 1)
 		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
 			s.obs.Add(obs.CounterWouldBlock, 1)
 		}
-		return
+		return end
 	}
 	s.obs.Add(obs.CounterDatagramsOut, 1)
 	s.obs.Add(obs.CounterBytesOut, uint64(n))
+	return end
 }
 
 // writeBatch sends up to sendBatchMax datagrams with sendmmsg. A partial write
@@ -509,11 +538,23 @@ func (s *Server) writeBatch(sock *socket, pkts []outbound) {
 // nonzero counter once when the attempt loop finishes.
 func (s *Server) writeBatchWith(sock *socket, pkts []outbound, send func([]ipv4.Message, int) (int, error)) {
 	writeObs := sock.writeObs
-	if writeObs == nil {
-		writeObs = s.obs.Observer()
+	var rec *obs.Recorder
+	if writeObs == nil && s.obs != nil && s.obs.Enabled() {
+		rec = s.obs
 	}
+	s.writeBatchCore(sock, pkts, send, writeObs, rec, time.Time{})
+}
+
+// writeBatchCore runs the sendmmsg retry loop. When timing is active it
+// records one SendSyscall sample per attempt: the first attempt reuses start
+// when non-zero, and retries capture a fresh timestamp before sending. It
+// returns the final send completion timestamp, or the zero time when timing is
+// disabled so no telemetry clock reads happen.
+func (s *Server) writeBatchCore(sock *socket, pkts []outbound, send func([]ipv4.Message, int) (int, error), writeObs *obs.Observer, rec *obs.Recorder, start time.Time) time.Time {
 	off := 0
 	var datagrams, bytes, writeErrors, wouldBlocks uint64
+	var lastEnd time.Time
+	timed := writeObs != nil || rec != nil
 	for attempt := 0; attempt < 3 && off < len(pkts); attempt++ {
 		rest := pkts[off:]
 		msgs := sock.msgs[:len(rest)]
@@ -524,9 +565,25 @@ func (s *Server) writeBatchWith(sock *socket, pkts []outbound, send func([]ipv4.
 			msgs[i].N = 0
 			msgs[i].NN = 0
 		}
-		sendStart := time.Now()
-		n, err := send(msgs, 0)
-		writeObs.ObserveSendSyscall(uint64(time.Since(sendStart) / time.Microsecond))
+		var n int
+		var err error
+		if timed {
+			sendStart := start
+			if sendStart.IsZero() {
+				sendStart = time.Now()
+			}
+			n, err = send(msgs, 0)
+			lastEnd = time.Now()
+			us := uint64(lastEnd.Sub(sendStart) / time.Microsecond)
+			if writeObs != nil {
+				writeObs.ObserveSendSyscall(us)
+			} else {
+				rec.ObserveSendSyscall(us)
+			}
+			start = time.Time{}
+		} else {
+			n, err = send(msgs, 0)
+		}
 		for i := 0; i < n && i < len(rest); i++ {
 			datagrams++
 			bytes += uint64(len(rest[i].data))
@@ -557,6 +614,7 @@ func (s *Server) writeBatchWith(sock *socket, pkts []outbound, send func([]ipv4.
 	if off < len(pkts) {
 		s.obs.Add(obs.CounterSendDrops, uint64(len(pkts)-off))
 	}
+	return lastEnd
 }
 
 // putBuf resets a pooled buffer and returns it to the server pool, or to the
@@ -602,11 +660,16 @@ func (s *Server) schedule(now time.Time) {
 		s.schedObs = s.obs.Observer()
 	}
 	schedObs := s.schedObs
-	passStart := time.Now()
+	var passStart time.Time
+	if schedObs != nil {
+		passStart = time.Now()
+	}
 	dueEntries := s.schedDue[:0]
 	out := s.schedOut[:0]
 	defer func() {
-		schedObs.ObserveSchedule(uint64(time.Since(passStart) / time.Microsecond))
+		if schedObs != nil {
+			schedObs.ObserveSchedule(uint64(time.Since(passStart) / time.Microsecond))
+		}
 		clear(dueEntries)
 		s.schedDue = dueEntries[:0]
 		clear(out)
@@ -620,9 +683,14 @@ func (s *Server) schedule(now time.Time) {
 	var force bool
 	for {
 		s.sendGate.RLock()
-		lockStart := time.Now()
+		var lockStart time.Time
+		if schedObs != nil {
+			lockStart = time.Now()
+		}
 		s.schedMu.Lock()
-		schedObs.ObserveScheduleWait(uint64(time.Since(lockStart) / time.Microsecond))
+		if schedObs != nil {
+			schedObs.ObserveScheduleWait(uint64(time.Since(lockStart) / time.Microsecond))
+		}
 
 		// The open gather owns this pass: SendTick's snapshot includes every
 		// queued reliable frame, so waking sessions now would only race a

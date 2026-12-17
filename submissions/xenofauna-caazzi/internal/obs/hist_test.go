@@ -127,3 +127,37 @@ func TestHistogramTailResolution(t *testing.T) {
 		}
 	}
 }
+
+func TestHistogramMerge(t *testing.T) {
+	var a, b Histogram
+	a.Observe(60)
+	a.Observe(400)
+	a.Observe(3_000_001)
+	b.Observe(90)
+	b.Observe(1500)
+	a.merge(b)
+
+	if a.Count != 5 || a.Sum != 60+400+3_000_001+90+1500 {
+		t.Fatalf("merged Count/Sum = %d/%d", a.Count, a.Sum)
+	}
+	if a.Max != 3_000_001 {
+		t.Fatalf("merged Max = %d, want 3000001", a.Max)
+	}
+	var total uint64
+	for _, n := range a.Buckets {
+		total += n
+	}
+	if total != a.Count {
+		t.Fatalf("merged bucket total = %d, want Count %d", total, a.Count)
+	}
+
+	// Merging into a histogram with the larger Max keeps that Max.
+	var c, d Histogram
+	c.Observe(5000)
+	d.Observe(25)
+	c.merge(d)
+	if c.Max != 5000 || c.Count != 2 || c.Sum != 5025 {
+		t.Fatalf("merged into larger = Count %d Sum %d Max %d, want 2/5025/5000",
+			c.Count, c.Sum, c.Max)
+	}
+}

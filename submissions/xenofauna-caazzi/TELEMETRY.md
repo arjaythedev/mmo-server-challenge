@@ -144,11 +144,18 @@ ticker fires, the regular `w` is still emitted normally.
   once per worker per tick. No formatting, no file reads and no allocations on
   the ordinary tick path.
 - Observer path: all JSON formatting, `runtime/metrics` sampling and
-  `/proc/net/snmp` reads happen in the heartbeat goroutine.
+  `/proc/net/snmp` reads happen in the heartbeat goroutine. Each reader,
+  writer and scheduler handle buffers its own histogram samples under a
+  per-handle mutex; publication merges the registered handles without a global
+  observer lock.
 - Network timing is sampled once per read batch, writer batch and `sendmmsg`
   attempt in the reader and writer goroutines, not per datagram. Read-syscall
   samples wrap the receive call, including its readiness wait on a blocking
   batch read; send-batch and send-syscall samples wrap only the writer work.
+  Reader and writer batches reuse timestamps across adjacent phases (the
+  previous batch end starts the next read syscall, and the post-pop timestamp
+  starts both queue-age and send timing), and timers are not read at all when
+  telemetry is disabled.
 - Scheduler due count is one atomic add per scheduler pass.
 - Reliable arena compaction counters are touched only on the rare compaction
   path.

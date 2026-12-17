@@ -199,16 +199,13 @@ type Recorder struct {
 	lockWait Histogram
 	pack     Histogram
 
-	// Scheduler and writer detail. These are written outside the tick
-	// goroutine, so they need their own mutex around the plain histograms.
-	schedMu      sync.Mutex
-	scheduleWait Histogram
-	schedulePass Histogram
-	queueAge     Histogram
-	sendSyscall  Histogram
-	sendBatch    Histogram
-	readSyscall  Histogram
-	readProcess  Histogram
+	// Observer registry for the hot tick-independent histograms. Each
+	// Observer owns its own mutex and buffers, which publish merges into the
+	// snapshot. Lock order is observerMu -> Observer.mu; the hot Observe
+	// methods take only their own Observer.mu.
+	observerMu sync.Mutex
+	observers  []*Observer
+	defaultObs *Observer
 
 	// Slow-tick ring shared between the tick goroutine (rare candidate insert)
 	// and the heartbeat goroutine (window drain).
@@ -230,21 +227,34 @@ type Recorder struct {
 	pub atomic.Pointer[Snapshot]
 }
 
-// Observer is a per-caller handle for the hot tick-independent histograms.
-// It currently forwards to the Recorder-owned histograms under schedMu; a
-// later change can replace the storage with per-handle shards without touching
-// callers. All methods are nil-safe.
+// Observer is a per-handle buffer for the hot tick-independent histograms.
+// Each production reader, writer and scheduler goroutine owns one handle, so
+// its Observe methods lock only this handle's mutex. publish merges every
+// registered handle under observerMu. All methods are nil-safe.
 type Observer struct {
-	r *Recorder
+	r  *Recorder
+	mu sync.Mutex
+
+	scheduleWait Histogram
+	schedulePass Histogram
+	queueAge     Histogram
+	sendSyscall  Histogram
+	sendBatch    Histogram
+	readSyscall  Histogram
+	readProcess  Histogram
 }
 
-// Observer returns a handle for the hot histograms, or nil when the recorder
-// is nil or disabled.
+// Observer returns a new registered handle for the hot histograms, or nil
+// when the recorder is nil or disabled.
 func (r *Recorder) Observer() *Observer {
 	if r == nil || !r.enabled {
 		return nil
 	}
-	return &Observer{r: r}
+	o := &Observer{r: r}
+	r.observerMu.Lock()
+	r.observers = append(r.observers, o)
+	r.observerMu.Unlock()
+	return o
 }
 
 // ObserveScheduleWait records how long the scheduler waited for sendMu, in
@@ -253,9 +263,9 @@ func (o *Observer) ObserveScheduleWait(us uint64) {
 	if o == nil || o.r == nil || !o.r.enabled {
 		return
 	}
-	o.r.schedMu.Lock()
-	o.r.scheduleWait.Observe(us)
-	o.r.schedMu.Unlock()
+	o.mu.Lock()
+	o.scheduleWait.Observe(us)
+	o.mu.Unlock()
 }
 
 // ObserveSchedule records how long one scheduler pass held sendMu, in
@@ -264,9 +274,9 @@ func (o *Observer) ObserveSchedule(us uint64) {
 	if o == nil || o.r == nil || !o.r.enabled {
 		return
 	}
-	o.r.schedMu.Lock()
-	o.r.schedulePass.Observe(us)
-	o.r.schedMu.Unlock()
+	o.mu.Lock()
+	o.schedulePass.Observe(us)
+	o.mu.Unlock()
 }
 
 // ObserveQueueAge records the age of the oldest datagram in a writer batch, in
@@ -275,9 +285,9 @@ func (o *Observer) ObserveQueueAge(us uint64) {
 	if o == nil || o.r == nil || !o.r.enabled {
 		return
 	}
-	o.r.schedMu.Lock()
-	o.r.queueAge.Observe(us)
-	o.r.schedMu.Unlock()
+	o.mu.Lock()
+	o.queueAge.Observe(us)
+	o.mu.Unlock()
 }
 
 // ObserveSendSyscall records one sendmmsg syscall attempt duration in
@@ -286,9 +296,9 @@ func (o *Observer) ObserveSendSyscall(us uint64) {
 	if o == nil || o.r == nil || !o.r.enabled {
 		return
 	}
-	o.r.schedMu.Lock()
-	o.r.sendSyscall.Observe(us)
-	o.r.schedMu.Unlock()
+	o.mu.Lock()
+	o.sendSyscall.Observe(us)
+	o.mu.Unlock()
 }
 
 // ObserveSendBatch records how long one writer batch took to send, in
@@ -297,9 +307,9 @@ func (o *Observer) ObserveSendBatch(us uint64) {
 	if o == nil || o.r == nil || !o.r.enabled {
 		return
 	}
-	o.r.schedMu.Lock()
-	o.r.sendBatch.Observe(us)
-	o.r.schedMu.Unlock()
+	o.mu.Lock()
+	o.sendBatch.Observe(us)
+	o.mu.Unlock()
 }
 
 // ObserveReadSyscall records one receive syscall wait/batch duration in
@@ -308,9 +318,9 @@ func (o *Observer) ObserveReadSyscall(us uint64) {
 	if o == nil || o.r == nil || !o.r.enabled {
 		return
 	}
-	o.r.schedMu.Lock()
-	o.r.readSyscall.Observe(us)
-	o.r.schedMu.Unlock()
+	o.mu.Lock()
+	o.readSyscall.Observe(us)
+	o.mu.Unlock()
 }
 
 // ObserveReadProcess records how long one received batch took to process, in
@@ -319,9 +329,9 @@ func (o *Observer) ObserveReadProcess(us uint64) {
 	if o == nil || o.r == nil || !o.r.enabled {
 		return
 	}
-	o.r.schedMu.Lock()
-	o.r.readProcess.Observe(us)
-	o.r.schedMu.Unlock()
+	o.mu.Lock()
+	o.readProcess.Observe(us)
+	o.mu.Unlock()
 }
 
 // New returns a recorder. A disabled recorder allocates no goroutines and
@@ -331,6 +341,10 @@ func New(enabled bool) *Recorder {
 	if enabled {
 		r.start = time.Now()
 		r.jumpWake = make(chan struct{}, 1)
+		// Register a default handle so the legacy Recorder.Observe* methods
+		// keep working without taking a shared lock on the hot path.
+		r.defaultObs = &Observer{r: r}
+		r.observers = append(r.observers, r.defaultObs)
 	}
 	return r
 }
@@ -510,15 +524,21 @@ func (r *Recorder) takeSlow() ([slowRingSize]slowTick, int) {
 // publication. Gauges are also copied here so DumpJSON has a consistent view,
 // but Latest refreshes them from the atomics.
 func (r *Recorder) publish() {
-	r.schedMu.Lock()
-	scheduleWait := r.scheduleWait
-	schedulePass := r.schedulePass
-	queueAge := r.queueAge
-	sendSyscall := r.sendSyscall
-	sendBatch := r.sendBatch
-	readSyscall := r.readSyscall
-	readProcess := r.readProcess
-	r.schedMu.Unlock()
+	var scheduleWait, schedulePass, queueAge Histogram
+	var sendSyscall, sendBatch, readSyscall, readProcess Histogram
+	r.observerMu.Lock()
+	for _, o := range r.observers {
+		o.mu.Lock()
+		scheduleWait.merge(o.scheduleWait)
+		schedulePass.merge(o.schedulePass)
+		queueAge.merge(o.queueAge)
+		sendSyscall.merge(o.sendSyscall)
+		sendBatch.merge(o.sendBatch)
+		readSyscall.merge(o.readSyscall)
+		readProcess.merge(o.readProcess)
+		o.mu.Unlock()
+	}
+	r.observerMu.Unlock()
 
 	s := &Snapshot{
 		Enabled:      true,
@@ -596,80 +616,73 @@ func (r *Recorder) ObserveSendPack(us uint64) {
 }
 
 // ObserveScheduleWait records how long the scheduler waited for sendMu, in
-// microseconds. Safe from the scheduler goroutine.
+// microseconds. Safe from the scheduler goroutine. It routes through the
+// default observer handle registered by New.
 func (r *Recorder) ObserveScheduleWait(us uint64) {
-	if r == nil || !r.enabled {
+	if r == nil || !r.enabled || r.defaultObs == nil {
 		return
 	}
-	r.schedMu.Lock()
-	r.scheduleWait.Observe(us)
-	r.schedMu.Unlock()
+	r.defaultObs.ObserveScheduleWait(us)
 }
 
 // ObserveSchedule records how long one scheduler pass held sendMu, in
-// microseconds. Safe from the scheduler goroutine.
+// microseconds. Safe from the scheduler goroutine. It routes through the
+// default observer handle registered by New.
 func (r *Recorder) ObserveSchedule(us uint64) {
-	if r == nil || !r.enabled {
+	if r == nil || !r.enabled || r.defaultObs == nil {
 		return
 	}
-	r.schedMu.Lock()
-	r.schedulePass.Observe(us)
-	r.schedMu.Unlock()
+	r.defaultObs.ObserveSchedule(us)
 }
 
 // ObserveQueueAge records the age of the oldest datagram in a writer batch, in
-// microseconds. Safe from the socket writer goroutines.
+// microseconds. Safe from the socket writer goroutines. It routes through the
+// default observer handle registered by New.
 func (r *Recorder) ObserveQueueAge(us uint64) {
-	if r == nil || !r.enabled {
+	if r == nil || !r.enabled || r.defaultObs == nil {
 		return
 	}
-	r.schedMu.Lock()
-	r.queueAge.Observe(us)
-	r.schedMu.Unlock()
+	r.defaultObs.ObserveQueueAge(us)
 }
 
 // ObserveSendSyscall records one sendmmsg syscall attempt duration in
-// microseconds. Safe from the socket writer goroutines.
+// microseconds. Safe from the socket writer goroutines. It routes through the
+// default observer handle registered by New.
 func (r *Recorder) ObserveSendSyscall(us uint64) {
-	if r == nil || !r.enabled {
+	if r == nil || !r.enabled || r.defaultObs == nil {
 		return
 	}
-	r.schedMu.Lock()
-	r.sendSyscall.Observe(us)
-	r.schedMu.Unlock()
+	r.defaultObs.ObserveSendSyscall(us)
 }
 
 // ObserveSendBatch records how long one writer batch took to send, in
-// microseconds. Safe from the socket writer goroutines.
+// microseconds. Safe from the socket writer goroutines. It routes through the
+// default observer handle registered by New.
 func (r *Recorder) ObserveSendBatch(us uint64) {
-	if r == nil || !r.enabled {
+	if r == nil || !r.enabled || r.defaultObs == nil {
 		return
 	}
-	r.schedMu.Lock()
-	r.sendBatch.Observe(us)
-	r.schedMu.Unlock()
+	r.defaultObs.ObserveSendBatch(us)
 }
 
 // ObserveReadSyscall records one receive syscall wait/batch duration in
-// microseconds. Safe from the socket reader goroutines.
+// microseconds. Safe from the socket reader goroutines. It routes through the
+// default observer handle registered by New.
 func (r *Recorder) ObserveReadSyscall(us uint64) {
-	if r == nil || !r.enabled {
+	if r == nil || !r.enabled || r.defaultObs == nil {
 		return
 	}
-	r.schedMu.Lock()
-	r.readSyscall.Observe(us)
-	r.schedMu.Unlock()
+	r.defaultObs.ObserveReadSyscall(us)
 }
 
 // ObserveReadProcess records how long one received batch took to process, in
-// microseconds. Safe from the socket reader goroutines.
+// microseconds. Safe from the socket reader goroutines. It routes through the
+// default observer handle registered by New.
 func (r *Recorder) ObserveReadProcess(us uint64) {
-	if r == nil || !r.enabled {
+	if r == nil || !r.enabled || r.defaultObs == nil {
 		return
 	}
-	r.schedMu.Lock()
-	r.readProcess.Observe(us)
-	r.schedMu.Unlock()
+	r.defaultObs.ObserveReadProcess(us)
 }
 
 // MarkHotspotJump records a real hotspot period change for prompt emission by

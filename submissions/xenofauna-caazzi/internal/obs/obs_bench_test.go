@@ -283,3 +283,55 @@ func TestObserverNilAndDisabled(t *testing.T) {
 	zero.ObserveReadSyscall(6)
 	zero.ObserveReadProcess(7)
 }
+
+// TestObserverPublishAndLegacyDefault checks that publish sums separate
+// Observer handles and that the legacy Recorder.Observe* methods publish
+// through the registered default observer.
+func TestObserverPublishAndLegacyDefault(t *testing.T) {
+	r := New(true)
+	o1 := r.Observer()
+	o2 := r.Observer()
+	if o1 == nil || o2 == nil {
+		t.Fatal("Observer() = nil for enabled recorder")
+	}
+	if o1 == o2 {
+		t.Fatal("Observer() returned the same handle twice")
+	}
+
+	o1.ObserveReadSyscall(100)
+	o1.ObserveReadSyscall(400)
+	o2.ObserveReadSyscall(300)
+	r.ObserveReadSyscall(500) // legacy default observer
+
+	r.ObserveSendBatch(250)
+	o2.ObserveSendBatch(50)
+
+	r.publish()
+	snap := r.Latest()
+	checkWantHist(t, "ReadSyscall", snap.ReadSyscall, wantHist{
+		count: 4,
+		sum:   100 + 400 + 300 + 500,
+		max:   500,
+	})
+	checkWantHist(t, "SendBatch", snap.SendBatch, wantHist{
+		count: 2,
+		sum:   300,
+		max:   250,
+	})
+	var readBuckets uint64
+	for _, n := range snap.ReadSyscall.Buckets {
+		readBuckets += n
+	}
+	if readBuckets != 4 {
+		t.Fatalf("ReadSyscall bucket total = %d, want 4", readBuckets)
+	}
+
+	// Legacy methods alone must still publish through defaultObs.
+	r2 := New(true)
+	r2.ObserveSchedule(70)
+	r2.ObserveQueueAge(90)
+	r2.publish()
+	snap2 := r2.Latest()
+	checkWantHist(t, "Schedule", snap2.Schedule, wantHist{count: 1, sum: 70, max: 70})
+	checkWantHist(t, "QueueAge", snap2.QueueAge, wantHist{count: 1, sum: 90, max: 90})
+}

@@ -98,10 +98,17 @@ func (s *Server) readRawBatchLoop(ctx context.Context, sock *socket) {
 		sock.readObs = s.obs.Observer()
 	}
 	readObs := sock.readObs
+	var readStart time.Time
 	for {
-		readStart := time.Now()
+		if readObs != nil && readStart.IsZero() {
+			readStart = time.Now()
+		}
 		n, err := s.readRawBatch(sock)
-		readObs.ObserveReadSyscall(uint64(time.Since(readStart) / time.Microsecond))
+		var readEnd time.Time
+		if readObs != nil {
+			readEnd = time.Now()
+			readObs.ObserveReadSyscall(uint64(readEnd.Sub(readStart) / time.Microsecond))
+		}
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
@@ -112,9 +119,14 @@ func (s *Server) readRawBatchLoop(ctx context.Context, sock *socket) {
 				return
 			case <-time.After(10 * time.Millisecond):
 			}
+			readStart = time.Time{}
 			continue
 		}
-		s.processReadBatch(sock, sock.rawRead.msgs, n)
+		if readObs != nil {
+			readStart = s.processReadBatchTimed(sock, readObs, sock.rawRead.msgs, n, readEnd)
+		} else {
+			s.processReadBatchOn(sock, sock.rawRead.msgs, n)
+		}
 	}
 }
 
@@ -125,9 +137,33 @@ func (s *Server) readRawBatchLoop(ctx context.Context, sock *socket) {
 func (s *Server) processReadBatch(sock *socket, msgs []readMessage, n int) {
 	readObs := sock.readObs
 	if readObs == nil {
-		readObs = s.obs.Observer()
+		if s.obs == nil || !s.obs.Enabled() {
+			s.processReadBatchOn(sock, msgs, n)
+			return
+		}
+		start := time.Now()
+		s.processReadBatchOn(sock, msgs, n)
+		s.obs.ObserveReadProcess(uint64(time.Since(start) / time.Microsecond))
+		return
 	}
 	start := time.Now()
+	s.processReadBatchOn(sock, msgs, n)
+	readObs.ObserveReadProcess(uint64(time.Since(start) / time.Microsecond))
+}
+
+// processReadBatchTimed processes one receive batch and records ReadProcess
+// from start, which is the timestamp taken after the receive call, returning
+// its completion timestamp for reuse as the next read start.
+func (s *Server) processReadBatchTimed(sock *socket, readObs *obs.Observer, msgs []readMessage, n int, start time.Time) time.Time {
+	s.processReadBatchOn(sock, msgs, n)
+	end := time.Now()
+	readObs.ObserveReadProcess(uint64(end.Sub(start) / time.Microsecond))
+	return end
+}
+
+// processReadBatchOn handles the batch and adds the aggregate counters once
+// per batch without reading the clock.
+func (s *Server) processReadBatchOn(sock *socket, msgs []readMessage, n int) {
 	var datagrams, bytes, readErrors uint64
 	for i := 0; i < n; i++ {
 		m := &msgs[i]
@@ -151,5 +187,4 @@ func (s *Server) processReadBatch(sock *socket, msgs []readMessage, n int) {
 	if bytes > 0 {
 		s.obs.Add(obs.CounterBytesIn, bytes)
 	}
-	readObs.ObserveReadProcess(uint64(time.Since(start) / time.Microsecond))
 }
