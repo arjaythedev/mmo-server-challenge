@@ -308,6 +308,9 @@ pub struct Tune {
     pub obj_buoy_ticks: u32,
     pub obj_buoy_ticks_surveyor: u32,
     pub obj_buoy_every: u32,
+    /// Survey Strike (progression A3): how long a Surveyor buoy echo boosts its owner's torpedoes, and by how much
+    pub obj_survey_ticks: u32,
+    pub obj_survey_dmg: f32,
     pub obj_buoy_max: usize,
     pub obj_dart_cd: u32,
     pub obj_dart_speed: f32,

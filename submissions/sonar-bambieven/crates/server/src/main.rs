@@ -75,6 +75,8 @@ fn main() {
         }
     }
     let mut world = game::World::new(seed, map);
+    // the creature order differs every boot (the hotspot path stays on HOTSPOT_SEED, as the rules require)
+    world.seed_creatures(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64));
     if terrain != "none" {
         world.set_map_crc(sonar::tune::crc32(&std::fs::read(&terrain).unwrap_or_default()));
     }

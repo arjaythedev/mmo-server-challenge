@@ -76,6 +76,9 @@ pub struct Prog {
     /// the Tracer Dart mark: (slot, id) and the tick it ends
     pub mark: Vec<(u32, u32)>,
     pub mark_until: Vec<u32>,
+    /// Survey Strike: the Surveyor (slot, id) whose buoy last echoed this sub, and the tick the boost ends
+    pub survey: Vec<(u32, u32)>,
+    pub survey_until: Vec<u32>,
     /// mines still carried (Ironclad)
     pub mines: Vec<u8>,
     /// how many players hear noises farther than normal (to skip the wider
@@ -120,6 +123,8 @@ impl Prog {
         self.steer.resize(n, (0.0, 0.0));
         self.mark.resize(n, (NONE, 0));
         self.mark_until.resize(n, 0);
+        self.survey.resize(n, (NONE, 0));
+        self.survey_until.resize(n, 0);
         self.mines.resize(n, 0);
     }
 }
@@ -176,6 +181,8 @@ impl World {
         p.guided[slot] = 0;
         p.mark[slot] = (NONE, 0);
         p.mark_until[slot] = 0;
+        p.survey[slot] = (NONE, 0);
+        p.survey_until[slot] = 0;
         p.mines[slot] = 0;
         if was_hear {
             p.hear_cnt -= 1;

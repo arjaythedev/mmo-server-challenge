@@ -976,7 +976,7 @@ fn the_bite_winds_up_for_12_ticks_deals_60_and_skips_phantoms_and_protected() {
     }
     assert_eq!(w.sg.hp16[a], full, "the bite lands on the tick after the wind-up ends");
     step(&mut w);
-    assert_eq!(w.sg.hp16[a], full - 60 * 16, "one bite: 60 damage");
+    assert_eq!(w.sg.hp16[a], full - tune().lev_bite_damage * 16, "one bite: lev_bite_damage");
     // protected and phantom players are never bitten
     for phase in [1u8, 2] {
         w.sg.phase[a] = phase;
@@ -1781,13 +1781,13 @@ fn every_stat_changes_its_number_and_caps_at_five_points() {
     assert_eq!(w.pg.points[a], 15 - 5, "the refused two cost nothing");
     assert_eq!(seen[0].1 .0, (t.hp_max as f32 + t.stat_hull_hp).round() as u16 * 16, "hull + stat_hull_hp");
     assert!(seen[1].1 .1 > seen[1].0 .1, "repair");
-    assert!((seen[1].1 .1 as f32 / seen[1].0 .1 as f32 - 1.3).abs() < 0.05);
+    assert!((seen[1].1 .1 as f32 / seen[1].0 .1 as f32 - (1.0 + t.stat_repair)).abs() < 0.05);
     assert!((seen[2].1 .2 as f32 / seen[2].0 .2 as f32 - (1.0 + t.stat_damage)).abs() < 0.01, "damage + stat_damage");
     assert_eq!(seen[3].1 .3, seen[3].0 .3, "ping range refused");
-    assert_eq!(seen[4].1 .4, (t.ping_full_ticks as f32 * 0.9) as u8, "ping recharge -10%");
+    assert_eq!(seen[4].1 .4, (t.ping_full_ticks as f32 * (1.0 - t.stat_recharge)).round() as u8, "ping recharge");
     assert_eq!(seen[5].1 .5, 1.0, "hearing refused");
-    assert!((seen[6].1 .6 - 0.92).abs() < 1e-4, "stealth reveal cut");
-    assert!((seen[6].1 .7 / seen[6].0 .7 - 0.9).abs() < 1e-4, "stealth fire-noise radius");
+    assert!((seen[6].1 .6 - (1.0 - t.stat_reveal)).abs() < 1e-4, "stealth reveal cut");
+    assert!((seen[6].1 .7 / seen[6].0 .7 - (1.0 - t.stat_noise)).abs() < 1e-4, "stealth fire-noise radius");
     // five in hull, the sixth is refused
     for _ in 0..4 {
         fresh(&mut w, a);
@@ -1878,7 +1878,7 @@ fn each_class_passive_applies_and_the_shape_is_in_the_state_flags() {
     assert!((w.pg.hitr[i] - t.player_radius * (1.0 + t.cls_ironclad_hitr)).abs() < 0.01);
     assert!((w.pg.fnoise[i] - t.hear_fire * 1.2).abs() < 0.1);
     // a joiner and its current HP scale with the max
-    assert_eq!(hp(&w, i) as f32, t.hp_max as f32 * (1.0 + t.cls_ironclad_hp));
+    assert_eq!(hp(&w, i) as f32, (t.hp_max as f32 * (1.0 + t.cls_ironclad_hp)).round());
 }
 
 #[test]
@@ -1917,6 +1917,43 @@ fn the_sonar_buoy_pings_from_its_spot_every_two_seconds_for_ten() {
     assert_eq!(passes.len(), 5);
     assert!(passes.iter().all(|p| rd16(p, 2) == 32768), "pointing at the buoy (west of bob), not at ann");
     assert_eq!(w.ob.live.len(), 0, "gone after 200 ticks");
+}
+
+/// Survey Strike (progression A3): a sub a Surveyor's buoy echoes takes +obj_survey_dmg from that Surveyor's
+/// torpedoes for obj_survey_ticks. A Tracker's buoy does not survey, and nobody else's torpedoes gain.
+#[test]
+fn survey_strike_surveyor_buoy_echo_boosts_its_torpedoes() {
+    let t = tune();
+    // (spec, shooter is the buoy owner) -> damage the torpedo dealt
+    let hit = |spec: u8, owner_fires: bool| {
+        let mut w = open_world();
+        let a = spawn_at(&mut w, 1, "ann", 1000.0, 1000.0);
+        let b = spawn_at(&mut w, 2, "bob", 1300.0, 1000.0);
+        let c = spawn_at(&mut w, 3, "cat", 1100.0, 1000.0);
+        specced(&mut w, a, CORVETTE, spec);
+        specced(&mut w, c, CORVETTE, spec);
+        settle(&mut w);
+        q(&mut w, a);
+        run(&mut w, 30); // the buoy's first echo is back
+        let surveyed = w.pg.survey[b] == (a as u32, w.ids[a]) && w.pg.survey_until[b] > w.tick;
+        if owner_fires {
+            put(&mut w, c, 3000.0, 3000.0); // out of the torpedo's way
+        }
+        let s = if owner_fires { a } else { c };
+        let before = w.sg.hp16[b];
+        w.sg.fire_ready[s] = w.tick;
+        ext(&mut w, s, X_FIRE, &fire_payload(0));
+        run(&mut w, 30);
+        (surveyed, (before - w.sg.hp16[b]) as u32, w.pg.dmg16[s] as u32)
+    };
+    let (sv, dealt, base) = hit(1, true);
+    assert!(sv, "the Surveyor's buoy surveys bob");
+    assert_eq!(dealt, (base as f32 * (1.0 + t.obj_survey_dmg)).round() as u32, "boosted");
+    let (_, dealt, base) = hit(1, false);
+    assert_eq!(dealt, base, "another sub's torpedo is not boosted");
+    let (sv, dealt, base) = hit(2, true);
+    assert!(!sv, "a Tracker's buoy does not survey");
+    assert_eq!(dealt, base);
 }
 
 #[test]
@@ -2470,10 +2507,15 @@ fn a_held_decoy_is_a_noisy_30_hp_copy_of_the_ship_that_dies_to_a_shot() {
     assert_eq!(echoes.len(), 1);
     assert_eq!((echoes[0][2], rd32(&echoes[0], 3)), (0, w.ids[a]));
     assert_eq!((rdf(&echoes[0], 7), *echoes[0].last().unwrap()), (1000.0, GHOST));
-    // one shot destroys it (35 >= 30)
-    ext(&mut w, b, X_FIRE, &fire_payload(32768));
-    let ended = collect_u(&mut w, b, 45, X_SHOT_END);
-    assert_eq!(ended[0][2], 2, "SHOT_END reason 2, same as a player");
+    // ceil(obj_decoy_hp / damage) shots destroy it, each a hit like on a player
+    let shots = (tune().obj_decoy_hp as f32 / tune().damage as f32).ceil() as usize;
+    for k in 0..shots {
+        assert_eq!(w.ob.live.len(), 1, "alive before shot {k}");
+        w.sg.fire_ready[b] = w.tick;
+        ext(&mut w, b, X_FIRE, &fire_payload(32768));
+        let ended = collect_u(&mut w, b, 45, X_SHOT_END);
+        assert_eq!(ended[0][2], 2, "SHOT_END reason 2, same as a player");
+    }
     assert_eq!(w.ob.live.len(), 0);
     let ev = events(&mut w, a);
     assert!(of(&ev, X_OWN_OBJ).iter().any(|o| o[3] == 2), "the owner is told it is gone");
@@ -2607,14 +2649,14 @@ fn barrage_halves_the_reload_for_two_seconds_and_the_reaver_feeds_on_kills() {
     assert_eq!(w.sg.fire_ready[a], w.tick + tune().fire_cd_ticks, "over after 40 ticks");
     // the Reaver's Barrage lasts 80
     q(&mut w, b);
-    assert_eq!(w.pg.barrage_until[b], w.tick + 80);
+    assert_eq!(w.pg.barrage_until[b], w.tick + tune().obj_barrage_ticks_reaver);
     // a kill restores 40 HP
     w.sg.hp16[b] = 20 * 16;
     let c = spawn_at(&mut w, 3, "cat", 3100.0, 1000.0);
     settle(&mut w);
     w.sg.hp16[b] = 20 * 16;
     w.damage_player(c, u16::MAX, b as u32, 0);
-    assert_eq!(hp(&w, b), 60);
+    assert_eq!(hp(&w, b), 20 + tune().obj_reaver_heal);
 }
 
 #[test]
@@ -2683,7 +2725,7 @@ fn shockwave_hurts_everyone_in_200_reveals_past_the_floodlight_and_is_loud() {
     settle(&mut w);
     let t0 = w.tick;
     q(&mut w, a);
-    assert_eq!(hp(&w, a), 140);
+    assert_eq!(hp(&w, a), (100.0 * (1.0 + tune().cls_ironclad_hp)).round() as u16);
     let s = 100 - tune().obj_shock_damage;
     assert_eq!((hp(&w, b), hp(&w, e2), hp(&w, c)), (s, s, 100), "obj_shock_damage inside 200, nothing outside");
     let ua = unrel(&mut w, a);
@@ -2709,7 +2751,7 @@ fn a_juggernaut_shockwave_reaches_260_for_its_damage_and_reveals_those_outside_t
     let c = spawn_at(&mut w, 3, "cat", 1300.0, 1000.0);
     specced(&mut w, a, IRONCLAD, 2);
     settle(&mut w);
-    assert_eq!(hp(&w, a), (100.0 * 1.6) as u16, "+40% and +20%");
+    assert_eq!(hp(&w, a), (100.0 * (1.0 + tune().cls_ironclad_hp + tune().cls_jugg_hp)).round() as u16, "Ironclad + Juggernaut HP");
     q(&mut w, a);
     assert_eq!((hp(&w, b), hp(&w, c)), (100 - tune().obj_shock_damage_jugg, 100));
     let ua = unrel(&mut w, a);
@@ -2742,7 +2784,7 @@ fn mines_are_carried_three_dropped_one_at_a_time_and_e_with_none_left_reloads() 
     assert_eq!(w.pg.mines[a], 3);
     let ev = events(&mut w, a);
     assert_eq!(of(&ev, X_OWN_OBJ).iter().filter(|o| o[0] == 2 && o[3] == 2).count(), 3, "three removals");
-    assert_eq!(hp(&w, a), 140);
+    assert_eq!(hp(&w, a), (100.0 * (1.0 + tune().cls_ironclad_hp)).round() as u16);
 }
 
 #[test]
@@ -2851,9 +2893,12 @@ fn a_minelayer_mine_deals_the_minelayer_damage() {
     e(&mut w, a, 0);
     put(&mut w, a, 3500.0, 3500.0);
     run(&mut w, 25);
+    // room for any tuned mine damage without dying
+    w.pg.hp_max16[b] = 400 * 16;
+    w.sg.hp16[b] = 400 * 16;
     put(&mut w, b, 1005.0, 1000.0);
     run(&mut w, 2);
-    assert_eq!(hp(&w, b), 100 - tune().obj_mine_damage_minelayer, "obj_mine_damage_minelayer on contact");
+    assert_eq!(hp(&w, b), 400 - tune().obj_mine_damage_minelayer, "obj_mine_damage_minelayer on contact");
 }
 
 #[test]
@@ -2913,8 +2958,9 @@ fn stealth_and_class_cut_shorten_how_far_a_ping_reveals_you() {
     let ids: Vec<u32> = collect_u(&mut w, b, 20, X_ECHO).iter().map(|e| rd32(e, 3)).collect();
     // a: range * (1 - 0.4) < far, g: range * 0.75 < far
     assert!(ids.is_empty(), "neither is revealed past the cuts: {ids:?}");
-    put(&mut w, a, 1000.0 + r * 0.57, 1000.0); // inside 0.6
-    put(&mut w, g, 1000.0, 1000.0 + r * 0.7); // inside 0.75
+    let t = tune();
+    put(&mut w, a, 1000.0 + r * (0.97 - 5.0 * t.stat_reveal), 1000.0); // inside 1 - 5 stealth points
+    put(&mut w, g, 1000.0, 1000.0 + r * (0.95 - t.cls_ghost_cut)); // inside the Ghost cut
     step(&mut w);
     w.sg.charge[b] = 250;
     ext(&mut w, b, X_PING, &ping_payload());
@@ -4176,7 +4222,7 @@ fn serpent_lunge_tells_for_2_s_then_dashes_300_for_50_then_is_winded() {
         assert!(steps < 60, "the dash ends");
     }
     assert!(travel <= t.lev_lunge_range + 0.5, "at most 400 units: {travel}");
-    assert_eq!(w.sg.hp16[a], 1600 - 50 * 16, "one Lunge hit: 50 damage");
+    assert_eq!(w.sg.hp16[a], 1600 - t.lev_lunge_damage * 16, "one Lunge hit: lev_lunge_damage");
     // winded: 1.5 s of slow drifting, no attacks even with ann right on its nose
     assert_eq!(w.lev.state, 5, "winded");
     let end = w.tick + t.lev_lunge_winded_ticks - 1;
@@ -4186,7 +4232,7 @@ fn serpent_lunge_tells_for_2_s_then_dashes_300_for_50_then_is_winded() {
         put(&mut w, a, hx, hy);
         step(&mut w);
         assert_eq!(w.lev.state, 5);
-        assert_eq!(w.sg.hp16[a], 1600 - 50 * 16, "no bite while winded");
+        assert_eq!(w.sg.hp16[a], 1600 - t.lev_lunge_damage * 16, "no bite while winded");
     }
     let drift = (w.lev.x - px0).hypot(w.lev.y - py0);
     assert!(drift < t.lev_speed * 0.5 * t.lev_lunge_winded_ticks as f32, "drifts slowly: {drift}");
@@ -4454,6 +4500,28 @@ fn creature_kinds_never_repeat_and_all_appear() {
     }
 }
 
+/// Balance round 9: the creature order came from a fixed constant, so every boot and every tourney run surfaced the
+/// same sequence. The tourney reseeds it per run, the live server from the clock.
+#[test]
+fn the_creature_order_follows_the_seed() {
+    let order = |seed: u64| {
+        let mut w = World::new(7, TerrainMap::open());
+        w.seed_creatures(seed);
+        w.lev.enabled = true;
+        w.lev.skip_whirl = true;
+        let every = core().hotspot.every_ticks;
+        (0..12u32)
+            .map(|p| {
+                run_to(&mut w, p * every + 2);
+                w.lev.kind
+            })
+            .collect::<Vec<u8>>()
+    };
+    assert_eq!(order(7), order(7), "same seed, same order");
+    let a = order(7);
+    assert!([8u64, 9, 10].iter().any(|&s| order(s) != a), "every seed surfaced {a:?}");
+}
+
 #[test]
 fn the_next_creature_is_any_kind_but_the_last() {
     use super::lev::next_kind;
@@ -4484,7 +4552,7 @@ fn the_next_creature_is_any_kind_but_the_last() {
 fn kraken_is_tanky_and_jets_160_to_40_averaging_about_90() {
     let t = tune();
     let w = kraken_world();
-    assert_eq!(w.lev.hp_max, (t.lev_hp as f32 * 1.3) as u32);
+    assert_eq!(w.lev.hp_max, (t.lev_hp as f32 * t.kraken_hp_mult) as u32);
     assert_eq!(w.lev.nseg, t.kraken_segs);
     // playtest 2026-12-15: a real Jet Pulse, 8 a tick (160 u/s) on the squeeze down to 2 (40 u/s)
     let n = t.kraken_pulse_ticks;
@@ -4608,7 +4676,8 @@ fn kraken_grab_latches_without_moving_the_sub_and_lets_go_after_4_s() {
     assert!(r >= t.kraken_grab_dwell_ticks, "only after 2 s close");
     assert_eq!(h - r, t.kraken_reach_ticks);
     assert_eq!(f - h, t.kraken_grab_hold_ticks, "let go after 4 s");
-    assert_eq!(drained, 32 * (t.kraken_grab_hold_ticks - 1), "40 a second while latched");
+    let per_tick = (t.kraken_grab_dps * 16.0 / 20.0).round() as u32;
+    assert_eq!(drained, per_tick * (t.kraken_grab_hold_ticks - 1), "kraken_grab_dps while latched");
 }
 
 /// A latched sub that swims out past 300 from the head is let go.
@@ -4934,7 +5003,7 @@ fn swarm_darter_tells_0_6_s_then_bites_10_and_swims_back() {
         }
     }
     assert!(bit, "it bites");
-    assert_eq!(hp0 - w.sg.hp16[s], 10 * 16, "10 damage");
+    assert_eq!(hp0 - w.sg.hp16[s], tune().swarm_damage * 16, "swarm_damage");
     assert_eq!((w.xs[s], w.ys[s]), (x, y), "the sub is not moved");
     step(&mut w);
     assert_eq!(w.lev.darts[k].phase, D_BACK);

@@ -55,6 +55,21 @@ pub struct Life {
 
 const NO_TICK: u32 = u32::MAX;
 
+/// Counters of the creature stay in progress (one creature alive at a time).
+#[derive(Clone, Copy, Default)]
+pub struct Cr {
+    pub live: bool,
+    pub kind: u8,
+    pub hp: u32,
+    pub start: u32,
+    /// damage dealt to subs (sixteenths), hits landed on subs, subs killed
+    pub dealt16: u32,
+    pub hits: u32,
+    pub kills: u32,
+    /// XP it paid out on its death
+    pub xp: u32,
+}
+
 impl Default for Life {
     fn default() -> Self {
         Life {
@@ -99,6 +114,8 @@ pub struct Bal {
     /// tourney: every sub spawns and respawns at this level (1 = off) with `kit`
     pub start_level: u8,
     pub kit: Vec<Kit>,
+    /// the creature stay being recorded
+    pub cr: Cr,
     /// finished lines not yet handed to the writer (the whole output when there is no writer)
     pub pend: Vec<u8>,
     line: Vec<u8>,
@@ -108,7 +125,7 @@ pub struct Bal {
 
 impl Default for Bal {
     fn default() -> Self {
-        Bal { on: false, life: Vec::new(), dart: false, start_level: 1, kit: Vec::new(), pend: Vec::new(), line: Vec::new(), flush_at: 0, out: None }
+        Bal { on: false, life: Vec::new(), dart: false, start_level: 1, kit: Vec::new(), cr: Cr::default(), pend: Vec::new(), line: Vec::new(), flush_at: 0, out: None }
     }
 }
 
@@ -341,6 +358,10 @@ impl World {
         }
         let d = dmg16.min(self.sg.hp16[q]) as u32;
         self.bal.life[q].taken16 += d;
+        if shooter == LEV_KILLER {
+            self.bal.cr.dealt16 += d;
+            self.bal.cr.hits += 1;
+        }
         if (shooter as usize) < self.bal.life.len() && shooter != q as u32 {
             let w = match cause {
                 0 if self.bal.dart => W_DART,
@@ -391,6 +412,7 @@ impl World {
             return;
         }
         let kc: i8 = if killer == LEV_KILLER {
+            self.bal.cr.kills += 1;
             -1
         } else if (killer as usize) < self.bal.life.len() {
             let k = killer as usize;
@@ -414,6 +436,53 @@ impl World {
     }
 
     /// Every live life ends with "run_end", and the file is complete.
+    /// A creature surfaces with `hp` (a stay still open is closed as departed first).
+    pub(super) fn bal_cr_start(&mut self, kind: u8, hp: u32) {
+        if !self.bal.on {
+            return;
+        }
+        self.bal_cr_end("depart");
+        self.bal.cr = Cr { live: true, kind, hp, start: self.tick, ..Cr::default() };
+    }
+
+    /// XP paid on the creature's death.
+    #[inline]
+    pub(super) fn bal_cr_xp(&mut self, gain: u32) {
+        if self.bal.on {
+            self.bal.cr.xp += gain;
+        }
+    }
+
+    /// The creature stay ends: "killed", "depart" or "run_end" (docs/balance/RECORD.md).
+    pub(super) fn bal_cr_end(&mut self, end: &str) {
+        if !self.bal.on || !self.bal.cr.live {
+            return;
+        }
+        let c = self.bal.cr;
+        self.bal.cr.live = false;
+        let (taken, hunters) = (self.lev.taken, self.lev.nledger);
+        let name = super::lev::lev_name(c.kind);
+        let name = name.strip_prefix("The ").unwrap_or(name);
+        let bal = &mut self.bal;
+        let b = &mut bal.line;
+        b.clear();
+        let _ = write!(
+            b,
+            "{{\"kind\":\"creature\",\"type\":\"{name}\",\"end\":\"{end}\",\"hp\":{},\"ticks\":{},\"taken\":{taken},\"hunters\":{hunters},\"dmg_dealt\":{},\"hits\":{},\"kills\":{},\"xp\":{}}}",
+            c.hp,
+            self.tick.saturating_sub(c.start),
+            whole(c.dealt16),
+            c.hits,
+            c.kills,
+            c.xp
+        );
+        b.push(b'\n');
+        bal.pend.extend_from_slice(b);
+        if bal.pend.len() >= bal.flush_at {
+            bal.flush();
+        }
+    }
+
     pub fn bal_finish(&mut self) {
         if !self.bal.on {
             return;
@@ -421,6 +490,7 @@ impl World {
         for s in 0..self.bal.life.len() {
             self.bal_end(s, "run_end", -2);
         }
+        self.bal_cr_end("run_end");
         self.bal.close();
     }
 
@@ -572,6 +642,7 @@ pub fn run_tourney(cfg: &Cfg) {
             std::process::exit(1);
         });
         let mut w = super::replay_api::new_world(seed, map);
+        w.seed_creatures(seed);
         w.udp = false;
         w.ai.target = cfg.subs;
         w.ai.mix = cfg.mix;
@@ -793,6 +864,43 @@ mod tests {
         let (c, _) = run(false);
         assert!(a && b && c);
         assert_eq!(ra, rb);
+    }
+
+    /// Round 9: a creature surfacing writes one "creature" line with its hits on subs, kills and payout.
+    #[test]
+    fn creature_stay_is_recorded() {
+        let mut w = World::new(3, TerrainMap::open());
+        w.bal = Bal::memory();
+        w.lev.force_kind = Some(super::super::lev::SERPENT);
+        let a = join(&mut w, 1, 100.0, 100.0);
+        let b = join(&mut w, 2, 140.0, 100.0);
+        for _ in 0..5 {
+            step(&mut w);
+        }
+        assert!(w.lev.alive && w.bal.cr.live);
+        let hp = w.lev.hp_max;
+        w.damage_player(a, 30 * 16, LEV_KILLER, 4);
+        w.damage_player(b, 2000 * 16, LEV_KILLER, 4); // dies: 100 HP counted, not 2000
+        let (x, y) = (w.lev.x, w.lev.y);
+        while w.lev.alive {
+            w.lev_damage(a, x, y, 500 * 16);
+        }
+        let ls = lines(&w);
+        let c = ls.iter().find(|l| l.contains("\"kind\":\"creature\"")).expect("creature line");
+        for want in [
+            "\"type\":\"Serpent\"".to_string(),
+            "\"end\":\"killed\"".to_string(),
+            format!("\"hp\":{hp}"),
+            format!("\"taken\":{hp}"),
+            "\"hunters\":1".to_string(),
+            "\"dmg_dealt\":130".to_string(),
+            "\"hits\":2".to_string(),
+            "\"kills\":1".to_string(),
+        ] {
+            assert!(c.contains(&want), "{want} missing in {c}");
+        }
+        assert!(!c.contains("\"xp\":0"), "a kill pays XP: {c}");
+        assert!(!w.bal.cr.live);
     }
 
     #[test]

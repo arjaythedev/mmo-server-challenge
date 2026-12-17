@@ -245,6 +245,12 @@ impl World {
         // a shooter who has since disconnected or died is credited with nothing
         let o = owner as usize;
         let shooter = if self.alive[o] && self.ids[o] == owner_id && self.sg.phase[o] != 1 { owner } else { NONE };
+        // Survey Strike (progression A3): a torpedo from the Surveyor whose buoy echoed `q` hits harder
+        let dmg16 = if kind == 0 && shooter != NONE && self.pg.survey[q] == (owner, owner_id) && self.pg.survey_until[q] > self.tick {
+            (dmg16 as f32 * (1.0 + tune().obj_survey_dmg)).round().min(u16::MAX as f32) as u16
+        } else {
+            dmg16
+        };
         self.bal.dart = kind == 1;
         self.damage_player(q, dmg16, shooter, if kind == 2 { 1 } else { 0 });
         self.bal.dart = false;

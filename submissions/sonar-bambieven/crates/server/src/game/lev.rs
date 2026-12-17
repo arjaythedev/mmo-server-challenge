@@ -25,6 +25,8 @@ const WIND: u8 = 1;
 /// (customer, 2026-12-14).
 pub(super) const LEV_NAME: &str = "The Serpent";
 /// The creature kinds (sea-monsters): one alive at a time, never the same kind twice in a row.
+/// The creature RNG's default seed (tests); `Lev::seed` mixes a run or clock seed into it.
+const LEV_SEED: u64 = 0x5EA1_E7A7_4A11_0001;
 pub(super) const SERPENT: u8 = 0;
 pub(super) const KRAKEN: u8 = 1;
 pub(super) const SHARK: u8 = 2;
@@ -191,7 +193,7 @@ pub struct Lev {
     pub hear: (u8, f32, f32, u32),
     /// damage this life: (slot, id, damage)
     ledger: [(u32, u32, u32); LEDGER],
-    nledger: usize,
+    pub(super) nledger: usize,
     /// per ledger entry: recent damage (decays over `lev_grudge_ticks`) and the tick it was last topped up
     grudge: [f32; LEDGER],
     grudge_t: [u32; LEDGER],
@@ -322,6 +324,11 @@ impl Lev {
     }
 
 
+    /// The creature RNG (kind order, Lunge count, emerge heading) from `seed`.
+    pub fn seed(&mut self, seed: u64) {
+        self.rng = SplitMix64(LEV_SEED ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    }
+
     pub fn new() -> Self {
         Lev {
             enabled: true,
@@ -367,7 +374,7 @@ impl Lev {
             avoid_side: 0.0,
             escape: (0, 0.0),
             last_hit: (NONE, 0),
-            rng: SplitMix64(0x5EA1_E7A7_4A11_0001),
+            rng: SplitMix64(LEV_SEED),
             locked: false,
             lock: (0.0, 0.0),
             roar_ready: 0,
@@ -955,14 +962,17 @@ impl World {
             if last_ok && s == ls {
                 gain += (lev_pool(t, self.pg.level[si]) * t.lev_last_hit_bonus) as u32;
             }
+            self.bal_cr_xp(gain);
             self.give_xp(si, gain, 2, 0, Some(OTHER_LEV));
         }
         // a last hitter who dealt damage is in the ledger; one pushed out of a
         // full ledger still gets the bonus
         if last_ok && !ledger[..n].iter().any(|e| e.0 == ls && e.1 == lid) && self.sg.phase[ls as usize] != 1 {
             let bonus = (lev_pool(t, self.pg.level[ls as usize]) * t.lev_last_hit_bonus) as u32;
+            self.bal_cr_xp(bonus);
             self.give_xp(ls as usize, bonus, 2, 0, Some(OTHER_LEV));
         }
+        self.bal_cr_end("killed");
         if last_ok {
             let cls = self.pg.class[ls as usize];
             self.feed_push(&killer, lev_name(self.lev.kind), cls << 4, self.ids[ls as usize], LEV_ID);
@@ -982,6 +992,8 @@ impl World {
         let t = tune();
         let tick = self.tick;
         if self.lev.period != self.hotspot_k {
+            // a creature still up when the period turns departed (its ledger and damage are still in place)
+            self.bal_cr_end("depart");
             let l = &mut self.lev;
             l.dep_shift = 0;
             l.stuck = 0;
@@ -1032,6 +1044,9 @@ impl World {
             l.since = tick;
             l.taken = 0;
             l.spawned = true;
+            let (kind, hp) = (l.kind, l.hp_max);
+            self.bal_cr_start(kind, hp);
+            let l = &mut self.lev;
             l.x = hx;
             l.y = hy;
             l.nledger = 0;

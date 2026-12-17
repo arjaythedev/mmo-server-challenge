@@ -41,12 +41,21 @@ if command -v iptables >/dev/null 2>&1; then
       iptables -t raw -A "$1" -p udp "$2" "$GAME_PORTS" -j NOTRACK 2>/dev/null
   done
 fi
-# 2. Grow the NIC's RX/TX rings to 4096 slots (the driver clamps to its own maximum): a tick sends
-#    tens of thousands of datagrams at once, and a deeper TX ring stalls and drops less. Customer
-#    decided 2026-12-11 to ship this untested and measure it on the official box at PR time.
+# 2. Grow the NIC's RX/TX rings toward 4096 slots, each capped at the driver's own maximum (ENA:
+#    TX 1024): a tick sends tens of thousands of datagrams at once, and a deeper TX ring stalls and
+#    drops less. ethtool rejects the whole -G when any size is over its maximum (BUG-26), so each
+#    ring is sized from `ethtool -g` and set on its own. Customer decided 2026-12-11 to ship this
+#    untested and measure it on the official box at PR time.
 nic=$(ip route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)
 if [ -n "$nic" ] && command -v ethtool >/dev/null 2>&1; then
-  ethtool -G "$nic" rx 4096 tx 4096 2>/dev/null
+  maxes=$(ethtool -g "$nic" 2>/dev/null | sed -n '/^Pre-set maximums/,/^Current/p')
+  for ring in RX TX; do
+    max=$(printf '%s\n' "$maxes" | sed -n "s/^$ring:[[:space:]]*\([0-9][0-9]*\)\$/\1/p" | head -n 1)
+    [ -n "$max" ] || continue
+    want=4096
+    [ "$max" -lt "$want" ] && want=$max
+    ethtool -G "$nic" "$(printf '%s' "$ring" | tr 'A-Z' 'a-z')" "$want" 2>/dev/null
+  done
 fi
 # ---- end of the non-sysctl section -------------------------------------------------------------
 

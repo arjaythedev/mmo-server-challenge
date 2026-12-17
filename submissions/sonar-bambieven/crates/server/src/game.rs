@@ -421,6 +421,11 @@ impl World {
         }
     }
 
+    /// Reseed the creature order (the live server passes clock entropy, the tourney its run seed; tests keep the fixed default).
+    pub fn seed_creatures(&mut self, seed: u64) {
+        self.lev.seed(seed);
+    }
+
     /// CRC-32 of the served terrain file, for GAME_INFO (0 = the open map).
     pub fn set_map_crc(&mut self, crc: u32) {
         self.sg.map_crc = crc;

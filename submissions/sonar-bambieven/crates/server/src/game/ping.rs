@@ -210,7 +210,8 @@ impl World {
                 ox: 0.0,
                 oy: 0.0,
                 intensity: 0,
-                flags: 0,
+                // bit 1: a buoy's echo (Survey Strike)
+                flags: if mode == 1 { 2 } else { 0 },
             });
         }
         // bystanders never see the wave itself, only its front passing: a
@@ -293,6 +294,11 @@ impl World {
                     continue;
                 }
                 cl = self.echo_cls(q);
+                // Survey Strike (progression A3): a Surveyor's buoy echo boosts its torpedoes on this sub
+                if e.flags & 2 != 0 && self.pg.class[p] == super::prog::CORVETTE && self.pg.spec[p] == 1 {
+                    self.pg.survey[q] = (p as u32, e.pinger_id);
+                    self.pg.survey_until[q] = self.tick + t.obj_survey_ticks;
+                }
                 (self.xs[q], self.ys[q], Some(self.names[q].as_str()))
             } else {
                 let Some(i) = self.sg.bl.find(e.target) else { continue };
