@@ -136,6 +136,13 @@ type Engine struct {
 	cellStarts  []uint64
 	cellCursors []uint64
 
+	// touchedCells and touchedFar list the entries left nonzero in
+	// cellCursors and farCursors by the previous buildSnapshot. The next tick
+	// resets only those entries instead of clearing or copying the full
+	// spatial tables.
+	touchedCells []int32
+	touchedFar   []int32
+
 	// unrelCapNeed is the per-worker unreliable buffer capacity needed for the
 	// current player count: one full chunk per statePerMsg records plus room
 	// for species frames and TICK_END. sendView grows a worker scratch to it
@@ -851,17 +858,40 @@ func (e *Engine) buildSnapshot() {
 	} else {
 		e.farCursors = e.farCursors[:farLen]
 	}
-	clear(e.cellStarts[:gridCells])
+	// cellCursors accumulates this tick's per-cell phase counts. Only the
+	// entries left nonzero by the previous tick (plus previous far cursors)
+	// need resetting before counting.
+	for _, cell := range e.touchedCells {
+		e.cellCursors[cell] = 0
+	}
+	for _, at := range e.touchedFar {
+		e.farCursors[at] = 0
+	}
+	// Size the touched lists to the player count once so steady-state builds
+	// never append past capacity while players move across cells.
+	if cap(e.touchedCells) < n {
+		e.touchedCells = make([]int32, 0, n)
+	} else {
+		e.touchedCells = e.touchedCells[:0]
+	}
+	if cap(e.touchedFar) < n {
+		e.touchedFar = make([]int32, 0, n)
+	} else {
+		e.touchedFar = e.touchedFar[:0]
+	}
 	var phaseCounts [phases]uint32
 	for i := range e.raw {
 		s := &e.raw[i]
 		cell := int(e.rawCell[i])
 		phase := phaseOf(s.id)
-		e.cellStarts[cell] += uint64(1) << uint(16*phase)
+		if e.cellCursors[cell] == 0 {
+			e.touchedCells = append(e.touchedCells, int32(cell))
+		}
+		e.cellCursors[cell] += uint64(1) << uint(16*phase)
 		phaseCounts[phase]++
 	}
-	// One cell pass writes each phase's absolute farSnap starts while packing
-	// the same counts into cellStarts for snap below. Phase sections are
+	// One cell pass writes each phase's absolute farSnap starts and the packed
+	// snap starts from the counts in cellCursors. Phase sections are
 	// contiguous, so each phase's last start is also the start of the next
 	// row's first cell and a single sentinel closes the section.
 	farStride := gridCells + 1
@@ -874,8 +904,9 @@ func (e *Engine) buildSnapshot() {
 	f1 := f0 + phaseCounts[0]
 	f2 := f1 + phaseCounts[1]
 	f3 := f2 + phaseCounts[2]
+	var total uint32
 	for cell := 0; cell < gridCells; cell++ {
-		c := e.cellStarts[cell]
+		c := e.cellCursors[cell]
 		e.farStarts[cell] = uint16(f0)
 		e.farStarts[farStride+cell] = uint16(f1)
 		e.farStarts[2*farStride+cell] = uint16(f2)
@@ -884,10 +915,6 @@ func (e *Engine) buildSnapshot() {
 		f1 += uint32((c >> 16) & 0xffff)
 		f2 += uint32((c >> 32) & 0xffff)
 		f3 += uint32(c >> 48)
-	}
-	var total uint32
-	for cell := 0; cell < gridCells; cell++ {
-		c := e.cellStarts[cell]
 		s0 := total
 		s1 := s0 + uint32(c&0xffff)
 		s2 := s1 + uint32((c>>16)&0xffff)
@@ -896,22 +923,31 @@ func (e *Engine) buildSnapshot() {
 		e.cellStarts[cell] = uint64(s0) | uint64(s1)<<16 | uint64(s2)<<32 | uint64(s3)<<48
 	}
 	e.cellStarts[gridCells] = uint64(total) | uint64(total)<<16 | uint64(total)<<32 | uint64(total)<<48
-	copy(e.cellCursors, e.cellStarts[:gridCells])
+	// Reuse cellCursors as per-cell relative placement cursors; only touched
+	// cells need zeroing because every other entry is already zero.
+	for _, cell := range e.touchedCells {
+		e.cellCursors[cell] = 0
+	}
 	for i := range e.raw {
 		s := &e.raw[i]
 		cell := int(e.rawCell[i])
 		shift := uint(16 * phaseOf(s.id))
-		cur := e.cellCursors[cell]
-		e.snap[(cur>>shift)&0xffff] = *s
-		e.cellCursors[cell] = cur + uint64(1)<<shift
+		start := (e.cellStarts[cell] >> shift) & 0xffff
+		rel := (e.cellCursors[cell] >> shift) & 0xffff
+		e.snap[start+rel] = *s
+		e.cellCursors[cell] += uint64(1) << shift
 	}
-	copy(e.farCursors, e.farStarts)
+	// farCursors holds relative offsets from farStarts; touchedFar records
+	// each entry left nonzero so the next build resets only those.
 	for i := range e.raw {
 		s := &e.raw[i]
 		at := int(phaseOf(s.id))*farStride + int(e.rawCell[i])
-		cur := e.farCursors[at]
-		e.farSnap[cur] = *s
-		e.farCursors[at] = cur + 1
+		rel := e.farCursors[at]
+		if rel == 0 {
+			e.touchedFar = append(e.touchedFar, int32(at))
+		}
+		e.farSnap[int(e.farStarts[at])+int(rel)] = *s
+		e.farCursors[at] = rel + 1
 	}
 }
 
