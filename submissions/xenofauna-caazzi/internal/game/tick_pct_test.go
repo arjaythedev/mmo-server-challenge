@@ -12,6 +12,8 @@ package game
 // pairs such as 8000:2 or 2000:2,8000:2.
 // XF_TICK_PCT_ALLOC_RUNS sets the ticks per allocation measurement (default 20,
 // 0 skips it).
+// XF_OBS=1 runs the probe with the production telemetry recorder enabled
+// (obs.New(true)); the default is disabled.
 
 import (
 	"context"

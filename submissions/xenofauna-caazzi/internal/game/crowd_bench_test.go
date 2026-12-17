@@ -87,7 +87,7 @@ func newCrowdEngine(cfg crowdConfig, tr transport) (*Engine, float32, float32) {
 	e := &Engine{
 		world:    w,
 		srv:      tr,
-		obs:      obs.New(false),
+		obs:      obs.New(os.Getenv("XF_OBS") == "1"),
 		inputs:   make(chan inputReq, 64),
 		exts:     make(chan inputReq, 64),
 		viewers:  make(map[uint32]*viewer),

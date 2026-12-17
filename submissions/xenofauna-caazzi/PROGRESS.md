@@ -1558,3 +1558,67 @@ allocations: `splitReliableFrames` 10.75 MB / 410,974 objects,
   `submissions/xenofauna-caazzi/`; `CONTRACT.md`, `internal/proto`,
   `internal/sim`, `data/core.json`, `web/proto.js` and `web/proto.test.js`
   have no diff. Local evidence only; official AWS benchmark is pending.
+
+## 2026-12-17: Official benchmark run 50085104061 and loop engineering diagnosis
+
+### Official result
+
+- Official run `50085104061` on head `e4db7ba`, seed `834771121`: official
+  score 9,500. Artifact path:
+  `/tmp/opencode/bench50085104061-auth/x/`.
+- Conformance PASS. Ramp best 10,500:
+  - Ramp 10,000 PASS: p50 9 / p95 29 / p99 34 ms, 0 missed, 41,826 judged
+    bytes/player/s.
+  - Ramp 11,000 FAIL: p50 10 / p95 129 / p99 195 ms, 70 missed ticks,
+    failures tick p95 and tick p99 only.
+  - Ramp 10,500 probe PASS: p50 8 / p95 31 / p99 81 ms, 134 missed ticks.
+- Hold 10,500 FAIL: p50 10 / p95 1011 / p99 1021 ms, input p95 89 / p99 109
+  ms, missed 0.246%, drops 0, visibility 100%, 34,341 bytes/player/s.
+  Failures tick p95 and tick p99 only.
+- Hold 9,500 PASS: p50 7 / p95 22 / p99 28 ms, input p95 66 / p99 78 ms,
+  missed 0.00097%, drops 0, visibility 100%, 30,731 bytes/player/s.
+- Workflow step-down: `ops/bench/drive.sh` starts holds at ramp best and steps
+  down by 1,000, so the step-down from 10,500 to 9,500 skipped 10,000, which
+  was never held.
+
+### Root cause diagnosis
+
+- Hold 10,500 failed from a real ~1 second schedule slip during post-jump
+  crowd bursts (about 20 to 30 seconds after each hotspot jump). Worst window
+  t=860 s: CPU 6.64 cores, send p99 40 to 50 ms, send_pack p99 30 ms, snapshot
+  p99 10 ms, start lag 1,000 ms, resyncs=1, catchup=20, backlog 86 KB,
+  resends/timeouts/drops 0. Bot p95/p99 1011/1021 ms matches the ~1 second
+  schedule shift. Hold 9,500 on the same seed stayed at max 5.33 cores, p99
+  50 ms at bursts, overall p99 28 ms.
+- Seed geometry raised burst traffic per player: e4db hold 10,500 34,341
+  vs f407 hold 10,000 29,225 bytes/player/s (+17.5%), and ramp 10,000 judged
+  step 41,826 vs 27,633 (+51%). Steady CPU per player is equal: f407 ~3.15
+  cores / 10,000 = 0.315 m cores/player, e4db ~3.285 cores / 10,500 = 0.313
+  m cores/player; steady send/pack p99 is 15/15 ms in both.
+- Code costs: snapshot p99 median rose from 2 ms (p90 5 ms) on f407 to 5 ms
+  (p90 10 ms) on e4db, matching the far layout (`farStarts`/`farCursors`
+  160,000-cell arrays plus a 1.28 MB `farCursors` copy per `buildSnapshot`).
+  Production-only telemetry hot-path overhead (`obs.New(true)` global `schedMu`
+  plus `time.Now()` around read/write batches and `sendmmsg`, about 61,000
+  `schedMu` acquisitions/s at hold 10,500 t=860) was absent from local crowd
+  benchmarks and tick percentile tests because those used `obs.New(false)`.
+- Allocation/GC (e4db allocates and collects far less than f407), reliable
+  backlog at the final slip (86 KB, 0 resends/timeouts), and
+  protocol/visibility (100% visibility, 0 drops, 0 violations) were ruled out.
+
+### Next actions
+
+- Candidate A: remove global telemetry locking and `time.Now()` hot-path
+  overhead from `internal/obs/obs.go`, `internal/net/server.go` and
+  `internal/net/rx.go`, and add contended/production-like local measurement
+  with `obs.New(true)`. Local crowd benchmarks and tick percentile tests now
+  accept `XF_OBS=1` to run with the production telemetry recorder enabled
+  while defaulting to disabled.
+- Candidate B: reduce far snapshot per-tick copy cost if snapshot p99 is still
+  expensive after Candidate A.
+- Every slice is measured with production telemetry enabled as well as off,
+  with tick percentiles at 8k, 10.5k, 11k and 12k, paired alternating A/B
+  against the previous head with identical wire hash, and the standard local
+  gates (`make check`, 200-bot conformance, quiet-host 1k hold,
+  `TestTickPathZeroAllocations`, `TestVisibilityExactScenario`, frozen-path
+  audit). No push, PR edit, or benchmark request without user approval.
