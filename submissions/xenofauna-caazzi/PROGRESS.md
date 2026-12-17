@@ -1660,3 +1660,75 @@ allocations: `splitReliableFrames` 10.75 MB / 410,974 objects,
   production-like local harness with `obs.New(true)`.
 - Artifacts: `bench-results/loop/2026-12-17-baseline-26f21ad/verdict.json`
   and `verdict.md` (local evidence only, not an official score).
+
+## 2026-12-17: Candidate A telemetry hot-path promotion gate
+
+### What changed
+
+- `a8cc9f1` prep: per-caller `obs.Observer` handles wired through reader,
+  writer and scheduler call sites, legacy `Recorder.Observe*` retained,
+  `BenchmarkObserverContention` (16 readers, 16 writers, 1 scheduler) added,
+  and `BENCH_PKG` support added to `scripts/bench-ab.sh`.
+- `98a08da` performance: each `Observer` owns its mutex and seven cumulative
+  histograms; `Recorder.publish` merges registered handles under
+  `observerMu` -> `Observer.mu`; disabled reader/writer/scheduler paths skip
+  clock reads; `TELEMETRY.md` schema and field meanings unchanged.
+- `691d917` test-only: stabilize `TestConcurrentSchedulerHistograms` after two
+  failures in 100 runs (caught by `make check` on the rerun). The test now
+  waits for the first observations and forces a final publish after stopping
+  the goroutines; production code unchanged.
+
+### Gate history
+
+- `2026-12-17-cand-a-telemetry-98a08da` (`98a08da`, full) stopped at the 1k
+  hold as rejected: tick p50 7 / p95 40 / p99 845 ms, input p95/p99 64/119
+  ms, visibility 100%, 0 missed ticks, 0 drops, odds PASS, but host systemd
+  jobs `phpsessionclean` (16:09:01 local), `anp-dou.service` and
+  `passagens-scan.service` (16:10:30 local) consumed CPU on the 2-core host
+  (post-run load1 2.73). Server telemetry showed 26 missed ticks and slow
+  windows matching the job times. Under `LOOP.md` noise policy this is a
+  host-noise invalid run; the gate recorded `rejected` before its post-run
+  load check. No acceptance test was measured.
+- `2026-12-17-cand-a-telemetry-98a08da-r2` (`98a08da`, promotion) stopped at
+  `make check` as rejected when `TestConcurrentSchedulerHistograms` hit the
+  test race above. Fixed test-only in `691d917`.
+- `2026-12-17-cand-a-telemetry-691d917` (`691d917`, promotion, prereg sha256
+  `1ed28f568bc38b19f494e32e4f1555220146fa3821d17eac6e355c5064e6a973`)
+  accepted exit 0 on host load1 0.50. Preflight: 16 frozen files identical,
+  8 changed paths all within `submissions/xenofauna-caazzi/`. `make check`
+  exit 0, `build.sh` exit 0. Conformance PASS at seed 42 / bot seed 42 (200
+  players, p50/p95/p99 4/11/15 ms, input p95 52 ms, 100% visibility over
+  670,825 checks, odds PASS) and held-out seed 1337 / bot seed 20261217
+  (p50/p95/p99 4/12/16 ms, input p95 54 ms, 100% visibility over 559,918
+  checks, odds PASS).
+
+### Measurements
+
+- 1k hold PASS: p50/p95/p99 5/16/27 ms, input p95/p99 57/65 ms, missed 0.00%
+  and drops 0.00%, visibility 100.000% over 2,527,672 checks, moves 2,405,779,
+  uses 16,822, odds PASS, 0 violations.
+- Hold telemetry: 76 windows, slow 0, missed 0, CPU peak 0.44 cores
+  (baseline 0.42), tick p99 40 ms (baseline 50 ms), max tick 40 ms, start lag
+  p99 5 ms, backlog max 10,167 bytes, 0 resends/timeouts/drops/error
+  anomalies. Post-run load1 1.60 recorded as a warning only, matching the
+  baseline pattern (baseline post-run load1 1.74).
+- Percentile probes (GOMAXPROCS=2, 100 ticks, 10 allocation runs), p50/p95/p99
+  in ms; all sizes 0 allocs/tick:
+
+  | Bots | `XF_OBS=0` p50/p95/p99 | `XF_OBS=1` p50/p95/p99 |
+  |---:|---|---|
+  | 8k | 15.3 / 21.2 / 23.0 | 15.3 / 20.3 / 22.8 |
+  | 10.5k | 24.4 / 37.8 / 41.3 | 24.2 / 46.7 / 53.4 |
+  | 11k | 26.5 / 36.9 / 41.7 | 25.7 / 34.3 / 43.4 |
+  | 12k | 31.7 / 43.1 / 55.0 | 29.3 / 39.9 / 44.0 |
+
+  Guards passed: `pct.off.12000.p99_us` 54,975 <= 55,000 and
+  `pct.obs.12000.p99_us` 44,040 <= 55,000.
+- Paired A/B `BenchmarkObserverContention` (16 readers, 16 writers, 1
+  scheduler; 5 alternating pairs, benchtime 3 s, GOMAXPROCS=2): median paired
+  ratio candidate/base 0.131 (-86.9%), 5/5 pairs favoring, 0 B/op and 0
+  allocs/op. Prereg accept thresholds: ratio <= 0.5, favoring >= 4.
+- Artifacts: `bench-results/loop/2026-12-17-cand-a-telemetry-691d917/`
+  (`verdict.json`, `verdict.md`, logs, telemetry summary, hold artifacts).
+  The ledger records the baseline, both rejected histories, and the accepted
+  promotion run. Local evidence only, not an official score.

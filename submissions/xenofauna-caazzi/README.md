@@ -176,7 +176,14 @@ tail cap. On a local 1k hold it wrote 74,900 bytes over about 150 s at a 2 s
 heartbeat with contiguous sequence numbers and 0 detail records on healthy
 windows; `make check`, 200-bot conformance, 1k hold and the 8k/11k/12k
 percentile probe all passed, with paired 8k A/B ratio 0.991 (-0.9%, host
-noise) and 0 allocs/tick. Local results are evidence only, not a score.
+noise) and 0 allocs/tick. Candidate A (`a8cc9f1`, `98a08da`, test-only
+`691d917`) replaces the global telemetry `schedMu` with per-handle observer
+histograms and skips disabled-path clock reads. Its local promotion gate
+passed: paired `BenchmarkObserverContention` ratio 0.131 (-86.9%, 5/5 pairs),
+1k hold p50/p95/p99 5/16/27 ms with 0 missed ticks, 0 drops, 100% visibility
+and 0 telemetry anomalies, conformance at seed 42 and held-out seed 1337, and
+0 allocs/tick in 8k/10.5k/11k/12k probes with telemetry off and on. Local
+results are evidence only, not a score.
 
 The exact CI path was rehearsed in a clean `ubuntu:24.04` container:
 `install.sh` as root, `build.sh` as a normal user, `run.sh` with host

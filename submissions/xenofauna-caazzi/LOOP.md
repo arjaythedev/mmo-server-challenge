@@ -235,12 +235,17 @@ when the schedule or time budget is exhausted.
 
 ## 6. Current next candidates
 
-- **Candidate A (next)**: remove production telemetry hot-path global `schedMu`
-  and `time.Now()` overhead from `internal/obs/obs.go`, `internal/net/server.go`,
-  and `internal/net/rx.go`. Measure with contended and production-like
-  telemetry-on (`XF_OBS=1`) runs, since local benchmarks used `obs.New(false)`.
-  Keep the `TELEMETRY.md` schema and tests consistent.
-- **Candidate B**: reduce the far snapshot per-tick copy cost (`farCursors`
+- **Candidate A (promoted locally)**: `a8cc9f1` wired per-caller observer
+  handles, `98a08da` moved the tick-independent histograms to per-handle
+  mutexes and skipped disabled-path clock reads, and `691d917` stabilized the
+  concurrent histogram test. Promotion gate
+  `2026-12-17-cand-a-telemetry-691d917` accepted exit 0: paired
+  `BenchmarkObserverContention` ratio 0.131 (5/5 pairs), 1k hold p50/p95/p99
+  5/16/27 ms, 0 missed ticks, 0 drops, 100% visibility, 0 telemetry anomalies,
+  both conformance seeds PASS, and 0 allocs/tick at 8k/10.5k/11k/12k with
+  telemetry off and on. Evidence is in `PROGRESS.md`. Not pushed or officially
+  benchmarked.
+- **Candidate B (next)**: reduce the far snapshot per-tick copy cost (`farCursors`
   1.28 MB copy and 160,000-cell clears) if snapshot p99 remains expensive
   after Candidate A, keeping the `sendView` win and identical wire hash.
 
