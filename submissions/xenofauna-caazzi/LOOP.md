@@ -1,0 +1,286 @@
+# Xenofauna loop operating manual
+
+This is the operating manual for the local performance loop in
+`submissions/xenofauna-caazzi/`. It is development tooling only: build, run,
+CI, and the browser client do not use it. The challenge rules in
+`docs/CORE.md` and `AGENTS.md` still override this file.
+
+## 1. Purpose and two-layer model
+
+The loop exists to raise the official 5-minute hold before the 2026-12-26
+deadline. It has two layers:
+
+- **Local proxy (inner verifier)**: many runs per day on this host using
+  deterministic gates and paired A/B runs. Local results are evidence for
+  gates, never an official score.
+- **Official GitHub benchmark (scarce oracle)**: at most one request per day,
+  human-gated end to end. Each official run uses fresh AWS boxes and a random
+  seed, so it is a sample, not a repeatable measurement.
+
+Banked official state from `PROGRESS.md` (2026-12-17):
+
+- Best official score: **10,000 players** on `f407340` (run `49804678844`).
+- Latest official score: **9,500 players** on `e4db7ba` (run `50085104061`).
+  The 10,500 hold failed after a ~1 second schedule slip during post-jump
+  crowd bursts; the 1,000 step-down skipped 10,000.
+- Active target: recover margin above 10,500 players, then climb toward the
+  public top-5 bar (about 19,000 at the 2026-12-16 snapshot).
+
+Never describe a local gate or local hold as an official score. Only an
+`official_result` parsed from the workflow comment is a score.
+
+## 2. Files and tooling
+
+| Path | Role |
+|---|---|
+| `scripts/loop/gate.py` | Deterministic local gate runner and ledger writer |
+| `scripts/loop/telemetry.py` | Decode and summarize compact telemetry logs |
+| `scripts/loop/official.py` | Parse official result comments and record them |
+| `scripts/loop/headlock.py` | Read-only pre-benchmark SHA and CI readiness checks |
+| `scripts/loop/common.py` | Canonical JSON, SHA helpers, append-only ledger I/O |
+| `scripts/bench.sh` | Local server plus official bot benchmark harness |
+| `LOOP_LEDGER.jsonl` | Append-only JSONL ledger (sealed preregs, results, day state) |
+| `bench-results/loop/<id>/` | Raw logs and artifacts, gitignored |
+| `PROGRESS.md` | Human evidence log (measured numbers, commands, diagnosis) |
+
+### `scripts/loop/gate.py`
+
+```text
+python3 scripts/loop/gate.py --base <sha> --candidate <sha> --id <id> \
+    --profile {baseline,full,promotion} --prereg <file.json> [more flags]
+```
+
+Use the script's `--help` for the full flag list. Profiles:
+
+- `baseline`: record a baseline experiment and its measurements without an
+  accept/reject decision against a candidate.
+- `full`: run the full local gate set for a candidate against the base and
+  apply the preregistered accept and guard rules.
+- `promotion`: the full gate set plus held-out-seed conformance, used only for
+  a candidate proposed for an official run.
+
+Exit codes: `0` baseline recorded or candidate accepted, `1` candidate
+rejected, `2` invalid run (bad prereg, missing artifact, host noisy, broken
+setup). An invalid run is neither accepted nor rejected; fix the cause and
+rerun, or record the miss.
+
+### `scripts/loop/telemetry.py`
+
+```bash
+python3 scripts/loop/telemetry.py summary <paths> [--json OUT] [--pretty]
+```
+
+Each path may be a log file or a directory of `*.log` files. Output is a
+deterministic JSON summary with record counts, malformed lines, sequence gaps,
+window totals/maxima, phase percentiles, slow ticks, anomalies, anchors, and
+hotspot jump aggregates. Metric keys in a prereg can reference summary paths as
+`telemetry.<dotted.path>`.
+
+### `scripts/loop/official.py`
+
+```bash
+python3 scripts/loop/official.py parse --comment-file result-comment.md
+python3 scripts/loop/official.py record --experiment <id> \
+    --comment-file result-comment.md [--ledger PATH] [--json]
+```
+
+`parse` decodes the workflow result comment to JSON. `record` appends an
+`official_result` ledger event keyed by experiment id and compares the result
+with that experiment's sealed `official_prediction`. It never calls GitHub.
+
+### `scripts/loop/headlock.py`
+
+```bash
+python3 scripts/loop/headlock.py --worktree <path> --repo <owner/repo> \
+    --pr <N> [--remote fork] [--branch xenofauna] [--expected-sha <40-char sha>]
+```
+
+Read-only readiness check for the benchmark head lock in `AGENTS.md` section
+8. It uses local git plus anonymous public GitHub REST GET requests; it never
+runs `gh`, never sends a token, and never writes, pushes, labels, or comments.
+Exit codes: `0` ready, `1` at least one check failed, `2` blocked by an
+API/network error or pending merge state.
+
+### `scripts/bench.sh`
+
+The extended flags are `--bot-seed S` (pin the bot seed for comparisons),
+`--heartbeat INTERVAL` (override the default heartbeat, or `off`), and
+`--skip-build` (reuse `bin/xenofauna` instead of rebuilding). Existing flags
+`--count`, `--secs`, `--threads`, `--port`, `--metrics`, `--seed`, and
+`--no-telemetry` still apply. `gate.py` uses this harness for the conformance
+and hold evidence.
+
+### Automation model
+
+Use native OpenCode automations, subagents, and git worktrees. No external
+orchestrator is adopted: research found no proven general loop tool. Borrow
+only the proven patterns: explicit terminal states, a breaker (stop after
+repeated rejects or invalid runs), and sealed predictions. The loop never
+holds credentials and never pushes, edits the PR, or labels anything itself.
+
+## 3. Preregistration and acceptance
+
+Write the prereg JSON before measuring. `gate.py` seals its canonical JSON
+SHA-256 in the ledger; changing the prereg after measurement invalidates the
+experiment. Thresholds are locked before measurement.
+
+Compact example:
+
+```json
+{
+  "id": "2026-12-18-telemetry-hotpath",
+  "hypothesis": "Remove global schedMu and time.Now from hot-path observers to cut burst CPU and tick p99 with identical wire output.",
+  "base_sha": "e4db7ba",
+  "candidate_sha": null,
+  "benchmarks": [
+    {"label": "pct-off", "regex": "^pct-off-", "env": {"GOMAXPROCS": "2", "XF_OBS": "0"}},
+    {"label": "pct-obs", "regex": "^pct-obs-", "env": {"GOMAXPROCS": "2", "XF_OBS": "1"}},
+    {"label": "ab-tick8k", "regex": "^ab-tick8k-", "env": {"GOMAXPROCS": "2"}}
+  ],
+  "accept": [
+    {"metric": "ab.tick8k.ratio", "op": "<=", "value": 0.97},
+    {"metric": "ab.tick8k.favoring_pairs", "op": ">=", "value": 4},
+    {"metric": "pct.obs.12000.allocs_per_tick", "op": "==", "value": 0}
+  ],
+  "guards": [
+    {"metric": "pct.off.12000.p99_us", "op": "<=", "value": 55000}
+  ],
+  "official_prediction": {
+    "expected_hold": 10000,
+    "ramp_best": 11000
+  },
+  "notes": "Structural invariant: wire hash and frame bytes identical; no frozen-path diff."
+}
+```
+
+Schema fields: `id`, `hypothesis`, optional `base_sha` and `candidate_sha`,
+`benchmarks` (each `label`, `regex`, `env`), `accept`, `guards`,
+`official_prediction`, and `notes`. Metric keys include
+`pct.off.12000.p99_us`, `pct.obs.12000.p99_us`,
+`pct.obs.12000.allocs_per_tick`, `ab.tick8k.ratio`,
+`ab.tick8k.favoring_pairs`, and `telemetry.<dotted summary path>`. Guard
+thresholds are prereg-locked ceilings derived from the baseline (default
+no more than 2% regression, ratio <= 1.02).
+
+Default performance rule: paired A/B at 5 pairs, target at least 3% median
+improvement (ratio <= 0.97) with at least 4 of 5 pairs favoring the candidate,
+or a documented structural invariant. Guards allow no more than 2% regression
+(ratio <= 1.02). Hard invariants are never traded against a speed result.
+
+Hard gates from the active plan and `AGENTS.md`:
+
+1. Frozen paths unchanged: `CONTRACT.md`, `internal/proto`, `internal/sim`,
+   `data/core.json`, `web/proto.js`, `web/proto.test.js`, plus the wire/visibility
+   guard tests (`TestVisibilityExactScenario`, `TestStateChunksExactBytesAndOrder`).
+   Only `submissions/xenofauna-caazzi/` changes in the PR.
+2. `make check` exits 0, and `build.sh` succeeds.
+3. 200-bot, 120 s conformance: 0 violations, 100% visibility, odds PASS.
+   Promotion adds a held-out bot seed.
+4. Quiet-host 1,000-bot, 120 s hold with telemetry: 20+ Hz, 0 missed ticks,
+   0 drops, no resend/timeout/queue errors.
+5. Percentile probe at 8k, 10.5k, 11k, and 12k with production telemetry off
+   and on (`XF_OBS=0` and `XF_OBS=1`), requiring 0 allocs/tick.
+6. Paired A/B against the base with identical wire hash and frame bytes.
+7. Noise policy: one measurement lock per experiment; preflight load threshold
+   0.5; host-noisy runs are marked invalid (exit 2), not rejected.
+
+## 4. Ledger, state, and terminal states
+
+`LOOP_LEDGER.jsonl` is append-only JSONL, written under an exclusive flock with
+canonical JSON. Event types: `baseline`, `experiment`, `official_result`, and
+`day_state`. Experiment records carry the sealed prereg SHA. Raw logs live
+under the gitignored `bench-results/loop/<id>/`; the ledger points at them.
+`PROGRESS.md` remains the human evidence log with commands and measured
+numbers.
+
+Experiment statuses: `accepted`, `rejected`, `invalid`. Day states:
+`promoted`, `no-op`, `blocked`, `stalled`, `exhausted`. Errors and exhausted
+budgets are never success. Record misses and recalibrate one proxy assumption
+at a time.
+
+## 5. Daily workflow and budgets
+
+1. **Orient**: read the latest official result, `PROGRESS.md`, and the ledger.
+2. **Choose one bottleneck** backed by measured evidence. Do not bundle
+   unrelated slices.
+3. **Preregister**: write the prereg JSON and lock thresholds before measuring.
+4. **Isolate**: create a candidate worktree; use a maker/checker split. The
+   checker reviews the diff and gate evidence and never replaces the
+   deterministic `gate.py` verifier.
+5. **Measure**: serialize all performance runs (no concurrent heavy jobs).
+   Budget 2 to 3 candidate experiments per day. Keep each diff small.
+6. **Promote**: only a candidate that passes every hard gate and its prereg is
+   eligible for an official run. Skip the official request if there is no
+   measured margin.
+
+Official run sequence (human approval required at each gate):
+
+1. Get explicit user approval for push, PR edit, and benchmark request.
+2. Push with approval; freeze the branch.
+3. Wait for CI to be green on the exact 40-char SHA.
+4. Run `headlock.py --expected-sha <sha>` and require exit 0.
+5. Append the sealed prediction keyed to that SHA in the ledger.
+6. A human posts the benchmark request comment naming the 7-char SHA.
+7. Keep the branch frozen until the official run completes.
+8. Download the result comment, run `official.py record --experiment <id>`,
+   and update `PROGRESS.md`, `README.md`, and the PR body with measured numbers.
+9. Compare the prediction with the actual result and recalibrate one proxy
+   assumption at a time.
+
+The loop never automates push, label, PR comments, or credentials.
+
+Calendar: deadline 2026-12-26. No risky architecture rewrite after Dec 23.
+Reserve Dec 24 and 25 for stability, documentation, and browser smoke. Stop
+when the schedule or time budget is exhausted.
+
+## 6. Current next candidates
+
+- **Candidate A (next)**: remove production telemetry hot-path global `schedMu`
+  and `time.Now()` overhead from `internal/obs/obs.go`, `internal/net/server.go`,
+  and `internal/net/rx.go`. Measure with contended and production-like
+  telemetry-on (`XF_OBS=1`) runs, since local benchmarks used `obs.New(false)`.
+  Keep the `TELEMETRY.md` schema and tests consistent.
+- **Candidate B**: reduce the far snapshot per-tick copy cost (`farCursors`
+  1.28 MB copy and 160,000-cell clears) if snapshot p99 remains expensive
+  after Candidate A, keeping the `sendView` win and identical wire hash.
+
+No server, wire, or frozen-core change without a measured reason. AOI policy
+(150/155/50, far every 4 ticks), tick rate, STATE rate, and core behavior are
+fixed.
+
+## 7. Quickstart
+
+Run from `submissions/xenofauna-caazzi/` unless noted.
+
+```bash
+# Baseline gate (--base and --candidate are worktree paths at the same clean SHA)
+python3 scripts/loop/gate.py \
+    --base /path/to/base/submissions/xenofauna-caazzi \
+    --candidate /path/to/candidate/submissions/xenofauna-caazzi \
+    --id 2026-12-18-baseline --profile baseline
+
+# Full gate against a candidate
+python3 scripts/loop/gate.py \
+    --base /path/to/base/submissions/xenofauna-caazzi \
+    --candidate /path/to/candidate/submissions/xenofauna-caazzi \
+    --id 2026-12-18-telemetry-hotpath --profile full --prereg prereg.json
+
+# Telemetry summary
+python3 scripts/loop/telemetry.py summary bench-results/loop/<id>/hold/server.log \
+    --json bench-results/loop/<id>/summary.json --pretty
+
+# Read-only head lock
+python3 scripts/loop/headlock.py \
+    --worktree /home/cazzi/code/caazzi/arjay-challenges/worktrees/xf-v2 \
+    --repo arjaythedev/mmo-server-challenge --pr 12 --remote fork \
+    --branch xenofauna --expected-sha <40-char-sha>
+
+# Official comment parse and record
+python3 scripts/loop/official.py parse --comment-file result-comment.md
+python3 scripts/loop/official.py record --experiment <id> \
+    --comment-file result-comment.md --json
+
+# Loop tool unit tests and Python gate (uv, ruff, ty, pytest)
+python3 -m unittest discover -s scripts/loop/tests -v
+make -C scripts/loop check
+```

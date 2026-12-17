@@ -5,6 +5,7 @@
 #   ./scripts/bench.sh
 #   ./scripts/bench.sh --count 200 --secs 120 --threads 2 --port 7620
 #   ./scripts/bench.sh --count 20 --secs 20 --no-telemetry
+#   ./scripts/bench.sh --count 1000 --bot-seed 42 --heartbeat 2s --skip-build
 #
 # The bot lives in the challenge checkout, not in this submission:
 #   cd ../../.. && cargo build --release -p tide-bot
@@ -25,13 +26,16 @@ THREADS=2
 PORT=7620
 METRICS="127.0.0.1:6060"
 SEED=42
+BOT_SEED=""
 TELEMETRY=1
-HEARTBEAT="5s"
+HEARTBEAT="${HEARTBEAT:-5s}"
+SKIP_BUILD="${SKIP_BUILD:-0}"
 
 usage() {
   cat <<'EOF'
 usage: ./scripts/bench.sh [--count N] [--secs S] [--threads T] [--port P]
-                          [--metrics ADDR] [--seed S] [--no-telemetry]
+                          [--metrics ADDR] [--seed S] [--bot-seed S]
+                          [--heartbeat D] [--skip-build] [--no-telemetry]
 
   --count N       players (default 200)
   --secs S        judged seconds (default 120)
@@ -39,6 +43,9 @@ usage: ./scripts/bench.sh [--count N] [--secs S] [--threads T] [--port P]
   --port P        first UDP port (default 7620)
   --metrics ADDR  metrics listener address (default 127.0.0.1:6060)
   --seed S        server/hotspot seed (default 42)
+  --bot-seed S    fixed bot choices (default: unset, bot decides)
+  --heartbeat D   telemetry heartbeat interval (default 5s, or HEARTBEAT env)
+  --skip-build    reuse existing bin/xenofauna instead of running build.sh
   --no-telemetry  no HTTP listener, no heartbeat, no metrics files
 EOF
 }
@@ -51,6 +58,9 @@ while [ "$#" -gt 0 ]; do
     --port)        PORT="${2:?--port needs a value}"; shift 2 ;;
     --metrics)     METRICS="${2:?--metrics needs a value}"; shift 2 ;;
     --seed)        SEED="${2:?--seed needs a value}"; shift 2 ;;
+    --bot-seed)    BOT_SEED="${2:?--bot-seed needs a value}"; shift 2 ;;
+    --heartbeat)   HEARTBEAT="${2:?--heartbeat needs a value}"; shift 2 ;;
+    --skip-build)  SKIP_BUILD=1; shift ;;
     --no-telemetry) TELEMETRY=0; shift ;;
     -h|--help)     usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -64,7 +74,14 @@ if [ ! -x "$BOT" ]; then
 fi
 
 cd "$ENTRY"
-./build.sh
+if [ "$SKIP_BUILD" = "1" ]; then
+  if [ ! -x ./bin/xenofauna ]; then
+    echo "SKIP_BUILD=1 but ./bin/xenofauna is missing; run ./build.sh first" >&2
+    exit 1
+  fi
+else
+  ./build.sh
+fi
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 sha="$(git -C "$ENTRY" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -94,6 +111,15 @@ else
   metrics_json="null"
   heartbeat_json="null"
 fi
+if [ -n "$BOT_SEED" ]; then
+  if ! [[ "$BOT_SEED" =~ ^[0-9]+$ ]]; then
+    echo "--bot-seed must be a non-negative integer, got $BOT_SEED" >&2
+    exit 2
+  fi
+  bot_seed_json="$BOT_SEED"
+else
+  bot_seed_json="null"
+fi
 
 cat >"$run/manifest.json" <<EOF
 {
@@ -101,6 +127,7 @@ cat >"$run/manifest.json" <<EOF
   "git_sha": "$sha",
   "go_version": "$(json_escape "$go_version")",
   "seed": $SEED,
+  "bot_seed": $bot_seed_json,
   "count": $COUNT,
   "secs": $SECS,
   "threads": $THREADS,
@@ -181,10 +208,16 @@ if [ "$TELEMETRY" -eq 1 ]; then
   fi
 fi
 
+bot_args=(
+  --port "$PORT" --seed "$SEED" --transport udp
+  --mode check --count "$COUNT" --secs "$SECS" --threads "$THREADS"
+)
+if [ -n "$BOT_SEED" ]; then
+  bot_args+=(--bot-seed "$BOT_SEED")
+fi
+
 set +e
-"$BOT" --port "$PORT" --seed "$SEED" --transport udp \
-  --mode check --count "$COUNT" --secs "$SECS" --threads "$THREADS" \
-  2>&1 | tee "$run/bot.txt"
+"$BOT" "${bot_args[@]}" 2>&1 | tee "$run/bot.txt"
 status=${PIPESTATUS[0]}
 set -e
 

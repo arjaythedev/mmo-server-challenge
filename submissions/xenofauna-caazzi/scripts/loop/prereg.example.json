@@ -1,0 +1,56 @@
+{
+  "id": "cand-a-telemetry-lock-free",
+  "hypothesis": "Removing the global obs mutex and per-batch time.Now from hot paths cuts production tick p99 at 12k players without regressing the obs-off path.",
+  "base_sha": "e4db7ba0390d0d500765f7d774669d709628337b",
+  "candidate_sha": "<40-char candidate HEAD SHA>",
+  "benchmarks": [
+    {
+      "label": "tick8k_off",
+      "regex": "^BenchmarkTick/8k$",
+      "env": {
+        "XF_OBS": "0"
+      }
+    },
+    {
+      "label": "tick8k_obs",
+      "regex": "^BenchmarkTick/8k$",
+      "env": {
+        "XF_OBS": "1"
+      }
+    }
+  ],
+  "accept": [
+    {
+      "metric": "pct.obs.12000.p99_us",
+      "op": "<=",
+      "value": 45000
+    },
+    {
+      "metric": "ab.tick8k_off.ratio",
+      "op": "<=",
+      "value": 0.97
+    },
+    {
+      "metric": "ab.tick8k_off.favoring_pairs",
+      "op": ">=",
+      "value": 4
+    }
+  ],
+  "guards": [
+    {
+      "metric": "pct.off.8000.p99_us",
+      "op": "<=",
+      "value": 100000
+    },
+    {
+      "metric": "ab.tick8k_obs.ratio",
+      "op": "<=",
+      "value": 1.02
+    }
+  ],
+  "official_prediction": {
+    "official_score": 10500,
+    "hold_10500": "pass"
+  },
+  "notes": "Replace placeholder SHAs and thresholds before the run; thresholds are frozen once the gate starts."
+}

@@ -183,6 +183,15 @@ The exact CI path was rehearsed in a clean `ubuntu:24.04` container:
 networking, then the official 200-bot check. PASS, jitter p95 5 / p99 8 ms,
 0 of 481,052 movement errors, 100% visibility of 639,720 checks.
 
+### Loop tooling
+
+`LOOP.md` is the operating manual for the local performance loop.
+`scripts/loop/` holds its local-only developer tools: `gate.py` (gates and
+ledger), `telemetry.py` (log summaries), `official.py` (result comment parse
+and record), and `headlock.py` (read-only pre-benchmark checks). They are not
+used by `build.sh`, `run.sh`, or CI. The ledger is `LOOP_LEDGER.jsonl`; raw
+logs and artifacts go under the gitignored `bench-results/loop/`.
+
 ## Layout
 
 | Path | Purpose |
