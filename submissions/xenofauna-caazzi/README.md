@@ -131,9 +131,10 @@ protocol or the disabled path.
 
 - `XF_METRICS=127.0.0.1:6060` serves Prometheus text at `/metrics` and Go
   profiles at `/debug/pprof/`.
-- `XF_HEARTBEAT=10s` is the default one-line JSON heartbeat; set `off` to
-  disable it. `SIGUSR1` writes one JSON snapshot with phase percentiles and
-  counters.
+- `XF_HEARTBEAT=10s` is the default compact, one-line JSON-array heartbeat;
+  set `off` to disable it. `TELEMETRY.md` documents the schema, budgets and
+  hotspot jump records (`j` and `J`). `SIGUSR1` writes one JSON snapshot with
+  phase percentiles and counters.
 - `make bench` runs the official bot and archives
   `bench-results/<UTC>_<sha>/` with a manifest, bot output, metrics and logs.
   `scripts/bench-diff.sh` compares two runs. The browser exposes
@@ -167,7 +168,15 @@ passed at p95 25 / p99 97 ms, 100% visibility and 29,225 bytes/player/s. The
 hotspot jump, with heartbeat allocation spikes, CPU at 5.7 to 6.2 cores and
 1.7 to 2.4 MB reliable backlog. The local slices in `5be194a`, `92e8fb3` and
 `6bb44e7` reduce far-snapshot work and eliminate recurring reliable and
-scheduler allocations; details and A/B numbers are in `PROGRESS.md`.
+scheduler allocations; details and A/B numbers are in `PROGRESS.md`. The
+compact telemetry slice adds per-tick slow-ring diagnostics, explicit hotspot
+jump markers and 1/2/3 s jump reports, network read/send timings, reliable
+arena and scheduler counters, and bounded log output under the official 2 MB
+tail cap. On a local 1k hold it wrote 74,900 bytes over about 150 s at a 2 s
+heartbeat with contiguous sequence numbers and 0 detail records on healthy
+windows; `make check`, 200-bot conformance, 1k hold and the 8k/11k/12k
+percentile probe all passed, with paired 8k A/B ratio 0.991 (-0.9%, host
+noise) and 0 allocs/tick. Local results are evidence only, not a score.
 
 The exact CI path was rehearsed in a clean `ubuntu:24.04` container:
 `install.sh` as root, `build.sh` as a normal user, `run.sh` with host
@@ -186,6 +195,7 @@ networking, then the official 200-bot check. PASS, jitter p95 5 / p99 8 ms,
 | `web/` | browser client |
 | `data/core.json` | copied core numbers and USE odds |
 | `CONTRACT.md` | frozen wire contract |
+| `TELEMETRY.md` | compact heartbeat schema and budgets |
 | `OWNERS.md` | file ownership for parallel work |
 | `PROGRESS.md` | daily evidence log |
 

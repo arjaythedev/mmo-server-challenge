@@ -1503,3 +1503,58 @@ allocations: `splitReliableFrames` 10.75 MB / 410,974 objects,
   `submissions/xenofauna-caazzi/`. `CONTRACT.md`, `internal/proto`,
   `internal/sim`, `data/core.json`, `web/proto.js` and `web/proto.test.js`
   have no diff.
+
+## 2026-12-17: Compact benchmark telemetry and hotspot diagnostics
+
+### What changed
+
+- `TELEMETRY.md` and `internal/obs/telemetry.go` define schema version 1:
+  compact one-line JSON arrays (`m`, `w`, `d`, `s`, `a`, `j`, `J`) written
+  from the observer goroutine, with no external service or collector.
+- New window fields cover send syscall/batch and read syscall/process timing,
+  HOTSPOT/INFO/LEAVE frame and byte deltas, reliable payload bytes, scheduler
+  passes and due sessions, reliable arena compactions and retained bytes, Go
+  scheduler latency percentiles, GC versus user CPU cores and kernel UDP
+  counters.
+- Each window drains a fixed top-5 slow-tick ring with tick, `tick % 1200`,
+  interval, total, missed ticks, players, backlog, oldest age, queue high
+  water and the eight phase durations. `d` emits 21 sparse histograms only for
+  abnormal windows; normal timer jitter in `late` does not trigger it, and
+  `oldest_ms` uses the 250 ms resend threshold.
+- `MarkHotspotJump` emits `j` promptly through a non-blocking wakeup, and the
+  observer emits one `J` report with independent 1 s, 2 s and 3 s bucket bodies
+  without changing regular window deltas.
+- Soft budget 1 MiB throttles regular `w` records to every third interval;
+  hard budget 1.5 MiB stops writes while leaving over 400 KB below the
+  official 2,000,000-byte stage tail cap. Sequence numbers expose truncation
+  gaps and a cumulative `a` anchor is written every 60 s.
+
+### Local gate on the final tree
+
+- `make check`: PASS (gofmt, build, vet, unit tests, race tests, 12/12 JS
+  tests).
+- 200-bot, 120 s conformance: PASS all 24 checks, 200/200 players, tick
+  jitter p50 5 / p95 11 / p99 15 ms, input p95 53 ms, visibility 100%
+  (380,901 checks), 0 missed ticks, 0 drops, 0 protocol violations; USE odds
+  PASS.
+- 1,000-bot, 120 s hold with `XF_HEARTBEAT=2s`: bot PASS, score 1000, p50 5 /
+  p95 14 / p99 25 ms, input p95 57 / p99 65 ms, visibility 100% (2,012,480
+  checks), 0 missed ticks, 0 drops, 4,332 bytes/player/s tie-break, odds PASS.
+  Server log: 74,900 bytes over about 150 s, 493 JSON lines with contiguous
+  sequence numbers (`m` 1, `w` 81, `s` 405, `a` 2, `j` 2, `J` 2, `d` 0), all
+  `w` records 106 elements, all `J` bucket bodies 103 elements. The previous
+  official 11k stage log was about 300 KB with 91 JSON objects of about 3.2 KB
+  per 10 s window.
+- Tick percentiles (`GOMAXPROCS=2`, 100 ticks, 10 allocation runs): 8k w2 p50
+  15.6 / p95 19.7 / p99 21.3 ms; 11k w2 25.4 / 31.5 / 38.0 ms; 12k w2 30.4 /
+  36.7 / 41.3 ms; 0 allocs/tick at all three sizes.
+- Paired 8k tick A/B against `b1a424a` (3 pairs, 2 s benchtime, GOMAXPROCS=2):
+  base median 16.21 ms/tick, candidate 16.23 ms/tick, paired median ratio
+  0.991 (-0.9%, within host noise), 0 allocs/op.
+- Wire/visibility guards: `TestVisibilityExactScenario` and
+  `TestStateChunksExactBytesAndOrder` PASS; `TestTickPathZeroAllocations`
+  passes.
+- Frozen-path audit: changes are confined to
+  `submissions/xenofauna-caazzi/`; `CONTRACT.md`, `internal/proto`,
+  `internal/sim`, `data/core.json`, `web/proto.js` and `web/proto.test.js`
+  have no diff. Local evidence only; official AWS benchmark is pending.
