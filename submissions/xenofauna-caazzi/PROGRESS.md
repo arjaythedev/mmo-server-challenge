@@ -1622,3 +1622,41 @@ allocations: `splitReliableFrames` 10.75 MB / 410,974 objects,
   gates (`make check`, 200-bot conformance, quiet-host 1k hold,
   `TestTickPathZeroAllocations`, `TestVisibilityExactScenario`, frozen-path
   audit). No push, PR edit, or benchmark request without user approval.
+
+## 2026-12-17: Loop harness implemented and baseline gate
+
+### What changed
+
+- Added `LOOP.md`, `scripts/loop/` (`common.py`, `gate.py`, `telemetry.py`,
+  `official.py`, `headlock.py`, `prereg.example.json`, unit tests), and the
+  Python baseline (`pyproject.toml`, `uv.lock`, `Makefile`, `ruff`, `ty`,
+  `pytest`).
+- Extended `scripts/bench.sh` with backward-compatible `--bot-seed`,
+  `--heartbeat`, and `--skip-build` flags plus `bot_seed` in `manifest.json`.
+- Added `XF_OBS=1` to the crowd/tick-percentile tests so local probes can run
+  with the production telemetry recorder enabled; behavior is unchanged when
+  unset.
+- Ledger records live in `LOOP_LEDGER.jsonl`; raw logs stay under gitignored
+  `bench-results/loop/<id>/`.
+
+### Verification
+
+- `make -C scripts/loop check`: ruff, ruff format check, ty, and pytest all
+  passed (86 tests).
+- `make check` in the submission passed after rerunning one host-contention
+  flake in `TestSchedulerTickOrderUnderConcurrentCommit` (passed 10/10 in
+  isolation).
+- Baseline gate `2026-12-17-baseline-26f21ad` on clean head `26f21ad` passed
+  with exit 0: host load1 0.48 at start, 2 vCPU; frozen audit 16 files
+  identical; make check, build, 200-bot conformance (seed 42, bot seed 42) and
+  1k hold passed. Hold bot: 1000 players PASS, tick p50/p95/p99 5/17/27 ms,
+  0 missed, 0 drops, visibility 100%, odds PASS. Telemetry: 76 windows, slow 0,
+  missed 0, CPU peak 0.42 cores, tick p99 50 ms, no resend/timeout/drop/error
+  anomalies.
+- Percentile p99 in microseconds (off / obs), all sizes 0 allocs/tick:
+  8k 22160 / 22452; 10.5k 34540 / 32236; 11k 36652 / 35581;
+  12k 40879 / 43588. The engine-only probe does not model network
+  reader/writer `schedMu` contention, so Candidate A also needs a
+  production-like local harness with `obs.New(true)`.
+- Artifacts: `bench-results/loop/2026-12-17-baseline-26f21ad/verdict.json`
+  and `verdict.md` (local evidence only, not an official score).
