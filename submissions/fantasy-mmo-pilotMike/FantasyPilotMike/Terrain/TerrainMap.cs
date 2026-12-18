@@ -17,18 +17,49 @@ public sealed class TerrainMap
     public const byte OpenFreeMask = 0x0F;
     public const int DensityCell0 = 160;
     public const int DensityCell1 = 240;
+    public const int SpawnRejectUnits = 525;
+
+    private const int SpawnRejectCellGap = SpawnRejectUnits / CellUnits;
+    private const int SpawnRejectCellGapSquared = SpawnRejectCellGap * SpawnRejectCellGap;
+    private const int SpawnRejectRowReach = SpawnRejectCellGap + 1;
+    private static readonly int[] RejectRowOffsets;
+    private static readonly int[] RejectColumnReaches;
 
     private readonly byte[] _cells;
+    private readonly uint[] _legalSpawnMask;
+
+    static TerrainMap()
+    {
+        var rows = new List<int>(2 * SpawnRejectRowReach + 1);
+        var reaches = new List<int>(2 * SpawnRejectRowReach + 1);
+        for (var dr = -SpawnRejectRowReach; dr <= SpawnRejectRowReach; dr++)
+        {
+            var gy = Math.Max(0, Math.Abs(dr) - 1);
+            var remaining = SpawnRejectCellGapSquared - gy * gy;
+            if (remaining < 0)
+                continue;
+            var gxMax = (int)Math.Sqrt(remaining);
+            rows.Add(dr);
+            reaches.Add(gxMax + 1);
+        }
+
+        RejectRowOffsets = rows.ToArray();
+        RejectColumnReaches = reaches.ToArray();
+    }
 
     private TerrainMap(byte[] cells, byte freeMask, byte hotspotMask)
     {
         _cells = cells;
         FreeMask = freeMask;
         HotspotMask = hotspotMask;
+        _legalSpawnMask = new uint[(CellCount + 31) >> 5];
+        LegalSpawnCellCount = BuildLegalSpawnMask();
     }
 
     public byte FreeMask { get; }
     public byte HotspotMask { get; }
+    public int LegalSpawnCellCount { get; }
+    public bool HasLegalSpawn => LegalSpawnCellCount > 0;
 
     public byte CellAt(int index) => _cells[index];
 
@@ -48,6 +79,70 @@ public sealed class TerrainMap
 
     public bool AllowsHotspotCell(int column, int row) =>
         (_cells[row * GridSize + column] & HotspotMask) != 0;
+
+    public bool AllowsSpawn(float x, float y) => AllowsSpawnCell(ColumnF32(x), RowF32(y));
+
+    public bool AllowsSpawnCell(int column, int row)
+    {
+        if ((uint)column >= GridSize || (uint)row >= GridSize)
+            return false;
+        var index = row * GridSize + column;
+        return (_legalSpawnMask[index >> 5] & (1u << (index & 31))) != 0;
+    }
+
+    private int BuildLegalSpawnMask()
+    {
+        const int stride = GridSize + 1;
+        var prefix = new int[GridSize * stride];
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            var pref = r * stride;
+            var count = 0;
+            for (var c = 0; c < GridSize; c++)
+            {
+                if ((_cells[row + c] & HotspotMask) != 0)
+                    count++;
+                prefix[pref + c + 1] = count;
+            }
+        }
+
+        var legalCount = 0;
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            for (var c = 0; c < GridSize; c++)
+            {
+                var index = row + c;
+                if ((_cells[index] & 1) == 0)
+                    continue;
+                if (IsWithinSpawnReject(c, r, prefix, stride))
+                    continue;
+                _legalSpawnMask[index >> 5] |= 1u << (index & 31);
+                legalCount++;
+            }
+        }
+
+        return legalCount;
+    }
+
+    private static bool IsWithinSpawnReject(int column, int row, int[] prefix, int stride)
+    {
+        for (var k = 0; k < RejectRowOffsets.Length; k++)
+        {
+            var otherRow = row + RejectRowOffsets[k];
+            if ((uint)otherRow >= GridSize)
+                continue;
+            var reach = RejectColumnReaches[k];
+            var lo = Math.Max(0, column - reach);
+            var hi = Math.Min(GridSize - 1, column + reach);
+            var pref = otherRow * stride;
+            if (prefix[pref + hi + 1] - prefix[pref + lo] > 0)
+                return true;
+        }
+
+        return false;
+    }
 
     public static int ColumnF32(float x) => ClampCell((int)MathF.Floor(x / CellUnits));
 

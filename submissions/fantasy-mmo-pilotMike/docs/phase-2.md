@@ -131,7 +131,8 @@ The 2026-12-14 step-500 ramp cleared 3500 with the frame on the wire. 4000 faile
 - [x] ADR-016: layered valley (`free 7` / `hotspot 4`), layer-0 town spawn floor 1,468 cells, layer-2 hotspot field 2,315 cells >525 units from layer 0, locked layer-3 crag + layer-1 trailhead
 - [x] Docs updated: `Plan.md`, `docs/terrain-world-plan.md`, `ChristmasGame/docs/terrain-plan.md`, `ChristmasGame/docs/terrain-picture.md`, `ChristmasGame/content.md`, `ChristmasGame/Plan.md`, `ChristmasGame/GameIdeas.md`, `docs/client.md`, `docs/game-layer-constraints.md`, `docs/world-tick-flow.md`, `AGENTS.md`, `PerformancePlan.md`
 - [x] ADR-016 Phase 1 (2026-12-18): `TerrainMap.CreateLayeredValley()` + `TerrainLayeredValleyTests` (F-SpawnFloor) green; validator empty, 1,468 spawn / 2,315 hotspot / 6,352 basin cells, minimum gap 525.5949, trailhead `(183, 239)`. Scoring `terrain.txt`, `DrawUniformSpawn`, boss, wire, and `web/` unchanged
-- [ ] Remaining run after the locked score is protected: spawn reject → candidate/biome/preview → chase sample and local ramp → boss anchors → client presents
+- [x] ADR-016 Phase 2 (2026-12-18): `TerrainMap` precomputes the legal-spawn mask (`AllowsSpawn`/`AllowsSpawnCell`, 1,468 legal cells on the layered valley, 525-unit cell-square reject) and `DrawUniformSpawn` uses it when non-empty, falling back to the layer-0 rule when empty (current scoring valley and `CreateDensity()`). `TerrainSpawnRejectTests` (F-SpawnReject) green. Scoring `terrain.txt`, `CreateValley()`, Q6/Q7, candidate artifacts, boss, wire, and `web/` unchanged
+- [ ] Remaining run after the locked score is protected: candidate/biome/preview → chase sample and local ramp → boss anchors → client presents
 
 ## Not in this phase
 

@@ -518,13 +518,15 @@ public sealed class World
     private void DrawUniformSpawn(int slot)
     {
         var size = (float)ProtocolConstants.WorldSize;
+        var useLegalSpawn = _terrain is not null && _terrain.HasLegalSpawn;
         for (var attempt = 0; attempt < 100_000; attempt++)
         {
             var u = _spawnRng.NextF64();
             var v = _spawnRng.NextF64();
             var x = Math.Clamp((float)(u * size), 0f, size);
             var y = Math.Clamp((float)(v * size), 0f, size);
-            if (_terrain is null || _terrain.Allows(x, y, 0))
+            if (_terrain is null
+                || (useLegalSpawn ? _terrain.AllowsSpawn(x, y) : _terrain.Allows(x, y, 0)))
             {
                 Soa.X[slot] = x;
                 Soa.Y[slot] = y;
@@ -532,7 +534,10 @@ public sealed class World
             }
         }
 
-        throw new InvalidOperationException("No layer-0 cell accepted a spawn draw.");
+        throw new InvalidOperationException(
+            useLegalSpawn
+                ? "No legal-spawn cell accepted a spawn draw."
+                : "No layer-0 cell accepted a spawn draw.");
     }
 
     private bool CellAllows(int slot, byte layer)
