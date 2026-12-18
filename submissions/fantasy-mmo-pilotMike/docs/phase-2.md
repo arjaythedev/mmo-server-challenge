@@ -4,7 +4,7 @@
 
 This is the server task list. The decision is ADR-011 in [`../Plan.md`](../Plan.md). If this file and the plan disagree, the plan wins. The game catalog is [`../ChristmasGame/content.md`](../ChristmasGame/content.md). The canvas lane is [client.md](client.md). Neither of those starts boss bytes. The 2026-12-13 Kagi reply is a reference only; [kagi-search-brief.md](kagi-search-brief.md) is the prompt that produced it, not a spec.
 
-**Gate:** per-observer packed-byte and visible-set histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. The boss demo must not drop the local score of 3500. The 2026-12-13 laptop cliff met this gate. Boss bytes still wait on the Dec 17 ADR.
+**Gate:** per-observer packed-byte and visible-set histograms exist, and the M6.5 send cliff has been read, before any boss bytes are packed. The boss demo must not drop the local score of 3500. The 2026-12-13 laptop cliff met the histogram half of this gate. ADR-013 (2026-12-14) is the flag bits, the opcode table, and the 11-byte boss frame. A cold start at 3000 on 2026-12-14 scored 0. The follow-up the same day, `--start 2500 --step 500 --max 4000`, scored **3500**. The aimed cast and the canvas HUD may start. No send-path edit in that slice.
 
 ## Accepted
 
@@ -14,7 +14,7 @@ This is the server task list. The decision is ADR-011 in [`../Plan.md`](../Plan.
 | P2-2 | One boss entity. Its position **is** the hotspot. A new identity on each 1,200-tick jump. No other NPCs until a score is locked. |
 | P2-3 | Fiction order, in [`../ChristmasGame/GameIdeas.md`](../ChristmasGame/GameIdeas.md): Goblin King, Arakokra, Medusa, one interim, Santa/Krampus as a phase of the last period, not a second entity. |
 | P2-4 | Engagement range is **150** (enter radius). Kept-visible out to 155 does not grant a hit. Aimed casts are a direction; the server checks range. At most one cast per 10 ticks (0.5 s). No melee ring. |
-| P2-5 | Eight `flags` bits are free for the client. Bots discard them. The bit layout is a Dec 17 ADR, not code before that. |
+| P2-5 | Eight `flags` bits are free for the client. Bots discard them. Bit 0 is `Engaged` on `TICK_END` inside 150. `STATE` flags stay 0. ADR-013. |
 | P2-6 | Extension ceiling: ≤1 KB/tick extra on the **worst** observer, and only after the histograms. Steady state is a ~20-byte boss frame for observers within 150, plus rare personal events. Not 1 KB every tick. |
 | P2-7 | Per-tick boss state rides the unreliable tail of that tick's snapshot. Sparse personal results stay reliable, and only to the attacker, same as `RESULT`. |
 | P2-8 | Spawn stays uniform (Q7). Towns are later scenery. |
@@ -69,6 +69,36 @@ Settled 9,500 (pairs about 9.03e6, step p95 28, interest p99 16, pack p99 9, mai
 
 The bot on this ramp passed 9,500 and failed 10,000 (tick p95/p99 1,402/1,444, visibility 100%). That is the measurement pass, not a new score. The later interest fan-out scored 11,000 on the full ramp. See `PerformancePlan.md` (active) and `PerformancePlan-v1.md` (historical scores).
 
+### 2026-12-14 — Mac re-run with the frame
+
+Release, this Mac, seed 1, `terrain.txt`, port 7200, `Features__LogTickTelemetry=true`. Logs: `tmp/perf/mac-boss-frame/` (gitignored). Engagement is `EnterRadius` 150, the set that receives the 11-byte frame. Hot remains `HotspotRadius` 200. `eng_n` on a one-second line is observer-samples in that second, not a player count.
+
+Check, 200 bots, 120 s: **CONFORMANT**. Visibility 0 missed of 726,578. Jitter p99 57 ms.
+
+Ramp: `--mode ramp --start 3000 --step 1000 --step-secs 60 --window 45 --half 500 --max 4000`. **3000 FAIL** (tick p50/p95/p99 8/19/141 ms, input p95/p99 76/285 ms, missed ticks 2.95%, visibility 100%, USE late 235/19,053). Score **0**. Tie-break 19,500 bytes/player/s. The ramp stops on that fail, so 4000 and the 3500 half-step did not run. Odds passed. The run is valid.
+
+The judged 45 s includes the cold login of all 3,000. After the crowd is up, the one-second lines with `late_ms` p99 at 0 and pairs about 6.78e5 (19 lines) are quiet: step p50/p95/p99 median 3/4/9 ms, interest p99 4, pack p99 5, mailbox p99 12, send p99 13, `slot_replace` 0. Do not read the bot's 141 ms tick p99 as the M6.5 send cliff. That cliff was send p99 about 236 ms at 4,000 while interest p99 stayed about 13 ms.
+
+Settled plateau, same 19 lines. Percentiles are bucket ceilings. Maxes are exact. Medians are of the one-second lines.
+
+- Engaged bytes p50 / p99 = 2,048 / 16,384. Per-second exact max sits near 10,172. Plateau max 12,412 at tick 903, stripe 1. That max equals the overall `bytes_max` on the plateau, so the worst observer is engaged. Unengaged bytes p50 / p99 = 256 / 16,384. Unengaged exact max median 9,953, peak 10,751. The 11-byte frame is inside those totals. It is the same band as the other hotspot observers, and it is the reserved tail, not an extra kilobyte.
+- Engaged visible p99 1,024. Exact max median 733, plateau max 750 at tick 866, stripe 1. Unengaged visible p99 1,024, exact max median 739, peak 760.
+- `eng_n` median 9,480 samples, about 470 players inside 150 at 20 Hz. `state_max` median 739, peak 760. `dgram_max` median 9, peak 10.
+
+Follow-up the same afternoon, same binary and seed: `--mode ramp --start 2500 --step 500 --step-secs 60 --window 45 --max 4000`. **2500 PASS** (tick p99 17 ms), **3000 PASS** (tick p99 23 ms), **3500 PASS** (tick p99 25 ms, visibility 100%). **4000 FAIL** (tick p99 56 ms, input p95/p99 125/218 ms, missed ticks 1.45%, visibility 99.999%, USE late 340/25,591). One `LAYER` reject during that step came back reason 16 where the bot wanted 17. Score **3500**. Tie-break 26,745 bytes/player/s. Odds passed.
+
+Settled 3,500, 22 one-second lines with `late_ms` p99 at 0, pairs about 9.44e5, and `slot_replace` 0. Step p50/p95/p99 median 4/5/12 ms, interest p99 9, pack p99 2, mailbox p99 15, send p99 16.
+
+- Engaged bytes p50 / p99 = 2,048 / 16,384. Exact max median 12,614. Plateau max 13,523 at tick 3,595, stripe 1, and that max is the overall `bytes_max`. Unengaged bytes p50 / p99 = 512 / 16,384. Unengaged exact max median 12,462, peak 13,260.
+- Engaged visible p99 1,024. Exact max median 943, peak 945. Unengaged visible exact max median 933.
+- `eng_n` median 9,180 samples, about 460 players inside 150. `state_max` median 943. `dgram_max` median 10, peak 11.
+
+**Aimed cast + canvas (2026-12-14).** Player `CAST` / `PERSONAL`, boss telegraph on the frame, canvas boss + HUD. F-Cast green. Boss-offense fan-out still deferred. No WebGL, no extra NPCs, no `GCHeapCount` change, no send-path edit.
+
+**Valley terrain.** Scoring `terrain.txt` is the Christmas valley (merged from `feat/terrain`). Ramp at 3500 on that map is still the end-of-window measure lane.
+
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, local ramp at 3500 on valley `terrain.txt`, PR updates.
+
 ### Dec 16 — official number, if the scripts stay green
 
 - [ ] Request a benchmark run. That number replaces the §6 model for the game budget
@@ -76,16 +106,18 @@ The bot on this ramp passed 9,500 and failed 10,000 (tick p95/p99 1,402/1,444, v
 
 ### Dec 17–18 — paper, then the smallest boss
 
-- [ ] ADR for `STATE` / `TICK_END` flag bits, and an opcode table `0xA0–0xAF` (cast, boss frame, personal event). No chat
-- [ ] Boss position is the hotspot position. Period index selects the arc entry. Spawn and despawn on the period boundary inside `World.Step`
-- [ ] Boss frame on the unreliable tail, only for observers within 150. Target ≤25 bytes/observer/tick. Same code path for bots
+- [x] ADR for `STATE` / `TICK_END` flag bits, and an opcode table `0xA0–0xAF` (cast, boss frame, personal event). No chat. ADR-013, 2026-12-14
+- [x] Boss position is the hotspot position. Period index selects the arc entry. Spawn and despawn on the period boundary inside `World.Step`
+- [x] Boss frame on the unreliable tail, only for observers within 150. Target ≤25 bytes/observer/tick. Same code path for bots. The frame is 11 bytes
 
 ### Dec 19–23 — thin loop on the existing canvas
 
-- [ ] One aimed cast, server-validated. Reliable outcome only to the attacker
-- [ ] Core `USE` stays the loot roll. Its balance is still the sum of USE rewards only
-- [ ] Canvas: draw the boss and a cast / HP-band HUD from that one frame. No WebGL
-- [ ] Combat is a scalar phase on the boss plus the attacker's cooldown. Not an event queue, and not an NPC fan-out
+The 2026-12-14 step-500 ramp cleared 3500 with the frame on the wire. 4000 failed.
+
+- [x] One aimed cast, server-validated. Reliable outcome only to the attacker
+- [x] Core `USE` stays the loot roll. Its balance is still the sum of USE rewards only
+- [x] Canvas: draw the boss and a cast / HP-band HUD from that one frame. No WebGL
+- [x] Combat is a scalar phase on the boss plus the attacker's cooldown. Not an event queue, and not an NPC fan-out
 
 ### Dec 24–26
 

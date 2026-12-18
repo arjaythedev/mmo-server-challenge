@@ -25,6 +25,8 @@
 
     <ItemGroup>
         <Content Include="..\terrain.txt" Link="terrain.txt" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="..\ChristmasGame\terrain-candidate.txt" Link="terrain-candidate.txt" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="..\ChristmasGame\terrain-biome.txt" Link="terrain-biome.txt" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
 </Project>

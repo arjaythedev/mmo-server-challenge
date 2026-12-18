@@ -56,6 +56,9 @@ internal sealed class ReliablePipe
             case ReliableKind.Use:
                 row.ParkedUses.Add(input.PayloadSeq);
                 break;
+            case ReliableKind.Cast:
+                row.ParkedCasts.Add(input.Aim);
+                break;
             case ReliableKind.Layer:
                 row.ParkedLayers.Add(input.Layer);
                 world.Stats.TickCounts.LayerParked++;
@@ -82,7 +85,7 @@ internal sealed class ReliablePipe
         }
 
         if (row.Ooo.Count >= MaxOooBuffered
-            && input.Kind is ReliableKind.Layer or ReliableKind.Use)
+            && input.Kind is ReliableKind.Layer or ReliableKind.Use or ReliableKind.Cast)
         {
             // Prefer probe-sensitive messages over MOVE-only bodies when full.
             uint? evict = null;
@@ -259,6 +262,7 @@ internal sealed class ReliablePipe
             case ReliableKind.GameHello:
             case ReliableKind.RecvAdvance:
             case ReliableKind.Use:
+            case ReliableKind.Cast:
             case ReliableKind.Layer:
             case ReliableKind.ChunkCommit:
                 ApplySequencedReliable(world, tick, input);

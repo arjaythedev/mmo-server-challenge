@@ -51,6 +51,10 @@ public sealed class TickTelemetry : IDisposable
     private readonly int[] _visHotFar = new int[ObserverHist.VisUppers.Length];
     private readonly int[] _bytesHot = new int[ObserverHist.ByteUppers.Length];
     private readonly int[] _bytesCold = new int[ObserverHist.ByteUppers.Length];
+    private readonly int[] _visEngaged = new int[ObserverHist.VisUppers.Length];
+    private readonly int[] _visUnengaged = new int[ObserverHist.VisUppers.Length];
+    private readonly int[] _bytesEngaged = new int[ObserverHist.ByteUppers.Length];
+    private readonly int[] _bytesUnengaged = new int[ObserverHist.ByteUppers.Length];
     private int _visHotCount;
     private int _visColdCount;
     private int _bytesHotCount;
@@ -71,6 +75,22 @@ public sealed class TickTelemetry : IDisposable
     private uint _bytesColdMaxTick;
     private bool _bytesHotMaxStripe;
     private bool _bytesColdMaxStripe;
+    private int _visEngagedCount;
+    private int _visUnengagedCount;
+    private int _bytesEngagedCount;
+    private int _bytesUnengagedCount;
+    private int _visEngagedMax;
+    private int _visUnengagedMax;
+    private uint _visEngagedMaxTick;
+    private uint _visUnengagedMaxTick;
+    private bool _visEngagedMaxStripe;
+    private bool _visUnengagedMaxStripe;
+    private int _bytesEngagedMax;
+    private int _bytesUnengagedMax;
+    private uint _bytesEngagedMaxTick;
+    private uint _bytesUnengagedMaxTick;
+    private bool _bytesEngagedMaxStripe;
+    private bool _bytesUnengagedMaxStripe;
     private int _stateMax;
     private int _dgramMax;
 
@@ -135,10 +155,18 @@ public sealed class TickTelemetry : IDisposable
                 ObserverHist.Add(_visHotFar, stats.VisHotFar);
                 ObserverHist.Add(_bytesHot, stats.BytesHot);
                 ObserverHist.Add(_bytesCold, stats.BytesCold);
+                ObserverHist.Add(_visEngaged, stats.VisEngaged);
+                ObserverHist.Add(_visUnengaged, stats.VisUnengaged);
+                ObserverHist.Add(_bytesEngaged, stats.BytesEngaged);
+                ObserverHist.Add(_bytesUnengaged, stats.BytesUnengaged);
                 _visHotCount += stats.VisHotCount;
                 _visColdCount += stats.VisColdCount;
                 _bytesHotCount += stats.BytesHotCount;
                 _bytesColdCount += stats.BytesColdCount;
+                _visEngagedCount += stats.VisEngagedCount;
+                _visUnengagedCount += stats.VisUnengagedCount;
+                _bytesEngagedCount += stats.BytesEngagedCount;
+                _bytesUnengagedCount += stats.BytesUnengagedCount;
                 if (stats.VisHotMax > _visHotMax)
                 {
                     _visHotMax = stats.VisHotMax;
@@ -174,6 +202,35 @@ public sealed class TickTelemetry : IDisposable
                     _bytesColdMaxTick = stats.BytesColdMaxTick;
                     _bytesColdMaxStripe = stats.BytesColdMaxStripe;
                 }
+
+                if (stats.VisEngagedMax > _visEngagedMax)
+                {
+                    _visEngagedMax = stats.VisEngagedMax;
+                    _visEngagedMaxTick = stats.VisEngagedMaxTick;
+                    _visEngagedMaxStripe = stats.VisEngagedMaxStripe;
+                }
+
+                if (stats.VisUnengagedMax > _visUnengagedMax)
+                {
+                    _visUnengagedMax = stats.VisUnengagedMax;
+                    _visUnengagedMaxTick = stats.VisUnengagedMaxTick;
+                    _visUnengagedMaxStripe = stats.VisUnengagedMaxStripe;
+                }
+
+                if (stats.BytesEngagedMax > _bytesEngagedMax)
+                {
+                    _bytesEngagedMax = stats.BytesEngagedMax;
+                    _bytesEngagedMaxTick = stats.BytesEngagedMaxTick;
+                    _bytesEngagedMaxStripe = stats.BytesEngagedMaxStripe;
+                }
+
+                if (stats.BytesUnengagedMax > _bytesUnengagedMax)
+                {
+                    _bytesUnengagedMax = stats.BytesUnengagedMax;
+                    _bytesUnengagedMaxTick = stats.BytesUnengagedMaxTick;
+                    _bytesUnengagedMaxStripe = stats.BytesUnengagedMaxStripe;
+                }
+
                 if (stats.StateMax > _stateMax)
                     _stateMax = stats.StateMax;
                 if (stats.DgramMax > _dgramMax)
@@ -267,10 +324,18 @@ public sealed class TickTelemetry : IDisposable
         int[] visHotFarCopy;
         int[] bytesHotCopy;
         int[] bytesColdCopy;
+        int[] visEngagedCopy;
+        int[] visUnengagedCopy;
+        int[] bytesEngagedCopy;
+        int[] bytesUnengagedCopy;
         int visHotCount;
         int visColdCount;
         int bytesHotCount;
         int bytesColdCount;
+        int visEngagedCount;
+        int visUnengagedCount;
+        int bytesEngagedCount;
+        int bytesUnengagedCount;
         int visHotMax;
         int visColdMax;
         uint visHotMaxTick;
@@ -287,6 +352,18 @@ public sealed class TickTelemetry : IDisposable
         uint bytesColdMaxTick;
         bool bytesHotMaxStripe;
         bool bytesColdMaxStripe;
+        int visEngagedMax;
+        int visUnengagedMax;
+        uint visEngagedMaxTick;
+        uint visUnengagedMaxTick;
+        bool visEngagedMaxStripe;
+        bool visUnengagedMaxStripe;
+        int bytesEngagedMax;
+        int bytesUnengagedMax;
+        uint bytesEngagedMaxTick;
+        uint bytesUnengagedMaxTick;
+        bool bytesEngagedMaxStripe;
+        bool bytesUnengagedMaxStripe;
         int stateMax;
         int dgramMax;
 
@@ -321,6 +398,10 @@ public sealed class TickTelemetry : IDisposable
             visHotFarCopy = (int[])_visHotFar.Clone();
             bytesHotCopy = (int[])_bytesHot.Clone();
             bytesColdCopy = (int[])_bytesCold.Clone();
+            visEngagedCopy = (int[])_visEngaged.Clone();
+            visUnengagedCopy = (int[])_visUnengaged.Clone();
+            bytesEngagedCopy = (int[])_bytesEngaged.Clone();
+            bytesUnengagedCopy = (int[])_bytesUnengaged.Clone();
             Array.Clear(_visHot);
             Array.Clear(_visCold);
             Array.Clear(_visNear);
@@ -329,10 +410,18 @@ public sealed class TickTelemetry : IDisposable
             Array.Clear(_visHotFar);
             Array.Clear(_bytesHot);
             Array.Clear(_bytesCold);
+            Array.Clear(_visEngaged);
+            Array.Clear(_visUnengaged);
+            Array.Clear(_bytesEngaged);
+            Array.Clear(_bytesUnengaged);
             visHotCount = _visHotCount;
             visColdCount = _visColdCount;
             bytesHotCount = _bytesHotCount;
             bytesColdCount = _bytesColdCount;
+            visEngagedCount = _visEngagedCount;
+            visUnengagedCount = _visUnengagedCount;
+            bytesEngagedCount = _bytesEngagedCount;
+            bytesUnengagedCount = _bytesUnengagedCount;
             visHotMax = _visHotMax;
             visColdMax = _visColdMax;
             visHotMaxTick = _visHotMaxTick;
@@ -349,6 +438,18 @@ public sealed class TickTelemetry : IDisposable
             bytesColdMaxTick = _bytesColdMaxTick;
             bytesHotMaxStripe = _bytesHotMaxStripe;
             bytesColdMaxStripe = _bytesColdMaxStripe;
+            visEngagedMax = _visEngagedMax;
+            visUnengagedMax = _visUnengagedMax;
+            visEngagedMaxTick = _visEngagedMaxTick;
+            visUnengagedMaxTick = _visUnengagedMaxTick;
+            visEngagedMaxStripe = _visEngagedMaxStripe;
+            visUnengagedMaxStripe = _visUnengagedMaxStripe;
+            bytesEngagedMax = _bytesEngagedMax;
+            bytesUnengagedMax = _bytesUnengagedMax;
+            bytesEngagedMaxTick = _bytesEngagedMaxTick;
+            bytesUnengagedMaxTick = _bytesUnengagedMaxTick;
+            bytesEngagedMaxStripe = _bytesEngagedMaxStripe;
+            bytesUnengagedMaxStripe = _bytesUnengagedMaxStripe;
             stateMax = _stateMax;
             dgramMax = _dgramMax;
             _visHotCount = 0;
@@ -371,6 +472,22 @@ public sealed class TickTelemetry : IDisposable
             _bytesColdMaxTick = 0;
             _bytesHotMaxStripe = false;
             _bytesColdMaxStripe = false;
+            _visEngagedCount = 0;
+            _visUnengagedCount = 0;
+            _bytesEngagedCount = 0;
+            _bytesUnengagedCount = 0;
+            _visEngagedMax = 0;
+            _visUnengagedMax = 0;
+            _visEngagedMaxTick = 0;
+            _visUnengagedMaxTick = 0;
+            _visEngagedMaxStripe = false;
+            _visUnengagedMaxStripe = false;
+            _bytesEngagedMax = 0;
+            _bytesUnengagedMax = 0;
+            _bytesEngagedMaxTick = 0;
+            _bytesUnengagedMaxTick = 0;
+            _bytesEngagedMaxStripe = false;
+            _bytesUnengagedMaxStripe = false;
             _stateMax = 0;
             _dgramMax = 0;
             var now = Stopwatch.GetTimestamp();
@@ -470,6 +587,16 @@ public sealed class TickTelemetry : IDisposable
             $"bytes_hot_max={bytesHotMax} bytes_hot_max_tick={bytesHotMaxTick} bytes_hot_max_stripe={(bytesHotMaxStripe ? 1 : 0)} " +
             $"bytes_cold_n={bytesColdCount} " +
             $"bytes_cold_p99={ObserverHist.Percentile(bytesColdCopy, ObserverHist.ByteUppers, bytesColdCount, 0.99)} bytes_cold_max={bytesColdMax} " +
+            $"eng_n={visEngagedCount} eng_vis_p99={ObserverHist.Percentile(visEngagedCopy, ObserverHist.VisUppers, visEngagedCount, 0.99)} " +
+            $"eng_vis_max={visEngagedMax} eng_vis_max_tick={visEngagedMaxTick} eng_vis_max_stripe={(visEngagedMaxStripe ? 1 : 0)} " +
+            $"eng_bytes_p50={ObserverHist.Percentile(bytesEngagedCopy, ObserverHist.ByteUppers, bytesEngagedCount, 0.50)} " +
+            $"eng_bytes_p99={ObserverHist.Percentile(bytesEngagedCopy, ObserverHist.ByteUppers, bytesEngagedCount, 0.99)} " +
+            $"eng_bytes_max={bytesEngagedMax} eng_bytes_max_tick={bytesEngagedMaxTick} eng_bytes_max_stripe={(bytesEngagedMaxStripe ? 1 : 0)} " +
+            $"uneng_n={visUnengagedCount} uneng_vis_p99={ObserverHist.Percentile(visUnengagedCopy, ObserverHist.VisUppers, visUnengagedCount, 0.99)} " +
+            $"uneng_vis_max={visUnengagedMax} uneng_vis_max_tick={visUnengagedMaxTick} uneng_vis_max_stripe={(visUnengagedMaxStripe ? 1 : 0)} " +
+            $"uneng_bytes_p50={ObserverHist.Percentile(bytesUnengagedCopy, ObserverHist.ByteUppers, bytesUnengagedCount, 0.50)} " +
+            $"uneng_bytes_p99={ObserverHist.Percentile(bytesUnengagedCopy, ObserverHist.ByteUppers, bytesUnengagedCount, 0.99)} " +
+            $"uneng_bytes_max={bytesUnengagedMax} uneng_bytes_max_tick={bytesUnengagedMaxTick} uneng_bytes_max_stripe={(bytesUnengagedMaxStripe ? 1 : 0)} " +
             $"state_max={stateMax} dgram_max={dgramMax}");
 
         foreach (var probe in GameMetrics.DrainProbeLog())

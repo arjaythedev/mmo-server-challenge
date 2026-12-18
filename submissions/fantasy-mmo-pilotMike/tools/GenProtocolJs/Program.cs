@@ -19,6 +19,7 @@ AppendHex(sb, "HELLO", Opcodes.Hello);
 AppendHex(sb, "MOVE", Opcodes.Move);
 AppendHex(sb, "USE", Opcodes.Use);
 AppendHex(sb, "LAYER", Opcodes.Layer);
+AppendHex(sb, "CAST", Opcodes.Cast);
 FinishObject(sb);
 
 sb.AppendLine("/** @type {Readonly<Record<string, number>>} */");
@@ -31,6 +32,8 @@ AppendHex(sb, "RESULT", Opcodes.Result);
 AppendHex(sb, "HOTSPOT", Opcodes.Hotspot);
 AppendHex(sb, "TICK_END", Opcodes.TickEnd);
 AppendHex(sb, "REJECT", Opcodes.Reject);
+AppendHex(sb, "BOSS", Opcodes.Boss);
+AppendHex(sb, "PERSONAL", Opcodes.Personal);
 FinishObject(sb);
 
 sb.AppendLine("/** @type {Readonly<Record<string, number>>} */");
@@ -50,10 +53,15 @@ AppendFloat(sb, "HOTSPOT_R", ProtocolConstants.HotspotRadius);
 AppendFloat(sb, "HOTSPOT_MARGIN", ProtocolConstants.HotspotMargin);
 AppendFloat(sb, "HOTSPOT_JUMP", ProtocolConstants.HotspotJump);
 AppendInt(sb, "USE_COOLDOWN", ProtocolConstants.UseCooldownTicks);
+AppendInt(sb, "CAST_COOLDOWN", ProtocolConstants.CastCooldownTicks);
 AppendInt(sb, "REJECT_USE_SOON", ProtocolConstants.RejectUseTooSoon);
 AppendInt(sb, "REJECT_LAYER", ProtocolConstants.RejectLayerNotAllowed);
 AppendInt(sb, "REJECT_LAYER_LOCKED", ProtocolConstants.RejectLayerLocked);
 AppendHex(sb, "EXT_FIRST", Opcodes.ExtFirst);
+AppendInt(sb, "FLAG_ENGAGED", 1);
+AppendInt(sb, "BOSS_FRAME_BYTES", Wire.BossFrameBytes);
+AppendInt(sb, "PERSONAL_FRAME_BYTES", Wire.PersonalFrameBytes);
+AppendInt(sb, "AIM_CIRCLE", 65536);
 FinishObject(sb);
 
 File.WriteAllText(outPath, sb.ToString());

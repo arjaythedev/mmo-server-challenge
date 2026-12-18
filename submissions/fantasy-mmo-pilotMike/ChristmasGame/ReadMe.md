@@ -5,6 +5,7 @@ Plot and content ideas live here. Server contracts do not.
 | File | Use |
 |---|---|
 | [GameIdeas.md](GameIdeas.md) | Christmas arc: bosses, items, cheats. Flavor, not the wire spec |
+| [Plan.md](Plan.md) | Prompt for reviewing game-lane work. The server spec is still [`../Plan.md`](../Plan.md) |
 | [content.md](content.md) | Boss, cast, and item rows. Only the current hotspot identity is real |
 | [`../Plan.md`](../Plan.md) | Server spec. If these notes disagree with it, the plan wins |
 | [`../docs/phase-2.md`](../docs/phase-2.md) | Dated tasks through 2026-12-26 |
@@ -13,6 +14,8 @@ Plot and content ideas live here. Server contracts do not.
 | [`../docs/game-layer-constraints.md`](../docs/game-layer-constraints.md) | Where the boss demo may live without breaking the core loop |
 | [`../docs/kagi-search-brief.md`](../docs/kagi-search-brief.md) | The search prompt. Not the spec |
 | [`../docs/client-dressing-plan.md`](../docs/client-dressing-plan.md) | Iterative canvas dressing (tokens, winter place, snow). Boss draw waits on the gate |
-| [`../docs/terrain-world-plan.md`](../docs/terrain-world-plan.md) | Custom `terrain.txt`: regions, generator, validator, chase hold. After score lock |
+| [docs/terrain-plan.md](docs/terrain-plan.md) | Christmas valley: walk mask, biome tint, ring skin. Scoring `terrain.txt` is the valley |
+| [docs/terrain-picture.md](docs/terrain-picture.md) | Client picture of that valley: fills, path, edge ink, props |
+| [`../docs/terrain-world-plan.md`](../docs/terrain-world-plan.md) | Server gate for that plan. Do not swap `terrain.txt` here |
 
 The accepted game shape is one boss at the hotspot, engagement range 150. See `docs/phase-2.md`.

@@ -4,7 +4,7 @@ An Akka.NET entry for the MMO Server Challenge: one process on one 8-vCPU box, t
 
 Sixteen UDP sockets cover `PORT` through `PORT+15`. Ingress actors own those sockets and the stateless cookie. A dedicated tick thread is the only mutator of the world: it calls `World.Step` and publishes one preallocated batch per port into a slot. Egress actors take that slot, send it (`sendmmsg` on Linux, `sendto` on macOS), and release it. There is no `WorldActor`. Hotspot, USE, and movement are methods on `World`. Nothing is sent between ticks; a resend rides a later snapshot.
 
-Visibility is a 50-unit grid. Near neighbors go out every tick. Far `STATE` and far enter follow a per-player stripe. Terrain is a separate 25-unit density map in `terrain.txt` (locked layer 1 except a free/hotspot square); the interest grid stays 50 units. Stack: .NET 11 (`net11.0`), Akka.NET 1.5.76, server GC, ReadyToRun on the scoring-box publish.
+Visibility is a 50-unit grid. Near neighbors go out every tick. Far `STATE` and far enter follow a per-player stripe. Terrain is a separate 25-unit Christmas valley map in `terrain.txt` (locked crag outside a free/hotspot basin); the interest grid stays 50 units. Stack: .NET 11 (`net11.0`), Akka.NET 1.5.76, server GC, ReadyToRun on the scoring-box publish.
 
 ## How to play
 

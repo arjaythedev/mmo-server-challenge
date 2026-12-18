@@ -26,6 +26,15 @@ public static class Opcodes
 
     public const byte ExtFirst = 0xA0;
 
+    /// <summary>Server to client. Unreliable tail, after STATE and before TICK_END. ADR-013.</summary>
+    public const byte Boss = 0xA0;
+
+    /// <summary>Client to server. Reliable. Ignored until the aimed-cast loop. ADR-013.</summary>
+    public const byte Cast = 0xA1;
+
+    /// <summary>Server to client. Reliable, attacker only. Not sent until the aimed-cast loop. ADR-013.</summary>
+    public const byte Personal = 0xA2;
+
     public const int HelloMinBytes = 32;
     public const int ChallengeBytes = 17;
     public const int ConnectBytes = 17;

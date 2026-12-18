@@ -24,12 +24,13 @@ flowchart LR
   subgraph space["4–5 Space"]
     G["Rebuild 50-unit grid"]
     HS["Hotspot period / HOTSPOT frames"]
+    BS["BossSim.Sync"]
   end
 
   subgraph view["6–7 Interest and pack"]
     N["Near 3×3 every tick"]
     F["Far 9×9 on stripe tick & 3"]
-    P["Reliable prefix + STATE + TICK_END"]
+    P["Reliable prefix + STATE + BOSS within 150 + TICK_END"]
   end
 
   subgraph out["Handoff"]
@@ -37,7 +38,7 @@ flowchart LR
     E["Egress send when previous send returns"]
   end
 
-  D --> A --> S --> H --> L --> G --> HS --> N --> F --> P --> B --> E
+  D --> A --> S --> H --> L --> G --> HS --> BS --> N --> F --> P --> B --> E
 ```
 
 Order inside `Step` is fixed (`Plan.md` §7):
@@ -46,7 +47,7 @@ Order inside `Step` is fixed (`Plan.md` §7):
 2. Session signals. `CONNECT` allocates a row **not** yet in the world. Closing rows are **out of the grid** this tick.
 3. Live-row game inputs. Ignore frames for a row that does not exist yet. `LAYER` before movement. Rejects go in the reliable prefix. At most one `HOTSPOT` per player per tick.
 4. Rebuild the grid from live, **welcomed** slots only.
-5. Hotspot. Advance exactly one period when `tick / 1200` increases. Queue `HOTSPOT` on jump and on welcome.
+5. Hotspot. Advance exactly one period when `tick / 1200` increases. Queue `HOTSPOT` on jump and on welcome. Then `BossSim.Sync` (ADR-013).
 6. Snapshot. Hysteresis: enter 150², keep 155². `INFO` / `LEAVE` are reliable and precede `STATE`.
 7. Pack per welcomed session, return 16 port batches.
 
@@ -106,13 +107,14 @@ Rules that game code must not violate:
 flowchart TB
   rel["Reliable frames in order<br/>WELCOME, HOTSPOT, INFO, LEAVE,<br/>RESULT, REJECT, aged resends"]
   st["STATE if any records this tick"]
+  boss["BOSS 0xA0 when within 150"]
   te["TICK_END always<br/>tick, lastMoveSeq, x, y, flags, layer"]
-  rel --> st --> te
+  rel --> st --> boss --> te
   empty["Empty view: omit STATE, still TICK_END"]
   st -.-> empty
 ```
 
-- Client `DATA` order: reliable frames, then `STATE(T)`, then `TICK_END(T)`. Positions are **after** movement.
+- Client `DATA` order: reliable frames, then `STATE(T)`, then `BOSS` when the observer is within 150, then `TICK_END(T)`. Positions are **after** movement. `TICK_END` flags bit 0 is that same range. `STATE` flags stay 0.
 - Every server datagram counts toward `nseg` for the tick it **names**. The first datagram a client sees **freezes** `nseg`. Stamping a resend or ack with the in-progress tick makes the client **drop that tick’s STATE**.
 - Therefore: **no sends between ticks**. Resend groups that are ≥5 ticks old after **claim** ride the next finished snapshot.
 

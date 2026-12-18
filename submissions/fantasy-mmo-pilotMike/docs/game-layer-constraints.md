@@ -1,6 +1,6 @@
 # Game layer constraints
 
-Where the Phase 2 boss demo may live. The decision is ADR-011 in [`../Plan.md`](../Plan.md). Dates and rejected alternatives are in [phase-2.md](phase-2.md). Plot stays in [`../ChristmasGame/GameIdeas.md`](../ChristmasGame/GameIdeas.md).
+Where the Phase 2 boss demo may live. The boss decision is ADR-011 in [`../Plan.md`](../Plan.md). Which noun lives where is ADR-012 in the same file. If this note and those ADRs disagree, the ADRs win. Dates and rejected alternatives are in [phase-2.md](phase-2.md). Plot stays in [`../ChristmasGame/GameIdeas.md`](../ChristmasGame/GameIdeas.md).
 
 ## What this phase is
 
@@ -18,14 +18,14 @@ flowchart LR
   core --> measure --> boss
 ```
 
-No boss bytes until the per-observer histograms in phase-2 exist. The demo must not drop the local score of 3500.
+The per-observer histograms exist, and ADR-013 puts the boss frame on the unreliable tail. The aimed cast and the canvas HUD still have to keep the local score of 3500.
 
 ## Wire
 
 | Seam | Use in this phase | Bound |
 |---|---|---|
-| `flags` on `STATE` and `TICK_END` | Continuous client-only state. Bots discard the byte | 8 bits. Layout is a Dec 17 ADR, not code before that |
-| Boss frame `0xA0–0xAF` | Unreliable tail of that tick's snapshot, after `STATE` and before `TICK_END` | Only observers within 150. Target ≤25 bytes each. Another datagram is allowed **inside the same snapshot** when the tail does not fit. `nseg` still covers every datagram of the tick |
+| `flags` on `STATE` and `TICK_END` | Continuous client-only state. Bots discard the byte | ADR-013. Bit 0 is `Engaged` on `TICK_END` inside 150. `STATE` flags stay 0. Bits 1–7 stay 0 |
+| Boss frame `0xA0` | Unreliable tail of that tick's snapshot, after `STATE` and before `TICK_END` | Observers within 150. 11 bytes. The packer reserves that tail with `TICK_END`. `0xA1` and `0xA2` are reserved. `0xA3–0xAF` must not be sent |
 | Personal result | Reliable, attacker only, same class as `RESULT` | Not broadcast. Not every tick |
 | `USE` / `RESULT` / `REJECT` | The loot roll. Balance stays the sum of USE rewards only | Cooldown 20 ticks. Do not add a second USE protocol |
 | `LAYER` and `terrain.txt` | Terrain variety and legal hotspot cells | Not a visibility split. Two players on the same point see each other |
@@ -42,17 +42,70 @@ Boss identity, cast validation, and the frame are methods on `World` inside `Ste
 
 ```mermaid
 flowchart TB
-  hot["Hotspot position for this tick"]
-  boss["Boss identity follows that point"]
-  cast["Validate a parked cast: direction, cooldown, range 150"]
   grid["Grid rebuild"]
+  hot["Hotspot position for this tick"]
+  boss["BossSim follows that point"]
+  cast["Validate a parked cast: direction, cooldown, range 150"]
   pack["Unreliable boss frame for observers within 150"]
-  hot --> boss --> cast --> grid --> pack
+  grid --> hot --> boss --> cast --> pack
 ```
 
 `Ask` is not part of hit detection. A mailbox that must answer during `Step` does not belong on this path.
 
-Akka stays on the sockets: ingress, egress, supervision. No `WorldActor`, no per-player actor, no region actor, no Cluster.
+Akka stays on the sockets: ingress, egress, supervision. No `WorldActor`, no per-player actor, no region actor, no Cluster. ADR-012 is that rule applied to every game noun.
+
+## Noun to home
+
+| Noun | Home | Actor? |
+|---|---|---|
+| Connection | `IngressActor` / `EgressActor` | Yes. Sockets and the UDP cookie only |
+| Player | `SessionRow` + hot SoA | No. `playerId` is a row id. Balance changes in `ApplyParkedUses` |
+| Cast cooldown | One `uint` beside `NextUseTick` | No. Same pattern as USE. Not hot SoA |
+| Boss | One `BossSim` on `World` | No. Position is `HotspotPath.X/Y`, not a second copy |
+| Five periods | Static `BossRoster` rows | No. Not entities, not grid ids. Period index is `Hotspot.Period % 5` |
+| Cast shape | Value type + pure `Hits` | No. The tick advances one phase on the single `BossSim` |
+| Player attack | Method on `World` after the hotspot point is known | No. Direction, range 150, cooldown 10 ticks, reliable result to the attacker |
+| Boss offense (hold, chain, lost cast) | Same pure function, later | No. Observers already inside 150. At most one `uint` on the session. Not in the thin demo |
+| USE loot | `UseTable` | No. Names are client strings. No second balance |
+| Camps, townsfolk, shops, wizard, adds | `ChristmasGame/GameIdeas.md` only | No. A later spawn, after a score is locked, is still a struct array inside `World` |
+
+`ChristmasGame/docs/CharacterIdeas.md` does not fill the roster. Proper names, the 18/22-tick rhythm, and hold/root effects wait until a review copies them into `ChristmasGame/content.md`.
+
+## BossSim
+
+One struct. Not one struct per period.
+
+| Field | Source |
+|---|---|
+| Period index | `Hotspot.Period % 5` |
+| Phase | 0, or 1 when the index is 4 and `tick % 1200 >= 600` (Krampus) |
+| Cast phase | Idle, telegraph, resolve, recovery. One phase for the whole fight |
+| Cast start tick | Tick the current phase began |
+| Aim angle | Server-owned |
+| HP | Scalar, present when the frame needs a band |
+
+The frame on the unreliable tail carries period, phase, cast id, aim, ticks left in the phase, and the HP band. Opcode numbers and the eight `flags` bits are ADR-013.
+
+## Where the files are
+
+`FantasyPilotMike/Game/` is the ADR-013 boss. The aimed cast is still the Dec 19–23 loop, and only if 3500 still holds:
+
+| File | Role |
+|---|---|
+| `FantasyPilotMike/Game/BossRoster.cs` | Static rows. Test: five periods, Santa is the only two-phase row, every shape ends at 150, no second entity id |
+| `FantasyPilotMike/Game/BossSim.cs` | The one struct and the phase stepper |
+| `FantasyPilotMike/Game/CastGeometry.cs` | Pure functions. Tests need no socket |
+
+`World.Step` calls them after `AdvanceHotspot` and before snapshot/pack. It does not `Tell`. `ChristmasGame/` stays off the tick. It is the review surface, not a runtime assembly.
+
+## Lanes
+
+| Lane | Owns | Leaves alone |
+|---|---|---|
+| Measurement, through Dec 16 | Histograms in `Hosting/TickTelemetry.cs`. Done | A second send-path change without a new ramp |
+| This architecture | ADR-012, ADR-013, and this note | Aimed casts, canvas drawing |
+| Catalog and client, on paper | Review `CharacterIdeas.md` into `ChristmasGame/content.md` and silhouette notes into `docs/client.md` | `World.Step` |
+| Server game code, Dec 19–23 | The aimed cast and the canvas HUD, only if 3500 still passes | Feature work after Dec 24 |
 
 ## What does not fit
 

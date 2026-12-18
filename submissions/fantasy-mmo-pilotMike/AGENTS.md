@@ -1,12 +1,12 @@
 # FantasyPilotMike
 
-This folder is one entry in the MMO Server Challenge. It is an Akka.NET server for a single 8-vCPU box. The core loop is conformant. The next game work is `docs/phase-2.md`: measure the hotspot first, then one boss at that hotspot.
+This folder is one entry in the MMO Server Challenge. It is an Akka.NET server for a single 8-vCPU box. The core loop is conformant through M7. Upcoming work is three lanes: measure the server, then one hotspot boss; a paper game catalog; a canvas client. Deadline **2026-12-26**. Feature freeze **2026-12-24**.
 
-`Plan.md` in this folder is the spec. Read it before changing architecture, the tick, visibility, or the wire format. If this file and the plan disagree, the plan wins. Update the plan in the same change when a decision changes. Do not start a second design document.
+`Plan.md` in this folder is the server spec. Read it before changing architecture, the tick, visibility, or the wire format. If any other file disagrees with it, including `ChristmasGame/Plan.md`, the server plan wins. Update `Plan.md` in the same change when a decision changes. Task lists and fiction are not a second spec.
 
 ## Read first
 
-1. `Plan.md` sections 3, 7, 8, and 9 (architecture, the tick, sessions, the current milestone), plus ADR-011. `docs/phase-2.md` is the task list through 2026-12-26. It is not a second spec.
+1. `Plan.md` sections 3, 7, 8, and 9, plus ADR-011, ADR-012, and ADR-013. `docs/phase-2.md` is the server task list. `ChristmasGame/Plan.md` is only the prompt for reviewing catalog and client ideas.
 2. The challenge contract, from the repo root: `docs/CORE.md` and `docs/PROTOCOL.md`.
 3. `data/core.json` in this folder. It is a copy. Do not read or write `data/` or `crates/` outside this submission. The entry has to build and run without them.
 
@@ -20,8 +20,10 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 - Visibility uses a 50-unit grid. Every tick walks the 3×3 near window (`SpatialGrid.NearCellRing` is 1) and publishes ids inside 50. The 9×9 window (`CellRing` is 4) runs on the viewer's stripe, `(tick & 3) == (playerId & 3)`, and that is when far `STATE` and far enter go out. A far id already visible stays in the set on other ticks, with no `STATE` and no `LEAVE`, unless the session is closing, the distance is past 155, or that stripe's far `STATE` is still unclaimed. An unclaimed stripe is repaid from the visible set. A held batch does not change which walk runs.
 - Per-port `PortBatchPool`: three preallocated batches, LIFO, and one slot. The clock `Publish`es. A newer publish releases the previous unsent batch without claiming it. Egress takes the slot, claims that generation, sends the batch to completion, and `Release`s. `HandOff` is the fixture take. A batch nobody publishes or hands off is claimed when the next `Acquire` reclaims it. The pool grows only when takes are not released.
 - Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` (Q7).
-- Terrain is a separate 25-unit map in `terrain.txt` (M6). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 on cells `[160, 240)`, north edge `3`, everywhere else locked layer 1 (`2`). No map file means the open world. Layers are not a visibility split.
-- ADR-011: one boss, position = hotspot, engagement 150, unreliable boss frame for observers within 150, ≤1 KB/tick extra on the worst observer only after histograms. No other NPCs, no WebGL, spawn stays uniform. No boss bytes before `docs/phase-2.md` says the histograms exist.
+- Terrain is a separate 25-unit map in `terrain.txt` (Christmas valley). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 in the basin, north trailhead `3`, crag outside locked layer 1 (`2`). No map file means the open world. Layers are not a visibility split.
+- ADR-011: one boss, position = hotspot, engagement 150, unreliable boss frame for observers within 150, ≤1 KB/tick extra on the worst observer only after histograms. No other NPCs, no WebGL, spawn stays uniform. The histograms exist. The frame is ADR-013. `ChristmasGame/docs/CharacterIdeas.md` is an unreviewed draft, not this decision.
+- ADR-013: `TICK_END` bit 0 is `Engaged` inside 150. `STATE` flags stay 0. `0xA0` `BOSS` is an 11-byte unreliable frame for observers within 150. `0xA1` `CAST` is the aimed player bolt (`i16 aim`). `0xA2` `PERSONAL` is the attacker-only outcome (`u8 outcome`, `u8 hpBandAfter`). `0xA3–0xAF` must not be sent.
+- ADR-012: an actor is a consistency boundary, not a catalog noun. Ingress and egress stay the only actors. The five hotspot periods are one `BossSim` on `World` plus a static roster, not five entities and not a boss actor. Cluster, a player actor, a zone actor, and per-actor timers are not this entry. `CharacterIdeas.md` and a generic Akka taxonomy are not the actor model. `docs/game-layer-constraints.md` is the constraint note.
 
 ## Where the code is
 
@@ -29,16 +31,23 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 |---|---|
 | `FantasyPilotMike/Program.cs` | Process entry. M0 wires Akka.Hosting and the clock here |
 | `FantasyPilotMike/Simulation/World.cs` | `Step`. SoA hot state + cold rows. Phase order is fixed; later milestone bodies stay stubs |
+| `FantasyPilotMike/Game/` | Boss roster, sim, cast shapes, personal outcomes. Not an actor |
 | `FantasyPilotMike/Simulation/Movement.cs` | `UnitDir` / `StepPos` (f32, match core.rs) |
 | `FantasyPilotMike/Simulation/TickSchedule.cs` | Absolute 50 ms deadlines. The tick index never skips |
 | `FantasyPilotMike/World/SpatialGrid.cs` | Cell size and the 9×9 window |
-| `FantasyPilotMike/Terrain/` | 25-unit map, validator, density generator |
-| `terrain.txt` | Committed density map. Server loads it; bots get the same file via `--terrain` |
+| `FantasyPilotMike/Terrain/` | 25-unit map, validator, `CreateValley` / `CreateDensity` |
+| `terrain.txt` | Committed valley walk mask. Server loads it; bots get the same file via `--terrain` |
 | `FantasyPilotMike/Transport/PortChannels.cs` | Per-port move lane and reliable lane |
 | `FantasyPilotMike/Transport/PortBatchPool.cs` | Per-port batch checkout and one publish slot. `Publish` from the clock, `Release` after send |
 | `FantasyPilotMike/Contracts/ProtocolConstants.cs` | Frozen numbers |
 | `FantasyPilotMikeTests/` | Fixtures from `Plan.md` section 12 |
-| `docs/phase-2.md` | Task list through 2026-12-26. ADR-011 in `Plan.md` is the decision |
+| `docs/phase-2.md` | Server tasks through 2026-12-26. Not a second spec |
+| `docs/client.md` | Canvas lane. Drawing the boss waits on the boss frame |
+| `docs/game-layer-constraints.md` | Where the boss may sit on the tick |
+| `ChristmasGame/Plan.md` | Review prompt for catalog and client ideas |
+| `ChristmasGame/content.md` | Boss, cast, and USE rows. Only the current hotspot identity is real |
+| `ChristmasGame/GameIdeas.md` | Fiction. Camps and extra NPCs are not spawned |
+| `ChristmasGame/docs/CharacterIdeas.md` | Unreviewed Kagi draft. Do not implement from it |
 | `web/` | Browser client (bridge serves it). `protocol.js` generated |
 | `tools/GenProtocolJs/` | Regen `web/protocol.js` from server constants |
 | `tools/ticklog.py` | Median and climb summary of a `tick stats` server log. Use this instead of a one-off regex |
@@ -67,26 +76,35 @@ Regen protocol constants for the browser (after changing `Opcodes` / `ProtocolCo
 dotnet run --project tools/GenProtocolJs
 ```
 
-## Current work
+## Upcoming work
 
-**Phase 2** (`docs/phase-2.md`, ADR-011 in `Plan.md`). Through 2026-12-16: per-observer byte and visible-set histograms, and a read of the M6.5 send cliff. No boss bytes and no `GCHeapCount` change in that window. Feature freeze 2026-12-24. Submission deadline 2026-12-26. The M6.4 note below that says not to start M7 is historical; packaging has landed.
+ADR-013 is the boss frame. The catalog and the client may be edited on paper in parallel. History of M0–M7 is `Plan.md` §9. Do not reopen the M6.3 `LEAVE` abort or the M7 scripts unless a Linux check fails.
 
-**Scale (this laptop, not an official score):** interest fans out across sessions, one scratch per core, chunks of 64 (`Plan.md` ADR-004). Pack stays one body per port. 8-core full ramp, seed 42, telemetry off: **12 000** (16-wide v1 era was 13 000). The working note is [`PerformancePlan.md`](PerformancePlan.md); v1 interest/pack history is [`docs/PerformancePlan-v1.md`](docs/PerformancePlan-v1.md). Read a ramp's `tick stats` lines with `python3 tools/ticklog.py`. Do not match those lines with a new regular expression.
+**Last local score.** M6.5, macOS, 2026-12-12: **3500**, tie-break 22,197 bytes/player/s. That figure is a mean, not the hotspot observer. 4000 failed on send (p99 about 236 ms, interest p99 about 13 ms), not on the 100 KB cap. Do not regress 3500. Ramp detail is `Plan.md` §9 and `results/m6.5-egress-slot-ramp.json`. The 2026-12-14 re-run with the boss frame, `--start 2500 --step 500 --max 4000`, scored **3500**, tie-break 26,745 bytes/player/s, and failed 4000. A cold start at 3000 earlier that day scored 0 and does not replace this. Detail is `docs/phase-2.md`.
 
-**Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) is atrium / Christmas map paper; `PerformancePlan.md` Track A may draft maps for measurement, but Q7 spawn stays uniform until `Plan.md` records a change.
+**Scale (this laptop, not an official score):** interest fans out across sessions, one scratch per core, chunks of 64 (`Plan.md` ADR-004). Pack stays one body per port. Full ramp, seed 42, powersave: **13 000**. 14 000 fails. The working note is `PerformancePlan.md`. Read a ramp's `tick stats` lines with `python3 tools/ticklog.py`. Do not match those lines with a new regular expression.
+
+**Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) is how to design and validate a custom `terrain.txt` after a score is locked — map redesign is not in the phase-2 boss window; Q7 spawn stays uniform.
 
 **Deferred, not M7:** `Plan.md` §14 is a to-do list for a later session. It covers the 11 write-only members the sweep reports, one authoritative metrics flow (three paths exist, and `move_drop` / `pauses` are counted twice), and a metrics best-practice pass. Each item is a decision to record, not work to start. `dotnet run --project tools/WriteOnlyFieldSweep` produces the findings; FPM0001 is not wired into the build.
+An official benchmark is a pull request plus the `benchmark` label, after that check is green. It is not a rewrite of `install.sh`.
 
-M7 packaging is in this folder: `install.sh`, `build.sh`, `run.sh`, `README.md`, and `docker/rehearse-ci.sh`. `web/` is committed. Host debug is unchanged.
+### Game catalog — paper
 
-M6.5 gives each port one unsent snapshot. The clock publishes it. Egress takes it when the previous send returns and finishes that batch. Reliable credit starts at the claim, and an unclaimed far stripe is repaid from the visible set. Release ramp, 2026-12-12, `PORT=7200`, seed 1, `terrain.txt`: score **3500**, tie-break 22,197 bytes/player/s. 1000, 2000, 3000, and 3500 passed with visibility 100%. 4000 failed on input latency and 1.13% missed ticks. Mailbox p99 at that stall was 55 ms. `aged_sent` stayed 0 on the passing steps and spiked only while send p99 was about 200 ms. The 3500 half-step received ticks (`results/m6.5-egress-slot-ramp.json`).
+`ChristmasGame/content.md` is the roster (five hotspot periods, one cast each, USE names only). `ChristmasGame/GameIdeas.md` is flavor. `ChristmasGame/docs/CharacterIdeas.md` is an unreviewed Kagi draft: names, cast shapes, and USE reward names. Review it with `ChristmasGame/Plan.md` before copying any of it into `content.md`. Do not spawn it, and do not treat its telegraph timings as accepted.
 
-M6.4 keeps near and far on fixed schedules. The near walk runs every tick. The 155 walk and far `STATE` run only on the viewer's stripe, including while a batch is still unreleased. A held batch no longer drops `STATE`. The 255 cap drops far records before near records. F-SnapshotOmit covers that. The two sheds on `m6.4-interest-shed` scored 1500 and 2000 (`docs/m6.4-shed-review.md`). This attempt's Release ramp scored **3000** (visibility 100% at 1000, 2000, and 3000). 4000 collapsed on a ~40 s mailbox backlog, and the 3500 half-step received no ticks (`results/m6.4-always-tier-ramp.json`). Do not start M7 `install.sh`, `build.sh`, or `run.sh` until a ramp clears 3000.
+`ChristmasGame` is not on the tick. No camps, adds, shops, or a second boss. Loot stays the core USE balance.
 
-M6.3 is the parent. `LEAVE` is split at 322 ids and a tick is capped at 255 datagrams. One batch per tick. Egress stays a sender. The Release ramp scores 3000; 4000 and the 3500 half-step fail on visibility, and the process does not abort (`Plan.md` §9, `results/m6.3-ramp.json`).
+### Client — canvas draws the boss frame
 
-M6.2 replaced the depth-2 A/B flip with `PortBatchPool`. The clock `HandOff`s a batch before `Tell`; egress `Release`s it after send. F-BatchHold is green. `Parallel.For` still leaves about 5 KB/step; an unpublished `Acquire` does not.
+`docs/client.md`. `web/` draws the boss, HP band, and cast bar from `0xA0`, sends `0xA1` with `F`, and toasts `0xA2`. No WebGL or npm build. `build.sh` does not compile JavaScript. Dress smoke: `web/?dress=1`.
 
-Release ramp, 2026-12-10, `PORT=7200`, seed 1, `terrain.txt`, same bot command as M6.1 (`docs/egress-timeline-findings.md`): **1000 PASS** (tick p99 11 ms), **2000 PASS** (tick p99 16 ms), **3000 PASS** (tick p99 32 ms, 0 drops, 0 missed ticks). Score 3000. Settled mailbox p99 about 3 / 8 / 14 ms and send p99 about 4 / 10 / 17 ms. No `Collection was modified`. `udp_fail` stayed 0. Send cost did not fall versus M6.1.
+### After the aimed-cast slice
 
-M6.2 aborted at the end of its 3000 step (`exit 134`) on `DATA datagram 1816 exceeds 1400`. M6.3 closed that abort. The open limit is visibility past 3000, which is M6.4.
+The 2026-12-14 Mac ramps are in `docs/phase-2.md`. Aimed cast (`0xA1` / `0xA2`), boss telegraph, and canvas HUD are on the main entry. Boss-offense `PERSONAL` fan-out stays deferred (ADR-012). No send-path edit in that slice.
+
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at 3500 (valley `terrain.txt`), and PR updates. Ubuntu laptop lane stays separate.
+
+### Deferred
+
+`Plan.md` §14: write-only field sweep, one metrics path (`move_drop` / `pauses` are counted twice). Not this window. `dotnet run --project tools/WriteOnlyFieldSweep` reports them. FPM0001 is not in the submission build.

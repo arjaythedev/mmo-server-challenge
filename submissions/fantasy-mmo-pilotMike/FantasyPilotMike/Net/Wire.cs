@@ -164,6 +164,45 @@ public static class Wire
         EndFrame(buf, at);
     }
 
+    /// <summary>
+    /// Personal cast outcome, attacker only. Payload: u8 outcome, u8 hpBandAfter.
+    /// Five bytes on the wire (len + opcode + 2).
+    /// </summary>
+    public const int PersonalFrameBytes = 5;
+
+    public static void AppendPersonal(List<byte> buf, byte outcome, byte hpBandAfter)
+    {
+        var at = BeginFrame(buf, Opcodes.Personal);
+        buf.Add(outcome);
+        buf.Add(hpBandAfter);
+        EndFrame(buf, at);
+    }
+
+    /// <summary>
+    /// Boss frame, 11 bytes on the wire: length, opcode, then period, phase, cast id,
+    /// aim (i16), ticks left (u16), and HP band. ADR-013.
+    /// </summary>
+    public const int BossFrameBytes = 11;
+
+    public static void AppendBossFrame(
+        List<byte> buf,
+        byte periodIndex,
+        byte phase,
+        byte castId,
+        short aim,
+        ushort ticksLeft,
+        byte hpBand)
+    {
+        var at = BeginFrame(buf, Opcodes.Boss);
+        buf.Add(periodIndex);
+        buf.Add(phase);
+        buf.Add(castId);
+        AppendI16(buf, aim);
+        AppendU16(buf, ticksLeft);
+        buf.Add(hpBand);
+        EndFrame(buf, at);
+    }
+
     public static void AppendReject(List<byte> buf, byte opcode, byte reason)
     {
         var at = BeginFrame(buf, Opcodes.Reject);
@@ -256,6 +295,8 @@ public static class Wire
 
     /// <summary>Total STATE frame size for <paramref name="recordCount"/> records (len + opcode + payload).</summary>
     public static int StateFrameBytes(int recordCount) => 9 + recordCount * ProtocolConstants.StateRecordBytes;
+
+    public static void AppendI16(List<byte> buf, short value) => AppendU16(buf, unchecked((ushort)value));
 
     public static void AppendU16(List<byte> buf, ushort value)
     {

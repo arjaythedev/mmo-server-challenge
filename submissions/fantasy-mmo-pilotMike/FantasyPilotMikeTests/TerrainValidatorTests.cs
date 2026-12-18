@@ -2,53 +2,19 @@ using FantasyPilotMike.Terrain;
 
 namespace FantasyPilotMikeTests;
 
-/// <summary>Validator accepts the committed atrium map and rejects each broken rule.</summary>
+/// <summary>Validator accepts CreateDensity fixtures and rejects each broken rule.</summary>
 public sealed class TerrainValidatorTests
 {
     [Test]
-    public void AtriumDraft_MatchesCommittedFile_AndValidates()
+    public void DensityMap_Validates()
     {
-        var map = TerrainMap.CreateAtriumDraft();
-        var path = Path.Combine(AppContext.BaseDirectory, "terrain.txt");
-        var text = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
-        Assert.That(text, Is.EqualTo(map.ToFileText()));
-
-        var parsed = TerrainMap.Parse(text);
+        var map = TerrainMap.CreateDensity();
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(TerrainValidator.Validate(parsed), Is.Empty);
-            Assert.That(parsed.FreeMask, Is.EqualTo((byte)3));
-            Assert.That(parsed.HotspotMask, Is.EqualTo((byte)1));
-        }
-    }
-
-    [Test]
-    public void AtriumDraft_Validates_WithoutReplacingDensity()
-    {
-        var map = TerrainMap.CreateAtriumDraft();
-        var errors = TerrainValidator.Validate(map);
-        var center = TerrainMap.AtriumCenterCell;
-        var rim = center - TerrainMap.AtriumRadiusUnits / TerrainMap.CellUnits;
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That(errors, Is.Empty);
-            Assert.That(map.FreeMask, Is.EqualTo((byte)3));
+            Assert.That(TerrainValidator.Validate(map), Is.Empty);
+            Assert.That(map.FreeMask, Is.EqualTo((byte)1));
             Assert.That(map.HotspotMask, Is.EqualTo((byte)1));
-            Assert.That(map.CellAt(center * TerrainMap.GridSize + center), Is.EqualTo((byte)1));
-            Assert.That(map.CellAt(0), Is.EqualTo((byte)2));
-            Assert.That(map.CellAt(rim * TerrainMap.GridSize + center), Is.EqualTo((byte)3));
-            Assert.That(map.CellAt((center - 8) * TerrainMap.GridSize + center), Is.EqualTo((byte)5));
         }
-
-        var text = map.ToFileText();
-        var parsed = TerrainMap.Parse(text);
-        Assert.That(TerrainValidator.Validate(parsed), Is.Empty);
-
-        var outPath = Environment.GetEnvironmentVariable("ATRIUM_OUT");
-        if (!string.IsNullOrWhiteSpace(outPath))
-            File.WriteAllText(outPath, text);
-
-        Assert.That(TerrainMap.CreateDensity().ToFileText(), Does.Not.Contain("free 3"));
     }
 
     [Test]

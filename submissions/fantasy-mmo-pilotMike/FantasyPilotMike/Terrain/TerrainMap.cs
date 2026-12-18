@@ -78,93 +78,110 @@ public sealed class TerrainMap
         return new TerrainMap(cells, freeMask: 1, hotspotMask: 1);
     }
 
-    /// <summary>Cell coordinate of the middle atrium. The other eight sit one spacing away.</summary>
-    public const int AtriumCenterCell = 200;
-
-    /// <summary>120 cells × 25 units. Matches the hotspot's 3,000-unit jump.</summary>
-    public const int AtriumSpacingCells = 120;
-
-    /// <summary>Layer-0 disc radius. Larger than the 300-unit settle disc so a centered hotspot fits.</summary>
-    public const int AtriumRadiusUnits = 400;
-
     /// <summary>
-    /// Committed scoring map (<c>terrain.txt</c>). <see cref="CreateDensity"/> stays the old square fixture.
-    /// Nine layer-0 discs, 3×3, spaced <see cref="AtriumSpacingCells"/> cells apart.
-    /// Every other cell is free layer 1, so hotspot redraw stays on the discs and a
-    /// uniform layer-0 spawn lands on a disc. The disc rim also allows layer 1 (a dock).
-    /// A 3×3 patch in the center disc allows locked layer 2 for REJECT 17.
+    /// Closed-form Christmas valley: snow basin, crag outside, pine shore, cobble square, ice mere.
+    /// Biome digits are client tint only; walk mask ignores town, mere, and pine.
     /// </summary>
-    public static TerrainMap CreateAtriumDraft()
+    public static (TerrainMap Map, byte[] Biome) CreateValley()
     {
-        const byte ocean = 2;
-        const byte floor = 1;
-        const byte dock = 3;
-        const byte locked = 5;
-        var radius2 = (long)AtriumRadiusUnits * AtriumRadiusUnits;
         var cells = new byte[CellCount];
-        Array.Fill(cells, ocean);
+        var biome = new byte[CellCount];
+        Array.Fill(cells, (byte)2);
 
-        var origin = AtriumCenterCell - AtriumSpacingCells;
-        for (var gy = 0; gy < 3; gy++)
+        for (var r = 0; r < GridSize; r++)
         {
-            var cr = origin + gy * AtriumSpacingCells;
-            var centerY = cr * CellUnits + CellUnits / 2.0;
-            for (var gx = 0; gx < 3; gx++)
+            var row = r * GridSize;
+            var y = (r + 0.5) * CellUnits;
+            for (var c = 0; c < GridSize; c++)
             {
-                var cc = origin + gx * AtriumSpacingCells;
-                var centerX = cc * CellUnits + CellUnits / 2.0;
-                var r0 = Math.Max(0, cr - AtriumRadiusUnits / CellUnits - 1);
-                var r1 = Math.Min(GridSize - 1, cr + AtriumRadiusUnits / CellUnits + 1);
-                var c0 = Math.Max(0, cc - AtriumRadiusUnits / CellUnits - 1);
-                var c1 = Math.Min(GridSize - 1, cc + AtriumRadiusUnits / CellUnits + 1);
-                for (var r = r0; r <= r1; r++)
-                {
-                    var row = r * GridSize;
-                    var dy = r * CellUnits + CellUnits / 2.0 - centerY;
-                    for (var c = c0; c <= c1; c++)
-                    {
-                        var dx = c * CellUnits + CellUnits / 2.0 - centerX;
-                        if (dx * dx + dy * dy <= radius2)
-                            cells[row + c] = floor;
-                    }
-                }
+                var x = (c + 0.5) * CellUnits;
+                var basin = SdRoundedBox(x, y, 5000, 5000, 1000, 1000, 200);
+                if (basin > 0)
+                    continue;
+
+                cells[row + c] = 1;
+                biome[row + c] = 0;
+                if (basin >= -100 && basin < 0)
+                    biome[row + c] = 1;
             }
         }
 
-        var painted = (byte[])cells.Clone();
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            var y = (r + 0.5) * CellUnits;
+            for (var c = 0; c < GridSize; c++)
+            {
+                if (cells[row + c] != 1)
+                    continue;
+                var x = (c + 0.5) * CellUnits;
+                if (InsideEllipse(x, y, 5400, 4600, 200, 140))
+                    biome[row + c] = 3;
+                if (SdRoundedBox(x, y, 4600, 5400, 180, 130, 40) <= 0)
+                    biome[row + c] = 2;
+            }
+        }
+
         for (var r = 0; r < GridSize; r++)
         {
             var row = r * GridSize;
             for (var c = 0; c < GridSize; c++)
             {
-                if (painted[row + c] != floor)
+                if (cells[row + c] != 1)
                     continue;
-                if (TouchesOcean(painted, c, r, ocean))
-                    cells[row + c] = dock;
+                var northCrag = r + 1 >= GridSize || cells[(r + 1) * GridSize + c] == 2;
+                if (northCrag)
+                    cells[row + c] = 3;
             }
         }
 
-        for (var r = AtriumCenterCell - 9; r <= AtriumCenterCell - 7; r++)
-        {
-            var row = r * GridSize;
-            for (var c = AtriumCenterCell - 1; c <= AtriumCenterCell + 1; c++)
-                cells[row + c] = locked;
-        }
-
-        return new TerrainMap(cells, freeMask: 3, hotspotMask: 1);
+        return (new TerrainMap(cells, freeMask: 1, hotspotMask: 1), biome);
     }
 
-    private static bool TouchesOcean(byte[] cells, int c, int r, byte ocean)
+    public static string BiomeToFileText(byte[] biome)
     {
-        if (c > 0 && cells[r * GridSize + c - 1] == ocean)
-            return true;
-        if (c + 1 < GridSize && cells[r * GridSize + c + 1] == ocean)
-            return true;
-        if (r > 0 && cells[(r - 1) * GridSize + c] == ocean)
-            return true;
-        if (r + 1 < GridSize && cells[(r + 1) * GridSize + c] == ocean)
-            return true;
-        return false;
+        if (biome.Length != CellCount)
+            throw new ArgumentException($"Expected {CellCount} biome cells.", nameof(biome));
+
+        var sb = new StringBuilder(CellCount + GridSize);
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            for (var c = 0; c < GridSize; c++)
+            {
+                var digit = biome[row + c];
+                if (digit > 9)
+                    throw new InvalidOperationException($"Biome digit {digit} is not a single decimal digit.");
+                sb.Append((char)('0' + digit));
+            }
+
+            sb.Append('\n');
+        }
+
+        return sb.ToString();
+    }
+
+    private static double SdRoundedBox(
+        double x,
+        double y,
+        double cx,
+        double cy,
+        double bx,
+        double by,
+        double r)
+    {
+        var qx = Math.Abs(x - cx) - bx + r;
+        var qy = Math.Abs(y - cy) - by + r;
+        var maxQ = Math.Max(qx, qy);
+        var outside = Math.Sqrt(Math.Max(qx, 0) * Math.Max(qx, 0) + Math.Max(qy, 0) * Math.Max(qy, 0));
+        return Math.Min(maxQ, 0) + outside - r;
+    }
+
+    private static bool InsideEllipse(double x, double y, double cx, double cy, double rx, double ry)
+    {
+        var dx = (x - cx) / rx;
+        var dy = (y - cy) / ry;
+        return dx * dx + dy * dy <= 1;
     }
 
     public static TerrainMap FromCells(byte[] cells, byte freeMask, byte hotspotMask)

@@ -434,11 +434,11 @@ public sealed class InterestTests
     {
         var scratch = new PortScratch();
         scratch.BeginInterestProbe();
-        scratch.NoteVisible(hotspot: true, count: 10, near: 9, tick: 3, stripe: true);
-        scratch.NoteVisible(hotspot: true, count: 10, near: 1, tick: 9, stripe: false);
-        scratch.NoteVisible(hotspot: false, count: 4, near: 0, tick: 7, stripe: false);
-        scratch.NoteVisible(hotspot: true, count: 2, near: -1, tick: 1, stripe: false);
-        scratch.NoteVisible(hotspot: true, count: 2, near: 5, tick: 1, stripe: true);
+        scratch.NoteVisible(hotspot: true, engaged: false, count: 10, near: 9, tick: 3, stripe: true);
+        scratch.NoteVisible(hotspot: true, engaged: false, count: 10, near: 1, tick: 9, stripe: false);
+        scratch.NoteVisible(hotspot: false, engaged: false, count: 4, near: 0, tick: 7, stripe: false);
+        scratch.NoteVisible(hotspot: true, engaged: false, count: 2, near: -1, tick: 1, stripe: false);
+        scratch.NoteVisible(hotspot: true, engaged: false, count: 2, near: 5, tick: 1, stripe: true);
 
         using (Assert.EnterMultipleScope())
         {
@@ -468,10 +468,10 @@ public sealed class InterestTests
     {
         var scratch = new PortScratch();
         scratch.BeginPackProbe();
-        scratch.NotePacked(hotspot: true, bytes: 100, nseg: 1, tick: 4, stripe: false);
-        scratch.NotePacked(hotspot: true, bytes: 50, nseg: 1, tick: 5, stripe: true);
-        scratch.NotePacked(hotspot: false, bytes: 40, nseg: 1, tick: 6, stripe: true);
-        scratch.NotePacked(hotspot: true, bytes: 200, nseg: 2, tick: 8, stripe: true);
+        scratch.NotePacked(hotspot: true, engaged: false, bytes: 100, nseg: 1, tick: 4, stripe: false);
+        scratch.NotePacked(hotspot: true, engaged: false, bytes: 50, nseg: 1, tick: 5, stripe: true);
+        scratch.NotePacked(hotspot: false, engaged: false, bytes: 40, nseg: 1, tick: 6, stripe: true);
+        scratch.NotePacked(hotspot: true, engaged: false, bytes: 200, nseg: 2, tick: 8, stripe: true);
 
         using (Assert.EnterMultipleScope())
         {
@@ -492,20 +492,20 @@ public sealed class InterestTests
         var first = new PortScratch();
         first.BeginInterestProbe();
         first.BeginPackProbe();
-        first.NoteVisible(hotspot: true, count: 10, near: 4, tick: 3, stripe: true);
-        first.NotePacked(hotspot: true, bytes: 80, nseg: 1, tick: 3, stripe: true);
+        first.NoteVisible(hotspot: true, engaged: false, count: 10, near: 4, tick: 3, stripe: true);
+        first.NotePacked(hotspot: true, engaged: false, bytes: 80, nseg: 1, tick: 3, stripe: true);
         stats.AbsorbProbe(first);
 
         var tied = new PortScratch();
         tied.BeginInterestProbe();
         tied.BeginPackProbe();
-        tied.NoteVisible(hotspot: true, count: 10, near: 1, tick: 9, stripe: false);
-        tied.NotePacked(hotspot: true, bytes: 80, nseg: 1, tick: 9, stripe: false);
+        tied.NoteVisible(hotspot: true, engaged: false, count: 10, near: 1, tick: 9, stripe: false);
+        tied.NotePacked(hotspot: true, engaged: false, bytes: 80, nseg: 1, tick: 9, stripe: false);
         stats.AbsorbProbe(tied);
 
         var raised = new PortScratch();
         raised.BeginInterestProbe();
-        raised.NoteVisible(hotspot: false, count: 11, near: 0, tick: 12, stripe: false);
+        raised.NoteVisible(hotspot: false, engaged: false, count: 11, near: 0, tick: 12, stripe: false);
         stats.AbsorbProbe(raised);
 
         using (Assert.EnterMultipleScope())
@@ -520,6 +520,56 @@ public sealed class InterestTests
             Assert.That(stats.VisColdMax, Is.EqualTo(11));
             Assert.That(stats.VisColdMaxTick, Is.EqualTo(12u));
             Assert.That(stats.VisColdMaxStripe, Is.False);
+        }
+    }
+
+    [Test]
+    public void NoteVisible_EngagedSplit_IsSeparateFromHotspot()
+    {
+        var scratch = new PortScratch();
+        scratch.BeginInterestProbe();
+        scratch.BeginPackProbe();
+        scratch.NoteVisible(hotspot: true, engaged: false, count: 10, near: 4, tick: 3, stripe: true);
+        scratch.NotePacked(hotspot: true, engaged: false, bytes: 100, nseg: 1, tick: 3, stripe: true);
+        scratch.NoteVisible(hotspot: true, engaged: true, count: 20, near: 6, tick: 8, stripe: false);
+        scratch.NotePacked(hotspot: true, engaged: true, bytes: 200, nseg: 2, tick: 8, stripe: false);
+
+        var stats = new StepStats();
+        stats.AbsorbProbe(scratch);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(scratch.VisHotCount, Is.EqualTo(2));
+            Assert.That(scratch.VisEngagedCount, Is.EqualTo(1));
+            Assert.That(scratch.VisUnengagedCount, Is.EqualTo(1));
+            Assert.That(scratch.VisEngagedMax, Is.EqualTo(20));
+            Assert.That(scratch.VisEngagedMaxTick, Is.EqualTo(8u));
+            Assert.That(scratch.VisEngagedMaxStripe, Is.False);
+            Assert.That(scratch.VisUnengagedMax, Is.EqualTo(10));
+            Assert.That(scratch.VisUnengagedMaxTick, Is.EqualTo(3u));
+            Assert.That(scratch.VisUnengagedMaxStripe, Is.True);
+            Assert.That(scratch.VisEngaged[2], Is.EqualTo(1));
+            Assert.That(scratch.VisUnengaged[1], Is.EqualTo(1));
+            Assert.That(scratch.VisHot[1], Is.EqualTo(1));
+            Assert.That(scratch.VisHot[2], Is.EqualTo(1));
+            Assert.That(scratch.BytesHotCount, Is.EqualTo(2));
+            Assert.That(scratch.BytesEngagedCount, Is.EqualTo(1));
+            Assert.That(scratch.BytesUnengagedCount, Is.EqualTo(1));
+            Assert.That(scratch.BytesEngagedMax, Is.EqualTo(200));
+            Assert.That(scratch.BytesEngagedMaxTick, Is.EqualTo(8u));
+            Assert.That(scratch.BytesEngagedMaxStripe, Is.False);
+            Assert.That(scratch.BytesUnengagedMax, Is.EqualTo(100));
+            Assert.That(scratch.BytesUnengagedMaxTick, Is.EqualTo(3u));
+            Assert.That(scratch.BytesEngaged[2], Is.EqualTo(1));
+            Assert.That(scratch.BytesUnengaged[1], Is.EqualTo(1));
+            Assert.That(stats.VisEngagedMax, Is.EqualTo(20));
+            Assert.That(stats.VisEngagedMaxTick, Is.EqualTo(8u));
+            Assert.That(stats.BytesEngagedMax, Is.EqualTo(200));
+            Assert.That(stats.BytesUnengagedMax, Is.EqualTo(100));
+            Assert.That(stats.VisEngaged[2], Is.EqualTo(1));
+            Assert.That(stats.VisUnengaged[1], Is.EqualTo(1));
+            Assert.That(stats.BytesEngaged[2], Is.EqualTo(1));
+            Assert.That(stats.BytesUnengaged[1], Is.EqualTo(1));
         }
     }
 
