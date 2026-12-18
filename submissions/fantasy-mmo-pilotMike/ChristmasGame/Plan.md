@@ -12,9 +12,10 @@ You oversee and review upcoming game work. You do not invent a second server, an
 
 ## What is already decided
 
-- One boss. Its position is the hotspot. Every 1,200 ticks that identity is replaced. Order: Goblin King, Arakokra, Medusa, one interim, Santa. Krampus is a phase of Santa, not another entity.
-- Engagement range is 150. A player kept visible out to 155 can see the boss and cannot hit it. Casts are a direction. At most one per 10 ticks.
-- Loot is the core USE roll. The balance is only the sum of USE rewards.
+- One boss. Under ADR-015 (2026-12-18, paper; slice pending) its position is the fixed period anchor from `Plan.md` ADR-015, not the hotspot. Every 1,200 ticks that identity is replaced. Order: Goblin King, Arakokra, Medusa, one interim, Santa. Krampus is a phase of Santa at the same anchor, not another entity. Current code is still hotspot-positioned until the slice lands.
+- Engagement range is 150 against the boss anchor. A player kept visible out to 155 can see the boss and cannot hit it. Casts are a direction. At most one per 10 ticks.
+- Loot is the core USE roll. The balance is only the sum of USE rewards. ADR-014 presents are client-side: a deterministic shower at the core hotspot, a tab-local count, and client input gating (`USE` only while count >0). The server `USE` path never rejects for zero.
+- ADR-016 (2026-12-18, paper) plans the layered valley: `free 7` / `hotspot 4`, layer-0 town spawn floor, layer-1 walkable buffer, layer-2 hotspot field >525 units from layer 0, locked layer-3 crag and layer-1 trailhead. Current scoring `terrain.txt` and uniform spawn stay until the generator/validator/chase/ramp gate.
 - The client is the canvas in `web/`. No WebGL, no bundler, no icon pipeline yet.
 - Camps, townsfolk, extra bosses, shops, and demo cheats are not spawned in this phase.
 - Feature freeze is 2026-12-24. The submission deadline is 2026-12-26.
@@ -25,11 +26,11 @@ When a proposal, a Kagi reply, or an edit arrives, check it before it lands in `
 
 | Question | Pass | Fail |
 |---|---|---|
-| How many live entities does it add? | Zero, or it replaces the current hotspot identity | A camp, an add, a wizard NPC, a second boss |
-| Where is the boss? | On the hotspot | In a town, on a route, or at a authored point |
-| How does a hit land? | Direction, server checks 150 | A client position, or a melee ring |
-| What does loot change? | The name of a USE result | A new balance, inventory, or reward number |
-| What does the client draw? | Paths and colors for the one boss, a cast bar, a personal hit | A sprite atlas, WebGL, shops, chat |
+| How many live entities does it add? | Zero, or it replaces the current period identity | A camp, an add, a wizard NPC, a second boss, spawned present entities |
+| Where is the boss? | At its fixed period anchor from ADR-015 | Moving, or at an arbitrary authored point outside the anchor table |
+| How does a hit land? | Direction, server checks 150 against the boss anchor | A client position, or a melee ring |
+| What does loot change? | The name of a USE result; presents gate the client's USE input only (ADR-014) | A new balance, server present count, inventory, or reward number |
+| What does the client draw? | Paths and colors for the one boss, a cast bar, a personal hit, the hotspot present shower | A sprite atlas, WebGL, shops, chat |
 | When can it ship? | Catalog and drawings now. Bytes only after `docs/phase-2.md` says the histograms exist | Boss frames, opcodes, or flag bits before that gate |
 
 A fun idea that fails still gets a cosmetic substitute when one exists: a color, a silhouette, a one-second death animation, a gift name. Say which file that substitute belongs in.
@@ -47,8 +48,8 @@ Do not expand the roster past the five periods. Do not move server work (`World.
 
 ## Upcoming work, in order
 
-1. Fill the open cells in `content.md`: period 3's name, one cast sentence per period, six USE reward names. Review that fill against the table above.
-2. Fill `docs/client.md` with a silhouette and a telegraph per boss. Shapes only.
-3. Stop. Boss bytes, the opcode table, and flag bits are server work in `docs/phase-2.md`, and they wait on the histograms.
-4. After that gate, review the implementation against the same table. A local score below 3500 rejects the change even if the fiction is right.
+1. Fill the open cells in `content.md`: period 3's name, one cast sentence per period, six USE reward names. Anchor rows are filled from ADR-015. Review that fill against the table above.
+2. Fill `docs/client.md` with a silhouette and a telegraph per boss. Shapes only. The 2026-12-18 planned slice in `docs/client.md` covers present shower, anchor drawing, and local USE gating; implementation follows the terrain/boss-anchor slices in `docs/terrain-world-plan.md`.
+3. Terrain/spawn/boss-anchor/present work is server/wire work in `Plan.md` ADR-014–016 and `docs/terrain-world-plan.md`; do not move it into `ChristmasGame/`. Review it against the pass/fail table above when it lands.
+4. A local score below 3500 rejects the change even if the fiction is right.
 5. Santa unlock / HP death / defeat-driven Krampus: reviewed 2026-12-14. Phase 2 keeps the clock; cosmetic trophies + wizard story on the canvas. Full HP system is Deferred fiction in [GameIdeas.md](GameIdeas.md) — do not treat it as catalog law before 2026-12-26.

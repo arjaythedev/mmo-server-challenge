@@ -88,7 +88,7 @@ sequenceDiagram
   Note over C,W: Game HELLO is a core frame 0x01
   C->>I: DATA with game HELLO name
   I->>W: reliable lane
-  W->>C: WELCOME + current HOTSPOT, then BOSS if within 150, then TICK_END
+  W->>C: WELCOME + current HOTSPOT, then BOSS if within 150 of the boss anchor, then TICK_END
 ```
 
 UDP `HELLO` / `CHALLENGE` / `CONNECT` never allocate a player id. Game `HELLO` welcomes, spawns, and first appears in that tick’s snapshot.
@@ -98,7 +98,7 @@ UDP `HELLO` / `CHALLENGE` / `CONNECT` never allocate a player id. Game `HELLO` w
 - **Hot:** SoA — `x, y, dx, dy, layer, flags, sequences`
 - **Cold:** AoS session row — name, endpoint, visible-id lists, reliable chunks
 - **Space:** 50-unit uniform grid, 200 × 200 cells, rebuilt **once** per tick (counting sort). Query ring 4 → 9×9 window for the 155 keep radius. Near walk is 3×3 every tick.
-- **Terrain:** separate 25-unit map (`terrain.txt`). Visibility does not use terrain cells.
+- **Terrain:** separate 25-unit map (`terrain.txt`). Visibility does not use terrain cells. Current scoring map is `free 1` / `hotspot 1`; ADR-016 plans the layered valley (`free 7` / `hotspot 4`) and 525-unit spawn reject as a separate run.
 - **Send:** `PortBatchPool` — clock publishes; egress takes, claims, sends, releases. Nothing is sent **between** ticks. Resends ride a later snapshot, ≥5 ticks after the batch that carried them was claimed.
 
 ## Session states

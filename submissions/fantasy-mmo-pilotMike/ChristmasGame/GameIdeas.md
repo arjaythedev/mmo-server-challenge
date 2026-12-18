@@ -7,7 +7,15 @@ stages and will turn into Krampus for his final stage, marking the end of the ga
 As for the project, there will be two planning components: the ideas for the gameplay itself and how to structure the
 code within the Actor pattern.
 
-**This file is fiction, not Phase 2 law.** Server rules win: [`../Plan.md`](../Plan.md) ADR-011–013, [`content.md`](content.md), [`../docs/client.md`](../docs/client.md). Camps, shops, cheats, and a second live wizard NPC are not spawned in this phase.
+**This file is fiction, not Phase 2 law.** Server rules win: [`../Plan.md`](../Plan.md) ADR-011–016, [`content.md`](content.md), [`../docs/client.md`](../docs/client.md). Camps, shops, cheats, and a second live wizard NPC are not spawned in this phase.
+
+## Accepted directions (2026-12-18 paper; see `Plan.md`)
+
+- **Presents at the hotspot (ADR-014):** the core hotspot is drawn in the browser as falling presents. Contact adds to a tab-local count, and the client sends `USE` only while it holds presents. The server `USE` roll and balance are unchanged; no server-side present entity or inventory.
+- **Boss locations (ADR-015):** the boss is anchored by period at `(5000,5000)` Goblin King, `(5000,5900)` Arakokra, `(5400,4600)` Medusa over the frozen mere, and `(4600,5400)` Tannenbaum / Santa / Krampus at the square/market. The hotspot remains the present shower. Current code stays hotspot-positioned until the slice lands.
+- **Layered valley (ADR-016):** a town spawn floor on layer 0, layer-1 buffer, layer-2 hotspot/present field >525 units away, and locked layer-3 crag with a layer-1 trailhead. This gives new players a spawn away from the hotspot; current scoring map and uniform spawn stay until the generator, validator, chase sample, and ramp pass.
+
+The Deferred fiction below (HP death, wizard pieces, Santa unlock, Krampus on defeat) stays deferred until after 2026-12-26.
 
 ## Deferred fiction (after 2026-12-26)
 

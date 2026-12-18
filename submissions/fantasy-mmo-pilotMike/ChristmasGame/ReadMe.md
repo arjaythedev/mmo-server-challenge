@@ -6,7 +6,7 @@ Plot and content ideas live here. Server contracts do not.
 |---|---|
 | [GameIdeas.md](GameIdeas.md) | Christmas arc: bosses, items, cheats. Flavor, not the wire spec |
 | [Plan.md](Plan.md) | Prompt for reviewing game-lane work. The server spec is still [`../Plan.md`](../Plan.md) |
-| [content.md](content.md) | Boss, cast, and item rows. Only the current hotspot identity is real |
+| [content.md](content.md) | Boss, cast, anchor, and item rows. Only the current period identity is real |
 | [`../Plan.md`](../Plan.md) | Server spec. If these notes disagree with it, the plan wins |
 | [`../docs/phase-2.md`](../docs/phase-2.md) | Dated tasks through 2026-12-26 |
 | [`../docs/server-overview.md`](../docs/server-overview.md) | Process shape: 16 ports, actors at the sockets, `World` on the clock thread |
@@ -18,4 +18,4 @@ Plot and content ideas live here. Server contracts do not.
 | [docs/terrain-picture.md](docs/terrain-picture.md) | Client picture of that valley: fills, path, edge ink, props |
 | [`../docs/terrain-world-plan.md`](../docs/terrain-world-plan.md) | Server gate for that plan. Do not swap `terrain.txt` here |
 
-The accepted game shape is one boss at the hotspot, engagement range 150. See `docs/phase-2.md`.
+The accepted game shape is one boss with engagement range 150. Under ADR-015 (2026-12-18, paper) the boss sits at a fixed period anchor; current code is still hotspot-positioned until that slice lands. ADR-014 makes the hotspot a client-drawn present shower, and ADR-016 records the layered valley and 525-unit spawn reject for a separate run. See `../Plan.md` ADR-014–016 and `docs/phase-2.md`.

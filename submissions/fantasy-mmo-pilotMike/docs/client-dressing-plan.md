@@ -4,6 +4,8 @@ Iterative plan to make the canvas read as a Christmas fantasy fight at **Tidepoo
 
 Safe to run in a **separate worktree** while server work continues, as long as merges do not draw the boss before the Dec 19 canvas task or add a Node build step. The frame itself is ADR-013. The scene an agent screenshots is a client fixture (`?dress=1`), described under **Scene to photograph**. A terrain pass and the challenge’s Rust sample stack do not supply that scene.
 
+**2026-12-18 plan note.** `Plan.md` ADR-014–016 record client-side presents at the hotspot, fixed boss anchors, and the layered valley. The planned client slices are in [`client.md`](client.md). This dressing file's fixtures and paint order remain current until that slice lands; then the period floor moves to the boss anchor and the hotspot ring becomes the present ring.
+
 ## North star
 
 Match the challenge creator’s bar: simple tokens, strong place, nameplates, a little juice — not WoW humanoids. Fantasy = cloak/hat silhouette + palette + hotspot ritual + (later) path-drawn boss.
@@ -115,7 +117,7 @@ That page is the screenshot for every dressing slice. The IDE browser’s screen
 | `scripts/dev.sh` (`tide-server`, `tide-bot`, bridge default `--web web`) | The Tidepool reference game. Its client is `web/` at the repo root (boats and fish). It does not dress this canvas. |
 | `terrain.txt` / [`../ChristmasGame/docs/terrain-plan.md`](../ChristmasGame/docs/terrain-plan.md) | Walkability and, later, the B2 ground tint. The map does not load characters. Spawn stays uniform (Q7). Map redesign stays outside this window. |
 
-A bot process fills the viewport only at the hotspot. Spawn is uniform on `[0, 10000]²`. Keep-visible is 155, so a player standing at random sees under one peer per thousand bots. About 40% of bots chase; the pile is whoever reached the radius-200 ring, and it moves. That needs a game server, a bot process of at least 65 seconds, and a UDP port. The measure lane uses this entry’s server. The fixture is the drawing loop. The bot pile is the optional live check that the same `drawActor` still reads when the rows come from `STATE`.
+A bot process fills the viewport only at the hotspot. Spawn is uniform on `[0, 10000]²` today (ADR-016 plans a town spawn floor on the layered valley). Keep-visible is 155, so a player standing at random sees under one peer per thousand bots. About 40% of bots chase; the pile is whoever reached the radius-200 ring, and it moves. That needs a game server, a bot process of at least 65 seconds, and a UDP port. The measure lane uses this entry’s server. The fixture is the drawing loop. The bot pile is the optional live check that the same `drawActor` still reads when the rows come from `STATE`.
 
 Do not add server-side mannequins. ADR-011 is one boss and no other NPCs. The fixture never leaves the browser.
 

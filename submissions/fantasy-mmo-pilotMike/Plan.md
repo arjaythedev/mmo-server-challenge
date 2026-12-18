@@ -158,21 +158,21 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 - **Hotspot.** `f64` for the whole path, cast to `f32` only when writing the frame. Period `k = tick / 1200`. Period 0 draws `u` then `v`: `x = 500 + 9000u`, same for `y`. Later periods draw one `u`, `angle = 2πu`, step 3000, and reflect into `[500, 9500]` with the formula in CORE.md (`rem_euclid` into `[0, 18000]`, fold above 9000). Advance the generator one period at a time so the draw count stays aligned with the seed. On a terrain map, a draw whose cell (f64 `floor(x / 25)`, clamped) allows no hotspot layer is drawn again, up to 1,000 tries, then snapped to the centre of the nearest hotspot cell (ties: lower `r * 400 + c`). The open map accepts the first draw. Queue `HOTSPOT` to every welcomed player on the tick the period changes, and to a player on the tick they are welcomed. Radius 200.
 
 ### ADR-011 — One hotspot boss, engagement 150
-**Status:** accepted. The Phase 2 histograms exist (2026-12-13). The frame, flag bits, and opcodes are ADR-013.
-**Decision:** one boss entity. Its position is the hotspot position. A new identity on each period boundary (`tick / 1200`). No other NPCs until a score is locked. Engagement range is 150 (the enter radius). An id kept visible out to 155 cannot hit. Casts are a direction; the server checks range. At most one cast per 10 ticks.
+**Status:** accepted. The Phase 2 histograms exist (2026-12-13). The frame, flag bits, and opcodes are ADR-013. **Position is superseded by ADR-015 (2026-12-18): the boss sits at a fixed period anchor, not the hotspot.** One entity, clock roster, engagement 150, frame budget, and opcode layout stand.
+**Decision:** one boss entity. Its position is the hotspot position in the original ADR-011; ADR-015 replaces that with the fixed period-anchor table and leaves the hotspot as the core seeded point and present shower. A new identity on each period boundary (`tick / 1200`). No other NPCs until a score is locked. Engagement range is 150 (the enter radius) against the boss anchor. An id kept visible out to 155 cannot hit. Casts are a direction; the server checks range. At most one cast per 10 ticks.
 **Wire:** the per-tick boss frame is an extension on the unreliable tail of that tick's snapshot (after `STATE`, before `TICK_END`), only for observers within 150, same path for bots. Target ≤25 bytes per such observer per tick. If it does not fit the current datagram it is another datagram in the **same** snapshot, with the same `nseg`. Nothing is sent between ticks. A personal outcome is reliable and goes only to the attacker, like `RESULT`.
 **Budget:** ≤1 KB/tick of extra bytes on the worst observer, and only after per-observer histograms exist. That is a ceiling. Steady state is the boss frame plus rare personal events. Eight `flags` bits are free for the client; bots discard them. The bit layout and the opcode numbers are ADR-013.
-**Not this decision:** layer-based fan-out (visibility stays x/y), a melee ring, scattered NPCs, WebGL (ADR-002 stands), town spawns (Q7 stands), or a second USE balance. Core `USE` may be the diegetic loot roll; the balance is still the sum of USE rewards only.
+**Not this decision:** layer-based fan-out (visibility stays x/y), a melee ring, scattered NPCs, WebGL (ADR-002 stands), town spawns (Q7 stands; ADR-016 later reopens it for the layered valley), or a second USE balance. Core `USE` may be the diegetic loot roll; the balance is still the sum of USE rewards only.
 **Consequences:** boss identity, cast checks, and the frame are methods on `World` inside `Step`, after the hotspot point is known and before pack. Tasks and the rejected Kagi items are `docs/phase-2.md`. Which noun lives where is ADR-012.
 
 ### ADR-012 — Game nouns are not actors
 **Status:** accepted. `Game/` landed with ADR-013 after the histograms. ADR-011's wire and budget are unchanged.
 **Decision:** an actor is a consistency boundary, not a noun in the catalog. The only actors are `IngressActor` and `EgressActor`, sixteen of each. They own sockets and the UDP cookie. They do not own game state. The tick thread calling `World.Step` is the single writer for every fact that has to appear in one snapshot.
 - **Player.** A cold `SessionRow` plus hot SoA. `playerId` is a row id. Balance changes only in `ApplyParkedUses`. A cast cooldown, when it exists, is one `uint` beside `NextUseTick`.
-- **Boss.** One `BossSim` struct on `World`, not one struct per period and not a mailbox. Position is `HotspotPath.X/Y`. Period index is `Hotspot.Period % 5`. Phase is 0, or 1 when that index is 4 and `tick % 1200 >= 600`. The struct also holds cast phase, cast start tick, aim angle, and a scalar HP when the frame needs a band.
+- **Boss.** One `BossSim` struct on `World`, not one struct per period and not a mailbox. Position is the fixed period anchor from ADR-015 (before ADR-015 it was `HotspotPath.X/Y`). Period index is `Hotspot.Period % 5`. Phase is 0, or 1 when that index is 4 and `tick % 1200 >= 600`. The struct also holds cast phase, cast start tick, aim angle, and a scalar HP when the frame needs a band.
 - **The five periods.** Rows in a static `BossRoster`: Goblin King, Arakokra, Medusa, the interim, Santa with Krampus as phase 1 of period 4. They are not entities, not actors, and not grid ids. `ChristmasGame/docs/CharacterIdeas.md` is an unreviewed draft. Its proper names, 18/22-tick rhythm, and hold/root effects enter the roster only after a review copies them into `ChristmasGame/content.md`.
 - **Cast shapes.** A value type (wedge, lane, band, circle, annulus) and a pure `Hits` of boss point, player point, and aim. The tick advances one cast phase on the single `BossSim`. No timer on the shape.
-- **Player attack.** The Dec 19–23 thin loop. Direction in, range 150 against the hotspot point, cooldown 10 ticks, reliable result to the attacker only, same class as `RESULT`.
+- **Player attack.** The Dec 19–23 thin loop. Direction in, range 150 against the boss anchor (ADR-015), cooldown 10 ticks, reliable result to the attacker only, same class as `RESULT`.
 - **Boss offense.** Holds, chains, and lost casts from the unreviewed draft use that same pure function, only for observers already inside 150, writing at most one `uint` on the session. That slice waits until the histograms say the worst observer can afford an O(observers in 150) test. The thin demo ships the frame so the client can draw the telegraph.
 - **USE.** Stays `UseTable`. Reward names are client strings. No second balance.
 - **Camps, townsfolk, shops, the wizard, adds.** Paper in `ChristmasGame/GameIdeas.md`. A later score-locked world that spawns them steps them as structs in one array inside `World`, on this same tick.
@@ -181,21 +181,61 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 
 ### ADR-013 — Flag bits and opcodes `0xA0–0xAF`
 **Status:** accepted 2026-12-14. Closes Q11. The per-observer histograms and the M6.5 send cliff were already recorded, so this ADR landed before the Dec 17 date on the task list. The aimed cast, the personal result, and the canvas HUD stay the Dec 19–23 loop. A cold 3000 step the same day scored 0. The follow-up `--start 2500 --step 500 --max 4000` scored 3500 (tie-break 26,745 bytes/player/s) and failed 4000. The aimed cast and the canvas HUD may start. No send-path edit in that slice. Detail is `docs/phase-2.md`.
-**Flags.** The same eight bits sit on `STATE` records and on `TICK_END`. Bots discard the byte. Bit 0 is `Engaged` (`PlayerFlags.Engaged = 1`): this phase writes it on `TICK_END` when that observer's distance to the hotspot is ≤ 150, and leaves every `STATE` flags byte at 0. Copying the bit onto each visible id would be a write per visible record; the histograms do not ask for that. Bits 1–7 are reserved and must be 0.
+**Flags.** The same eight bits sit on `STATE` records and on `TICK_END`. Bots discard the byte. Bit 0 is `Engaged` (`PlayerFlags.Engaged = 1`): this phase writes it on `TICK_END` when that observer's distance to the boss anchor (ADR-015; the hotspot before that ADR landed) is ≤ 150, and leaves every `STATE` flags byte at 0. Copying the bit onto each visible id would be a write per visible record; the histograms do not ask for that. Bits 1–7 are reserved and must be 0.
 **Opcodes.** No chat.
 
 | Opcode | Name | Lane | This ADR |
 |---|---|---|---|
-| `0xA0` | `BOSS` | Server → client, unreliable tail, after `STATE` and before `TICK_END` | Sent each tick to observers within 150, bots included |
+| `0xA0` | `BOSS` | Server → client, unreliable tail, after `STATE` and before `TICK_END` | Sent each tick to observers within 150 of the boss anchor (ADR-015; hotspot before), bots included |
 | `0xA1` | `CAST` | Client → server, reliable | Aimed player bolt. Payload `i16 aim`. Accepted on the reliable lane |
 | `0xA2` | `PERSONAL` | Server → client, reliable, attacker only, same class as `RESULT` | Cast outcome. Payload `u8 outcome`, `u8 hpBandAfter` |
 | `0xA3–0xAF` | reserved | — | Must not be sent |
 
-**`BOSS` layout.** 11 bytes on the wire (`u16` length, opcode, 8-byte payload), under the 25-byte target. Payload, little-endian: `u8 periodIndex` (`Hotspot.Period % 5`), `u8 phase` (0, or 1 when the index is 4 and `tick % 1200 >= 600`), `u8 castId`, `i16 aim` (0 is +x, positive is counterclockwise, a full circle is 65536; telegraph aim while the cast phase is not idle), `u16 ticksLeft` (countdown in the current cast phase), `u8 hpBand` (`floor(hp * 255 / MaxHp)`, MaxHp is 10_000). The snapshot tick is the datagram tick. The frame does not repeat x/y; the boss position is the hotspot.
-**`CAST` / `PERSONAL`.** `CAST` is direction only (2-byte payload). Cooldown is 10 ticks. Range is 150 against the hotspot. Hit test is `CastGeometry.Hits` with the player-bolt wedge (origin = player, target = boss). Outcomes: 0 hit, 1 miss, 2 out of range, 3 cooldown. A hit subtracts 100 from the scalar HP; the USE balance is unchanged. `PERSONAL` is 5 bytes on the wire and goes only to the attacker.
+**`BOSS` layout.** 11 bytes on the wire (`u16` length, opcode, 8-byte payload), under the 25-byte target. Payload, little-endian: `u8 periodIndex` (`Hotspot.Period % 5`), `u8 phase` (0, or 1 when the index is 4 and `tick % 1200 >= 600`), `u8 castId`, `i16 aim` (0 is +x, positive is counterclockwise, a full circle is 65536; telegraph aim while the cast phase is not idle), `u16 ticksLeft` (countdown in the current cast phase), `u8 hpBand` (`floor(hp * 255 / MaxHp)`, MaxHp is 10_000). The snapshot tick is the datagram tick. The frame does not repeat x/y; the boss position is the period anchor from ADR-015 (the hotspot before that ADR landed), which the client derives from the period index and shared constants.
+**`CAST` / `PERSONAL`.** `CAST` is direction only (2-byte payload). Cooldown is 10 ticks. Range is 150 against the boss anchor (ADR-015; hotspot before). Hit test is `CastGeometry.Hits` with the player-bolt wedge (origin = player, target = boss). Outcomes: 0 hit, 1 miss, 2 out of range, 3 cooldown. A hit subtracts 100 from the scalar HP; the USE balance is unchanged. `PERSONAL` is 5 bytes on the wire and goes only to the attacker.
 **Cast ids.** 0 Goblin King, 1 Arakokra, 2 Medusa, 3 Interim, 4 Santa, 5 Krampus. Krampus is phase 1 of period 4, not a sixth row. The interim's proper name is still open.
-**Pack.** For an observer inside 150 the packer reserves those 11 bytes with `TICK_END` on the last segment, so the frame fits and `STATE` records are not dropped to make room. If the reservation needs another datagram, that datagram is part of the same snapshot and `nseg` includes it before the first datagram is sent. An observer kept out to 155 gets neither the frame nor bit 0. `0xA1` is ingress-only. `0xA2` rides the reliable prefix like `RESULT`.
+**Pack.** For an observer inside 150 of the boss anchor the packer reserves those 11 bytes with `TICK_END` on the last segment, so the frame fits and `STATE` records are not dropped to make room. If the reservation needs another datagram, that datagram is part of the same snapshot and `nseg` includes it before the first datagram is sent. An observer kept out to 155 gets neither the frame nor bit 0. `0xA1` is ingress-only. `0xA2` rides the reliable prefix like `RESULT`.
 **Not this decision:** boss-offense fan-out of `PERSONAL` to every observer in 150 (ADR-012 still waits on that budget), any write of `STATE` flags, WebGL, extra NPCs.
+
+### ADR-014 — Hotspot presents are client-side (2026-12-18)
+**Status:** accepted 2026-12-18 (paper). Client slice pending. No server, opcode, or wire change.
+**Decision:** the core hotspot stays server-owned and seeded (`HotspotPath`, `HOTSPOT` `0x86`, radius 200). What changes is presentation: the browser draws a shower of presents inside the hotspot ring, seeded deterministically from `(hotspot.x, hotspot.y, period tick)` so nearby clients show the same field. Contact is tested against the local player's `TICK_END` position; a contact increments a present count held only in that browser tab. The client sends the core `USE` input only while that local count is above 0 and decrements it when a `USE` is sent; at 0 it draws "no presents" and does not send.
+The server's `USE` is unchanged: every accepted `USE` rolls `UseTable`, adds the reward to the balance, and answers `RESULT` within 2 ticks; the only `USE` reject is `REJECT(0x03, 15)` for cooldown. The server never reads a present count and never refuses `USE` for zero; bots run the same server path.
+**Not this decision:** a server-side present count or present entity, a new opcode or flag bit, a second balance or inventory, a change to `UseTable` weights/rewards/odds, a client-chosen hotspot position, or any special-case for bots. A later server-authoritative count needs its own ADR, a cold `SessionRow` field beside `NextUseTick`, and a rare reliable personal frame; it still cannot change the core `USE` odds or balance.
+**Consequences:** client work in `web/app.js`, `web/index.html`, `docs/client.md`, and `ChristmasGame/content.md` gift labels. The hotspot ring becomes the present-drop visual; the period floor moves to the boss anchor under ADR-015. No `HOTSPOT` frame, seed, or radius changes.
+
+### ADR-015 — Boss positions are fixed period anchors (2026-12-18)
+**Status:** accepted 2026-12-18 (paper). Supersedes the "position is the hotspot" half of ADR-011, ADR-012, and ADR-013. Server, boss-frame, and client slices pending. One entity, the clock roster, engagement 150, the frame budget, and the 11-byte `0xA0` layout stand.
+**Decision:** one boss per 1,200-tick period, anchored at a static point. Period index is `Hotspot.Period % 5`; period 4 phase 1 (Krampus) shares the period-4 anchor.
+
+| Period | Boss | Anchor `(x, y)` | Place |
+|---|---|---|---|
+| 0 | Goblin King | `(5000, 5000)` | Open snow at valley center; outside the town floor, in the layer-1 buffer |
+| 1 | Arakokra | `(5000, 5900)` | North crag approach; crag stays locked scenery outside the basin |
+| 2 | Medusa | `(5400, 4600)` | Center of the frozen mere; ice stays walkable on layers 0 and 1 |
+| 3 | Tannenbaum | `(4600, 5400)` | Tree at the square center |
+| 4 | Santa / Krampus | `(4600, 5400)` | Christmas market / square; phase 1 swaps silhouette and cast on the same anchor |
+
+The anchor table is static data beside `BossRoster` and is exported to `web/protocol.js` by `tools/GenProtocolJs`. Engagement, `CAST` range and hit target, `TICK_END` bit 0 `Engaged`, `0xA0` recipients, and the engaged telemetry split use the anchor instead of `Hotspot.X/Y`. The `0xA0` payload does not gain x/y; the client derives the anchor from the period index already in the frame. `HotspotPath` and `HOTSPOT` remain the core seeded point that bots chase and the client presents as the present shower (ADR-014).
+Medusa's mere is frozen walkable ice in this slice; do not make it non-walkable water (its 140-unit short axis would leave most of the 150 cast range unreachable). Spawn rejection (ADR-016) targets hotspot cells only; the town floor around the square may overlap the period 3/4 anchor.
+**Not this decision:** per-period hotspot masks, a moving or pathing boss, extra NPCs, cast range past 150, new wire bytes or opcodes.
+**Consequences:** `World.ApplyParkedCasts`, `SnapshotPacker` `Engaged`/`0xA0`/pack, and the engaged telemetry split call one anchor lookup. Tests F-BossAnchor; update `F-Cast` and boss-frame tests to the anchor. Client draws boss, floor, telegraph, and HUD at the anchor and the hotspot ring as the present visual; update `docs/client.md`, `ChristmasGame/docs/terrain-plan.md` ring skin, `docs/game-layer-constraints.md`, and `docs/world-tick-flow.md`. Bots ignore `0xA0` and still chase the core hotspot, so core score should not regress; a local ramp is still required because the boss-frame observer set changes.
+
+### ADR-016 — Layered valley and 525-unit spawn reject (2026-12-18)
+**Status:** accepted 2026-12-18 (paper). Reopens Q7 for terrain-conditioned spawn. Generator, validator, chase sample, and local ramp are a separate run; scoring `terrain.txt` and `DrawUniformSpawn` stay as they are until that gate passes. Geometry and counts are worked through in `docs/terrain-world-plan.md`.
+**Decision:** the next scoring valley is layered with headers `free 7` / `hotspot 4`. Cell is 25 units; `spawn cell` is layer 0; `hotspot cell` is layer 2.
+
+| Layer | Bit | Valley cells | Mask | Role |
+|---|---|---|---|---|
+| 0 | `1` | Basin cells within 540 units of square center `(4600, 5400)` — the town spawn floor (1,468 cells on paper) | `3` (layers 0 and 1) | Spawn and walking. Not a hotspot layer |
+| 1 | `2` | Rest of the basin outside the town floor and hotspot field | `2` (shared cells carry `3`, `6`, or `10`) | Walkable transit and 525-unit buffer. Not spawn, not hotspot |
+| 2 | `4` | Hotspot/present field: basin cells whose cell square is more than 525 from every layer-0 cell square (2,315 cells on paper) | `6` (layers 1 and 2) | Hotspot landing. Free, so bots can stand and walk there |
+| 3 | `8` | Crag (everything outside the basin), plus one north-rim trailhead cell | `8`; trailhead `10` (layers 1 and 3) | Locked. The trailhead keeps a `REJECT 17` cell within free-layer walking range of spawn |
+
+Layer 0 is the only spawn layer and no layer-0 cell square is within 525 units of any hotspot-legal cell square (minimum paper gap 525.59 units; corner slack 12.5√2). `HotspotPath` still redraws up to 1,000 times and snaps to the nearest hotspot cell; on this mask period 0 lands in the layer-2 field and later 3,000-unit jumps usually snap to a field cell. Spawn stays a uniform world draw onto layer 0; the server precomputes a legal-spawn mask at map load and rejects any candidate within 525 units of any hotspot-legal cell. No authored spawn point, no spawn bias, and no second mask.
+**Gate:** a seeded generator next to `CreateValley()` produces the layered map; `TerrainValidator.Validate` is empty; a count test proves every spawn cell square is >525 from every hotspot cell square and the spawn count is the town floor, not the crag; `tide-bot --mode check` is CONFORMANT; the chase hold is ≥50% of chasers; a local ramp clears the last locked score. Scoring `terrain.txt` changes only after that gate, and Q6/Q7 are updated in the same change.
+**Not this decision:** per-period hotspot cells, changing `CreateDensity()`, making the mere non-walkable or a new ice layer, changing `HotspotPath` math, spawn scattering beyond the reject, or any map swap before the gate.
+**Consequences:** update `FantasyPilotMike/Terrain/TerrainMap.cs` (layered generator), `TerrainValidatorTests` / `TerrainValleyTests`, candidate/biome/preview artifacts, and `DrawUniformSpawn` (legal-spawn mask/reject). Record new counts if the generator geometry differs from the paper numbers. Update `docs/terrain-world-plan.md`, `ChristmasGame/docs/terrain-plan.md`, `PerformancePlan.md` pointer, and this plan's Q6/Q7 in the same change.
 
 ---
 
@@ -208,12 +248,12 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 | Q3 | Visible-set structure | **Closed.** ADR-009 | — |
 | Q4 | Reliable lane: port Rust or reimplement? | Reimplement from PROTOCOL.md, golden frames beside it | M3 |
 | Q5 | SoA or AoS? | **Closed.** SoA for x, y, dx, dy, layer, flags, sequences. AoS for the cold row (name, endpoint) | — |
-| Q6 | Terrain map? | **Closed.** Scoring `terrain.txt` is the Christmas valley (`CreateValley()`): `free 1`, `hotspot 1`, layer 0 in the basin, north trailhead cells `3`, crag outside locked layer 1 (`2`). Validator runs before the file is trusted. No file is the open map. `CreateDensity()` remains a test fixture only | — |
-| Q7 | Spawn policy | **Keep uniform spawn.** Disc microbench + live pairs track §6; wanderer thinning is not the local ceiling. Towns are scenery after a score is locked (ADR-011) | after a score is locked |
+| Q6 | Terrain map? | **Closed for current scoring.** `terrain.txt` is the Christmas valley (`CreateValley()`): `free 1`, `hotspot 1`, layer 0 in the basin, north trailhead cells `3`, crag outside locked layer 1 (`2`). Validator runs before the file is trusted. No file is the open map. `CreateDensity()` remains a test fixture only. **ADR-016 (2026-12-18) records the layered valley candidate (`free 7` / `hotspot 4`) in a separate terrain/spawn run; it replaces scoring `terrain.txt` only after its validator, count test, chase sample, and local ramp gate pass** | — |
+| Q7 | Spawn policy | **Uniform redraw onto layer 0 stands for current scoring.** ADR-016 (2026-12-18) reopens spawn for the layered valley: spawn cells are the town floor only, and the server rejects candidates within 525 units of any hotspot-legal cell. That reject ships only with the layered map and its own ramp; no spawn bias or authored spawn point | layered valley gate (ADR-016) |
 | Q8 | Web rendering | **Closed at M4.** Canvas, `requestAnimationFrame`, interpolate, camera on the player. Phase 2 does not replace this with WebGL | — |
 | Q9 | Cluster.Sharding as a learning exercise? | No | after the entry is submitted |
 | Q10 | Persistence | None. The USE balance lives in the row for the run | never in v1 |
-| Q11 | `STATE` / `TICK_END` flag bits, and `0xA0–0xAF` opcodes | **Closed.** ADR-013. Bit 0 is `Engaged` on `TICK_END` inside 150. `0xA0` is the boss frame. `0xA1` / `0xA2` are reserved for the cast loop | — |
+| Q11 | `STATE` / `TICK_END` flag bits, and `0xA0–0xAF` opcodes | **Closed.** ADR-013. Bit 0 is `Engaged` on `TICK_END` inside 150 of the boss anchor (ADR-015; hotspot before). `0xA0` is the boss frame. `0xA1` / `0xA2` are the aimed cast and personal result loop | — |
 
 ---
 
@@ -264,19 +304,21 @@ So at 2,000–5,000 the conformance risk is a gen-2 pause, a drifting clock, or 
    to every welcomed player on that tick, and to a player on the tick they
    are welcomed. Then `BossSim.Sync`: period index is `Hotspot.Period % 5`.
    Phase is 1 only for index 4 once `tick % 1200 >= 600` (ADR-013).
+   The boss anchor is the static period table from ADR-015; it is not
+   `Hotspot.X/Y`.
 6. Snapshot. Near 3×3 every tick. Full 9×9 on that viewer's stripe
    (`(tick & 3) == (playerId & 3)`). Hysteresis, INFO, LEAVE, STATE bytes.
    Near records are packed ahead of far records.
 7. Pack one snapshot per welcomed session: reliable frames (WELCOME, HOTSPOT,
    INFO, LEAVE, RESULT, REJECT, resends that are at least 5 ticks old),
    then STATE if any records, then BOSS (`0xA0`) when that observer is within
-   150, then TICK_END. TICK_END flags bit 0 matches that same range. STATE
-   flags stay 0.
+   150 of the boss anchor (ADR-015), then TICK_END. TICK_END flags bit 0
+   matches that same range. STATE flags stay 0.
    Return the 16 port batches. The clock publishes each batch into that port's slot.
    Egress takes the slot when the previous send returns. Step does not send.
 ```
 
-A player is excluded from step 6 until game `HELLO` has been applied and `WELCOME` is in that same snapshot's reliable prefix. `WELCOME.tick` is this tick. Spawn is the uniform draw from Q7, redrawn until the cell allows layer 0. On the open map the first draw stands.
+A player is excluded from step 6 until game `HELLO` has been applied and `WELCOME` is in that same snapshot's reliable prefix. `WELCOME.tick` is this tick. Spawn is the uniform draw from Q7, redrawn until the cell allows layer 0; after ADR-016 lands, the legal-spawn mask also rejects any candidate within 525 units of any hotspot-legal cell. On the open map the first draw stands.
 
 ### 7.1 Grid rebuild
 
@@ -541,7 +583,9 @@ The histogram gate was met on the 2026-12-13 laptop cliff. ADR-013 (2026-12-14) 
 
 **Valley terrain.** Scoring `terrain.txt` is the Christmas valley (`CreateValley()`), with ring skin and client picture merged from `feat/terrain`. Local ramp at 3500 on that map is still deferred to the end-of-window measure lane.
 
-**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at the last good count (3500) on valley `terrain.txt`, and PR updates. Boss-offense `PERSONAL` fan-out only if the engaged-observer budget still allows it.
+**2026-12-18 planning decisions.** ADR-014 (client-side presents at the hotspot), ADR-015 (fixed boss period anchors), and ADR-016 (layered valley and 525-unit spawn reject) are recorded paper decisions. Implementation order and geometry are in [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md). Current scoring `terrain.txt`, uniform spawn, hotspot-positioned boss, wire, and client stay unchanged until each slice passes its gate. Feature freeze on Dec 24 still applies; terrain/spawn/anchor/present slices are a separate run that must protect the locked local score.
+
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at the last good count (3500) on valley `terrain.txt`, and PR updates. Then follow `docs/terrain-world-plan.md` (ADR-014–016) on a separate run: layered valley generator and validator first, spawn reject, boss anchors, client presents. Boss-offense `PERSONAL` fan-out only if the engaged-observer budget still allows it.
 
 ---
 
@@ -636,7 +680,9 @@ Each one fails if the named rule regresses. F-Window and F-Tick are already in t
 | F-LeaveSplit | A `LEAVE` of more than 322 ids is several `LEAVE` frames. Each datagram is ≤ 1,400 bytes, every id is present, and pack does not throw. A server frame that still exceeds 1,300 bytes fails this fixture | M6.3 |
 | F-NsegCap | More than 255 due reliable chunks: this snapshot sends at most 255 datagrams, the header `nseg` equals that count, and the tail stays queued with `FirstSentTick` unchanged so it is still due next tick. The oldest chunks go first | M6.3 |
 | F-SnapshotOmit | After `HandOff` and before `Release`, the next `Step` packs `REJECT`, `TICK_END`, and near `STATE`, and `snapshot_omit` stays 0. A stripe tick while that batch is held packs far `STATE`. A non-stripe tick, held or not, keeps a far id visible with no `STATE` and no `LEAVE`. Past 155, or a closing session, still emits `LEAVE` on a non-stripe tick. The 255 cap drops far records before near records | M6.4 |
-| F-Cast | An aimed `CAST` inside 150 that points at the boss emits `PERSONAL` hit same tick, drops HP, and leaves the USE balance unchanged. Out of range, miss, and cooldown each emit `PERSONAL` with no HP change | Phase 2 |
+| F-Cast | An aimed `CAST` inside 150 of the boss anchor (ADR-015; hotspot before) that points at the boss emits `PERSONAL` hit same tick, drops HP, and leaves the USE balance unchanged. Out of range, miss, and cooldown each emit `PERSONAL` with no HP change | Phase 2 |
+| F-BossAnchor | Periods 0–4 resolve to the ADR-015 anchor table; a phase-1 Krampus tick shares period 4's anchor. `CAST` range/hit, `TICK_END` bit 0, and `0xA0` delivery use the anchor, not `Hotspot.X/Y` | ADR-015 slice |
+| F-SpawnFloor | The layered valley generator validates clean; layer-0 spawn cells are the town floor only; every spawn cell square is >525 units from every hotspot-legal cell square; hotspot cells are layer 2 only. Open-map fixture still consumes one uniform draw | ADR-016 run |
 
 ---
 

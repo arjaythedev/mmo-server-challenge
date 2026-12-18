@@ -19,10 +19,10 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 - UDP `HELLO` / `CHALLENGE` / `CONNECT` is not game `HELLO` (`0x01`). The first allocates no world row. The second creates the player.
 - Visibility uses a 50-unit grid. Every tick walks the 3×3 near window (`SpatialGrid.NearCellRing` is 1) and publishes ids inside 50. The 9×9 window (`CellRing` is 4) runs on the viewer's stripe, `(tick & 3) == (playerId & 3)`, and that is when far `STATE` and far enter go out. A far id already visible stays in the set on other ticks, with no `STATE` and no `LEAVE`, unless the session is closing, the distance is past 155, or that stripe's far `STATE` is still unclaimed. An unclaimed stripe is repaid from the visible set. A held batch does not change which walk runs.
 - Per-port `PortBatchPool`: three preallocated batches, LIFO, and one slot. The clock `Publish`es. A newer publish releases the previous unsent batch without claiming it. Egress takes the slot, claims that generation, sends the batch to completion, and `Release`s. `HandOff` is the fixture take. A batch nobody publishes or hands off is claimed when the next `Acquire` reclaims it. The pool grows only when takes are not released.
-- Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` (Q7).
-- Terrain is a separate 25-unit map in `terrain.txt` (Christmas valley). Visibility stays the 50-unit grid. `free 1`, `hotspot 1`: layer 0 in the basin, north trailhead `3`, crag outside locked layer 1 (`2`). No map file means the open world. Layers are not a visibility split.
-- ADR-011: one boss, position = hotspot, engagement 150, unreliable boss frame for observers within 150, ≤1 KB/tick extra on the worst observer only after histograms. No other NPCs, no WebGL, spawn stays uniform. The histograms exist. The frame is ADR-013. `ChristmasGame/docs/CharacterIdeas.md` is an unreviewed draft, not this decision.
-- ADR-013: `TICK_END` bit 0 is `Engaged` inside 150. `STATE` flags stay 0. `0xA0` `BOSS` is an 11-byte unreliable frame for observers within 150. `0xA1` `CAST` is the aimed player bolt (`i16 aim`). `0xA2` `PERSONAL` is the attacker-only outcome (`u8 outcome`, `u8 hpBandAfter`). `0xA3–0xAF` must not be sent.
+- Hot state is SoA (`x/y/dx/dy/layer/flags/sequences`); cold session metadata is AoS. Spawn is uniform over `[0, 10000]²` onto layer 0 (Q7). ADR-016 records a layered-valley candidate that restricts spawn cells to a town floor and rejects candidates within 525 units of any hotspot-legal cell; it is a separate run and does not replace current `terrain.txt` or `DrawUniformSpawn` until its gate passes.
+- Terrain is a separate 25-unit map in `terrain.txt` (Christmas valley). Visibility stays the 50-unit grid. Current scoring map: `free 1`, `hotspot 1`: layer 0 in the basin, north trailhead `3`, crag outside locked layer 1 (`2`). ADR-016 candidate: `free 7` / `hotspot 4` with layer 0 town floor, layer 1 buffer, layer 2 hotspot field, locked crag layer 3 plus layer-1 trailhead. No map file means the open world. Layers are not a visibility split.
+- ADR-011: one boss, engagement 150, unreliable boss frame for observers within 150 of the boss anchor, ≤1 KB/tick extra on the worst observer only after histograms. No other NPCs, no WebGL. The histograms exist. The frame is ADR-013. ADR-015 (2026-12-18) moves the boss from the hotspot to fixed period anchors; ADR-014 makes presents a client-side presentation of the hotspot; ADR-016 records the layered valley and 525-unit spawn reject. These are implementation-pending paper decisions; current code stays hotspot-positioned and uniform-spawn until its slice lands.
+- ADR-013: `TICK_END` bit 0 is `Engaged` inside 150 of the boss anchor. `STATE` flags stay 0. `0xA0` `BOSS` is an 11-byte unreliable frame for observers within 150 of the boss anchor; its payload stays x/y-free because the client derives the anchor from the period index. `0xA1` `CAST` is the aimed player bolt (`i16 aim`). `0xA2` `PERSONAL` is the attacker-only outcome (`u8 outcome`, `u8 hpBandAfter`). `0xA3–0xAF` must not be sent.
 - ADR-012: an actor is a consistency boundary, not a catalog noun. Ingress and egress stay the only actors. The five hotspot periods are one `BossSim` on `World` plus a static roster, not five entities and not a boss actor. Cluster, a player actor, a zone actor, and per-actor timers are not this entry. `CharacterIdeas.md` and a generic Akka taxonomy are not the actor model. `docs/game-layer-constraints.md` is the constraint note.
 
 ## Where the code is
@@ -44,8 +44,9 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 | `docs/phase-2.md` | Server tasks through 2026-12-26. Not a second spec |
 | `docs/client.md` | Canvas lane. Drawing the boss waits on the boss frame |
 | `docs/game-layer-constraints.md` | Where the boss may sit on the tick |
+| `docs/terrain-world-plan.md` | Terrain/layer/spawn-reject and boss-anchor proposal details (ADR-014–016) |
 | `ChristmasGame/Plan.md` | Review prompt for catalog and client ideas |
-| `ChristmasGame/content.md` | Boss, cast, and USE rows. Only the current hotspot identity is real |
+| `ChristmasGame/content.md` | Boss, cast, anchor, and USE rows. Only the current period identity is real |
 | `ChristmasGame/GameIdeas.md` | Fiction. Camps and extra NPCs are not spawned |
 | `ChristmasGame/docs/CharacterIdeas.md` | Unreviewed Kagi draft. Do not implement from it |
 | `web/` | Browser client (bridge serves it). `protocol.js` generated |
@@ -84,7 +85,7 @@ ADR-013 is the boss frame. The catalog and the client may be edited on paper in 
 
 **Scale (this laptop, not an official score):** interest fans out across sessions, one scratch per core, chunks of 64 (`Plan.md` ADR-004). Pack stays one body per port. Full ramp, seed 42, powersave: **13 000**. 14 000 fails. The working note is `PerformancePlan.md`. Read a ramp's `tick stats` lines with `python3 tools/ticklog.py`. Do not match those lines with a new regular expression.
 
-**Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) is how to design and validate a custom `terrain.txt` after a score is locked — map redesign is not in the phase-2 boss window; Q7 spawn stays uniform.
+**Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) is the active prep plan for the layered valley (ADR-016), boss anchors (ADR-015), and client presents (ADR-014). Current scoring `terrain.txt`, `DrawUniformSpawn`, hotspot boss anchor, and wire stay unchanged until each slice passes its gate.
 
 **Deferred, not M7:** `Plan.md` §14 is a to-do list for a later session. It covers the 11 write-only members the sweep reports, one authoritative metrics flow (three paths exist, and `move_drop` / `pauses` are counted twice), and a metrics best-practice pass. Each item is a decision to record, not work to start. `dotnet run --project tools/WriteOnlyFieldSweep` produces the findings; FPM0001 is not wired into the build.
 An official benchmark is a pull request plus the `benchmark` label, after that check is green. It is not a rewrite of `install.sh`.
@@ -103,7 +104,7 @@ An official benchmark is a pull request plus the `benchmark` label, after that c
 
 The 2026-12-14 Mac ramps are in `docs/phase-2.md`. Aimed cast (`0xA1` / `0xA2`), boss telegraph, and canvas HUD are on the main entry. Boss-offense `PERSONAL` fan-out stays deferred (ADR-012). No send-path edit in that slice.
 
-**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at 3500 (valley `terrain.txt`), and PR updates. Ubuntu laptop lane stays separate.
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at 3500 (valley `terrain.txt`), and PR updates. Then work `docs/terrain-world-plan.md` as a separate run: layered valley generator + validator + count test first, then spawn reject, boss anchors, and client presents (ADR-014–016). Ubuntu laptop lane stays separate.
 
 ### Deferred
 

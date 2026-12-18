@@ -11,13 +11,13 @@ This is the server task list. The decision is ADR-011 in [`../Plan.md`](../Plan.
 | # | Decision |
 |---|---|
 | P2-1 | Through Dec 16: histograms and Linux send-path evidence only. Dec 17–23: thin boss demo. Dec 24: feature freeze. |
-| P2-2 | One boss entity. Its position **is** the hotspot. A new identity on each 1,200-tick jump. No other NPCs until a score is locked. |
+| P2-2 | One boss entity. Its position **is** the hotspot. A new identity on each 1,200-tick jump. No other NPCs until a score is locked. Superseded for position by ADR-015 (2026-12-18 paper): fixed period anchors; current code stays hotspot-positioned until the slice lands. |
 | P2-3 | Fiction order, in [`../ChristmasGame/GameIdeas.md`](../ChristmasGame/GameIdeas.md): Goblin King, Arakokra, Medusa, one interim, Santa/Krampus as a phase of the last period, not a second entity. |
 | P2-4 | Engagement range is **150** (enter radius). Kept-visible out to 155 does not grant a hit. Aimed casts are a direction; the server checks range. At most one cast per 10 ticks (0.5 s). No melee ring. |
 | P2-5 | Eight `flags` bits are free for the client. Bots discard them. Bit 0 is `Engaged` on `TICK_END` inside 150. `STATE` flags stay 0. ADR-013. |
 | P2-6 | Extension ceiling: ≤1 KB/tick extra on the **worst** observer, and only after the histograms. Steady state is a ~20-byte boss frame for observers within 150, plus rare personal events. Not 1 KB every tick. |
 | P2-7 | Per-tick boss state rides the unreliable tail of that tick's snapshot. Sparse personal results stay reliable, and only to the attacker, same as `RESULT`. |
-| P2-8 | Spawn stays uniform (Q7). Towns are later scenery. |
+| P2-8 | Spawn stays uniform (Q7). Towns are later scenery. ADR-016 (2026-12-18 paper) reopens Q7 for the layered valley’s town spawn floor and 525-unit reject; separate run after the gate. |
 | P2-9 | An official benchmark is a human step once the histograms exist. It is not a rewrite of `install.sh`. |
 | P2-10 | Client stays the canvas in `web/` (ADR-002). |
 
@@ -97,7 +97,7 @@ Settled 3,500, 22 one-second lines with `late_ms` p99 at 0, pairs about 9.44e5, 
 
 **Valley terrain.** Scoring `terrain.txt` is the Christmas valley (merged from `feat/terrain`). Ramp at 3500 on that map is still the end-of-window measure lane.
 
-**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, local ramp at 3500 on valley `terrain.txt`, PR updates.
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, local ramp at 3500 on valley `terrain.txt`, PR updates. Then follow [`terrain-world-plan.md`](terrain-world-plan.md) / `Plan.md` ADR-014–016 on a separate run: layered valley generator + validator + F-SpawnFloor first, then spawn reject, boss anchors, client presents.
 
 ### Dec 16 — official number, if the scripts stay green
 
@@ -107,7 +107,7 @@ Settled 3,500, 22 one-second lines with `late_ms` p99 at 0, pairs about 9.44e5, 
 ### Dec 17–18 — paper, then the smallest boss
 
 - [x] ADR for `STATE` / `TICK_END` flag bits, and an opcode table `0xA0–0xAF` (cast, boss frame, personal event). No chat. ADR-013, 2026-12-14
-- [x] Boss position is the hotspot position. Period index selects the arc entry. Spawn and despawn on the period boundary inside `World.Step`
+- [x] Boss position is the hotspot position. Period index selects the arc entry. Spawn and despawn on the period boundary inside `World.Step` (position superseded by ADR-015 paper table; implementation pending)
 - [x] Boss frame on the unreliable tail, only for observers within 150. Target ≤25 bytes/observer/tick. Same code path for bots. The frame is 11 bytes
 
 ### Dec 19–23 — thin loop on the existing canvas
@@ -124,6 +124,14 @@ The 2026-12-14 step-500 ramp cleared 3500 with the frame on the wire. 4000 faile
 - [ ] Feature freeze on Dec 24
 - [ ] Dec 25–26: conformance, a local ramp at the last known good count, and PR updates only
 
+### 2026-12-18 — paper prep for the follow-up run (ADR-014–016)
+
+- [x] ADR-014: presents at the hotspot are client-side; `USE` stays the core roll and never rejects for zero presents
+- [x] ADR-015: fixed boss period anchors (Goblin King `(5000,5000)`, Arakokra `(5000,5900)`, Medusa `(5400,4600)` over the walkable frozen mere, Tannenbaum/Santa/Krampus `(4600,5400)` at the square/market); 11-byte `0xA0` unchanged
+- [x] ADR-016: layered valley (`free 7` / `hotspot 4`), layer-0 town spawn floor 1,468 cells, layer-2 hotspot field 2,315 cells >525 units from layer 0, locked layer-3 crag + layer-1 trailhead
+- [x] Docs updated: `Plan.md`, `docs/terrain-world-plan.md`, `ChristmasGame/docs/terrain-plan.md`, `ChristmasGame/docs/terrain-picture.md`, `ChristmasGame/content.md`, `ChristmasGame/Plan.md`, `ChristmasGame/GameIdeas.md`, `docs/client.md`, `docs/game-layer-constraints.md`, `docs/world-tick-flow.md`, `AGENTS.md`, `PerformancePlan.md`
+- [ ] Implementation is a separate run after the locked score is protected: terrain generator → validate/count → spawn reject → chase/ramp → boss anchors → client presents
+
 ## Not in this phase
 
-Scattered NPCs, melee clustering, layer-based density, WebGL, GC heap retuning, reliable-lane drops, map redesign, town spawns, demo cheats.
+Scattered NPCs, melee clustering, layer-based density, WebGL, GC heap retuning, reliable-lane drops, demo cheats. Map redesign, town/terrain-conditioned spawns, boss anchors, and client presents are prepared as ADR-014–016 for the follow-up run, not this Dec 13–26 boss window.

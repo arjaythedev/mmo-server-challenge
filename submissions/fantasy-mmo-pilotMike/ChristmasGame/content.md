@@ -1,40 +1,42 @@
 # Game catalog
 
-Paper only. ADR-011 in [`../Plan.md`](../Plan.md) is the server rule: one boss, and its position is the hotspot. This file is the roster those identities are chosen from. Nothing here is spawned except the identity for the current 1,200-tick period.
+Paper only. [`../Plan.md`](../Plan.md) is the server rule: ADR-011/ADR-015 give one boss at a fixed period anchor, and ADR-014 makes presents a client-side presentation of the core hotspot. This file is the roster those identities and anchors are chosen from. Nothing here is spawned except the identity for the current 1,200-tick period. Current code is still hotspot-positioned until the ADR-015 slice lands; the anchors below are the accepted paper table.
 
 Plot notes stay in [GameIdeas.md](GameIdeas.md). If this file and the plan disagree, the plan wins.
 
 ## Boss identity
 
-One row per hotspot period. Only the current row exists at runtime. Santa/Krampus is a phase of period 4, not a second entity.
+One row per period. Only the current row exists at runtime. Santa/Krampus is a phase of period 4, not a second entity.
 
 Period still advances on the **clock** (every 1,200 ticks). HP 0 does not despawn the boss or unlock Santa in this phase. Desired HP death, piece-gated Santa, and Santa→Krampus on defeat stay in [GameIdeas.md](GameIdeas.md) Deferred fiction until after 2026-12-26.
 
-| Period | Name | Phases | Cast id | Notes |
-|---|---|---|---|---|
-| 0 | Goblin King | 1 | 0 | ADR-013 |
-| 1 | Arakokra | 1 | 1 | |
-| 2 | Medusa | 1 | 2 | |
-| 3 | Interim | 1 | 3 | Name still open. See GameIdeas.md |
-| 4 | Santa | 2 | 4 | Second phase is Krampus, cast id 5. Same entity. Phase 1 today when `tick % 1200 >= 600` |
+| Period | Name | Anchor `(x, y)` (ADR-015) | Place | Phases | Cast id | Notes |
+|---|---|---|---|---|---|---|
+| 0 | Goblin King | `(5000, 5000)` | Open snow center, layer-1 buffer | 1 | 0 | ADR-013 |
+| 1 | Arakokra | `(5000, 5900)` | North crag approach, layer-1 buffer | 1 | 1 | |
+| 2 | Medusa | `(5400, 4600)` | Frozen mere center; ice stays walkable | 1 | 2 | Range 150 reaches the mere's long axis and most of the short axis; do not make the mere unwalkable water |
+| 3 | Interim | `(4600, 5400)` | Tree sprite at the square center | 1 | 3 | Name still open. See GameIdeas.md |
+| 4 | Santa | `(4600, 5400)` | Christmas market / square | 2 | 4 | Second phase is Krampus, cast id 5. Same entity and anchor. Phase 1 today when `tick % 1200 >= 600` |
 
-Next step when this table is filled in: the server reads the period index and copies that row onto the one boss. Do not add a row that is not a hotspot period.
+Next step when these rows are implemented: the server reads the period index and copies that row, including its anchor, onto the one boss. Do not add a row that is not a period. The hotspot no longer fixes the boss position; the client still receives one `0xA0` frame with no x/y and derives the anchor from the period index and generated constants.
 
 ## Cast
 
-Direction only. The client does not send a position. The server checks range 150 against the boss. Cooldown is 10 ticks. At most one cast per player per cooldown. Hit test is a wedge from the player (`CastGeometry`); shapes also cover lane, band, circle, and annulus for later boss/monster casts.
+Direction only. The client does not send a position. The server checks range 150 against the boss anchor (ADR-015; hotspot before). Cooldown is 10 ticks. At most one cast per player per cooldown. Hit test is a wedge from the player (`CastGeometry`); shapes also cover lane, band, circle, and annulus for later boss/monster casts.
 
 Cast ids are ADR-013. Client opcode `0xA1` (`i16 aim`). Attacker-only `0xA2` (`u8 outcome`, `u8 hpBandAfter`). Boss telegraph advances on the one `BossSim`; fan-out of boss hits to every observer in 150 is still deferred.
 
 ## Item
 
-The item is the core `USE` roll. The balance is still the sum of USE rewards only. There is no second inventory.
+The item is the core `USE` roll. The balance is still the sum of USE rewards only. There is no second inventory or second balance.
+
+**Presents (ADR-014, client-side only).** The hotspot is presented as a shower of presents: the browser derives a deterministic field inside the ring from `HOTSPOT` and the local player's `TICK_END` position. Contact adds to a count in that browser tab only. While the local count is >0 the client may send the core `USE`; at 0 it sends nothing and draws "no presents". Every `USE` the server receives still rolls the table below and answers `RESULT`. Do not add a server present counter, a present entity, a new opcode, or a reward change.
 
 Next step: name the USE result in the client. Do not add a new reward into the balance.
 
 ## Not instantiated
 
-Camps, townsfolk, extra bosses, and demo cheats stay in [GameIdeas.md](GameIdeas.md). They are not rows in the table above and they are not server entities in this phase.
+Camps, townsfolk, extra bosses, and demo cheats stay in [GameIdeas.md](GameIdeas.md). They are not rows in the table above and they are not server entities in this phase. Boss anchors are static positions, not extra entities. Present showers are a client drawing of the core hotspot, not spawned present entities. The old per-period `hotspot`-mask idea is rejected: one `hotspot` mask stays, and the boss uses the anchor table instead of the hotspot.
 
 ## Kagi prompt
 
@@ -44,10 +46,10 @@ Paste the block below into a new Kagi Search AI session. Attach [GameIdeas.md](G
 You are helping fill a paper game catalog. The attached GameIdeas.md is the fiction reference. Do not treat it as the architecture.
 
 Hard limits:
-- Exactly one live boss. Its position is the hotspot. Every 60 seconds (1,200 ticks) that one entity is replaced.
+- Exactly one live boss. It sits at its fixed period anchor from ADR-015 (Goblin King `(5000,5000)`, Arakokra `(5000,5900)`, Medusa `(5400,4600)` over the frozen mere, Tannenbaum/Santa/Krampus `(4600,5400)` at the square/market). Every 60 seconds (1,200 ticks) that identity is replaced; Krampus is phase 1 of Santa at the same anchor. The core hotspot is the separate seeded present-shower point (ADR-014).
 - Five periods, in order: Goblin King, Arakokra, Medusa, one interim still unnamed, Santa. Santa's second phase is Krampus on the same entity. A wizard who "collects a trophy" is a client moment, not a second NPC.
 - Players hit the boss from 150 units away with a direction-only cast, at most once per 0.5 seconds. No melee ring, no aim point, no extra monsters in the fight.
-- Loot is the existing USE roll (once per second). Name the rewards. Do not invent a second inventory or a balance besides that roll.
+- Loot is the existing USE roll (once per second). Name the rewards. Presents at the hotspot are a client-side count/input gate only (ADR-014), not a new inventory or reward. Do not invent a second inventory or a balance besides that roll.
 - Fun that needs another spawned character, a shopkeeper, or a camp is out of scope. Say so and offer a cosmetic or a name instead.
 
 Please return:

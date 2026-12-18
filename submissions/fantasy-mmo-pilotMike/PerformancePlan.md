@@ -126,6 +126,8 @@ DOORBUSTER excludes a 21-cell (525-unit) disc around every hotspot cell and, whe
 
 Do not retry the 525 rejection on this terrain. Joins outside the discs need layer-0 cells outside the buffer. That is a terrain change, and it is not open.
 
+**2026-12-18 update — ADR-016.** `Plan.md` ADR-016 now records the layered valley (`free 7` / `hotspot 4`) and the 525-unit spawn reject as a separate follow-up run: current scoring terrain/spawn stay unchanged until its generator, validator, count test, chase sample, and local ramp pass. `docs/terrain-world-plan.md` carries the geometry and ordering. Performance sessions still keep current terrain and uniform spawn (Q7) until that map lands; do not fold it into a locked-score ramp.
+
 ### Ushort visible ids (2026-12-15)
 
 `Visible`, `VisibleScratch`, `StateIds`, `PendingInfoIds`, `PendingLeaveIds`, and the four band buffers store player ids as `ushort`. `HotSoA.PlayerId`, `GridId`, `Stamp`, `DropStamp`, `SlotOf`, and the session cookie stay 32-bit. `EncodeStateRecords` still writes the 13-byte record from the `uint` player id. `LEAVE` zero-extends at `AppendLeave`. A welcome past 65 535 closes that session with no player id. Ids are still not recycled. Join slack is still 1 MB/tick, so the same budget now reserves twice as many ids.
@@ -259,13 +261,15 @@ Publish with `~/.dotnet` (or `/usr/share/dotnet` where that host pins SDK 11) fi
 
 1. **Track A confirm.** Done 2026-12-15. Telemetry-off full ramp scored **14 000** (first fail 15 000, half 14 500 FAIL). Gate passed. `terrain.txt` and Q6 are the atrium map. Q7 stays uniform. ADR-012 is not adopted.
 2. **Track B paper and the `FillBands` skip.** Done 2026-12-15. The skip was measured on `ref/fillbands-stripe-reuse` and is not on this branch. Interest p99 did not move. Do not retune it.
-3. **ADR-012.** Closed 2026-12-15. The 525-unit rejection and layer 0 do not overlap on this map (7,173 layer-0 cells, farthest point 412.7). No ramp. Q7 stays uniform. Do not retry the filter here. A courtyard map is a different lever and is not open.
+3. **ADR-012.** Closed 2026-12-15. The 525-unit rejection and layer 0 do not overlap on this map (7,173 layer-0 cells, farthest point 412.7). No ramp. Q7 stays uniform. Do not retry the filter here. A courtyard map is a different lever and is not open. (2026-12-18: ADR-016 in `Plan.md` records the layered valley + 525-unit reject as a separate follow-up run; see the note above. Performance sessions still keep current terrain and uniform spawn.)
 4. **Ushort id lists.** In the tree. Telemetry-on cliff from 12 000 scored **14 500** (15 000 FAIL, half 14 500 PASS). 14 000 passed. Not the locked score. A telemetry-off full ramp from 1 000 is the confirm, and only that ramp can move the 14 000 lock.
 5. **Track C** stays closed. The debug 17 000 fail was interest, then late. The confirm ramp has no tick stats. GSO only if a later telemetry cliff shows mailbox p99 past ~50 ms while step is inside budget.
 6. Update this file with numbers. Update `Plan.md` in the same change when Q6/Q7/Q2 decisions move.
 7. Official submission / fun-round choice is separate: mid-pack “Most Players” vs polish for “Best MMO.”
 
 ## New-chat prompt
+
+> **2026-12-18 note:** ADR-016 in `Plan.md` records the layered valley + 525-unit spawn reject as a separate future run (`docs/terrain-world-plan.md`). For performance runs below, current `terrain.txt` and uniform spawn stay unchanged until that run's gate passes.
 
 ```text
 Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it.

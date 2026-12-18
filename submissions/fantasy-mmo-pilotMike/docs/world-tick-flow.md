@@ -24,7 +24,7 @@ flowchart LR
   subgraph space["4–5 Space"]
     G["Rebuild 50-unit grid"]
     HS["Hotspot period / HOTSPOT frames"]
-    BS["BossSim.Sync"]
+    BS["BossSim.Sync + period anchor (ADR-015)"]
   end
 
   subgraph view["6–7 Interest and pack"]
@@ -47,7 +47,7 @@ Order inside `Step` is fixed (`Plan.md` §7):
 2. Session signals. `CONNECT` allocates a row **not** yet in the world. Closing rows are **out of the grid** this tick.
 3. Live-row game inputs. Ignore frames for a row that does not exist yet. `LAYER` before movement. Rejects go in the reliable prefix. At most one `HOTSPOT` per player per tick.
 4. Rebuild the grid from live, **welcomed** slots only.
-5. Hotspot. Advance exactly one period when `tick / 1200` increases. Queue `HOTSPOT` on jump and on welcome. Then `BossSim.Sync` (ADR-013).
+5. Hotspot. Advance exactly one period when `tick / 1200` increases. Queue `HOTSPOT` on jump and on welcome. Then `BossSim.Sync` (ADR-013) and resolve the fixed period anchor (ADR-015; before that ADR the boss position was `Hotspot.X/Y`).
 6. Snapshot. Hysteresis: enter 150², keep 155². `INFO` / `LEAVE` are reliable and precede `STATE`.
 7. Pack per welcomed session, return 16 port batches.
 
@@ -107,14 +107,14 @@ Rules that game code must not violate:
 flowchart TB
   rel["Reliable frames in order<br/>WELCOME, HOTSPOT, INFO, LEAVE,<br/>RESULT, REJECT, aged resends"]
   st["STATE if any records this tick"]
-  boss["BOSS 0xA0 when within 150"]
+  boss["BOSS 0xA0 when within 150 of boss anchor"]
   te["TICK_END always<br/>tick, lastMoveSeq, x, y, flags, layer"]
   rel --> st --> boss --> te
   empty["Empty view: omit STATE, still TICK_END"]
   st -.-> empty
 ```
 
-- Client `DATA` order: reliable frames, then `STATE(T)`, then `BOSS` when the observer is within 150, then `TICK_END(T)`. Positions are **after** movement. `TICK_END` flags bit 0 is that same range. `STATE` flags stay 0.
+- Client `DATA` order: reliable frames, then `STATE(T)`, then `BOSS` when the observer is within 150 of the boss anchor (ADR-015; hotspot before), then `TICK_END(T)`. Positions are **after** movement. `TICK_END` flags bit 0 is that same anchor range. `STATE` flags stay 0.
 - Every server datagram counts toward `nseg` for the tick it **names**. The first datagram a client sees **freezes** `nseg`. Stamping a resend or ack with the in-progress tick makes the client **drop that tick’s STATE**.
 - Therefore: **no sends between ticks**. Resend groups that are ≥5 ticks old after **claim** ride the next finished snapshot.
 
@@ -145,9 +145,9 @@ A batch has one owner. Two writers on one MTU array is a use-after-return. Newer
 | Phase | Safe game work | Unsafe |
 |---|---|---|
 | Drain | Parse a cast into a parked struct | Allocating per datagram, blocking |
-| Inputs | One aimed cast and its cooldown, as methods. Range is 150 to the single boss | `Ask` another actor for hit detection; a melee ring |
-| After hotspot, before pack | Boss identity follows the hotspot point | A second NPC, or O(N²) combat |
-| Snapshot | `flags` bits; the boss frame only for observers within 150 | A boss frame for the whole map, or a reliable boss frame every tick |
+| Inputs | One aimed cast and its cooldown, as methods. Range is 150 to the single boss anchor (ADR-015; hotspot before) | `Ask` another actor for hit detection; a melee ring |
+| After hotspot, before pack | Boss identity follows the period clock and its fixed anchor (ADR-015); hotspot is the present-shower point (ADR-014, client only) | A second NPC, or O(N²) combat |
+| Snapshot | `flags` bits; the boss frame only for observers within 150 of the boss anchor | A boss frame for the whole map, or a reliable boss frame every tick |
 | Pack | The boss frame on the unreliable tail. A rare personal result on the reliable prefix, attacker only | Growing unacked beyond 512 KB |
 | Egress | Nothing gameplay-related | Building frames on the send thread |
 

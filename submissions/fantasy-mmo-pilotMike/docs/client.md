@@ -15,7 +15,7 @@ The browser client is the committed canvas in `web/`. ADR-002 stands: no WebGL, 
 The boss frame is on the wire (ADR-013, opcode `0xA0` in `web/protocol.js`). The Dec 19–23 canvas task in [phase-2.md](phase-2.md) draws it. Path lists and locked HUD sizes below are the silhouette pass (dressing slice 6 / D1–D4).
 
 - Local player, already on the canvas
-- The one boss at the hotspot position from that frame
+- The one boss at its period anchor from the shared constants (currently drawn at the hotspot position; ADR-015 planned slice moves it)
 - An HP band and a cast bar from the same frame
 - `F` sends `0xA1` aimed with the facing direction
 - Shapes are enough. No icon atlas and no asset pipeline in this phase
@@ -26,9 +26,26 @@ A personal hit result (`0xA2`) is shown only to the attacker. Dress smoke: `web/
 
 Icons, character art, and a second client stack. Do not add an npm build. `build.sh` does not compile JavaScript.
 
+## 2026-12-18 planned slices (ADR-014 presents, ADR-015 boss anchors)
+
+Current `web/` still draws the period floor and boss at the hotspot. The next client slice changes presentation only; no server/opcode work is needed beyond exporting the anchor table in ADR-015.
+
+### Presents at the hotspot (ADR-014)
+- The hotspot stays the server's `HOTSPOT` frame (x, y, radius 200). The client draws a deterministic present field inside that ring seeded from `(hotspot.x, hotspot.y, period jump tick)` with a small local PRNG so nearby tabs show the same shower. Do not invent or override the hotspot position; the browser never receives `HOTSPOT_SEED`.
+- Test contact against the local player's `TICK_END` position. A contact increments a present count held only in this browser tab and plays a catch/lid flourish at the local dot. Other tabs have their own count (or share nothing).
+- `USE` input: when the local count is >0, the client sends the core `USE` as today and decrements the local count. At 0 it draws "no presents" and sends nothing. The server's `USE` behavior is unchanged: every accepted `USE` rolls `UseTable`, adds to balance, and answers `RESULT`; the only legal reject is cooldown `REJECT(0x03, 15)`. Never branch `RESULT`/balance on the local count; never expect a server zero-present reject.
+- Keep the existing `RESULT` toast gift names and the 350 ms USE box flourish; the present count is an additional local HUD element. No new opcode, flag bit, inventory, or balance.
+- `docs/client.md` and `ChristmasGame/content.md` own the names; `Plan.md` ADR-014 is the rule. Keep the same code path for bot and human (present drawing is client-side and ignored by bots).
+
+### Boss anchors and floor (ADR-015)
+- Import the fixed period-anchor table through generated `web/protocol.js` (`tools/GenProtocolJs`). Period index is `tick / 1200 % 5`; period 4 phase 1 (Krampus) shares Santa's anchor. See `Plan.md` ADR-015 for the exact `(x, y)` table.
+- Draw the boss silhouette, HP band, cast bar, telegraph, and period floor at that anchor instead of the hotspot. The `0xA0` frame stays 11 bytes; it carries no x/y and the client derives the anchor from the period index.
+- The core hotspot frame/ring becomes the present-drop visual around the ring. Keep the ring-skin radii and fade timings in `ChristmasGame/docs/terrain-plan.md`, but the period floor color follows the boss anchor, not the hotspot. The `?dress=` fixtures and `?dress=1` coordinates stay as documented in `terrain-picture.md` until that slice updates them.
+- When ADR-016's layered valley lands, update the static client valley fill to the layer regions: town floor (including the 540-unit skirt), layer-1 buffer, layer-2 hotspot field, locked crag, and trailhead. The walk mask is not a visibility split.
+
 ## Silhouettes and telegraphs
 
-One boss at the hotspot. Paths and colors only. No sprite sheet. Aim 0 is +X. Full path text is [`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasGame/docs/KagiPathLists.md).
+One boss at its period anchor (the hotspot in current code; ADR-015 anchors planned). Paths and colors only. No sprite sheet. Aim 0 is +X. Full path text is [`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasGame/docs/KagiPathLists.md).
 
 | Row | Silhouette | Telegraph |
 |---|---|---|

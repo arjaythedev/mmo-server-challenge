@@ -2,11 +2,13 @@
 
 Client drawing of the Christmas valley. [`terrain-plan.md`](terrain-plan.md) wins on the walk mask, the biome digits, the ring floors, and the radii. [`../../docs/client-dressing-plan.md`](../../docs/client-dressing-plan.md) wins on tokens, snow counts, and the hotspot glow. This file wins on the ground fills, the path, the edge ink, the props, and the paint order among those layers.
 
-The server never reads this picture. `terrain.txt` stays the valley walk mask. Props are drawings, not entities.
+The server never reads this picture. `terrain.txt` stays the valley walk mask (ADR-016's layered valley reuses the same visible regions; the layer bits change, not the fills). Props are drawings, not entities.
+
+**2026-12-18 plan deltas (ADR-014–016, paper; client slice pending).** Current `web/` still paints the period disk at the hotspot and uses the current valley walk mask. Under ADR-015 the period floor/boss disk is painted at the boss anchor (`(5000,5000)` open snow, `(5000,5900)` north approach, `(5400,4600)` mere, `(4600,5400)` square/market); the hotspot ring becomes the present-shower ring (ADR-014) and no longer takes the period floor. Under ADR-016 the town floor around the square (540-unit skirt) becomes spawn ground and the eastern/southern valley becomes the layer-2 hotspot field; the visible region fills, chamfer, path, and props stay as below. Do not redraw these until the client slice updates `web/app.js` and the dress fixtures.
 
 ## What was decided
 
-The boss disk is 400 units across. The square is 360 wide and the mere is 400 wide, so a landing on either landmark covers its fill. The fill is allowed to disappear. The kerb, the shore, and the silhouettes are drawn after the disk, so the place survives.
+The boss disk is 400 units across. The square is 360 wide and the mere is 400 wide, so a landing on either landmark covers its fill. Under ADR-015 the boss anchors are fixed: Medusa's disk sits on the mere, Tannenbaum/Santa/Krampus on the square/market, Goblin King on open snow, and Arakokra on the north approach. The fill is allowed to disappear under the disk. The kerb, the shore, and the silhouettes are drawn after the disk, so the place survives.
 
 The disk stays the period floor at full strength inside 200, fading to the permanent ground by 300. Those hexes and radii are the ring skin already in `web/app.js`. A translucent multiply was considered and rejected: it would wash out a floor that slice already paints opaque.
 
@@ -156,7 +158,7 @@ In `frame()`, after this slice:
 1. Region fills.
 2. Chamfer lip and seam.
 3. Path ribbon.
-4. Ring skin, unchanged: full period floor inside 200, blend to 300, track at 300.
+4. Ring skin: current code paints full period floor inside 200, blend to 300, track at 300 at the hotspot; ADR-015/014 planned slice moves the period floor to the boss anchor and draws the hotspot as the present ring.
 5. Kerb, shore, inner rim.
 6. Prop shadows.
 7. Far snow, then the hotspot glow. Counts and colors unchanged (`SNOW_FAR_N` 40).

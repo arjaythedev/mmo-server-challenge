@@ -4,7 +4,9 @@ Where the Phase 2 boss demo may live. The boss decision is ADR-011 in [`../Plan.
 
 ## What this phase is
 
-One boss. Its position is the hotspot. Each 1,200-tick jump replaces that identity (Goblin King, then Arakokra, Medusa, one interim, then Santa/Krampus as a phase of the last period). No other NPCs until a score is locked.
+One boss. Under ADR-015 (2026-12-18, paper; slice pending) its position is a fixed period anchor, not the hotspot: `(5000,5000)` Goblin King, `(5000,5900)` Arakokra, `(5400,4600)` Medusa over the frozen mere, `(4600,5400)` The Tannenbaum and Santa/Krampus at the market/square. Each 1,200-tick period replaces that identity; Krampus is phase 1 of period 4 at the same anchor. No other NPCs until a score is locked.
+
+The core hotspot stays server-seeded. ADR-014 presents it to the browser as a falling-present shower with a tab-local collected count; core `USE` is unchanged. ADR-016 (paper) layers the valley (`free 7` / `hotspot 4`) so spawn cells are a town floor outside a 525-unit bubble around hotspot cells. Current code stays hotspot-positioned, uniform-spawn, and `free 1` / `hotspot 1` until those slices land.
 
 Engagement range is **150**, the enter radius. An observer kept visible out to 155 can see the boss and cannot hit it. Casts are a direction. The server checks range against its own positions. At most one cast per 10 ticks. Combat must not pull players into a tighter ring than the interest radius.
 
@@ -24,11 +26,11 @@ The per-observer histograms exist, and ADR-013 puts the boss frame on the unreli
 
 | Seam | Use in this phase | Bound |
 |---|---|---|
-| `flags` on `STATE` and `TICK_END` | Continuous client-only state. Bots discard the byte | ADR-013. Bit 0 is `Engaged` on `TICK_END` inside 150. `STATE` flags stay 0. Bits 1–7 stay 0 |
-| Boss frame `0xA0` | Unreliable tail of that tick's snapshot, after `STATE` and before `TICK_END` | Observers within 150. 11 bytes. The packer reserves that tail with `TICK_END`. `0xA1` and `0xA2` are reserved. `0xA3–0xAF` must not be sent |
+| `flags` on `STATE` and `TICK_END` | Continuous client-only state. Bots discard the byte | ADR-013. Bit 0 is `Engaged` on `TICK_END` inside 150 of the boss anchor (ADR-015; hotspot before). `STATE` flags stay 0. Bits 1–7 stay 0 |
+| Boss frame `0xA0` | Unreliable tail of that tick's snapshot, after `STATE` and before `TICK_END` | Observers within 150 of the boss anchor (ADR-015). 11 bytes; no x/y fields — the client derives the anchor from the period index and `protocol.js`. The packer reserves that tail with `TICK_END`. `0xA1` and `0xA2` are reserved. `0xA3–0xAF` must not be sent |
 | Personal result | Reliable, attacker only, same class as `RESULT` | Not broadcast. Not every tick |
-| `USE` / `RESULT` / `REJECT` | The loot roll. Balance stays the sum of USE rewards only | Cooldown 20 ticks. Do not add a second USE protocol |
-| `LAYER` and `terrain.txt` | Terrain variety and legal hotspot cells | Not a visibility split. Two players on the same point see each other |
+| `USE` / `RESULT` / `REJECT` | The core loot roll. Balance stays the sum of USE rewards only. ADR-014 presents are client-side only; the client sends `USE` only with a local present count >0 | Cooldown 20 ticks. Do not add a second USE protocol, a server present counter, or a zero-present reject |
+| `LAYER` and `terrain.txt` | Terrain variety and legal hotspot cells. ADR-016 plans a layered valley where layer 0 = town spawn floor, layer 2 = hotspot field, layer 3 = locked crag | Not a visibility split. Two players on the same point see each other. Current scoring map stays `free 1` / `hotspot 1` until ADR-016 gate |
 
 Nothing is sent between ticks. A boss frame stamped with the tick `Step` is still filling makes clients drop that tick's `STATE`.
 
@@ -44,10 +46,11 @@ Boss identity, cast validation, and the frame are methods on `World` inside `Ste
 flowchart TB
   grid["Grid rebuild"]
   hot["Hotspot position for this tick"]
-  boss["BossSim follows that point"]
-  cast["Validate a parked cast: direction, cooldown, range 150"]
-  pack["Unreliable boss frame for observers within 150"]
-  grid --> hot --> boss --> cast --> pack
+  anchor["Period anchor from BossRoster (ADR-015)"]
+  boss["BossSim follows period + anchor"]
+  cast["Validate a parked cast: direction, cooldown, range 150 to anchor"]
+  pack["Unreliable boss frame for observers within 150 of anchor"]
+  grid --> hot --> anchor --> boss --> cast --> pack
 ```
 
 `Ask` is not part of hit detection. A mailbox that must answer during `Step` does not belong on this path.
@@ -61,12 +64,13 @@ Akka stays on the sockets: ingress, egress, supervision. No `WorldActor`, no per
 | Connection | `IngressActor` / `EgressActor` | Yes. Sockets and the UDP cookie only |
 | Player | `SessionRow` + hot SoA | No. `playerId` is a row id. Balance changes in `ApplyParkedUses` |
 | Cast cooldown | One `uint` beside `NextUseTick` | No. Same pattern as USE. Not hot SoA |
-| Boss | One `BossSim` on `World` | No. Position is `HotspotPath.X/Y`, not a second copy |
-| Five periods | Static `BossRoster` rows | No. Not entities, not grid ids. Period index is `Hotspot.Period % 5` |
+| Boss | One `BossSim` on `World` | No. Position is the fixed period anchor from `BossRoster` (ADR-015), not a second copy of `HotspotPath.X/Y` |
+| Five periods | Static `BossRoster` rows + anchor table | No. Not entities, not grid ids. Period index is `Hotspot.Period % 5` |
 | Cast shape | Value type + pure `Hits` | No. The tick advances one phase on the single `BossSim` |
-| Player attack | Method on `World` after the hotspot point is known | No. Direction, range 150, cooldown 10 ticks, reliable result to the attacker |
-| Boss offense (hold, chain, lost cast) | Same pure function, later | No. Observers already inside 150. At most one `uint` on the session. Not in the thin demo |
+| Player attack | Method on `World` after the anchor is known | No. Direction, range 150 to anchor, cooldown 10 ticks, reliable result to the attacker |
+| Boss offense (hold, chain, lost cast) | Same pure function, later | No. Observers already inside 150 of anchor. At most one `uint` on the session. Not in the thin demo |
 | USE loot | `UseTable` | No. Names are client strings. No second balance |
+| Presents (ADR-014) | Browser tab only | No. Deterministic client field on the core hotspot; local count gates client input only. No server bytes or entity |
 | Camps, townsfolk, shops, wizard, adds | `ChristmasGame/GameIdeas.md` only | No. A later spawn, after a score is locked, is still a struct array inside `World` |
 
 `ChristmasGame/docs/CharacterIdeas.md` does not fill the roster. Proper names, the 18/22-tick rhythm, and hold/root effects wait until a review copies them into `ChristmasGame/content.md`.
@@ -78,6 +82,7 @@ One struct. Not one struct per period.
 | Field | Source |
 |---|---|
 | Period index | `Hotspot.Period % 5` |
+| Anchor | Static period table in `BossRoster` (ADR-015) |
 | Phase | 0, or 1 when the index is 4 and `tick % 1200 >= 600` (Krampus) |
 | Cast phase | Idle, telegraph, resolve, recovery. One phase for the whole fight |
 | Cast start tick | Tick the current phase began |
@@ -115,7 +120,8 @@ The frame on the unreliable tail carries period, phase, cast id, aim, ticks left
 - Melee range inside 150
 - Layers used to hide players from each other
 - WebGL, or a second client stack
-- Towns as the spawn policy (Q7 stays uniform)
+- Authored spawn points or spawn bias; ADR-016's layered valley only restricts legal spawn cells to the town floor and rejects within 525 units of hotspot-legal cells, on its own gate/ramp
+- A server-side present count, a present entity, or a zero-present `USE` reject (ADR-014 keeps presents client-side)
 - Demo cheats (`/santa`, `/kill`, and the rest) in this window
 - Map-wide Santa broadcasts every tick
 
