@@ -13,7 +13,7 @@ One snow valley, about the size of today's density square. The mountain is the l
 **Planned 2026-12-18 (ADR-014–016, paper; slices pending).**
 - **Boss anchors (ADR-015):** the boss moves to a fixed period anchor, not the hotspot. Period 4 phase 1 (Krampus) shares Santa's anchor.
 - **Presents at the hotspot (ADR-014):** the core hotspot stays server-seeded. The client draws a present shower inside its ring and keeps a local collected count; `USE` remains the unchanged core roll. The period floor moves with the boss anchor.
-- **Layered valley (ADR-016):** the next map uses `free 7` / `hotspot 4` so layer 0 is a town spawn floor, layer 1 is walkable buffer, layer 2 is the hotspot/present field (>525 units from layer 0), and layer 3 is the locked crag. The current `terrain.txt` stays scoring until the generator, validator, count test, chase sample, and local ramp pass.
+- **Layered valley (ADR-016):** the next map uses `free 7` / `hotspot 4` so layer 0 is a town spawn floor, layer 1 is walkable buffer, layer 2 is the hotspot/present field (>525 units from layer 0), and layer 3 is the locked crag. Phase 1 landed `CreateLayeredValley()` plus `TerrainLayeredValleyTests` (F-SpawnFloor): validator empty, 1,468 spawn cells, 2,315 hotspot cells, minimum cell-square gap 525.5949, trailhead `(183, 239)`. The current `terrain.txt` stays scoring until the full gate (count test, chase sample, and local ramp) passes; next slice is the spawn reject in `DrawUniformSpawn`.
 
 The fight floor matches the boss because the client repaints the period floor at the boss anchor. The file still has one `hotspot` mask; there is no per-period hotspot list (the bots recompute the hotspot from the seed and map file alone).
 
@@ -33,7 +33,7 @@ Krampus is the second half of the Santa period (tick 600 of that 1,200), not a s
 |---|---|
 | [terrain-plan.md](terrain-plan.md) | This spec |
 | [`../../terrain.txt`](../../terrain.txt) | Scoring map. Christmas valley (`CreateValley()`) |
-| [`../../FantasyPilotMike/Terrain/TerrainMap.cs`](../../FantasyPilotMike/Terrain/TerrainMap.cs) | Parse, write, `CreateDensity()` fixture, `CreateValley()` |
+| [`../../FantasyPilotMike/Terrain/TerrainMap.cs`](../../FantasyPilotMike/Terrain/TerrainMap.cs) | Parse, write, `CreateDensity()` fixture, `CreateValley()`, `CreateLayeredValley()` |
 | [`../../FantasyPilotMike/Terrain/TerrainValidator.cs`](../../FantasyPilotMike/Terrain/TerrainValidator.cs) | Static CORE rules. The chase hold is not in here |
 | [`../../FantasyPilotMike/Program.cs`](../../FantasyPilotMike/Program.cs) | `TERRAIN` env overrides the file. Unset loads `terrain.txt` from the build output |
 | [`../../../../docs/CORE.md`](../../../../docs/CORE.md) | Terrain format, slide, hotspot redraw |
@@ -57,7 +57,7 @@ Two grids, one function.
 | `3` | Layers 0 and 1. The north trailhead, so a bot can walk up to a locked layer and be rejected (`REJECT 17`) |
 | `0` | Unused. No interior walls |
 
-**Walk mask — ADR-016 layered valley (planned).** Header `free 7`, `hotspot 4`.
+**Walk mask — ADR-016 layered valley (Phase 1 generator landed; scoring unchanged).** Header `free 7`, `hotspot 4`.
 
 | Nibble | Layers | Where | Role |
 |---|---|---|---|
@@ -229,7 +229,7 @@ Opened on 2026-12-14 without a re-ramp (ramp deferred to the end):
 
 Current scoring: spawn stays uniform over `[0, 10000]²` and is redrawn until the cell allows layer 0, which puts everyone in the basin. The square is not a spawn point.
 
-ADR-016 planned: layer 0 exists only on the town floor (within 540 units of the square center, 1,468 cells on paper), so the same uniform redraw onto layer 0 spawns in town without any authored point. At map load the server precomputes a legal-spawn mask and rejects any draw whose cell square is within 525 units of any hotspot-legal cell square; `DrawUniformSpawn` changes only after the map passes validate, count test, chase hold, and a local ramp. The square itself becomes the town/spawn landmark and also the period 3/4 boss anchor; spawn rejection targets hotspot cells only, not boss anchors.
+ADR-016 (generator landed as `CreateLayeredValley()`; scoring unchanged): layer 0 exists only on the town floor (within 540 units of the square center, 1,468 cells), so the same uniform redraw onto layer 0 spawns in town without any authored point. At map load the server precomputes a legal-spawn mask and rejects any draw whose cell square is within 525 units of any hotspot-legal cell square; `DrawUniformSpawn` changes only after the map passes validate, count test, chase hold, and a local ramp. The square itself becomes the town/spawn landmark and also the period 3/4 boss anchor; spawn rejection targets hotspot cells only, not boss anchors.
 
 ## Next work prompt
 

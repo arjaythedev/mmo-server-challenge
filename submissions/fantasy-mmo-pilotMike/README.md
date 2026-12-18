@@ -88,6 +88,6 @@ A ramp on this laptop is a relative comparison only. It does not predict the `c6
 | Lane | Doc | Starts when |
 |---|---|---|
 | Server: measure, then one boss | [docs/phase-2.md](docs/phase-2.md) | Now. ADR-011–016 in [Plan.md](Plan.md) |
-| Terrain/spawn/boss anchors/presents | [docs/terrain-world-plan.md](docs/terrain-world-plan.md) | Paper prep now; implementation in a separate run after the score is protected (ADR-014–016) |
+| Terrain/spawn/boss anchors/presents | [docs/terrain-world-plan.md](docs/terrain-world-plan.md) | ADR-016 Phase 1 generator landed (`CreateLayeredValley` + F-SpawnFloor tests); next is spawn reject, then the remaining slices after the score is protected (ADR-014–016) |
 | Game catalog | [ChristmasGame/content.md](ChristmasGame/content.md) | Paper now. No extra NPCs until a score is locked |
 | Canvas client | [docs/client.md](docs/client.md) | Paper now. Planned present/anchor slice documented; current client stays hotspot-anchored |

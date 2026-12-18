@@ -126,7 +126,7 @@ DOORBUSTER excludes a 21-cell (525-unit) disc around every hotspot cell and, whe
 
 Do not retry the 525 rejection on this terrain. Joins outside the discs need layer-0 cells outside the buffer. That is a terrain change, and it is not open.
 
-**2026-12-18 update — ADR-016.** `Plan.md` ADR-016 now records the layered valley (`free 7` / `hotspot 4`) and the 525-unit spawn reject as a separate follow-up run: current scoring terrain/spawn stay unchanged until its generator, validator, count test, chase sample, and local ramp pass. `docs/terrain-world-plan.md` carries the geometry and ordering. Performance sessions still keep current terrain and uniform spawn (Q7) until that map lands; do not fold it into a locked-score ramp.
+**2026-12-18 update — ADR-016.** `Plan.md` ADR-016 now records the layered valley (`free 7` / `hotspot 4`) and the 525-unit spawn reject as a separate follow-up run: current scoring terrain/spawn stay unchanged until its generator, validator, count test, chase sample, and local ramp pass. Phase 1 landed `CreateLayeredValley()` and F-SpawnFloor tests; next is the spawn reject slice. `docs/terrain-world-plan.md` carries the geometry and ordering. Performance sessions still keep current terrain and uniform spawn (Q7) until that map lands; do not fold it into a locked-score ramp.
 
 ### Ushort visible ids (2026-12-15)
 

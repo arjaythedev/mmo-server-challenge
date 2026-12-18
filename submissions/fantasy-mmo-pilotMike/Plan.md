@@ -222,7 +222,7 @@ Medusa's mere is frozen walkable ice in this slice; do not make it non-walkable 
 **Consequences:** `World.ApplyParkedCasts`, `SnapshotPacker` `Engaged`/`0xA0`/pack, and the engaged telemetry split call one anchor lookup. Tests F-BossAnchor; update `F-Cast` and boss-frame tests to the anchor. Client draws boss, floor, telegraph, and HUD at the anchor and the hotspot ring as the present visual; update `docs/client.md`, `ChristmasGame/docs/terrain-plan.md` ring skin, `docs/game-layer-constraints.md`, and `docs/world-tick-flow.md`. Bots ignore `0xA0` and still chase the core hotspot, so core score should not regress; a local ramp is still required because the boss-frame observer set changes.
 
 ### ADR-016 — Layered valley and 525-unit spawn reject (2026-12-18)
-**Status:** accepted 2026-12-18 (paper). Reopens Q7 for terrain-conditioned spawn. Generator, validator, chase sample, and local ramp are a separate run; scoring `terrain.txt` and `DrawUniformSpawn` stay as they are until that gate passes. Geometry and counts are worked through in `docs/terrain-world-plan.md`.
+**Status:** accepted 2026-12-18 (paper); Phase 1 generator landed 2026-12-18. Reopens Q7 for terrain-conditioned spawn. Generator, validator, chase sample, and local ramp are a separate run; scoring `terrain.txt` and `DrawUniformSpawn` stay as they are until that gate passes. Phase 1 (`CreateLayeredValley()` + `TerrainLayeredValleyTests` F-SpawnFloor): `TerrainValidator.Validate` empty, 1,468 spawn cells, 2,315 hotspot cells, 6,352 basin cells, minimum cell-square gap 525.5949, trailhead `(column 183, row 239)`; generator counts match the paper. Next slice is the legal-spawn mask and 525-unit reject in `DrawUniformSpawn`. Geometry and counts are worked through in `docs/terrain-world-plan.md`.
 **Decision:** the next scoring valley is layered with headers `free 7` / `hotspot 4`. Cell is 25 units; `spawn cell` is layer 0; `hotspot cell` is layer 2.
 
 | Layer | Bit | Valley cells | Mask | Role |
@@ -585,7 +585,7 @@ The histogram gate was met on the 2026-12-13 laptop cliff. ADR-013 (2026-12-14) 
 
 **2026-12-18 planning decisions.** ADR-014 (client-side presents at the hotspot), ADR-015 (fixed boss period anchors), and ADR-016 (layered valley and 525-unit spawn reject) are recorded paper decisions. Implementation order and geometry are in [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md). Current scoring `terrain.txt`, uniform spawn, hotspot-positioned boss, wire, and client stay unchanged until each slice passes its gate. Feature freeze on Dec 24 still applies; terrain/spawn/anchor/present slices are a separate run that must protect the locked local score.
 
-**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at the last good count (3500) on valley `terrain.txt`, and PR updates. Then follow `docs/terrain-world-plan.md` (ADR-014–016) on a separate run: layered valley generator and validator first, spawn reject, boss anchors, client presents. Boss-offense `PERSONAL` fan-out only if the engaged-observer budget still allows it.
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp at the last good count (3500) on valley `terrain.txt`, and PR updates. Then follow `docs/terrain-world-plan.md` (ADR-014–016) on a separate run: layered valley generator and validator are landed (Phase 1); next is the spawn reject, then candidate/biome/preview update, chase sample and local ramp, boss anchors, client presents. Boss-offense `PERSONAL` fan-out only if the engaged-observer budget still allows it.
 
 ---
 
@@ -605,7 +605,7 @@ submissions/fantasy-mmo-pilotMike/
   FantasyPilotMike/           console exe, net11.0, server GC
     Program.cs
     Contracts/ProtocolConstants.cs
-    Terrain/                   parser, validator, CreateValley / CreateDensity
+    Terrain/                   parser, validator, CreateValley / CreateLayeredValley / CreateDensity
     World/SpatialGrid.cs
     Simulation/World.cs
     Simulation/TickSchedule.cs
@@ -682,7 +682,7 @@ Each one fails if the named rule regresses. F-Window and F-Tick are already in t
 | F-SnapshotOmit | After `HandOff` and before `Release`, the next `Step` packs `REJECT`, `TICK_END`, and near `STATE`, and `snapshot_omit` stays 0. A stripe tick while that batch is held packs far `STATE`. A non-stripe tick, held or not, keeps a far id visible with no `STATE` and no `LEAVE`. Past 155, or a closing session, still emits `LEAVE` on a non-stripe tick. The 255 cap drops far records before near records | M6.4 |
 | F-Cast | An aimed `CAST` inside 150 of the boss anchor (ADR-015; hotspot before) that points at the boss emits `PERSONAL` hit same tick, drops HP, and leaves the USE balance unchanged. Out of range, miss, and cooldown each emit `PERSONAL` with no HP change | Phase 2 |
 | F-BossAnchor | Periods 0–4 resolve to the ADR-015 anchor table; a phase-1 Krampus tick shares period 4's anchor. `CAST` range/hit, `TICK_END` bit 0, and `0xA0` delivery use the anchor, not `Hotspot.X/Y` | ADR-015 slice |
-| F-SpawnFloor | The layered valley generator validates clean; layer-0 spawn cells are the town floor only; every spawn cell square is >525 units from every hotspot-legal cell square; hotspot cells are layer 2 only. Open-map fixture still consumes one uniform draw | ADR-016 run |
+| F-SpawnFloor | The layered valley generator validates clean; layer-0 spawn cells are the town floor only; every spawn cell square is >525 units from every hotspot-legal cell square; hotspot cells are layer 2 only. Open-map fixture still consumes one uniform draw | ADR-016 run (Phase 1 tests green) |
 
 ---
 

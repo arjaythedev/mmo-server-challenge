@@ -35,7 +35,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 | `FantasyPilotMike/Simulation/Movement.cs` | `UnitDir` / `StepPos` (f32, match core.rs) |
 | `FantasyPilotMike/Simulation/TickSchedule.cs` | Absolute 50 ms deadlines. The tick index never skips |
 | `FantasyPilotMike/World/SpatialGrid.cs` | Cell size and the 9×9 window |
-| `FantasyPilotMike/Terrain/` | 25-unit map, validator, `CreateValley` / `CreateDensity` |
+| `FantasyPilotMike/Terrain/` | 25-unit map, validator, `CreateValley` / `CreateLayeredValley` / `CreateDensity` |
 | `terrain.txt` | Committed valley walk mask. Server loads it; bots get the same file via `--terrain` |
 | `FantasyPilotMike/Transport/PortChannels.cs` | Per-port move lane and reliable lane |
 | `FantasyPilotMike/Transport/PortBatchPool.cs` | Per-port batch checkout and one publish slot. `Publish` from the clock, `Release` after send |
@@ -85,7 +85,7 @@ ADR-013 is the boss frame. The catalog and the client may be edited on paper in 
 
 **Scale (this laptop, not an official score):** interest fans out across sessions, one scratch per core, chunks of 64 (`Plan.md` ADR-004). Pack stays one body per port. Full ramp, seed 42, powersave: **13 000**. 14 000 fails. The working note is `PerformancePlan.md`. Read a ramp's `tick stats` lines with `python3 tools/ticklog.py`. Do not match those lines with a new regular expression.
 
-**Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) is the active prep plan for the layered valley (ADR-016), boss anchors (ADR-015), and client presents (ADR-014). Current scoring `terrain.txt`, `DrawUniformSpawn`, hotspot boss anchor, and wire stay unchanged until each slice passes its gate.
+**Parallel paper (worktree-friendly):** [`docs/client-dressing-plan.md`](docs/client-dressing-plan.md) is iterative canvas polish (tokens, winter place, snow; boss draw still waits on the gate). [`docs/terrain-world-plan.md`](docs/terrain-world-plan.md) is the active prep plan for the layered valley (ADR-016), boss anchors (ADR-015), and client presents (ADR-014). Current scoring `terrain.txt`, `DrawUniformSpawn`, hotspot boss anchor, and wire stay unchanged until each slice passes its gate. ADR-016 Phase 1 landed `CreateLayeredValley()` and `TerrainLayeredValleyTests` (F-SpawnFloor): validator empty, 1,468 spawn / 2,315 hotspot / 6,352 basin cells, minimum cell-square gap 525.5949, trailhead `(183, 239)`. Next slice is the legal-spawn mask and 525-unit reject in `DrawUniformSpawn`; Q6/Q7 stay unchanged until the full gate passes.
 
 **Deferred, not M7:** `Plan.md` §14 is a to-do list for a later session. It covers the 11 write-only members the sweep reports, one authoritative metrics flow (three paths exist, and `move_drop` / `pauses` are counted twice), and a metrics best-practice pass. Each item is a decision to record, not work to start. `dotnet run --project tools/WriteOnlyFieldSweep` produces the findings; FPM0001 is not wired into the build.
 An official benchmark is a pull request plus the `benchmark` label, after that check is green. It is not a rewrite of `install.sh`.

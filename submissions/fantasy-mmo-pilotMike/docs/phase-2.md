@@ -97,7 +97,7 @@ Settled 3,500, 22 one-second lines with `late_ms` p99 at 0, pairs about 9.44e5, 
 
 **Valley terrain.** Scoring `terrain.txt` is the Christmas valley (merged from `feat/terrain`). Ramp at 3500 on that map is still the end-of-window measure lane.
 
-**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, local ramp at 3500 on valley `terrain.txt`, PR updates. Then follow [`terrain-world-plan.md`](terrain-world-plan.md) / `Plan.md` ADR-014–016 on a separate run: layered valley generator + validator + F-SpawnFloor first, then spawn reject, boss anchors, client presents.
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, local ramp at 3500 on valley `terrain.txt`, PR updates. Then follow [`terrain-world-plan.md`](terrain-world-plan.md) / `Plan.md` ADR-014–016 on a separate run: layered valley generator + validator + F-SpawnFloor are landed (Phase 1); next is spawn reject, then candidate/biome/preview, chase sample and local ramp, boss anchors, client presents.
 
 ### Dec 16 — official number, if the scripts stay green
 
@@ -130,7 +130,8 @@ The 2026-12-14 step-500 ramp cleared 3500 with the frame on the wire. 4000 faile
 - [x] ADR-015: fixed boss period anchors (Goblin King `(5000,5000)`, Arakokra `(5000,5900)`, Medusa `(5400,4600)` over the walkable frozen mere, Tannenbaum/Santa/Krampus `(4600,5400)` at the square/market); 11-byte `0xA0` unchanged
 - [x] ADR-016: layered valley (`free 7` / `hotspot 4`), layer-0 town spawn floor 1,468 cells, layer-2 hotspot field 2,315 cells >525 units from layer 0, locked layer-3 crag + layer-1 trailhead
 - [x] Docs updated: `Plan.md`, `docs/terrain-world-plan.md`, `ChristmasGame/docs/terrain-plan.md`, `ChristmasGame/docs/terrain-picture.md`, `ChristmasGame/content.md`, `ChristmasGame/Plan.md`, `ChristmasGame/GameIdeas.md`, `docs/client.md`, `docs/game-layer-constraints.md`, `docs/world-tick-flow.md`, `AGENTS.md`, `PerformancePlan.md`
-- [ ] Implementation is a separate run after the locked score is protected: terrain generator → validate/count → spawn reject → chase/ramp → boss anchors → client presents
+- [x] ADR-016 Phase 1 (2026-12-18): `TerrainMap.CreateLayeredValley()` + `TerrainLayeredValleyTests` (F-SpawnFloor) green; validator empty, 1,468 spawn / 2,315 hotspot / 6,352 basin cells, minimum gap 525.5949, trailhead `(183, 239)`. Scoring `terrain.txt`, `DrawUniformSpawn`, boss, wire, and `web/` unchanged
+- [ ] Remaining run after the locked score is protected: spawn reject → candidate/biome/preview → chase sample and local ramp → boss anchors → client presents
 
 ## Not in this phase
 

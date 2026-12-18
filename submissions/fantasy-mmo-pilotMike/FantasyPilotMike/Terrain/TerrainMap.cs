@@ -138,6 +138,132 @@ public sealed class TerrainMap
         return (new TerrainMap(cells, freeMask: 1, hotspotMask: 1), biome);
     }
 
+    /// <summary>
+    /// ADR-016 layered valley: free 7 / hotspot 4. Basin cells within 540 units of
+    /// (4600, 5400) are the layer-0 town floor (mask 3). Basin cells whose cell square
+    /// is more than 525 units from every layer-0 cell square are the layer-2 hotspot
+    /// field (mask 6). Remaining basin cells are layer-1 buffer (mask 2). Everything
+    /// outside the basin is locked crag layer 3 (mask 8). The north-rim trailhead
+    /// (mask 10) is the layer-1 buffer cell whose north neighbor is crag and whose
+    /// center is nearest (4600, 5400), ties to lower cell index; on this geometry it
+    /// is column 183, row 239.
+    /// </summary>
+    public static (TerrainMap Map, byte[] Biome) CreateLayeredValley()
+    {
+        var cells = new byte[CellCount];
+        Array.Fill(cells, (byte)8);
+        var biome = new byte[CellCount];
+
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            var y = (r + 0.5) * CellUnits;
+            for (var c = 0; c < GridSize; c++)
+            {
+                var x = (c + 0.5) * CellUnits;
+                var basin = SdRoundedBox(x, y, 5000, 5000, 1000, 1000, 200);
+                if (basin > 0)
+                    continue;
+
+                cells[row + c] = 2;
+                biome[row + c] = 0;
+                if (basin >= -100 && basin < 0)
+                    biome[row + c] = 1;
+            }
+        }
+
+        var layer0 = new List<(int Column, int Row)>();
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            var y = (r + 0.5) * CellUnits;
+            for (var c = 0; c < GridSize; c++)
+            {
+                if (cells[row + c] != 2)
+                    continue;
+                var x = (c + 0.5) * CellUnits;
+                var dx = x - 4600;
+                var dy = y - 5400;
+                if (dx * dx + dy * dy > 540 * 540)
+                    continue;
+                cells[row + c] = 3;
+                layer0.Add((c, r));
+            }
+        }
+
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            var y = (r + 0.5) * CellUnits;
+            for (var c = 0; c < GridSize; c++)
+            {
+                if (cells[row + c] == 8)
+                    continue;
+                var x = (c + 0.5) * CellUnits;
+                if (InsideEllipse(x, y, 5400, 4600, 200, 140))
+                    biome[row + c] = 3;
+                if (SdRoundedBox(x, y, 4600, 5400, 180, 130, 40) <= 0)
+                    biome[row + c] = 2;
+            }
+        }
+
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            for (var c = 0; c < GridSize; c++)
+            {
+                if (cells[row + c] != 2)
+                    continue;
+                var far = true;
+                foreach (var (column, row0) in layer0)
+                {
+                    if (CellSquareDistance(c, r, column, row0) <= 525)
+                    {
+                        far = false;
+                        break;
+                    }
+                }
+
+                if (far)
+                    cells[row + c] = 6;
+            }
+        }
+
+        var trailheadIndex = -1;
+        var trailheadDistance = double.MaxValue;
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            var y = (r + 0.5) * CellUnits;
+            for (var c = 0; c < GridSize; c++)
+            {
+                if (cells[row + c] != 2)
+                    continue;
+                var northCrag = r + 1 >= GridSize || cells[(r + 1) * GridSize + c] == 8;
+                if (!northCrag)
+                    continue;
+                var x = (c + 0.5) * CellUnits;
+                var dx = x - 4600;
+                var dy = y - 5400;
+                var distance = dx * dx + dy * dy;
+                var index = row + c;
+                if (distance < trailheadDistance
+                    || (distance == trailheadDistance
+                        && (trailheadIndex < 0 || index < trailheadIndex)))
+                {
+                    trailheadDistance = distance;
+                    trailheadIndex = index;
+                }
+            }
+        }
+
+        if (trailheadIndex < 0)
+            throw new InvalidOperationException("Layered valley has no north-rim trailhead candidate.");
+        cells[trailheadIndex] = 10;
+
+        return (new TerrainMap(cells, freeMask: 7, hotspotMask: 4), biome);
+    }
+
     public static string BiomeToFileText(byte[] biome)
     {
         if (biome.Length != CellCount)
@@ -182,6 +308,13 @@ public sealed class TerrainMap
         var dx = (x - cx) / rx;
         var dy = (y - cy) / ry;
         return dx * dx + dy * dy <= 1;
+    }
+
+    private static double CellSquareDistance(int c1, int r1, int c2, int r2)
+    {
+        var dx = Math.Max(0, Math.Abs(c1 - c2) - 1) * CellUnits;
+        var dy = Math.Max(0, Math.Abs(r1 - r2) - 1) * CellUnits;
+        return Math.Sqrt((double)dx * dx + (double)dy * dy);
     }
 
     public static TerrainMap FromCells(byte[] cells, byte freeMask, byte hotspotMask)

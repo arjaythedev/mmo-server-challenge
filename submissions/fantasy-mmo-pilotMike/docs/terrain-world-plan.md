@@ -6,7 +6,7 @@ The map decisions live in [`../ChristmasGame/docs/terrain-plan.md`](../Christmas
 
 `CreateDensity()` remains a fixture for density-shaped unit tests. It no longer describes the scoring file.
 
-**Status 2026-12-18 (paper prep).** The accepted directions are recorded in [`../Plan.md`](../Plan.md) as **ADR-014** (client presents at the hotspot), **ADR-015** (fixed boss period anchors), and **ADR-016** (layered valley and 525-unit spawn reject). This file is the implementation plan for those ADRs. Current scoring `terrain.txt`, `DrawUniformSpawn`, hotspot-positioned boss, and wire are unchanged until each gate below passes.
+**Status 2026-12-18 (ADR-016 Phase 1 landed).** The accepted directions are recorded in [`../Plan.md`](../Plan.md) as **ADR-014** (client presents at the hotspot), **ADR-015** (fixed boss period anchors), and **ADR-016** (layered valley and 525-unit spawn reject). This file is the implementation plan for those ADRs. ADR-016 Phase 1 added `TerrainMap.CreateLayeredValley()` and `TerrainLayeredValleyTests` (F-SpawnFloor): validator empty, 1,468 spawn cells, 2,315 hotspot cells, 6,352 basin cells, minimum cell-square gap 525.5949, trailhead `(column 183, row 239)`. Next slice is the legal-spawn mask and 525-unit reject in `DrawUniformSpawn`. Current scoring `terrain.txt`, `DrawUniformSpawn`, hotspot-positioned boss, and wire are unchanged until each gate below passes.
 
 > **History.** The distributed-spawning task below was written in `9665c38` on `perf-run` and was
 > overwritten when the valley merge replaced this file. It is restored here for continuity. Its
@@ -87,11 +87,11 @@ Dynamic (bots, not in the C# validator):
 2. Official-style hold: **≥50% of chasers within 1.5 radii** one second before each hotspot jump.
 3. Re-run a local ramp at the last good count; a prettier map that drops the score rejects the map.
 
-## Valley update — layered valley for spawn rejection (ADR-016, 2026-12-18, paper-checked)
+## Valley update — layered valley for spawn rejection (ADR-016, 2026-12-18, Phase 1 landed)
 
 Current valley (`CreateValley()`, `terrain.txt`) is `free 1` / `hotspot 1`: every layer-0 cell in the basin is hotspot-legal. There are **no** layer-0 cells more than 525 units from a hotspot cell, so a 525-unit spawn reject has nowhere legal to land. A terrain change is required before the reject can be turned on.
 
-Proposed layered valley, checked on paper with the same cell-center geometry as `CreateValley()` and `TerrainValidator`:
+Layered valley, implemented as `TerrainMap.CreateLayeredValley()` with the same cell-center geometry as `CreateValley()` and `TerrainValidator`:
 
 | Layer | Bit | Valley cells | Mask | Role |
 |---|---|---|---|---|
@@ -114,7 +114,8 @@ Notes and caveats:
 - **Hotspot path:** period 0 lands uniformly in the hotspot field. Later 3,000-unit jumps from inside the ~2,000-wide basin will usually miss the hotspot mask, redraw up to 1,000 tries, and `SnapToNearest` to a hotspot cell on the field boundary. That is legal core behavior and bots reproduce it. Verify the 50% chase hold on the real map; widen the hotspot field or shrink the town floor if the snap behavior feels off.
 - **Spawn redraw:** with layer 0 only in the town, the existing uniform `DrawUniformSpawn` loop (`[0, 10000]²`, redraw until layer 0) already lands outside 525 by construction. Do not change the distribution casually. An explicit 525-unit reject should precompute a legal-spawn mask at map load (checking 2,315 hotspot cells per attempt would be wasteful; uniform world acceptance into the town floor is about 0.9%, roughly 110 draws per join). Reopening Q7 needs its own `Plan.md` decision/ADR.
 - **Layers and REJECT 17:** `free 7` makes layer 1 free, so the old crag `2` mask cannot stay layer 1. Move the crag to locked layer 3 (`8`) and make one north-rim cell `10` (layer 1 + locked layer 3). Bots on free layer 1 can reach it and must get `REJECT 17` when asking for layer 3.
-- **Paper only:** this is not in `CreateValley()` or `terrain.txt` yet. The candidate must be implemented as a seeded generator next to `CreateValley()`, pass `TerrainValidator.Validate`, add the spawn/hotspot count test, then pass `tide-bot --mode check` and a local ramp before replacing the scoring map.
+- **Phase 1 landed:** `TerrainMap.CreateLayeredValley()` is the seeded generator beside `CreateValley()`. `TerrainLayeredValleyTests` covers F-SpawnFloor: `TerrainValidator.Validate` is empty, layer-0 cells are exactly the town floor (1,468), layer-2 cells are exactly the hotspot field (2,315), minimum cell-square gap is 525.5949 units (`25 * sqrt(442)`), no blocked cells or dead windows, and the trailhead is the north-rim nearest-center buffer cell `(183, 239)` reachable on free layer 1 with layer 3 locked. Generator counts match the paper numbers. The generator is not yet in scoring `terrain.txt`; `CreateValley()`, `DrawUniformSpawn`, candidate/biome/preview artifacts, boss anchors, wire, and `web/` are unchanged. A draft preview artifact is not part of this phase.
+- **Next slice:** precompute the legal-spawn mask and add the 525-unit reject in `DrawUniformSpawn` (Q7 ADR-016). Then regenerate `ChristmasGame` candidate/biome/preview with the layered mask and colors, run `tide-bot --mode check` and a 200-bot chase sample, and clear a local ramp before replacing scoring `terrain.txt` and updating Plan Q6/Q7.
 
 ## Presents as hotspots (ADR-014, 2026-12-18 review)
 
@@ -154,8 +155,8 @@ Caveats:
 ## What needs to change, ordered
 
 1. **Decisions first (paper):** recorded 2026-12-18 in `Plan.md` ADR-014/015/016 and mirrored in `ChristmasGame/docs/terrain-plan.md`, `ChristmasGame/content.md`, `docs/game-layer-constraints.md`, `docs/world-tick-flow.md`, `docs/client.md`, `ChristmasGame/Plan.md`, `ChristmasGame/GameIdeas.md`, `docs/phase-2.md`, and `AGENTS.md`. Update `Plan.md` in the same change whenever a decision moves.
-2. **Terrain generator (ADR-016):** add the layered valley generator beside `CreateValley()` (free 7 / hotspot 4, town floor, buffer, hotspot field, locked crag/trailhead), validate, add the spawn/hotspot 525 count test (F-SpawnFloor), regenerate candidate/biome/preview, and update `TerrainValleyTests` / `TerrainValidatorTests`.
-3. **Spawn reject (ADR-016):** after the terrain passes, add the precomputed legal-spawn mask/reject to `DrawUniformSpawn` (or rely on the layer-0-only town floor and keep the reject as a guard), then run chase sample and ramp.
+2. **Terrain generator (ADR-016, Phase 1 landed):** `CreateLayeredValley()` beside `CreateValley()` (free 7 / hotspot 4, town floor, buffer, hotspot field, locked crag/trailhead), validator clean, and `TerrainLayeredValleyTests` covering F-SpawnFloor. Still pending in a later slice: regenerate `ChristmasGame` candidate/biome/preview artifacts and wire preview colors for the layered masks.
+3. **Spawn reject (ADR-016, next):** add the precomputed legal-spawn mask/reject to `DrawUniformSpawn` (or rely on the layer-0-only town floor and keep the reject as a guard), then run chase sample and ramp.
 4. **Boss anchors (ADR-015):** roster constants + `World`/packer anchor switch + client anchor drawing + tests (F-BossAnchor, update F-Cast); keep the 11-byte frame if using the shared table.
 5. **Client presents (ADR-014):** local deterministic present field, contact/count, USE input gating and flourish; docs/client updates. No server wire change.
 6. **Then measure:** `tide-bot --mode check`, chase sample, then a local ramp before changing scoring `terrain.txt`; revert anything that drops the locked score.
