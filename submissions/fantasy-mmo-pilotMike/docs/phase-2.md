@@ -17,7 +17,7 @@ This is the server task list. The decision is ADR-011 in [`../Plan.md`](../Plan.
 | P2-5 | Eight `flags` bits are free for the client. Bots discard them. Bit 0 is `Engaged` on `TICK_END` inside 150. `STATE` flags stay 0. ADR-013. |
 | P2-6 | Extension ceiling: ≤1 KB/tick extra on the **worst** observer, and only after the histograms. Steady state is a ~20-byte boss frame for observers within 150, plus rare personal events. Not 1 KB every tick. |
 | P2-7 | Per-tick boss state rides the unreliable tail of that tick's snapshot. Sparse personal results stay reliable, and only to the attacker, same as `RESULT`. |
-| P2-8 | Spawn stays uniform (Q7). Towns are later scenery. ADR-016 (2026-12-18 paper) reopens Q7 for the layered valley’s town spawn floor and 525-unit reject; separate run after the gate. |
+| P2-8 | Spawn stays uniform onto the legal-spawn mask (Q7). ADR-016 (2026-12-18) reopens Q7 for the layered valley’s town spawn floor and 525-unit reject; landed and active on the scoring layered `terrain.txt` (1,468 legal cells). |
 | P2-9 | An official benchmark is a human step once the histograms exist. It is not a rewrite of `install.sh`. |
 | P2-10 | Client stays the canvas in `web/` (ADR-002). |
 
@@ -95,9 +95,9 @@ Settled 3,500, 22 one-second lines with `late_ms` p99 at 0, pairs about 9.44e5, 
 
 **Aimed cast + canvas (2026-12-14).** Player `CAST` / `PERSONAL`, boss telegraph on the frame, canvas boss + HUD. F-Cast green. Boss-offense fan-out still deferred. No WebGL, no extra NPCs, no `GCHeapCount` change, no send-path edit.
 
-**Valley terrain.** Scoring `terrain.txt` is the Christmas valley (merged from `feat/terrain`). Ramp at 3500 on that map is still the end-of-window measure lane.
+**Valley terrain.** Scoring `terrain.txt` is the layered Christmas valley (ADR-016; `free 7` / `hotspot 4`). The candidate gate passed 2026-12-18: `tide-bot --mode check` CONFORMANT, chase hold 100% within 1.5 radii, and the telemetry-off 8-core full ramp scored **11,500** (tie-break 69,268 B/player/s, first fail 12,000 on tick p95/p99 only, half-step 11,500 PASS). Detail in [`terrain-world-plan.md`](terrain-world-plan.md).
 
-**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, local ramp at 3500 on valley `terrain.txt`, PR updates. Then follow [`terrain-world-plan.md`](terrain-world-plan.md) / `Plan.md` ADR-014–016 on a separate run: layered valley generator + validator + F-SpawnFloor are landed (Phase 1); next is spawn reject, then candidate/biome/preview, chase sample and local ramp, boss anchors, client presents.
+**Next prompt.** Dec 24 feature freeze. Dec 25–26: conformance, a local ramp on the layered scoring `terrain.txt`, PR updates. Then follow [`terrain-world-plan.md`](terrain-world-plan.md) / `Plan.md` ADR-014–016: ADR-016 is fully landed (generator, legal-spawn mask/reject, artifacts, chase sample, ramp, scoring swap); next are boss anchors (ADR-015), client presents (ADR-014), or a performance baseline.
 
 ### Dec 16 — official number, if the scripts stay green
 
@@ -131,9 +131,11 @@ The 2026-12-14 step-500 ramp cleared 3500 with the frame on the wire. 4000 faile
 - [x] ADR-016: layered valley (`free 7` / `hotspot 4`), layer-0 town spawn floor 1,468 cells, layer-2 hotspot field 2,315 cells >525 units from layer 0, locked layer-3 crag + layer-1 trailhead
 - [x] Docs updated: `Plan.md`, `docs/terrain-world-plan.md`, `ChristmasGame/docs/terrain-plan.md`, `ChristmasGame/docs/terrain-picture.md`, `ChristmasGame/content.md`, `ChristmasGame/Plan.md`, `ChristmasGame/GameIdeas.md`, `docs/client.md`, `docs/game-layer-constraints.md`, `docs/world-tick-flow.md`, `AGENTS.md`, `PerformancePlan.md`
 - [x] ADR-016 Phase 1 (2026-12-18): `TerrainMap.CreateLayeredValley()` + `TerrainLayeredValleyTests` (F-SpawnFloor) green; validator empty, 1,468 spawn / 2,315 hotspot / 6,352 basin cells, minimum gap 525.5949, trailhead `(183, 239)`. Scoring `terrain.txt`, `DrawUniformSpawn`, boss, wire, and `web/` unchanged
-- [x] ADR-016 Phase 2 (2026-12-18): `TerrainMap` precomputes the legal-spawn mask (`AllowsSpawn`/`AllowsSpawnCell`, 1,468 legal cells on the layered valley, 525-unit cell-square reject) and `DrawUniformSpawn` uses it when non-empty, falling back to the layer-0 rule when empty (current scoring valley and `CreateDensity()`). `TerrainSpawnRejectTests` (F-SpawnReject) green. Scoring `terrain.txt`, `CreateValley()`, Q6/Q7, candidate artifacts, boss, wire, and `web/` unchanged
-- [ ] Remaining run after the locked score is protected: candidate/biome/preview → chase sample and local ramp → boss anchors → client presents
+- [x] ADR-016 Phase 2 (2026-12-18): `TerrainMap` precomputes the legal-spawn mask (`AllowsSpawn`/`AllowsSpawnCell`, 1,468 legal cells on the layered valley, 525-unit cell-square reject) and `DrawUniformSpawn` uses it when non-empty, falling back to the layer-0 rule when empty (`CreateDensity()` and the legacy `CreateValley()` fixture). `TerrainSpawnRejectTests` (F-SpawnReject) green. Scoring `terrain.txt`, `CreateValley()`, Q6/Q7, candidate artifacts, boss, wire, and `web/` unchanged at that step (superseded by the 2026-12-18 swap below)
+- [x] ADR-016 candidate artifacts and gate (2026-12-18): `tools/GenTerrain` emits the layered candidate/biome/preview; `tide-bot --mode check` CONFORMANT (visibility 100%, chase hold 100% within 1.5 radii, REJECT 17 27/27); telemetry-off 8-core full ramp score **11,500** (first fail 12,000 on tick p95/p99 only, half-step 11,500 PASS, every passing step conformant)
+- [x] ADR-016 scoring map swapped (2026-12-18): `terrain.txt` is byte-identical to the verified layered candidate (`free 7` / `hotspot 4`), 525-unit spawn reject active (1,468 legal cells), Q6/Q7 updated
+- [ ] Remaining run after the locked score is protected: boss anchors (ADR-015) → client presents (ADR-014), or a performance baseline (next ramp can start at 10,000)
 
 ## Not in this phase
 
-Scattered NPCs, melee clustering, layer-based density, WebGL, GC heap retuning, reliable-lane drops, demo cheats. Map redesign, town/terrain-conditioned spawns, boss anchors, and client presents are prepared as ADR-014–016 for the follow-up run, not this Dec 13–26 boss window.
+Scattered NPCs, melee clustering, layer-based density, WebGL, GC heap retuning, reliable-lane drops, demo cheats. Map redesign, town/terrain-conditioned spawns (ADR-016, now landed), boss anchors (ADR-015), and client presents (ADR-014) are separate follow-up slices outside this Dec 13–26 boss window.

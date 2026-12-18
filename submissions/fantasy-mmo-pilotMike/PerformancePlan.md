@@ -13,7 +13,7 @@ Paste the block at the bottom into a new chat.
 - One ramp at a time on this 16-vCPU laptop. Prefer **8-core pin** (`taskset -c 0-7` server, `taskset -c 8-15 --threads 8` bot) when the question is “will this look like the scoring box?”
 - Scoring-shaped runs leave `Features__LogTickTelemetry` unset (Production default `false`). Debug cliffs may turn it on.
 - No boss bytes, no `GCHeapCount` change, no reliable-lane drops unless `docs/phase-2.md` / `Plan.md` say otherwise.
-- Revert a lever that makes the current branch baseline (below) fail. **14 000 is the historical locked score on the atrium map**, not the current `terrain.txt` (the Christmas valley). See **Current branch baseline**.
+- Revert a lever that makes the current branch baseline (below) fail. **14 000 is the historical locked score on the atrium map**, not the current `terrain.txt` (the layered valley; current baseline 11 500). See **Current branch baseline**.
 - Do not re-open closed v1 levers unless a new ramp contradicts them. The closed list is in v1’s “Next phase” / new-chat prompt.
 - Timeline profiles show pipe shape. The score is an unprofiled ramp.
 
@@ -21,14 +21,14 @@ Paste the block at the bottom into a new chat.
 
 Ubuntu laptop, 16 vCPU. Not an official `c6in.2xlarge` hold. Seed 42, `terrain.txt`, UDP 7000–7015.
 
-### Current branch baseline (2026-12-18, `fantasy-pilotMike` at `d6a8baa`)
+### Current branch baseline (2026-12-18, `fantasy-pilotMike` at `d6a8baa` plus layered swap)
 
 The performance history below spans several terrain files. Read the map column before comparing a score:
 
-- **Committed `terrain.txt` today is the Christmas valley** (`TerrainMap.CreateValley()`, `free 1` / `hotspot 1`, basin layer 0, north trailhead `3`, crag `2`). `Plan.md` Q6 describes this valley.
+- **Committed `terrain.txt` today is the layered Christmas valley** (`TerrainMap.CreateLayeredValley()`, `free 7` / `hotspot 4`: layer 0 town spawn floor, layer 1 walkable buffer, layer 2 hotspot field, locked layer 3 crag plus layer-1 trailhead). `Plan.md` Q6 describes this map. The old valley (`CreateValley()`, `free 1` / `hotspot 1`) is a fixture only.
 - **The 14 000 / 14 500 scores were measured on the atrium map** (`CreateAtriumDraft`, `free 3` / `hotspot 1`, nine discs). That generator is no longer in `TerrainMap.cs`; it exists only in commit `1402bb7` and the local reference file `tmp/perf/atrium-terrain.txt`. Do not assume current `terrain.txt` reproduces the 14 000 lock.
-- **ADR-016 Phases 1–2 landed** (`ea6223f`, `d6a8baa`): `TerrainMap.CreateLayeredValley()` (`free 7` / `hotspot 4`) and the precomputed legal-spawn mask + 525-unit reject in `DrawUniformSpawn`. On the current valley map that mask is empty, so spawn falls back to the plain layer-0 rule; behavior on current `terrain.txt` is unchanged. The layered map is **not** scoring yet (candidate artifacts, chase sample, and ramp are the next ADR-016 slice, separate from performance sessions).
-- **No telemetry-off 8-core full ramp of the current valley `terrain.txt` with the ushort-id binary is recorded yet.** That ramp is the next performance lever; until it lands, treat the current valley baseline as unestablished and use the historical atrium lock only as a comparison point.
+- **ADR-016 is fully landed** (`ea6223f`, `d6a8baa`, plus the 2026-12-18 swap): `TerrainMap.CreateLayeredValley()`, the precomputed legal-spawn mask + 525-unit reject in `DrawUniformSpawn`, candidate/biome/preview artifacts, chase sample, and local ramp gate. On the scoring layered valley the mask is non-empty (1,468 legal cells), so the 525-unit reject is active.
+- **The candidate ramp is the current-branch baseline:** telemetry-off 8-core full ramp on the layered candidate (`--start 1000 --step 1000 --step-secs 60 --window 45 --half 500`, seed 42, `Features__LogTickTelemetry` unset) scored **11 500**, tie-break 69 268 B/player/s, first fail 12 000 only on tick p95/p99, half-step 11 500 PASS, every passing step 100% visibility and chase hold within 1.5 radii ≥99.5%. The historical 14 000 is still the atrium map; next ramp can start at 10 000 instead of 1 000.
 
 | Run | Map | Score | Notes |
 |---|---|---|---|
@@ -40,8 +40,9 @@ The performance history below spans several terrain files. Read the map column b
 | 8-core short cliff, telemetry on, ushort id lists (`ushort-cliff`, 2026-12-15) | atrium | **14 500** | Not a locked score. Start 12 000, max 18 000. 12 000–14 000 PASS. 15 000 FAIL (tick p95/p99 158/191, input p95 99, vis 100%). Half 14 500 PASS. Tie-break 72 546 |
 | Tidepool on this box (v1) | Tidepool | **16 500** | Laptop relative |
 | Official Tidepool (README) | Tidepool | **13 000** | Pre-terrain; remeasured at official runs |
+| 8-core full ramp, telemetry off, layered valley (`layered-ramp`, 2026-12-18) | layered valley (`free 7` / `hotspot 4`) | **11 500** | Current-branch baseline. 12 000 FAIL (tick p95/p99 137/226 ms; vis 100%, chase 50% in radius / 99.9% within 1.5 radii); half 11 500 PASS (tick p95/p99 21/31 ms, vis 100%). Tie-break 69 268 B/player/s. Every passing step 100% visibility and ≥99.5% within 1.5 radii |
 
-**Official field (AWS 5-minute holds, PR bot comments as of 2026-12-14):** Hell Casino 22 000, DOORBUSTER 20 000, Ghost Town / ABYSS 19 000, Snow Man’s Land 18 000. Top 5 currently starts near **18 000**. Openwater (Tidepool fork) 11 000. The historical locked 8-core ramp is the atrium full ramp at **14 000** (historical: `terrain.txt` is now the Christmas valley; see **Current branch baseline**), still mid-pack with Tidepool / Openwater, not top 5. The telemetry-on short cliff that scored 16 000 on this box is not that lock, and it is not an official hold.
+**Official field (AWS 5-minute holds, PR bot comments as of 2026-12-14):** Hell Casino 22 000, DOORBUSTER 20 000, Ghost Town / ABYSS 19 000, Snow Man’s Land 18 000. Top 5 currently starts near **18 000**. Openwater (Tidepool fork) 11 000. The historical locked 8-core ramp is the atrium full ramp at **14 000** (historical: `terrain.txt` is now the layered valley; see **Current branch baseline**), still mid-pack with Tidepool / Openwater, not top 5. The telemetry-on short cliff that scored 16 000 on this box is not that lock, and it is not an official hold.
 
 Catching top 5 is unlikely from more interest-walk micro-opts of the kind already A/B’d in v1. The field’s lead is mostly **crowd shape**, **AOI bookkeeping**, and **NIC egress**.
 
@@ -53,7 +54,7 @@ Source: public PRs on `arjaythedev/mmo-server-challenge` (READMEs + official ben
 
 **What leaders do.** Multi-atrium / rooftop / desk geography so 40% swarmers do not settle in one 300 u disc. DOORBUSTER / ABYSS: nine atriums on a 3×3 grid spaced 3 000 u, free corridors, Kronecker R₂ spawns outside a ~525 u atrium buffer. Hell Casino: chip-cart desks / boarding parties within ~3 500 u of the cart. Snow Man’s Land: nine rooftops.
 
-**What we do today.** `Plan.md` Q6 is the Christmas valley in `terrain.txt` (`CreateValley()`, `free 1` / `hotspot 1`). Spawn is uniform over `[0, 10000]²` onto layer 0; the ADR-016 legal-spawn mask + 525-unit reject is in `DrawUniformSpawn`, but its mask is empty on the current valley (spawn falls back to the layer-0 rule) and it is active only on the layered valley draft (`CreateLayeredValley()`, `free 7` / `hotspot 4`), which is not scoring yet. `CreateDensity` is the old square fixture. The **atrium map** (`free 3` / `hotspot 1`, nine radius-400 discs) is historical: its 14 000 lock is recorded below, and the generator exists only in `1402bb7` / `tmp/perf/atrium-terrain.txt`.
+**What we do today.** `Plan.md` Q6 is the layered Christmas valley in `terrain.txt` (`CreateLayeredValley()`, `free 7` / `hotspot 4`). Spawn is uniform over `[0, 10000]²` onto the precomputed legal-spawn mask (ADR-016, 1,468 town-floor cells) with the 525-unit reject active in `DrawUniformSpawn`. The old valley (`CreateValley()`, `free 1` / `hotspot 1`) is a fixture only. `CreateDensity` is the old square fixture. The **atrium map** (`free 3` / `hotspot 1`, nine radius-400 discs) is historical: its 14 000 lock is recorded below, and the generator exists only in `1402bb7` / `tmp/perf/atrium-terrain.txt`.
 
 **Investigate**
 
@@ -113,7 +114,7 @@ Bot line: `SCORE (highest passing step): 14000 players | tie-break: 60926 bytes/
 
 Score **14 000**, tie-break 60 926 bytes/player/s. First fail **15 000** (tick p95/p99 177/203, input p95 101; the bot named those three gates). Half-step **14 500 FAIL** (2001/2001, input p95 128, input p99 151). The half-step is the unrecovered cliff. Every passing step is vis 100% and PASS, which is the chase hold folded into the bot result. 12 000 did not fail.
 
-The gate passed at the time. First fail moved 13 000 → 15 000, which is 2 000 past the previous lock. `terrain.txt` was that atrium map until the valley merge (`511683f`) replaced it; current scoring `terrain.txt` is the Christmas valley (`CreateValley()`, `free 1` / `hotspot 1`), so the 14 000 lock is historical and a fresh current-branch baseline ramp is needed. `CreateDensity` stays the square fixture. Q7 stays uniform. ADR-012 is not adopted. The 16 000 short cliff is still not a locked score. This full ramp’s first fail is 15 000, one step earlier than that cliff’s 17 000, which is the different hotspot minute a start-at-1 000 climb has.
+The gate passed at the time. First fail moved 13 000 → 15 000, which is 2 000 past the previous lock. `terrain.txt` was that atrium map until the valley merge (`511683f`) replaced it; current scoring `terrain.txt` is the layered valley (`CreateLayeredValley()`, `free 7` / `hotspot 4`), so the 14 000 lock is historical and the layered-valley baseline is now the candidate ramp in the table above. `CreateDensity` stays the square fixture. Q7 stays uniform. ADR-012 is not adopted. The 16 000 short cliff is still not a locked score. This full ramp’s first fail is 15 000, one step earlier than that cliff’s 17 000, which is the different hotspot minute a start-at-1 000 climb has.
 
 ### ADR-012 draft — spawn outside the active disc (closed, not adopted)
 
@@ -135,7 +136,7 @@ DOORBUSTER excludes a 21-cell (525-unit) disc around every hotspot cell and, whe
 
 Do not retry the 525 rejection on this terrain. Joins outside the discs need layer-0 cells outside the buffer. That is a terrain change, and it is not open.
 
-**2026-12-18 update — ADR-016.** `Plan.md` ADR-016 now records the layered valley (`free 7` / `hotspot 4`) and the 525-unit spawn reject as a separate follow-up run: current scoring terrain/spawn stay unchanged until its generator, validator, count test, chase sample, and local ramp pass. Phase 1 landed `CreateLayeredValley()` and F-SpawnFloor tests; Phase 2 landed the precomputed legal-spawn mask and 525-unit reject in `DrawUniformSpawn` (`TerrainSpawnRejectTests`, F-SpawnReject), with an empty-mask fallback to layer 0 so current scoring terrain is unchanged. Next are candidate/biome/preview artifacts, chase sample, and local ramp. `docs/terrain-world-plan.md` carries the geometry and ordering. Performance sessions still keep current terrain and uniform spawn (Q7) until that map lands; do not fold it into a locked-score ramp.
+**2026-12-18 update — ADR-016.** `Plan.md` ADR-016 records the layered valley (`free 7` / `hotspot 4`) and the 525-unit spawn reject. It is now fully landed: generator, F-SpawnFloor tests, precomputed legal-spawn mask and 525-unit reject in `DrawUniformSpawn` (F-SpawnReject), candidate artifacts, chase sample, and local ramp gate; scoring `terrain.txt` is the layered valley and the reject is active. The candidate gate ramp scored **11 500** (tie-break 69 268 B/player/s, first fail 12 000 on tick p95/p99 only, half 11 500 PASS, every passing step conformant). `docs/terrain-world-plan.md` carries the geometry and results. Performance sessions now run on the layered valley; the next baseline ramp can start at 10 000 instead of 1 000.
 
 ### Ushort visible ids (2026-12-15)
 
@@ -270,17 +271,17 @@ Publish with `~/.dotnet` (or `/usr/share/dotnet` where that host pins SDK 11) fi
 
 1. **Track A confirm (historical, 2026-12-15).** Telemetry-off full ramp on the atrium map scored **14 000** (first fail 15 000, half 14 500 FAIL). That map was replaced by the valley (`511683f`); the score is kept as history only.
 2. **Track B paper and the `FillBands` skip.** Done 2026-12-15. The skip was measured on `ref/fillbands-stripe-reuse` and is not on this branch. Interest p99 did not move. Do not retune it.
-3. **ADR-012 (atrium) closed.** Closed 2026-12-15. The 525-unit rejection and layer 0 do not overlap on that historical map (7,173 layer-0 cells, farthest point 412.7). **ADR-016 supersedes it for the layered valley** (`Plan.md` ADR-016; `docs/terrain-world-plan.md`): Phases 1–2 landed the layered generator and legal-spawn mask/reject with an empty-mask fallback. The remaining ADR-016 slice (candidate/biome/preview artifacts, chase sample, local ramp, then scoring `terrain.txt` + Q6/Q7) is a separate terrain run, not part of a performance session.
+3. **ADR-012 (atrium) closed.** Closed 2026-12-15. The 525-unit rejection and layer 0 do not overlap on that historical map (7,173 layer-0 cells, farthest point 412.7). **ADR-016 supersedes it for the layered valley** (`Plan.md` ADR-016; `docs/terrain-world-plan.md`) and is fully landed: layered generator and legal-spawn mask/reject, candidate artifacts, chase sample, local ramp gate (11 500), and scoring `terrain.txt` + Q6/Q7 updated 2026-12-18.
 4. **Ushort id lists.** In the tree. Telemetry-on atrium cliff from 12 000 scored **14 500** (15 000 FAIL, half 14 500 PASS). Not a locked score.
-5. **Current-branch baseline ramp (next).** One telemetry-off 8-core full ramp from 1 000, seed 42, on the **current valley `terrain.txt`** (`CreateValley()`, `free 1` / `hotspot 1`), with the current binary (ushort ids + ADR-016 code, where the empty legal-spawn mask is a no-op). Record score, first fail, half-step, and pass/fail details in this file. Until this ramp runs, the current-tree baseline is unestablished; compare to 14 000 only as an atrium-map historical reference. If you instead want the historical confirm, pass `TERRAIN="$PWD/tmp/perf/atrium-terrain.txt"` (the old atrium bytes) and label the row as atrium.
-6. **ADR-016 remaining terrain gate (separate run).** Candidate/biome/preview artifacts for `CreateLayeredValley()`, `tide-bot --mode check`, 200-bot chase sample, then a local ramp at the protected baseline before replacing scoring `terrain.txt` and updating Q6/Q7. Do not run it beside a performance ramp.
+5. **Current-branch baseline ramp (done 2026-12-18).** One telemetry-off 8-core full ramp from 1 000, seed 42, on the layered valley map scored **11 500** (tie-break 69 268 B/player/s, first fail 12 000 on tick p95/p99 only, half-step 11 500 PASS, every passing step conformant). Recorded in this file; the historical 14 000 remains atrium-only. Next ramp can start at 10 000 instead of 1 000. If you instead want the historical confirm, pass `TERRAIN="$PWD/tmp/perf/atrium-terrain.txt"` (the old atrium bytes) and label the row as atrium.
+6. **ADR-016 terrain gate (done 2026-12-18).** Candidate/biome/preview artifacts, `tide-bot --mode check` CONFORMANT, chase hold 100% within 1.5 radii, and the local ramp above passed before scoring `terrain.txt` was replaced and Q6/Q7 updated. Do not run a second ramp beside another experiment.
 7. **Track C** stays closed. The debug 17 000 fail was interest, then late. GSO only if a later telemetry cliff shows mailbox p99 past ~50 ms while step is inside budget.
 8. Update this file with numbers. Update `Plan.md` in the same change when Q6/Q7/Q2 decisions move.
 9. Official submission / fun-round choice is separate: mid-pack “Most Players” vs polish for “Best MMO.”
 
 ## New-chat prompt
 
-> **2026-12-18 note:** ADR-016 Phases 1–2 are landed (`ea6223f`, `d6a8baa`). Current `terrain.txt` is the Christmas valley; the layered valley (`CreateLayeredValley()`, `free 7` / `hotspot 4`) is draft-only until its remaining artifacts/chase/ramp gate. The old atrium map now lives only in commit `1402bb7` / local `tmp/perf/atrium-terrain.txt`; its 14 000 score is historical. The next performance lever is a fresh current-branch baseline ramp on the committed valley map.
+> **2026-12-18 note:** ADR-016 is fully landed (`ea6223f`, `d6a8baa`, plus the scoring swap). Current `terrain.txt` is the layered valley (`CreateLayeredValley()`, `free 7` / `hotspot 4`), and the 525-unit spawn reject is active (1,468 legal cells). The candidate gate passed: `tide-bot --mode check` CONFORMANT and the telemetry-off 8-core full ramp scored **11 500** (tie-break 69 268 B/player/s, first fail 12 000 on tick p95/p99 only, half-step 11 500 PASS, every passing step conformant). The old atrium map now lives only in commit `1402bb7` / local `tmp/perf/atrium-terrain.txt`; its 14 000 score is historical. Next ramp can start at 10 000 instead of 1 000.
 
 ```text
 Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it.
@@ -290,36 +291,29 @@ Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only).
 Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
 Do not write a new regex for those lines.
 
-Current branch: fantasy-pilotMike at d6a8baa (ADR-016 Phases 1-2).
-Scoring terrain.txt is the Christmas valley: TerrainMap.CreateValley(),
-free 1 / hotspot 1, layer 0 in the basin, north trailhead 3, crag 2.
-CreateAtriumDraft is no longer in TerrainMap.cs. The 14 000 / 14 500
-scores were on the historical atrium map, not this file. A reference
-copy of the atrium bytes is at tmp/perf/atrium-terrain.txt. Do not
-assume current terrain.txt reproduces 14 000, and do not swap terrain.txt
-or spawn in this session.
-
-ADR-016 Phases 1-2 landed CreateLayeredValley() (free 7 / hotspot 4) and
-the precomputed legal-spawn mask + 525-unit reject in DrawUniformSpawn.
-On the current valley map the legal-spawn mask is empty, so spawn falls
-back to the plain layer-0 rule and behavior is unchanged. The layered
-map is not scoring yet; its candidate/biome/preview, chase sample, and
-local ramp are a separate terrain run in docs/terrain-world-plan.md.
-Do not fold that terrain run into this performance ramp.
+Current branch: fantasy-pilotMike (ADR-016 landed, layered valley scoring).
+Scoring terrain.txt is the layered valley: TerrainMap.CreateLayeredValley(),
+free 7 / hotspot 4, layer 0 town floor, layer 1 buffer, layer 2 hotspot
+field, locked layer 3 crag plus layer-1 trailhead. The legal-spawn mask
+has 1,468 cells and the 525-unit spawn reject is active.
+CreateAtriumDraft and CreateValley() are no longer scoring. The 14 000 /
+14 500 scores were on the historical atrium map, not this file. A
+reference copy of the atrium bytes is at tmp/perf/atrium-terrain.txt.
 
 The ushort visible-id lists are in the tree (telemetry-on atrium cliff
 from 12 000 scored 14 500: 15 000 FAIL, half 14 500 PASS; not a lock).
 Join slack is still 1 MB/tick. Keep the SIMD scanner, stripe bands,
 join slack, stamp generation, quiet edge, and burst reserve.
 
-Next lever: one telemetry-off 8-core full ramp of this binary from
-1 000, seed 42, on the committed valley terrain.txt, same pin as the
-historical atrium ramp. Features__LogTickTelemetry stays unset. Write
-the score, first fail, half-step, and passing-step table into
-PerformancePlan.md, label the row as valley map, and record that it
-replaces the atrium 14 000 as the current-branch baseline only if all
-passing steps are conformant (visibility and chase hold). Do not open
-Track C or D. Do not retry closed v1 levers. Do not change terrain,
-spawn, or the wire. One lever per experiment. Prefer 8-core pin for
-scoring-shaped runs.
+Current-branch baseline: telemetry-off 8-core full ramp on the layered
+valley, seed 42, Features__LogTickTelemetry unset, scored 11 500
+(tie-break 69 268 B/player/s, first fail 12 000 on tick p95/p99 only,
+half 11 500 PASS, every passing step conformant). Next lever: one
+telemetry-off 8-core full ramp of this binary on the layered terrain.txt;
+start at 10 000 instead of 1 000. Write the score, first fail, half-step,
+and passing-step table into PerformancePlan.md, label the row as layered
+valley map, and keep the baseline only if all passing steps are
+conformant (visibility and chase hold). Do not open Track C or D. Do not
+retry closed v1 levers. Do not change terrain, spawn, or the wire. One
+lever per experiment. Prefer 8-core pin for scoring-shaped runs.
 ```

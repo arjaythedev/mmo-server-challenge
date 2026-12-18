@@ -18,4 +18,4 @@ Plot and content ideas live here. Server contracts do not.
 | [docs/terrain-picture.md](docs/terrain-picture.md) | Client picture of that valley: fills, path, edge ink, props |
 | [`../docs/terrain-world-plan.md`](../docs/terrain-world-plan.md) | Server gate for that plan. Do not swap `terrain.txt` here |
 
-The accepted game shape is one boss with engagement range 150. Under ADR-015 (2026-12-18, paper) the boss sits at a fixed period anchor; current code is still hotspot-positioned until that slice lands. ADR-014 makes the hotspot a client-drawn present shower, and ADR-016 records the layered valley and 525-unit spawn reject for a separate run. See `../Plan.md` ADR-014–016 and `docs/phase-2.md`.
+The accepted game shape is one boss with engagement range 150. Under ADR-015 (2026-12-18, paper) the boss sits at a fixed period anchor; current code is still hotspot-positioned until that slice lands. ADR-014 makes the hotspot a client-drawn present shower, and ADR-016's layered valley and 525-unit spawn reject are landed (scoring `terrain.txt` is the layered valley, reject active). See `../Plan.md` ADR-014–016 and `docs/phase-2.md`.

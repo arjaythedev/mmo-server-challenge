@@ -4,7 +4,7 @@ An Akka.NET entry for the MMO Server Challenge: one process on one 8-vCPU box, t
 
 Sixteen UDP sockets cover `PORT` through `PORT+15`. Ingress actors own those sockets and the stateless cookie. A dedicated tick thread is the only mutator of the world: it calls `World.Step` and publishes one preallocated batch per port into a slot. Egress actors take that slot, send it (`sendmmsg` on Linux, `sendto` on macOS), and release it. There is no `WorldActor`. Hotspot, USE, and movement are methods on `World`. Nothing is sent between ticks; a resend rides a later snapshot.
 
-Visibility is a 50-unit grid. Near neighbors go out every tick. Far `STATE` and far enter follow a per-player stripe. Terrain is a separate 25-unit Christmas valley map in `terrain.txt` (locked crag outside a free/hotspot basin); the interest grid stays 50 units. Stack: .NET 11 (`net11.0`), Akka.NET 1.5.76, server GC, ReadyToRun on the scoring-box publish.
+Visibility is a 50-unit grid. Near neighbors go out every tick. Far `STATE` and far enter follow a per-player stripe. Terrain is a separate 25-unit layered Christmas valley map in `terrain.txt` (`free 7` / `hotspot 4`: town layer-0 spawn floor, walkable layer-1 buffer, layer-2 hotspot field, locked layer-3 crag plus a layer-1 trailhead); spawn uses the precomputed legal-spawn mask with the 525-unit reject. The interest grid stays 50 units. Stack: .NET 11 (`net11.0`), Akka.NET 1.5.76, server GC, ReadyToRun on the scoring-box publish.
 
 ## How to play
 
@@ -88,6 +88,6 @@ A ramp on this laptop is a relative comparison only. It does not predict the `c6
 | Lane | Doc | Starts when |
 |---|---|---|
 | Server: measure, then one boss | [docs/phase-2.md](docs/phase-2.md) | Now. ADR-011–016 in [Plan.md](Plan.md) |
-| Terrain/spawn/boss anchors/presents | [docs/terrain-world-plan.md](docs/terrain-world-plan.md) | ADR-016 Phase 1 generator and Phase 2 legal-spawn mask/reject landed (`CreateLayeredValley`, `TerrainSpawnRejectTests`); next is candidate artifacts, chase sample, and local ramp, then the remaining slices after the score is protected (ADR-014–016) |
+| Terrain/spawn/boss anchors/presents | [docs/terrain-world-plan.md](docs/terrain-world-plan.md) | ADR-016 landed: layered valley is scoring `terrain.txt` (`free 7` / `hotspot 4`), legal-spawn mask/525-unit reject active, conformance and 11,500 local ramp gate passed; next are boss anchors (ADR-015), client presents (ADR-014), or a performance baseline |
 | Game catalog | [ChristmasGame/content.md](ChristmasGame/content.md) | Paper now. No extra NPCs until a score is locked |
 | Canvas client | [docs/client.md](docs/client.md) | Paper now. Planned present/anchor slice documented; current client stays hotspot-anchored |

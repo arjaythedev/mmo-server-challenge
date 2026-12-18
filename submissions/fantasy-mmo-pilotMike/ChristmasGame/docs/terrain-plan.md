@@ -1,6 +1,6 @@
 # Terrain plan
 
-Decisions for the Christmas valley. This file is the map spec. [`../../Plan.md`](../../Plan.md) wins if a server rule disagrees. Scoring `terrain.txt` is the valley walk mask (`CreateValley()`). A local score ramp is deferred to the end.
+Decisions for the Christmas valley. This file is the map spec. [`../../Plan.md`](../../Plan.md) wins if a server rule disagrees. Scoring `terrain.txt` is the layered valley walk mask (`CreateLayeredValley()`, `free 7` / `hotspot 4`). The 2026-12-18 gate passed (`tide-bot --mode check` CONFORMANT; telemetry-off 8-core full ramp score 11,500).
 
 Plot stays in [GameIdeas.md](../GameIdeas.md). The roster stays in [content.md](../content.md). This file does not add entities.
 
@@ -8,12 +8,12 @@ Plot stays in [GameIdeas.md](../GameIdeas.md). The roster stays in [content.md](
 
 One snow valley, about the size of today's density square. The mountain is the locked ground outside it.
 
-**Current scoring map (as committed).** `terrain.txt` is `free 1` / `hotspot 1`: the town, frozen mere, pine band, and tree are tints on walkable snow, and the hotspot may land anywhere in the basin. The boss is currently the hotspot; identity follows the period clock, not the cell.
+**Current scoring map (as committed, updated 2026-12-18).** `terrain.txt` is the layered valley `free 7` / `hotspot 4`: layer 0 is the town spawn floor, layer 1 the walkable buffer, layer 2 the hotspot/present field (>525 units from layer 0), and layer 3 the locked crag plus one layer-1 trailhead. The 525-unit spawn reject is active (1,468 legal spawn cells, all in town). The boss is still hotspot-positioned until ADR-015 lands; identity follows the period clock, not the cell.
 
-**Planned 2026-12-18 (ADR-014–016, paper; slices pending).**
+**Planned 2026-12-18 (ADR-014–016; ADR-016 landed, ADR-014/ADR-015 slices pending).**
 - **Boss anchors (ADR-015):** the boss moves to a fixed period anchor, not the hotspot. Period 4 phase 1 (Krampus) shares Santa's anchor.
 - **Presents at the hotspot (ADR-014):** the core hotspot stays server-seeded. The client draws a present shower inside its ring and keeps a local collected count; `USE` remains the unchanged core roll. The period floor moves with the boss anchor.
-- **Layered valley (ADR-016):** the next map uses `free 7` / `hotspot 4` so layer 0 is a town spawn floor, layer 1 is walkable buffer, layer 2 is the hotspot/present field (>525 units from layer 0), and layer 3 is the locked crag. Phase 1 landed `CreateLayeredValley()` plus `TerrainLayeredValleyTests` (F-SpawnFloor): validator empty, 1,468 spawn cells, 2,315 hotspot cells, minimum cell-square gap 525.5949, trailhead `(183, 239)`. Phase 2 landed the precomputed legal-spawn mask and 525-unit reject in `DrawUniformSpawn` (`TerrainSpawnRejectTests`, F-SpawnReject), with a layer-0 fallback when the mask is empty so the current scoring valley keeps its behavior. The current `terrain.txt` stays scoring until the full gate (count test, chase sample, and local ramp) passes; next are candidate/biome/preview artifacts, chase sample, and local ramp.
+- **Layered valley (ADR-016, landed):** the scoring map uses `free 7` / `hotspot 4` so layer 0 is a town spawn floor, layer 1 is walkable buffer, layer 2 is the hotspot/present field (>525 units from layer 0), and layer 3 is the locked crag. Phase 1 landed `CreateLayeredValley()` plus `TerrainLayeredValleyTests` (F-SpawnFloor): validator empty, 1,468 spawn cells, 2,315 hotspot cells, minimum cell-square gap 525.5949, trailhead `(183, 239)`. Phase 2 landed the precomputed legal-spawn mask and 525-unit reject in `DrawUniformSpawn` (`TerrainSpawnRejectTests`, F-SpawnReject), with a layer-0 fallback when the mask is empty. The candidate artifacts were regenerated, the candidate passed conformance/chase/ramp on 2026-12-18 (score 11,500), and scoring `terrain.txt` was swapped to the verified layered candidate. The old valley (`CreateValley()`, `free 1` / `hotspot 1`) is a fixture/history only: `free 1` / `hotspot 1`, layer 0 in the basin, north trailhead cells `3`, crag outside locked layer 1 (`2`), town/frozen mere/pine band as tints on walkable snow.
 
 The fight floor matches the boss because the client repaints the period floor at the boss anchor. The file still has one `hotspot` mask; there is no per-period hotspot list (the bots recompute the hotspot from the seed and map file alone).
 
@@ -32,7 +32,7 @@ Krampus is the second half of the Santa period (tick 600 of that 1,200), not a s
 | Path | Role |
 |---|---|
 | [terrain-plan.md](terrain-plan.md) | This spec |
-| [`../../terrain.txt`](../../terrain.txt) | Scoring map. Christmas valley (`CreateValley()`) |
+| [`../../terrain.txt`](../../terrain.txt) | Scoring map. Layered Christmas valley (`CreateLayeredValley()`) |
 | [`../../FantasyPilotMike/Terrain/TerrainMap.cs`](../../FantasyPilotMike/Terrain/TerrainMap.cs) | Parse, write, `CreateDensity()` fixture, `CreateValley()`, `CreateLayeredValley()` |
 | [`../../FantasyPilotMike/Terrain/TerrainValidator.cs`](../../FantasyPilotMike/Terrain/TerrainValidator.cs) | Static CORE rules. The chase hold is not in here |
 | [`../../FantasyPilotMike/Program.cs`](../../FantasyPilotMike/Program.cs) | `TERRAIN` env overrides the file. Unset loads `terrain.txt` from the build output |
@@ -48,16 +48,7 @@ Cell size is 25. The grid is 400×400. A cell's sample point is its center, `(25
 
 Two grids, one function.
 
-**Walk mask — current scoring map.** (`terrain.txt` shape). Header `free 1`, `hotspot 1`.
-
-| Nibble | Meaning |
-|---|---|
-| `1` | Layer 0 only. Snow, pine, cobble, and ice. Bots and the hotspot use these cells |
-| `2` | Layer 1 only. The crag. Impassable for a new player. Not a blocked cell, so the 20% cap and the 10×10 window do not apply |
-| `3` | Layers 0 and 1. The north trailhead, so a bot can walk up to a locked layer and be rejected (`REJECT 17`) |
-| `0` | Unused. No interior walls |
-
-**Walk mask — ADR-016 layered valley (Phase 1 generator landed; scoring unchanged).** Header `free 7`, `hotspot 4`.
+**Walk mask — current scoring map (`terrain.txt`).** Header `free 7`, `hotspot 4` (ADR-016 layered valley).
 
 | Nibble | Layers | Where | Role |
 |---|---|---|---|
@@ -67,6 +58,8 @@ Two grids, one function.
 | `8` | 3 | Everything outside the basin (the crag) | Locked, impassable for new players |
 | `10` | 1 and 3 | One north-rim basin cell in the layer-1 buffer | Trailhead: a bot on free layer 1 can ask for locked layer 3 and get `REJECT 17` |
 | `0` | — | Unused | No interior walls |
+
+**Walk mask — legacy valley fixture (`CreateValley()`, no longer scoring).** Header `free 1`, `hotspot 1`: layer 0 in the basin (`1`, snow/pine/cobble/ice), crag outside locked layer 1 (`2`), north trailhead cells `3` (layers 0 and 1, so a bot can walk up to a locked layer and get `REJECT 17`), `0` unused. Kept as a validator/legacy-spawn fixture only.
 
 Layer 0 must stay free; layers 1 and 2 are free for players and bots; layer 3 is locked. Minimum cell-square gap between layer-0 spawn cells and layer-2 hotspot cells is 525.59 units on paper (corner slack 12.5√2 = 17.7, so center distance alone is not enough). The same 525-unit reject uses a precomputed legal-spawn mask at load (`TerrainMap.AllowsSpawn`; an empty mask falls back to the layer-0 rule on legacy maps). Layers remain a walk mask, not a visibility split. Walk speed stays 5 units per tick on every legal cell. Ice is not slippery. Hills do not slow anyone.
 
@@ -81,7 +74,7 @@ Layer 0 must stay free; layers 1 and 2 are free for players and bots; layer 3 is
 
 A crag cell has no biome digit that matters. The client paints crag as rock `#6e6258` when this map is on screen (outside the basin region; do not infer crag from a layer bit once ADR-016 puts crag on locked layer 3). Until the scoring file is swapped, the live client keeps today's locked tint `#9aafc2` from the density square. Do not change that in the generator slices.
 
-Stamp order, later stamps win on the biome grid only. The **current** walk mask ignores town, mere, and pine. Under **ADR-016 planned**, the walk mask is still a closed-form classification of basin cells (town floor within 540 of the square center, hotspot field >525 from every layer-0 cell, layer-1 buffer, locked crag, one north-rim trailhead); the biome stamps stay unchanged.
+Stamp order, later stamps win on the biome grid only. The walk mask ignores town, mere, and pine. Under **ADR-016 (landed)**, the walk mask is a closed-form classification of basin cells (town floor within 540 of the square center, hotspot field >525 from every layer-0 cell, layer-1 buffer, locked crag, one north-rim trailhead); the biome stamps stay unchanged.
 
 1. Fill every cell with `2`.
 2. Carve the basin. Those cells are `1` and biome `0`.
@@ -102,7 +95,7 @@ q = (|x - cx| - bx + r, |y - cy| - by + r)
 s = min(max(qx, qy), 0) + sqrt(max(qx, 0)² + max(qy, 0)²) - r
 ```
 
-| Shape | Kind | Placement | Current scoring mask | ADR-016 planned mask |
+| Shape | Kind | Placement | Legacy valley mask (fixture) | Current scoring mask (ADR-016) |
 |---|---|---|---|---|
 | Basin | Rounded box, center `(5000, 5000)`, `b = (1000, 1000)`, `r = 200` | The current square `[4000, 6000)²` with the corners cut | `1`, except the north trailhead `3` | Town floor `3` within 540 of square center; hotspot field `6`; else `2`; north-rim trailhead `10` |
 | Crag | Everything outside the basin | The range | `2` | `8` (locked layer 3) |
@@ -114,9 +107,9 @@ s = min(max(qx, qy), 0) + sqrt(max(qx, 0)² + max(qy, 0)²) - r
 
 The basin is convex, so a straight chord between two basin points stays on snow. Landmarks do not change the walk mask. v1 has no blocked cells and no random outcrops. A later outcrop has to stay under about 176 units of radius or an aligned 250×250 window of `0` fails validation, and it has to be re-checked against the chase.
 
-**Current hotspot redraw.** On the committed map the hotspot redraws up to 1,000 times until the cell allows layer 0, which is the whole basin. Landings are uniform across the basin, including the square and the mere. Do not add a per-period mask to pull one period onto one landmark; ADR-015 handles per-period boss positions with the anchor table instead, and ADR-016 restricts the one hotspot mask to the layer-2 field.
+**Hotspot redraw (current scoring).** The hotspot mask is layer 2 only, so the redraw accepts a cell in the hotspot field (basin cells >525 from layer-0 cells). Landings are uniform within that field; the one mask still serves every period, and the boss no longer depends on the landing because of ADR-015. Later 3,000-unit jumps usually miss the field and snap to the nearest layer-2 cell under the existing `HotspotPath` rule; that is legal CORE behavior and bots reproduce it.
 
-**ADR-016 hotspot redraw (planned).** The hotspot mask is layer 2 only, so the redraw accepts a cell in the hotspot field (basin cells >525 from layer-0 cells). Landings are uniform within that field; the one mask still serves every period, and the boss no longer depends on the landing because of ADR-015. Later 3,000-unit jumps usually miss the field and snap to the nearest layer-2 cell under the existing `HotspotPath` rule; that is legal CORE behavior and bots reproduce it.
+**Legacy hotspot redraw (fixture only).** On the old valley fixture (`CreateValley()`, `free 1` / `hotspot 1`) the hotspot redrew up to 1,000 times until the cell allowed layer 0, which was the whole basin. Do not add a per-period mask to pull one period onto one landmark; ADR-015 handles per-period boss positions with the anchor table instead.
 
 On open snow the bots look up to 64 cells ahead and walk the straight line at 100 units/s while that line is clear (`LOOKAHEAD` in `crates/bot/src/nav.rs`). A 3,000-unit jump inside this basin is about 30 seconds. Keep the interior clear so that line stays clear. Do not score the map with a Manhattan ratio.
 
@@ -185,11 +178,11 @@ Put `~/.dotnet` first on `PATH` before `dotnet test`. The system .NET 10 SDK can
 | 1. Generator | `feat/terrain-generator` | `FantasyPilotMike/Terrain/`, `tools/GenTerrain`, `FantasyPilotMikeTests`, `ChristmasGame/terrain-candidate.txt`, `ChristmasGame/terrain-biome.txt`, `ChristmasGame/terrain-preview.html` | Done. Validator empty; candidate files match the function; preview opens. `terrain.txt` unchanged |
 | 2. Chase sample | `feat/terrain-chase` | A note in this file: chase % and the command. No map swap | Done. See Chase sample below |
 | 3. Ring skin | `feat/terrain-ring` | `web/app.js` only, and only when dressing is not editing it | Done. `?dress=1` shows period floor inside 200 and permanent tint outside 300. No new entities |
-| 4. Score gate | `feat/terrain` | `terrain.txt` (+ density file-match test) | Done. Scoring file is the candidate. Validator empty; chase sample already matched density hold. Ramp deferred to the end |
+| 4. Score gate | `feat/terrain` | `terrain.txt` (+ density file-match test) | Done. Scoring file is the layered valley candidate. Validator empty; chase sample matched density hold; ramp gated 2026-12-18 (score 11,500) |
 
-Unset `TERRAIN` loads scoring `terrain.txt` (valley). Preview may still use `TERRAIN=ChristmasGame/terrain-candidate.txt` (same bytes). `build.sh` keeps copying `terrain.txt`.
+Unset `TERRAIN` loads scoring `terrain.txt` (layered valley). Preview may still use `TERRAIN=ChristmasGame/terrain-candidate.txt` (same bytes). `build.sh` keeps copying `terrain.txt`.
 
-`tools/GenTerrain` is a console project, the same pattern as `tools/GenProtocolJs`. It calls the valley function, runs `TerrainValidator.Validate`, and writes the three ChristmasGame files. A test fails if `terrain.txt` or the candidate drifts from `CreateValley()`. `CreateDensity()` stays as a density-shaped fixture for unit tests.
+`tools/GenTerrain` is a console project, the same pattern as `tools/GenProtocolJs`. It calls `TerrainMap.CreateLayeredValley()`, runs `TerrainValidator.Validate`, and writes the three ChristmasGame files. A test fails if `terrain.txt` or the candidate drifts from `CreateLayeredValley()`. `CreateDensity()` stays as a density-shaped fixture for unit tests; `CreateValley()` stays as a fixture/history.
 
 Outcrops, `free F`, a world-border rim, and per-boss hotspot cells are out. So are caves, cellular automata, mazes, erosion channels, and tiled continents on the walk mask.
 
@@ -221,22 +214,21 @@ Density baseline uses the same ports/seed/count/secs with `TERRAIN=terrain.txt` 
 
 ## Score gate
 
-Opened on 2026-12-14 without a re-ramp (ramp deferred to the end):
+Old valley gate opened on 2026-12-14 without a re-ramp (ramp deferred to the end at that time); the layered ADR-016 gate closed 2026-12-18:
 
-- `TerrainValidator.Validate` empty on the candidate (and now on scoring `terrain.txt`).
-- Chase sample (slice 2): `tide-bot --mode check` conformant, including `REJECT 17`; chaser hold matched density.
-- Local ramp at the last good count (clear **3500**) is deferred; not a blocker for this swap.
+- `TerrainValidator.Validate` empty on the candidate and on scoring `terrain.txt`.
+- Chase sample: `tide-bot --mode check` CONFORMANT on the layered candidate (visibility 100%, chase hold 100% within 1.5 radii at both checked periods, `REJECT 17` probes 27/27).
+- Local ramp on the layered candidate, telemetry off, 8-core pin: **11,500** (tie-break 69,268 B/player/s, first fail 12,000 on tick p95/p99 only, half-step 11,500 PASS, every passing step conformant). The candidate then replaced scoring `terrain.txt`.
 
-Current scoring: spawn stays uniform over `[0, 10000]²` and is redrawn until the cell allows layer 0, which puts everyone in the basin. The square is not a spawn point.
-
-ADR-016 (generator landed as `CreateLayeredValley()`; Phase 2 legal-spawn mask/reject landed in `DrawUniformSpawn`; scoring unchanged): layer 0 exists only on the town floor (within 540 units of the square center, 1,468 cells), so the same uniform redraw onto layer 0 spawns in town without any authored point. At map load the server precomputes a legal-spawn mask and rejects any draw whose cell square is within 525 units of any hotspot-legal cell square; an empty mask (current scoring valley, `CreateDensity()`) falls back to the layer-0 rule. Scoring `terrain.txt` changes only after the map passes validate, count test, chase hold, and a local ramp. The square itself becomes the town/spawn landmark and also the period 3/4 boss anchor; spawn rejection targets hotspot cells only, not boss anchors.
+Current scoring: spawn stays uniform over `[0, 10000]²` onto the precomputed legal-spawn mask. ADR-016 (landed and active): layer 0 exists only on the town floor (within 540 units of the square center, 1,468 cells), so the uniform draw spawns in town without any authored point. At map load the server precomputes a legal-spawn mask and rejects any draw whose cell square is within 525 units of any hotspot-legal cell square; an empty mask (`CreateDensity()` and the legacy `CreateValley()` fixture) falls back to the layer-0 rule. Scoring `terrain.txt` passed validate, count test, chase hold, and a local ramp (score 11,500) before the swap. The square itself becomes the town/spawn landmark and also the period 3/4 boss anchor; spawn rejection targets hotspot cells only, not boss anchors.
 
 ## Next work prompt
 
-Terrain slices 1–4 are done (valley walk mask, chase sample, ring skin,
-client picture). Scoring `terrain.txt` is the valley. Leave GenTerrain,
-candidate/biome/preview, chase sample notes, and the ring skin alone unless
-a follow-up asks. Tokens, snow, boss silhouette, and cast HUD stay with the
+Terrain slices 1–4 are done (layered valley walk mask, chase sample, ring skin,
+client picture), and the ADR-016 scoring swap is done (2026-12-18). Scoring
+`terrain.txt` is the layered valley. Leave GenTerrain, candidate/biome/preview,
+chase sample notes, and the ring skin alone unless a follow-up asks. Tokens, snow, boss silhouette, and cast HUD stay with the
 dressing / phase-2 track. The valley fill on the canvas is
-[terrain-picture.md](terrain-picture.md). A score ramp at 3500 belongs in the
-end-of-window measure lane, not a terrain redo.
+[terrain-picture.md](terrain-picture.md). A score ramp on the layered map
+belongs in the end-of-window measure lane, not a terrain redo (next ramp can
+start at 10,000).

@@ -71,6 +71,7 @@ public sealed class TerrainSpawnRejectTests
         {
             Assert.That(firstMismatch, Is.EqualTo(-1));
             Assert.That(parsed.HasLegalSpawn, Is.True);
+            Assert.That(parsed.LegalSpawnCellCount, Is.EqualTo(1_468));
             Assert.That(parsed.LegalSpawnCellCount, Is.EqualTo(original.LegalSpawnCellCount));
             Assert.That(parsed.FreeMask, Is.EqualTo(original.FreeMask));
             Assert.That(parsed.HotspotMask, Is.EqualTo(original.HotspotMask));
