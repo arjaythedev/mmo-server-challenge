@@ -8,7 +8,7 @@ The map decisions live in [`../ChristmasGame/docs/terrain-plan.md`](../Christmas
 
 **Status 2026-12-18 (ADR-016 Phase 1, Phase 2, and the scoring-map swap landed).** The accepted directions are recorded in [`../Plan.md`](../Plan.md) as **ADR-014** (client presents at the hotspot), **ADR-015** (fixed boss period anchors), and **ADR-016** (layered valley and 525-unit spawn reject). This file is the implementation plan for those ADRs. ADR-016 Phase 1 added `TerrainMap.CreateLayeredValley()` and `TerrainLayeredValleyTests` (F-SpawnFloor): validator empty, 1,468 spawn cells, 2,315 hotspot cells, 6,352 basin cells, minimum cell-square gap 525.5949, trailhead `(column 183, row 239)`. Phase 2 precomputes the legal-spawn mask at map load and applies the 525-unit reject in `DrawUniformSpawn` (`TerrainSpawnRejectTests`, F-SpawnReject), falling back to the layer-0 rule when the mask is empty (`CreateDensity()` and the legacy `CreateValley()` fixture). The remaining slice landed 2026-12-18: `tools/GenTerrain` emitted the layered candidate/biome/preview, the candidate passed the conformance, chase, and local ramp gate (numbers below), and scoring `terrain.txt` became the layered valley with the 525-unit spawn reject active. Next slice is boss anchors (ADR-015), client presents (ADR-014), or a performance baseline as directed.
 
-**Current scoring map (2026-12-18 later, ADR-017).** Scoring `terrain.txt` is the experimental open-pads map (`CreateOpenPads()`, `free 3` / `hotspot 2`): layer 0 everywhere (160,000 cells, 0 blocked), nine 7x7 mask-3 pads at cell columns/rows 80/200/320 (441 layer-1 hotspot cells), one 3x3 mask-9 locked-layer patch at columns 198..200, rows 140..142, and the 525-unit spawn reject active over open floor (140,875 legal cells). Validator empty; no check or ramp has run on this map yet (the 10k-bot ramp is next). The layered valley remains a fixture generator; its gate history below is retained.
+**Current scoring map (2026-12-18 later, ADR-017; kept after ramp gate 2026-12-18).** Scoring `terrain.txt` is the experimental open-pads map (`CreateOpenPads()`, `free 3` / `hotspot 2`): layer 0 everywhere (160,000 cells, 0 blocked), nine 7x7 mask-3 pads at cell columns/rows 80/200/320 (441 layer-1 hotspot cells), one 3x3 mask-9 locked-layer patch at columns 198..200, rows 140..142, and the 525-unit spawn reject active over open floor (140,875 legal cells). Validator empty. Published ReadyToRun binary ramps (8-core pin, seed 42, telemetry off, `--step 1000 --step-secs 60 --window 45 --half 500`): from `--start 10000 --max 15000`, all steps 10 000–15 000 PASS (cap hit; tie-break 34 859 B/player/s, visibility 100%); from `--start 14000 --max 20000`, 14 000–18 000 PASS (tick p50/p95/p99 8/19/27 ms at 18k, input p95 84 ms, vis 100%), **19 000 FAIL** (tick p95/p99 543/626 ms, input p95 112 ms, vis 100%, chasers 43%), half 18 500 FAIL (821/899 ms), score **18 000**, tie-break 49 808 B/player/s, odds PASS. Logs `tmp/perf/openpads-*`, `openpads14k-*`. No standalone `tide-bot --mode check` or telemetry-on tick stats yet. The layered valley remains a fixture generator; its gate history below is retained.
 
 > **History.** The distributed-spawning task below was written in `9665c38` on `perf-run` and was
 > overwritten when the valley merge replaced this file. It is restored here for continuity. Its
@@ -139,7 +139,7 @@ Notes and caveats:
 | Validator | `TerrainValidator.Validate` empty; allowed and free graphs connected |
 | Placement at load | `HotspotPath` redraw accepts pad cells; 3,000-unit jumps match the 3,000-unit pad spacing |
 
-`ChristmasGame/terrain-candidate.txt` is byte-identical to scoring `terrain.txt`; `tools/GenTerrain` emits from `CreateOpenPads()` and previews mask `3` as pads and mask `9` as the locked-layer patch with mask `1` biome tint. `TerrainValleyTests` checks the committed file/candidate/biome, validator empty, headers `3`/`2`, 160,000 layer-0 cells, 441 hotspot cells, 9 mask-9 cells, and 140,875 legal spawn cells; `TerrainLayeredValleyTests` and layered `TerrainSpawnRejectTests` remain green fixture coverage. No `tide-bot` check or ramp has been run on this map yet; the 10k-bot ramp is next. Revert to the layered candidate if this map regresses or fails the gate.
+`ChristmasGame/terrain-candidate.txt` is byte-identical to scoring `terrain.txt`; `tools/GenTerrain` emits from `CreateOpenPads()` and previews mask `3` as pads and mask `9` as the locked-layer patch with mask `1` biome tint. `TerrainValleyTests` checks the committed file/candidate/biome, validator empty, headers `3`/`2`, 160,000 layer-0 cells, 441 hotspot cells, 9 mask-9 cells, and 140,875 legal spawn cells; `TerrainLayeredValleyTests` and layered `TerrainSpawnRejectTests` remain green fixture coverage. Ramp gate 2026-12-18: **18 000** local baseline from a 14 000 start (all steps 14 000–18 000 PASS, 19 000 FAIL, half 18 500 FAIL; 10 000 start reached 15 000 cap with all steps PASS); tie-break 49 808 B/player/s, odds PASS, visibility 100% on every passing step. The map is kept; the layered valley remains a fixture. No standalone `tide-bot --mode check` or telemetry-on cliff has been recorded yet.
 
 ## Presents as hotspots (ADR-014, 2026-12-18 review)
 
@@ -183,7 +183,7 @@ Caveats:
 3. **Spawn reject (ADR-016, landed and active):** the precomputed legal-spawn mask/reject is in `DrawUniformSpawn` with an empty-mask layer-0 fallback; scoring `terrain.txt` is the open-pads map, so the 525-unit reject is active over open floor (140,875 legal cells; layered fixture has 1,468).
 4. **Boss anchors (ADR-015):** roster constants + `World`/packer anchor switch + client anchor drawing + tests (F-BossAnchor, update F-Cast); keep the 11-byte frame if using the shared table.
 5. **Client presents (ADR-014):** local deterministic present field, contact/count, USE input gating and flourish; docs/client updates. No server wire change.
-6. **Then measure:** `tide-bot --mode check`, chase sample, then a local ramp before changing scoring `terrain.txt`; revert anything that drops the baseline. The layered 2026-12-18 gate passed; for the open-pads map run `tide-bot --mode check` and a local ramp (parent plans a 10k-bot ramp) before treating it as baseline.
+6. **Measure (2026-12-18 done for open-pads):** the open-pads map is scoring and kept: published-binary ramps from 10 000 (to 15 000 cap, all PASS) and from 14 000 (**18 000** PASS, 19 000 FAIL, half 18 500 FAIL), tie-break 49 808 B/player/s, odds PASS, every passing step visibility 100%. Optional follow-ups: a standalone `tide-bot --mode check` and a telemetry-on cliff around the 18–19k fail (see `PerformancePlan.md`). Story-lane next: boss anchors (ADR-015) then client presents (ADR-014).
 
 ## Out of scope here
 
@@ -191,3 +191,60 @@ Caveats:
 - NPC townsfolk, shops, chat, or extra bosses.
 - Changing visibility cell size or movement speed.
 - Treating Docker Desktop chase % as the official hold.
+
+## Story-lane next prompt (ADR-015 boss anchors, ADR-014 client presents)
+
+The map work is parked at the kept ADR-017 open-pads score (18 000 local baseline). To continue the story elements, use this prompt in a fresh session:
+
+```text
+Read first:
+1. submissions/fantasy-mmo-pilotMike/AGENTS.md
+2. submissions/fantasy-mmo-pilotMike/Plan.md — ADR-014, ADR-015, ADR-016, ADR-017, §7 pipeline, §12 fixtures
+3. submissions/fantasy-mmo-pilotMike/ChristmasGame/content.md and ChristmasGame/Plan.md
+4. submissions/fantasy-mmo-pilotMike/docs/client.md and docs/terrain-world-plan.md
+5. submissions/fantasy-mmo-pilotMike/ChristmasGame/docs/terrain-plan.md and terrain-picture.md
+
+State:
+- Scoring terrain.txt is the ADR-017 open-pads map (CreateOpenPads(), free 3 /
+  hotspot 2): layer 0 on every cell, nine 7x7 layer-1 hotspot pads at world
+  2000/5000/8000, 3x3 mask-9 locked-layer patch for REJECT 17, 525-unit spawn
+  reject active over open floor. Local published-binary baseline is 18 000
+  (14k start; 19 000 fails). Do not change terrain, spawn, or the wire.
+- ADR-014 presents and ADR-015 boss anchors are accepted paper decisions;
+  current code still draws/positions the boss at the hotspot and has no present
+  shower. Implement them in the order below, updating Plan.md/status/docs in the
+  same change.
+
+Slice 1 — ADR-015 boss anchors (server + client):
+- Add the static period-anchor table beside BossRoster (Goblin King (5000,5000),
+  Arakokra (5000,5900), Medusa (5400,4600), Tannenbaum/Santa/Krampus (4600,5400));
+  Krampus (phase 1 of period 4) shares the period-4 anchor. Export the table to
+  web/protocol.js through tools/GenProtocolJs. Keep the 11-byte 0xA0 payload
+  x/y-free.
+- Switch CAST range/hit target, TICK_END bit 0 Engaged, 0xA0 recipients, and the
+  engaged telemetry split from Hotspot.X/Y to the period anchor. Add F-BossAnchor
+  and update F-Cast/boss-frame tests. Keep bots chasing the core hotspot.
+- Client: draw boss silhouette/HP band/cast bar/telegraph and the period floor at
+  the anchor; the hotspot ring becomes the present visual (or stays a ring until
+  ADR-014). Update docs/client.md and terrain-plan ring-skin notes.
+
+Slice 2 — ADR-014 client presents (web only, no server/wire/opcode change):
+- Deterministic present field inside the hotspot ring seeded from
+  (hotspot.x, hotspot.y, period jump tick); contact against local TICK_END
+  position updates a tab-local count and a catch/lid flourish.
+- Client sends core USE only while local count > 0 and decrements it; at 0 it
+  shows "no presents" and sends nothing. Server USE stays the unchanged frozen
+  UseTable roll; never add a server present count or zero-present reject.
+- Keep RESULT toast gift names and USE box flourish; add local present HUD.
+  Update docs/client.md, ChristmasGame/content.md/GameIdeas.md notes.
+
+Verify after each slice:
+- export PATH="$HOME/.dotnet:$PATH"; cd submissions/fantasy-mmo-pilotMike;
+  dotnet test FantasyPilotMikeTests/FantasyPilotMikeTests.csproj
+- Publish with ./build.sh (ReadyToRun) and run one telemetry-off 8-core quick
+  check (~200 bots, 120 s) and, if the anchor/observer set changed, a local ramp
+  at the last baseline (18 000 on open-pads). Revert any slice that breaks
+  conformance or regresses the baseline.
+- Regenerate web/protocol.js with dotnet run --project tools/GenProtocolJs when
+  constants move, and commit the output.
+```

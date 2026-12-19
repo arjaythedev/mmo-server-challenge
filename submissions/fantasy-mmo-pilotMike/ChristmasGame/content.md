@@ -1,6 +1,6 @@
 # Game catalog
 
-Paper only. [`../Plan.md`](../Plan.md) is the server rule: ADR-011/ADR-015 give one boss at a fixed period anchor, and ADR-014 makes presents a client-side presentation of the core hotspot. This file is the roster those identities and anchors are chosen from. Nothing here is spawned except the identity for the current 1,200-tick period. Current code is still hotspot-positioned until the ADR-015 slice lands; the anchors below are the accepted paper table.
+Paper only. [`../Plan.md`](../Plan.md) is the server rule: ADR-011/ADR-015 give one boss at a fixed period anchor, ADR-014 makes presents a client-side presentation of the core hotspot, and ADR-017 makes scoring `terrain.txt` the open-pads map (`free 3` / `hotspot 2`, layer 0 on every cell, nine 7x7 layer-1 hotspot pads at world 2000/5000/8000, 525-unit spawn reject active). This file is the roster those identities and anchors are chosen from. Nothing here is spawned except the identity for the current 1,200-tick period. Current code is still hotspot-positioned until the ADR-015 slice lands; the anchors below are the accepted paper table.
 
 Plot notes stay in [GameIdeas.md](GameIdeas.md). If this file and the plan disagree, the plan wins.
 
@@ -12,11 +12,11 @@ Period still advances on the **clock** (every 1,200 ticks). HP 0 does not despaw
 
 | Period | Name | Anchor `(x, y)` (ADR-015) | Place | Phases | Cast id | Notes |
 |---|---|---|---|---|---|---|
-| 0 | Goblin King | `(5000, 5000)` | Open snow center, layer-1 buffer | 1 | 0 | ADR-013 |
-| 1 | Arakokra | `(5000, 5900)` | North crag approach, layer-1 buffer | 1 | 1 | |
-| 2 | Medusa | `(5400, 4600)` | Frozen mere center; ice stays walkable | 1 | 2 | Range 150 reaches the mere's long axis and most of the short axis; do not make the mere unwalkable water |
-| 3 | Interim | `(4600, 5400)` | Tree sprite at the square center | 1 | 3 | Name still open. See GameIdeas.md |
-| 4 | Santa | `(4600, 5400)` | Christmas market / square | 2 | 4 | Second phase is Krampus, cast id 5. Same entity and anchor. Phase 1 today when `tick % 1200 >= 600` |
+| 0 | Goblin King | `(5000, 5000)` | Valley center / center hotspot pad on scoring open-pads map; layer 0 walkable | 1 | 0 | ADR-013 |
+| 1 | Arakokra | `(5000, 5900)` | North valley floor (open snow; crag is client tint); layer 0 walkable | 1 | 1 | |
+| 2 | Medusa | `(5400, 4600)` | Frozen mere center (client tint; ice stays layer-0 walkable) | 1 | 2 | Range 150 reaches the mere's long axis and most of the short axis; do not make the mere unwalkable water |
+| 3 | Interim | `(4600, 5400)` | Tree sprite at the square center (client tint); layer 0 walkable | 1 | 3 | Name still open. See GameIdeas.md |
+| 4 | Santa | `(4600, 5400)` | Christmas market / square (client tint); layer 0 walkable | 2 | 4 | Second phase is Krampus, cast id 5. Same entity and anchor. Phase 1 today when `tick % 1200 >= 600` |
 
 Next step when these rows are implemented: the server reads the period index and copies that row, including its anchor, onto the one boss. Do not add a row that is not a period. The hotspot no longer fixes the boss position; the client still receives one `0xA0` frame with no x/y and derives the anchor from the period index and generated constants.
 
