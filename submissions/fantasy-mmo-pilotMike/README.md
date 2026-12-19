@@ -4,7 +4,7 @@ An Akka.NET entry for the MMO Server Challenge: one process on one 8-vCPU box, t
 
 Sixteen UDP sockets cover `PORT` through `PORT+15`. Ingress actors own those sockets and the stateless cookie. A dedicated tick thread is the only mutator of the world: it calls `World.Step` and publishes one preallocated batch per port into a slot. Egress actors take that slot, send it (`sendmmsg` on Linux, `sendto` on macOS), and release it. There is no `WorldActor`. Hotspot, USE, and movement are methods on `World`. Nothing is sent between ticks; a resend rides a later snapshot.
 
-Visibility is a 50-unit grid. Near neighbors go out every tick. Far `STATE` and far enter follow a per-player stripe. Terrain is a separate 25-unit layered Christmas valley map in `terrain.txt` (`free 7` / `hotspot 4`: town layer-0 spawn floor, walkable layer-1 buffer, layer-2 hotspot field, locked layer-3 crag plus a layer-1 trailhead); spawn uses the precomputed legal-spawn mask with the 525-unit reject. The interest grid stays 50 units. Stack: .NET 11 (`net11.0`), Akka.NET 1.5.76, server GC, ReadyToRun on the scoring-box publish.
+Visibility is a 50-unit grid. Near neighbors go out every tick. Far `STATE` and far enter follow a per-player stripe. Terrain is a separate 25-unit map in `terrain.txt`; the current scoring map is the experimental open-pads map (`free 3` / `hotspot 2`): layer 0 on every cell (160,000 cells, 0 blocked), nine 7x7 layer-1 hotspot pads (441 cells), and a 3x3 mask-9 locked-layer patch (9 cells). Spawn uses the precomputed legal-spawn mask with the 525-unit reject over the open floor (140,875 legal cells). The layered valley (`free 7` / `hotspot 4`) remains a fixture. The interest grid stays 50 units. Stack: .NET 11 (`net11.0`), Akka.NET 1.5.76, server GC, ReadyToRun on the scoring-box publish.
 
 ## How to play
 
@@ -88,6 +88,6 @@ A ramp on this laptop is a relative comparison only. It does not predict the `c6
 | Lane | Doc | Starts when |
 |---|---|---|
 | Server: measure, then one boss | [docs/phase-2.md](docs/phase-2.md) | Now. ADR-011–016 in [Plan.md](Plan.md) |
-| Terrain/spawn/boss anchors/presents | [docs/terrain-world-plan.md](docs/terrain-world-plan.md) | ADR-016 landed: layered valley is scoring `terrain.txt` (`free 7` / `hotspot 4`), legal-spawn mask/525-unit reject active, conformance and 11,500 local ramp gate passed; next are boss anchors (ADR-015), client presents (ADR-014), or a performance baseline |
+| Terrain/spawn/boss anchors/presents | [docs/terrain-world-plan.md](docs/terrain-world-plan.md) | ADR-017 experimental open-pads map is scoring `terrain.txt` (`free 3` / `hotspot 2`, 441 hotspot cells, 140,875 legal spawn cells), legal-spawn mask/525-unit reject active; no check/ramp on it yet (10k-bot ramp next). Layered valley (`free 7` / `hotspot 4`) is a fixture with its 11,500 ramp gate history; next are boss anchors (ADR-015), client presents (ADR-014), or a performance baseline |
 | Game catalog | [ChristmasGame/content.md](ChristmasGame/content.md) | Paper now. No extra NPCs until a score is locked |
 | Canvas client | [docs/client.md](docs/client.md) | Paper now. Planned present/anchor slice documented; current client stays hotspot-anchored |
