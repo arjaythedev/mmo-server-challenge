@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Surge Arena — P3 MMO</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #090e14; color: #e6edf3; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; user-select: none; }
+    canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+    .panel {
+      position: fixed; background: rgba(11, 17, 24, 0.86);
+      border: 1px solid #263545; border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.5;
+      backdrop-filter: blur(6px);
+    }
+    #hud { top: 12px; left: 12px; min-width: 240px; pointer-events: none; }
+    #lb { top: 12px; right: 12px; min-width: 200px; pointer-events: none; }
+    #lb h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #8b9eb0; margin-bottom: 4px; }
+    #chatWrap { bottom: 12px; left: 12px; width: 320px; }
+    #chatLog { max-height: 130px; overflow-y: auto; font-size: 12px; color: #c9d1d9; margin-bottom: 6px; }
+    #chatInput {
+      width: 100%; background: #101923; border: 1px solid #304254; border-radius: 6px;
+      color: #fff; padding: 6px 8px; font-size: 12px; outline: none; display: none;
+    }
+    #help { font-size: 11px; color: #8b9eb0; }
+    .charges { display: inline-flex; gap: 4px; vertical-align: middle; margin-left: 4px; }
+    .pip { width: 10px; height: 10px; border-radius: 50%; background: #263545; border: 1px solid #3a5068; }
+    .pip.on { background: #00e5ff; box-shadow: 0 0 6px #00e5ff; border-color: #aef4ff; }
+    .cd-row { display: flex; gap: 8px; margin-top: 4px; font-size: 11px; color: #8b9eb0; }
+    .cd-bar { flex: 1; height: 5px; background: #1a2634; border-radius: 3px; overflow: hidden; margin-top: 3px; }
+    .cd-fill { height: 100%; background: #4ade80; transition: width 0.05s linear; }
+    #joinOverlay {
+      position: fixed; inset: 0; background: rgba(9, 14, 20, 0.88);
+      display: flex; align-items: center; justify-content: center; z-index: 20;
+      backdrop-filter: blur(8px);
+    }
+    #joinCard {
+      background: #0f1722; border: 1px solid #2b3d52; border-radius: 14px;
+      padding: 24px 28px; width: 340px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+    }
+    #joinCard h2 { font-size: 20px; margin-bottom: 6px; color: #fbbf24; }
+    #joinCard p { font-size: 12px; color: #8b9eb0; margin-bottom: 16px; }
+    #nameInput {
+      width: 100%; background: #090e14; border: 1px solid #304254; border-radius: 8px;
+      color: #fff; padding: 10px 12px; font-size: 14px; outline: none; margin-bottom: 12px;
+    }
+    #joinBtn {
+      width: 100%; background: #fbbf24; color: #090e14; border: none; border-radius: 8px;
+      padding: 10px; font-size: 14px; font-weight: 700; cursor: pointer;
+    }
+    #joinBtn:hover { background: #fcd34d; }
+  </style>
+</head>
+<body>
+  <div id="joinOverlay">
+    <div id="joinCard">
+      <h2>Surge Arena</h2>
+      <p>Move to the golden Hotspot, roll Surge charges (Space/T), and unleash Shockwaves (Q/Click).</p>
+      <input id="nameInput" type="text" maxlength="20" placeholder="Enter callsign..." />
+      <button id="joinBtn">Enter Arena</button>
+    </div>
+  </div>
+  <canvas id="c"></canvas>
+  <div id="hud" class="panel">Connecting...</div>
+  <div id="lb" class="panel"><h3>Top Surge</h3><div id="lbRows">—</div></div>
+  <div id="chatWrap" class="panel">
+    <div id="chatLog"></div>
+    <input id="chatInput" type="text" maxlength="100" placeholder="Say something... (Enter to send, Esc to cancel)" />
+    <div id="help">WASD: Move · Space/T: USE (+Charge) · Q/Click: Shockwave · Wheel: Zoom · Enter: Chat</div>
+  </div>
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const hud = document.getElementById('hud');
+    const lbRows = document.getElementById('lbRows');
+    const chatLog = document.getElementById('chatLog');
+    const chatInput = document.getElementById('chatInput');
+
+    const joinOverlay = document.getElementById('joinOverlay');
+    const nameInput = document.getElementById('nameInput');
+    const joinBtn = document.getElementById('joinBtn');
+    nameInput.value = localStorage.getItem('surge_name') || '';
+    nameInput.focus();
+
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const AURA_COLORS = ['#7d8590', '#38bdf8', '#4ade80', '#c084fc', '#fbbf24'];
+    const state = {
+      id: 0, name: '', x: 5000, y: 5000, rx: 5000, ry: 5000, tick: 0, flags: 0,
+      balance: 0, surgeScore: 0, charges: 0,
+      hotspot: { x: 5000, y: 5000, r: 200 },
+      others: new Map(),
+      names: new Map(),
+      bubbles: new Map(),
+      pulses: [],
+      leaderboard: [],
+      moveSeq: 1, useSeq: 1,
+      lastUseAt: 0, lastPulseAt: 0,
+      zoom: 2.0, joined: false,
+      lastLog: ''
+    };
+
+    let ws = null;
+    let rxBuf = new Uint8Array(0);
+    const dec = new TextDecoder();
+
+    function connect(playerName) {
+      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${wsProto}//${location.host}/ws`);
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => sendHello(playerName);
+      ws.onmessage = (ev) => {
+        const chunk = new Uint8Array(ev.data);
+        const merged = new Uint8Array(rxBuf.length + chunk.length);
+        merged.set(rxBuf);
+        merged.set(chunk, rxBuf.length);
+        rxBuf = merged;
+
+        let off = 0;
+        const dv = new DataView(rxBuf.buffer, rxBuf.byteOffset, rxBuf.byteLength);
+        while (off + 2 <= rxBuf.length) {
+          const flen = dv.getUint16(off, true);
+          if (off + 2 + flen > rxBuf.length) break;
+          const op = dv.getUint8(off + 2);
+          handleFrame(op, dv, rxBuf, off + 3, flen - 1);
+          off += 2 + flen;
+        }
+        if (off > 0) rxBuf = rxBuf.slice(off);
+      };
+    }
+
+    function startJoin() {
+      if (state.joined) return;
+      const chosen = (nameInput.value || '').trim() || 'SurgePlayer';
+      localStorage.setItem('surge_name', chosen);
+      state.joined = true;
+      joinOverlay.style.display = 'none';
+      connect(chosen);
+    }
+    joinBtn.addEventListener('click', startJoin);
+    nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') startJoin(); });
+
+    function sendFrame(op, payloadBytes) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const len = 1 + payloadBytes.length;
+      const buf = new ArrayBuffer(2 + len);
+      const dv = new DataView(buf);
+      dv.setUint16(0, len, true);
+      dv.setUint8(2, op);
+      new Uint8Array(buf, 3).set(payloadBytes);
+      ws.send(buf);
+    }
+
+    function sendHello(name) {
+      const enc = new TextEncoder().encode(name);
+      const p = new Uint8Array(1 + enc.length);
+      p[0] = enc.length;
+      p.set(enc, 1);
+      sendFrame(0x01, p);
+    }
+
+    function sendMove(dx, dy) {
+      const buf = new ArrayBuffer(12);
+      const dv = new DataView(buf);
+      dv.setUint32(0, state.moveSeq++, true);
+      dv.setFloat32(4, dx, true);
+      dv.setFloat32(8, dy, true);
+      sendFrame(0x02, new Uint8Array(buf));
+    }
+
+    function sendUse() {
+      const now = performance.now();
+      if (now - state.lastUseAt >= 1000) state.lastUseAt = now;
+      const buf = new ArrayBuffer(4);
+      const dv = new DataView(buf);
+      dv.setUint32(0, state.useSeq++, true);
+      sendFrame(0x03, new Uint8Array(buf));
+    }
+
+    function sendPulse() {
+      const now = performance.now();
+      if (state.charges > 0 && now - state.lastPulseAt >= 1000) state.lastPulseAt = now;
+      sendFrame(0xA2, new Uint8Array(0));
+    }
+
+    function sendChat(text) {
+      const enc = new TextEncoder().encode(text.slice(0, 100));
+      if (!enc.length) return;
+      const p = new Uint8Array(1 + enc.length);
+      p[0] = enc.length;
+      p.set(enc, 1);
+      sendFrame(0xA1, p);
+    }
+
+    function readStr(bytes, o) {
+      const n = bytes[o];
+      return [dec.decode(bytes.subarray(o + 1, o + 1 + n)), o + 1 + n];
+    }
+
+    function appendChat(who, text) {
+      const div = document.createElement('div');
+      div.innerHTML = `<b style="color:#58a6ff">${who.replace(/</g, '&lt;')}</b>: ${text.replace(/</g, '&lt;')}`;
+      chatLog.appendChild(div);
+      while (chatLog.children.length > 30) chatLog.removeChild(chatLog.firstChild);
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
+
+    function handleFrame(op, dv, bytes, o, len) {
+      if (op === 0x81) {
+        state.id = dv.getUint32(o, true);
+        state.tick = dv.getUint32(o + 4, true);
+        state.x = dv.getFloat32(o + 8, true);
+        state.y = dv.getFloat32(o + 12, true);
+        state.rx = state.x; state.ry = state.y;
+        state.name = readStr(bytes, o + 16)[0];
+      } else if (op === 0x82) {
+        const n = dv.getUint16(o + 4, true);
+        let p = o + 6;
+        for (let i = 0; i < n; i++) {
+          const id = dv.getUint32(p, true);
+          const x = dv.getFloat32(p + 4, true);
+          const y = dv.getFloat32(p + 8, true);
+          const flags = dv.getUint8(p + 12);
+          const prev = state.others.get(id);
+          if (prev) {
+            prev.tx = x; prev.ty = y; prev.flags = flags;
+            if (Math.hypot(x - prev.x, y - prev.y) > 100) { prev.x = x; prev.y = y; }
+          } else {
+            state.others.set(id, { x, y, tx: x, ty: y, flags });
+          }
+          p += 13;
+        }
+      } else if (op === 0x83) {
+        const n = dv.getUint16(o + 4, true);
+        let p = o + 6;
+        for (let i = 0; i < n; i++) {
+          state.others.delete(dv.getUint32(p, true));
+          p += 4;
+        }
+      } else if (op === 0x84) {
+        const id = dv.getUint32(o, true);
+        state.names.set(id, readStr(bytes, o + 4)[0]);
+      } else if (op === 0x85) {
+        const outcome = dv.getUint16(o + 4, true);
+        state.balance = Number(dv.getBigUint64(o + 6, true));
+        const rewards = [1, 5, 25, 100, 1000, 10000];
+        state.surgeScore += (rewards[outcome] || 0);
+        if (state.charges < 5) state.charges += 1;
+        const names = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic'];
+        state.lastLog = `USE: ${names[outcome] || '#' + outcome}`;
+      } else if (op === 0x86) {
+        state.hotspot.x = dv.getFloat32(o + 4, true);
+        state.hotspot.y = dv.getFloat32(o + 8, true);
+        state.hotspot.r = dv.getFloat32(o + 12, true);
+      } else if (op === 0x87) {
+        state.tick = dv.getUint32(o, true);
+        state.x = dv.getFloat32(o + 8, true);
+        state.y = dv.getFloat32(o + 12, true);
+        state.flags = dv.getUint8(o + 16);
+      } else if (op === 0x88) {
+        const rejOp = dv.getUint8(o);
+        const reason = dv.getUint8(o + 1);
+        state.lastLog = `Cooldown / Reject (0x${rejOp.toString(16)}:${reason})`;
+      } else if (op === 0xA1) {
+        const fromId = dv.getUint32(o, true);
+        const [fromName, p1] = readStr(bytes, o + 4);
+        const [text] = readStr(bytes, p1);
+        appendChat(fromName, text);
+        state.bubbles.set(fromId, { text, until: performance.now() + 4500 });
+      } else if (op === 0xA2) {
+        const casterId = dv.getUint32(o, true);
+        const px = dv.getFloat32(o + 4, true);
+        const py = dv.getFloat32(o + 8, true);
+        const hits = dv.getUint16(o + 12, true);
+        state.pulses.push({ x: px, y: py, t0: performance.now() });
+        if (casterId === state.id) state.lastLog = `Shockwave tagged ${hits} (+${Math.min(hits, 5) * 10} Surge)`;
+      } else if (op === 0xA3) {
+        state.surgeScore = Number(dv.getBigUint64(o, true));
+        state.charges = dv.getUint8(o + 8);
+      } else if (op === 0xA5) {
+        const n = bytes[o];
+        let p = o + 1;
+        const rows = [];
+        for (let i = 0; i < n; i++) {
+          const id = dv.getUint32(p, true);
+          const score = Number(dv.getBigUint64(p + 4, true));
+          const [nm, nextP] = readStr(bytes, p + 12);
+          rows.push({ id, score, nm });
+          p = nextP;
+        }
+        state.leaderboard = rows;
+        lbRows.innerHTML = rows.map((r, i) =>
+          `<div>${i + 1}. <b>${r.nm.replace(/</g, '&lt;')}</b> — ${r.score}</div>`
+        ).join('') || '—';
+      }
+    }
+
+    const keys = new Set();
+    let lastDx = 0, lastDy = 0, chatting = false;
+    function updateMove() {
+      let dx = 0, dy = 0;
+      if (!chatting) {
+        if (keys.has('KeyW') || keys.has('ArrowUp')) dy -= 1;
+        if (keys.has('KeyS') || keys.has('ArrowDown')) dy += 1;
+        if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
+        if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
+      }
+      if (dx !== lastDx || dy !== lastDy) {
+        lastDx = dx; lastDy = dy;
+        sendMove(dx, dy);
+      }
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (!state.joined) return;
+      if (e.code === 'Enter') {
+        if (!chatting) {
+          chatting = true;
+          keys.clear();
+          updateMove();
+          chatInput.style.display = 'block';
+          chatInput.focus();
+        } else {
+          const txt = chatInput.value.trim();
+          if (txt) sendChat(txt);
+          chatInput.value = '';
+          chatInput.style.display = 'none';
+          chatting = false;
+        }
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'Escape' && chatting) {
+        chatInput.value = '';
+        chatInput.style.display = 'none';
+        chatting = false;
+        return;
+      }
+      if (chatting || e.repeat) return;
+      keys.add(e.code);
+      if (e.code === 'Space' || e.code === 'KeyT') sendUse();
+      if (e.code === 'KeyQ') sendPulse();
+      updateMove();
+    });
+    window.addEventListener('keyup', (e) => {
+      keys.delete(e.code);
+      if (!chatting) updateMove();
+    });
+    canvas.addEventListener('mousedown', (e) => {
+      if (state.joined && e.button === 0 && !chatting) sendPulse();
+    });
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      state.zoom = Math.max(0.75, Math.min(4.0, state.zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
+    }, { passive: false });
+
+    function draw(now) {
+      ctx.fillStyle = '#090e14';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      if (Math.hypot(state.x - state.rx, state.y - state.ry) > 100) {
+        state.rx = state.x; state.ry = state.y;
+      } else {
+        state.rx += (state.x - state.rx) * 0.35;
+        state.ry += (state.y - state.ry) * 0.35;
+      }
+      for (const p of state.others.values()) {
+        p.x += (p.tx - p.x) * 0.35;
+        p.y += (p.ty - p.y) * 0.35;
+      }
+
+      const scale = state.zoom;
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2;
+
+      ctx.save();
+      ctx.translate(cx - state.rx * scale, cy - state.ry * scale);
+
+      // Subtle grid
+      ctx.strokeStyle = '#121c27';
+      ctx.lineWidth = 1;
+      const gx0 = Math.max(0, Math.floor((state.rx - cx / scale) / 250) * 250);
+      const gx1 = Math.min(10000, Math.ceil((state.rx + cx / scale) / 250) * 250);
+      const gy0 = Math.max(0, Math.floor((state.ry - cy / scale) / 250) * 250);
+      const gy1 = Math.min(10000, Math.ceil((state.ry + cy / scale) / 250) * 250);
+      ctx.beginPath();
+      for (let gx = gx0; gx <= gx1; gx += 250) { ctx.moveTo(gx * scale, gy0 * scale); ctx.lineTo(gx * scale, gy1 * scale); }
+      for (let gy = gy0; gy <= gy1; gy += 250) { ctx.moveTo(gx0 * scale, gy * scale); ctx.lineTo(gx1 * scale, gy * scale); }
+      ctx.stroke();
+
+      ctx.strokeStyle = '#2d4156';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(0, 0, 10000 * scale, 10000 * scale);
+
+      // Hotspot Surge
+      const pulseR = state.hotspot.r + Math.sin(now * 0.004) * 6;
+      ctx.beginPath();
+      ctx.arc(state.hotspot.x * scale, state.hotspot.y * scale, pulseR * scale, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.10)';
+      ctx.fill();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Shockwave rings
+      state.pulses = state.pulses.filter(p => now - p.t0 < 450);
+      for (const p of state.pulses) {
+        const t = (now - p.t0) / 450;
+        ctx.beginPath();
+        ctx.arc(p.x * scale, p.y * scale, 80 * t * scale, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(0, 229, 255, ${1 - t})`;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+
+      // Other players
+      for (const [id, p] of state.others) {
+        const tier = p.flags & 7;
+        ctx.beginPath();
+        ctx.arc(p.x * scale, p.y * scale, 8, 0, Math.PI * 2);
+        ctx.fillStyle = AURA_COLORS[tier] || '#38bdf8';
+        ctx.fill();
+        if (p.flags & 8) {
+          ctx.beginPath();
+          ctx.arc(p.x * scale, p.y * scale, 14, 0, Math.PI * 2);
+          ctx.strokeStyle = '#00e5ff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        const nm = state.names.get(id) || `#${id}`;
+        ctx.fillStyle = '#c9d1d9';
+        ctx.font = '11px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText(nm, p.x * scale, p.y * scale - 12);
+
+        const b = state.bubbles.get(id);
+        if (b && now < b.until) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(b.text, p.x * scale, p.y * scale - 25);
+        }
+      }
+
+      // Self
+      const selfTier = state.flags & 7;
+      ctx.beginPath();
+      ctx.arc(state.rx * scale, state.ry * scale, 10, 0, Math.PI * 2);
+      ctx.fillStyle = AURA_COLORS[selfTier] || '#4ade80';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 12px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(state.name || 'You', state.rx * scale, state.ry * scale - 15);
+      const sb = state.bubbles.get(state.id);
+      if (sb && now < sb.until) ctx.fillText(sb.text, state.rx * scale, state.ry * scale - 28);
+
+      ctx.restore();
+
+      // Hotspot compass arrow when off-screen
+      const hdx = (state.hotspot.x - state.rx) * scale;
+      const hdy = (state.hotspot.y - state.ry) * scale;
+      if (Math.abs(hdx) > cx - 40 || Math.abs(hdy) > cy - 40) {
+        const ang = Math.atan2(hdy, hdx);
+        const rad = Math.min(cx - 50, cy - 50);
+        const ax = cx + Math.cos(ang) * rad;
+        const ay = cy + Math.sin(ang) * rad;
+        ctx.save();
+        ctx.translate(ax, ay);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.moveTo(10, 0); ctx.lineTo(-8, -7); ctx.lineTo(-5, 0); ctx.lineTo(-8, 7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = '11px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${Math.round(Math.hypot(state.hotspot.x - state.rx, state.hotspot.y - state.ry))}u`, ax, ay + 18);
+      }
+
+      // Minimap (bottom-right)
+      const mm = 120, pad = 12;
+      const mx = canvas.width - mm - pad, my = canvas.height - mm - pad;
+      ctx.fillStyle = 'rgba(11, 17, 24, 0.85)';
+      ctx.fillRect(mx, my, mm, mm);
+      ctx.strokeStyle = '#263545';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(mx, my, mm, mm);
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(mx + (state.hotspot.x / 10000) * mm, my + (state.hotspot.y / 10000) * mm, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.arc(mx + (state.x / 10000) * mm, my + (state.y / 10000) * mm, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      let pips = '<span class="charges">';
+      for (let i = 0; i < 5; i++) pips += `<span class="pip ${i < state.charges ? 'on' : ''}"></span>`;
+      pips += '</span>';
+
+      const usePct = Math.min(100, ((now - state.lastUseAt) / 1000) * 100);
+      const pulsePct = state.charges > 0 ? Math.min(100, ((now - state.lastPulseAt) / 1000) * 100) : 0;
+
+      hud.innerHTML =
+        `<b>${state.name || 'Connecting...'}</b> (id ${state.id})<br>` +
+        `Surge Score: <b>${state.surgeScore}</b> · Charges: ${pips}<br>` +
+        `Pos: (${state.x.toFixed(0)}, ${state.y.toFixed(0)}) · Visible: ${state.others.size}<br>` +
+        `Hotspot: (${state.hotspot.x.toFixed(0)}, ${state.hotspot.y.toFixed(0)})` +
+        `<div class="cd-row"><span>USE<div class="cd-bar"><div class="cd-fill" style="width:${usePct}%"></div></div></span>` +
+        `<span>Pulse<div class="cd-bar"><div class="cd-fill" style="width:${pulsePct}%;background:#00e5ff"></div></div></span></div>` +
+        (state.lastLog ? `<br><span style="color:#ffd166">${state.lastLog}</span>` : '');
+
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>
