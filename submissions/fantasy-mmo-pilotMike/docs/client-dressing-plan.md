@@ -4,7 +4,7 @@ Iterative plan to make the canvas read as a Christmas fantasy fight at **Tidepoo
 
 Safe to run in a **separate worktree** while server work continues, as long as merges do not draw the boss before the Dec 19 canvas task or add a Node build step. The frame itself is ADR-013. The scene an agent screenshots is a client fixture (`?dress=1`), described under **Scene to photograph**. A terrain pass and the challenge’s Rust sample stack do not supply that scene.
 
-**2026-12-18 plan note.** `Plan.md` ADR-014–016 record client-side presents at the hotspot, fixed boss anchors, and the layered valley. The planned client slices are in [`client.md`](client.md). This dressing file's fixtures and paint order remain current until that slice lands; then the period floor moves to the boss anchor and the hotspot ring becomes the present ring.
+**2026-12-18 plan note.** `Plan.md` ADR-014–017 record client-side presents at the hotspot, fixed boss anchors, the layered valley fixture, and the ADR-017 open-pads scoring map (layer 0 everywhere, nine 7x7 layer-1 pads for the hotspot/present ring, mask-9 locked patch, 525-unit spawn reject active). The planned client slices are in [`client.md`](client.md). This dressing file's fixtures and paint order remain current until that slice lands; then the period floor moves to the boss anchor and the hotspot ring becomes the present ring, over the open-pads map.
 
 ## North star
 

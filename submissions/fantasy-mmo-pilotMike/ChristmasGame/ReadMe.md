@@ -14,8 +14,8 @@ Plot and content ideas live here. Server contracts do not.
 | [`../docs/game-layer-constraints.md`](../docs/game-layer-constraints.md) | Where the boss demo may live without breaking the core loop |
 | [`../docs/kagi-search-brief.md`](../docs/kagi-search-brief.md) | The search prompt. Not the spec |
 | [`../docs/client-dressing-plan.md`](../docs/client-dressing-plan.md) | Iterative canvas dressing (tokens, winter place, snow). Boss draw waits on the gate |
-| [docs/terrain-plan.md](docs/terrain-plan.md) | Christmas valley: walk mask, biome tint, ring skin. Scoring `terrain.txt` is the valley |
+| [docs/terrain-plan.md](docs/terrain-plan.md) | Christmas valley: walk mask, biome tint, ring skin. Scoring `terrain.txt` is the ADR-017 open-pads map (layered valley is a fixture) |
 | [docs/terrain-picture.md](docs/terrain-picture.md) | Client picture of that valley: fills, path, edge ink, props |
-| [`../docs/terrain-world-plan.md`](../docs/terrain-world-plan.md) | Server gate for that plan. Do not swap `terrain.txt` here |
+| [`../docs/terrain-world-plan.md`](../docs/terrain-world-plan.md) | Server gate for terrain/ADR-014–017 and remaining story slices |
 
-The accepted game shape is one boss with engagement range 150. Under ADR-015 (2026-12-18, paper) the boss sits at a fixed period anchor; current code is still hotspot-positioned until that slice lands. ADR-014 makes the hotspot a client-drawn present shower, and ADR-016 records the layered valley and 525-unit spawn reject for a separate run. See `../Plan.md` ADR-014–016 and `docs/phase-2.md`.
+The accepted game shape is one boss with engagement range 150. Under ADR-015 (2026-12-18, paper) the boss sits at a fixed period anchor; current code is still hotspot-positioned until that slice lands. ADR-014 makes the hotspot a client-drawn present shower, and the 525-unit spawn reject is landed and active. Scoring `terrain.txt` is the ADR-017 open-pads map (`free 3` / `hotspot 2`; local ramp score 18 000, 19 000 FAIL); the layered valley is a fixture. See `../Plan.md` ADR-014–017 and `docs/phase-2.md`.

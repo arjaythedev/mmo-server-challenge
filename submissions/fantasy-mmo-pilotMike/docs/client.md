@@ -41,7 +41,7 @@ Current `web/` still draws the period floor and boss at the hotspot. The next cl
 - Import the fixed period-anchor table through generated `web/protocol.js` (`tools/GenProtocolJs`). Period index is `tick / 1200 % 5`; period 4 phase 1 (Krampus) shares Santa's anchor. See `Plan.md` ADR-015 for the exact `(x, y)` table.
 - Draw the boss silhouette, HP band, cast bar, telegraph, and period floor at that anchor instead of the hotspot. The `0xA0` frame stays 11 bytes; it carries no x/y and the client derives the anchor from the period index.
 - The core hotspot frame/ring becomes the present-drop visual around the ring. Keep the ring-skin radii and fade timings in `ChristmasGame/docs/terrain-plan.md`, but the period floor color follows the boss anchor, not the hotspot. The `?dress=` fixtures and `?dress=1` coordinates stay as documented in `terrain-picture.md` until that slice updates them.
-- When ADR-016's layered valley lands, update the static client valley fill to the layer regions: town floor (including the 540-unit skirt), layer-1 buffer, layer-2 hotspot field, locked crag, and trailhead. The walk mask is not a visibility split.
+- Scoring `terrain.txt` is now the ADR-017 open-pads map (`free 3` / `hotspot 2`): layer 0 on every cell, nine 7x7 layer-1 pads at world 2000/5000/8000 (the only hotspot/present landing pads), and a 3x3 mask-9 locked-layer patch. The client valley fill/biome is still a static picture of the valley (snow/pine/cobble/ice) over the open floor; it must not treat the old basin/crag as unwalkable or paint only the basin. The layered valley (`free 7` / `hotspot 4`) is a fixture. The walk mask is not a visibility split.
 
 ## Silhouettes and telegraphs
 

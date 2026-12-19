@@ -195,27 +195,10 @@ public sealed class TerrainMap
                     continue;
 
                 cells[row + c] = 1;
-                biome[row + c] = 0;
-                if (basin >= -100 && basin < 0)
-                    biome[row + c] = 1;
             }
         }
 
-        for (var r = 0; r < GridSize; r++)
-        {
-            var row = r * GridSize;
-            var y = (r + 0.5) * CellUnits;
-            for (var c = 0; c < GridSize; c++)
-            {
-                if (cells[row + c] != 1)
-                    continue;
-                var x = (c + 0.5) * CellUnits;
-                if (InsideEllipse(x, y, 5400, 4600, 200, 140))
-                    biome[row + c] = 3;
-                if (SdRoundedBox(x, y, 4600, 5400, 180, 130, 40) <= 0)
-                    biome[row + c] = 2;
-            }
-        }
+        FillValleyBiome(biome);
 
         for (var r = 0; r < GridSize; r++)
         {
@@ -261,11 +244,10 @@ public sealed class TerrainMap
                     continue;
 
                 cells[row + c] = 2;
-                biome[row + c] = 0;
-                if (basin >= -100 && basin < 0)
-                    biome[row + c] = 1;
             }
         }
+
+        FillValleyBiome(biome);
 
         var layer0 = new List<(int Column, int Row)>();
         for (var r = 0; r < GridSize; r++)
@@ -283,22 +265,6 @@ public sealed class TerrainMap
                     continue;
                 cells[row + c] = 3;
                 layer0.Add((c, r));
-            }
-        }
-
-        for (var r = 0; r < GridSize; r++)
-        {
-            var row = r * GridSize;
-            var y = (r + 0.5) * CellUnits;
-            for (var c = 0; c < GridSize; c++)
-            {
-                if (cells[row + c] == 8)
-                    continue;
-                var x = (c + 0.5) * CellUnits;
-                if (InsideEllipse(x, y, 5400, 4600, 200, 140))
-                    biome[row + c] = 3;
-                if (SdRoundedBox(x, y, 4600, 5400, 180, 130, 40) <= 0)
-                    biome[row + c] = 2;
             }
         }
 
@@ -359,6 +325,46 @@ public sealed class TerrainMap
         return (new TerrainMap(cells, freeMask: 7, hotspotMask: 4), biome);
     }
 
+    /// <summary>
+    /// Experimental open-pads map (top-leaderboard style): free 3 / hotspot 2. Layer 0 is
+    /// allowed on every cell (mask 1, no crag rim). Nine 7x7 pads of mask 3 (layers 0 and 1)
+    /// are centered at cell columns/rows 80, 200, 320 (spanning center ±3 cells), which is
+    /// world centers 2000, 5000, 8000 on both axes and 3000-unit spacing. Those 441 cells are
+    /// the only layer-1 and hotspot-legal cells. A 3x3 mask-9 patch (layers 0 and 3 at columns
+    /// 198..200, rows 140..142) is open layer-0 floor outside every pad and is the locked-layer
+    /// demo for REJECT 17: layer 3 is not in free 3. Biome uses the valley stamps.
+    /// </summary>
+    public static (TerrainMap Map, byte[] Biome) CreateOpenPads()
+    {
+        var cells = new byte[CellCount];
+        Array.Fill(cells, (byte)1);
+        int[] centers = { 80, 200, 320 };
+        foreach (var centerColumn in centers)
+        {
+            foreach (var centerRow in centers)
+            {
+                for (var r = centerRow - 3; r <= centerRow + 3; r++)
+                {
+                    var row = r * GridSize;
+                    for (var c = centerColumn - 3; c <= centerColumn + 3; c++)
+                        cells[row + c] = 3;
+                }
+            }
+        }
+
+        // 3x3 locked-layer demo patch: layer 0 stays walkable, layer 3 is locked since free is 3.
+        for (var r = 140; r <= 142; r++)
+        {
+            var row = r * GridSize;
+            for (var c = 198; c <= 200; c++)
+                cells[row + c] = 9;
+        }
+
+        var biome = new byte[CellCount];
+        FillValleyBiome(biome);
+        return (new TerrainMap(cells, freeMask: 3, hotspotMask: 2), biome);
+    }
+
     public static string BiomeToFileText(byte[] biome)
     {
         if (biome.Length != CellCount)
@@ -380,6 +386,29 @@ public sealed class TerrainMap
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>Valley biome stamps: snow default inside the basin, pine shore, ice mere, cobble square.</summary>
+    private static void FillValleyBiome(byte[] biome)
+    {
+        for (var r = 0; r < GridSize; r++)
+        {
+            var row = r * GridSize;
+            var y = (r + 0.5) * CellUnits;
+            for (var c = 0; c < GridSize; c++)
+            {
+                var x = (c + 0.5) * CellUnits;
+                var basin = SdRoundedBox(x, y, 5000, 5000, 1000, 1000, 200);
+                if (basin > 0)
+                    continue;
+                if (basin >= -100 && basin < 0)
+                    biome[row + c] = 1;
+                if (InsideEllipse(x, y, 5400, 4600, 200, 140))
+                    biome[row + c] = 3;
+                if (SdRoundedBox(x, y, 4600, 5400, 180, 130, 40) <= 0)
+                    biome[row + c] = 2;
+            }
+        }
     }
 
     private static double SdRoundedBox(

@@ -6,7 +6,7 @@ Where the Phase 2 boss demo may live. The boss decision is ADR-011 in [`../Plan.
 
 One boss. Under ADR-015 (2026-12-18, paper; slice pending) its position is a fixed period anchor, not the hotspot: `(5000,5000)` Goblin King, `(5000,5900)` Arakokra, `(5400,4600)` Medusa over the frozen mere, `(4600,5400)` The Tannenbaum and Santa/Krampus at the market/square. Each 1,200-tick period replaces that identity; Krampus is phase 1 of period 4 at the same anchor. No other NPCs until a score is locked.
 
-The core hotspot stays server-seeded. ADR-014 presents it to the browser as a falling-present shower with a tab-local collected count; core `USE` is unchanged. ADR-016 (Phase 1 generator and Phase 2 legal-spawn mask/reject landed; scoring map unchanged) layers the valley (`free 7` / `hotspot 4`) so spawn cells are a town floor outside a 525-unit bubble around hotspot cells; `DrawUniformSpawn` rejects candidates outside the precomputed legal-spawn mask and falls back to layer 0 when that mask is empty. Current scoring terrain stays `free 1` / `hotspot 1`, and the boss remains hotspot-positioned until ADR-014/ADR-015 slices land.
+The core hotspot stays server-seeded. ADR-014 presents it to the browser as a falling-present shower with a tab-local collected count; core `USE` is unchanged. ADR-016/ADR-017 are landed and active: the scoring terrain is the experimental open-pads map (`free 3` / `hotspot 2`), with layer 0 on every cell (160,000 cells), nine 7x7 layer-1 hotspot pads (441 cells), and a 3x3 mask-9 locked-layer patch (9 cells); `DrawUniformSpawn` rejects candidates outside the precomputed legal-spawn mask over open floor (525-unit bubble around hotspot cells; 140,875 legal cells) and falls back to layer 0 when that mask is empty (fixtures). The layered valley (`free 7` / `hotspot 4`, 1,468 legal cells) remains a fixture. The boss remains hotspot-positioned until ADR-014/ADR-015 slices land.
 
 Engagement range is **150**, the enter radius. An observer kept visible out to 155 can see the boss and cannot hit it. Casts are a direction. The server checks range against its own positions. At most one cast per 10 ticks. Combat must not pull players into a tighter ring than the interest radius.
 
@@ -30,7 +30,7 @@ The per-observer histograms exist, and ADR-013 puts the boss frame on the unreli
 | Boss frame `0xA0` | Unreliable tail of that tick's snapshot, after `STATE` and before `TICK_END` | Observers within 150 of the boss anchor (ADR-015). 11 bytes; no x/y fields — the client derives the anchor from the period index and `protocol.js`. The packer reserves that tail with `TICK_END`. `0xA1` and `0xA2` are reserved. `0xA3–0xAF` must not be sent |
 | Personal result | Reliable, attacker only, same class as `RESULT` | Not broadcast. Not every tick |
 | `USE` / `RESULT` / `REJECT` | The core loot roll. Balance stays the sum of USE rewards only. ADR-014 presents are client-side only; the client sends `USE` only with a local present count >0 | Cooldown 20 ticks. Do not add a second USE protocol, a server present counter, or a zero-present reject |
-| `LAYER` and `terrain.txt` | Terrain variety and legal hotspot cells. ADR-016 plans a layered valley where layer 0 = town spawn floor, layer 2 = hotspot field, layer 3 = locked crag | Not a visibility split. Two players on the same point see each other. Current scoring map stays `free 1` / `hotspot 1` until ADR-016 gate |
+| `LAYER` and `terrain.txt` | Terrain variety and legal hotspot cells. Current scoring map (ADR-017 open pads): layer 0 on every cell, nine 7x7 layer-1 hotspot pads (mask 3), 3x3 mask-9 locked-layer patch (layer 3 locked since `free 3`). Layered valley fixture (ADR-016): layer 0 town spawn floor, layer 1 buffer, layer 2 hotspot field, layer 3 locked crag plus trailhead (`free 7` / `hotspot 4`) | Not a visibility split. Two players on the same point see each other. Current scoring map is `free 3` / `hotspot 2` (ADR-017; 441 hotspot cells, 160,000 layer-0 cells) |
 
 Nothing is sent between ticks. A boss frame stamped with the tick `Step` is still filling makes clients drop that tick's `STATE`.
 
@@ -120,7 +120,7 @@ The frame on the unreliable tail carries period, phase, cast id, aim, ticks left
 - Melee range inside 150
 - Layers used to hide players from each other
 - WebGL, or a second client stack
-- Authored spawn points or spawn bias; ADR-016's layered valley only restricts legal spawn cells to the town floor and rejects within 525 units of hotspot-legal cells, on its own gate/ramp
+- Authored spawn points or spawn bias; ADR-016/ADR-017 restrict legal spawn cells to open layer-0 floor outside a 525-unit bubble around hotspot-legal cells (landed and active on the scoring open-pads map; layered valley remains a fixture)
 - A server-side present count, a present entity, or a zero-present `USE` reject (ADR-014 keeps presents client-side)
 - Demo cheats (`/santa`, `/kill`, and the rest) in this window
 - Map-wide Santa broadcasts every tick

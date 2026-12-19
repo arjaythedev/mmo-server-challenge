@@ -2,17 +2,19 @@
 
 The map decisions live in [`../ChristmasGame/docs/terrain-plan.md`](../ChristmasGame/docs/terrain-plan.md). This file is the server gate. If the two disagree on a walk rule, [`../Plan.md`](../Plan.md) wins. If they disagree on the valley, the game plan wins.
 
-`terrain.txt` is the Christmas valley walk mask (`CreateValley()`). `ChristmasGame/terrain-candidate.txt` is the same bytes for preview and regen. Gate that opened the swap: validator clean, chase sample hold matched density, ramp deferred to the end. Spawn stays uniform (Q7).
+`terrain.txt` is now the experimental open-pads map (`CreateOpenPads()`, `free 3` / `hotspot 2`, ADR-017). `ChristmasGame/terrain-candidate.txt` is the same bytes for preview and regen. Spawn uses the precomputed legal-spawn mask and 525-unit reject over the open floor (Q7, ADR-016/017; 140,875 legal cells). The layered valley (`CreateLayeredValley()`, `free 7` / `hotspot 4`, ADR-016) stays as a fixture, and `CreateValley()` stays as a validator fixture (`free 1` / `hotspot 1`).
 
 `CreateDensity()` remains a fixture for density-shaped unit tests. It no longer describes the scoring file.
 
-**Status 2026-12-18 (ADR-016 Phase 1 and Phase 2 landed).** The accepted directions are recorded in [`../Plan.md`](../Plan.md) as **ADR-014** (client presents at the hotspot), **ADR-015** (fixed boss period anchors), and **ADR-016** (layered valley and 525-unit spawn reject). This file is the implementation plan for those ADRs. ADR-016 Phase 1 added `TerrainMap.CreateLayeredValley()` and `TerrainLayeredValleyTests` (F-SpawnFloor): validator empty, 1,468 spawn cells, 2,315 hotspot cells, 6,352 basin cells, minimum cell-square gap 525.5949, trailhead `(column 183, row 239)`. Phase 2 precomputes the legal-spawn mask at map load and applies the 525-unit reject in `DrawUniformSpawn` (`TerrainSpawnRejectTests`, F-SpawnReject), falling back to the layer-0 rule when the mask is empty (current scoring valley and `CreateDensity()`). Next slice is candidate/biome/preview artifacts, chase sample, and local ramp. Current scoring `terrain.txt`, hotspot-positioned boss, and wire are unchanged until each gate below passes.
+**Status 2026-12-18 (ADR-016 Phase 1, Phase 2, and the scoring-map swap landed).** The accepted directions are recorded in [`../Plan.md`](../Plan.md) as **ADR-014** (client presents at the hotspot), **ADR-015** (fixed boss period anchors), and **ADR-016** (layered valley and 525-unit spawn reject). This file is the implementation plan for those ADRs. ADR-016 Phase 1 added `TerrainMap.CreateLayeredValley()` and `TerrainLayeredValleyTests` (F-SpawnFloor): validator empty, 1,468 spawn cells, 2,315 hotspot cells, 6,352 basin cells, minimum cell-square gap 525.5949, trailhead `(column 183, row 239)`. Phase 2 precomputes the legal-spawn mask at map load and applies the 525-unit reject in `DrawUniformSpawn` (`TerrainSpawnRejectTests`, F-SpawnReject), falling back to the layer-0 rule when the mask is empty (`CreateDensity()` and the legacy `CreateValley()` fixture). The remaining slice landed 2026-12-18: `tools/GenTerrain` emitted the layered candidate/biome/preview, the candidate passed the conformance, chase, and local ramp gate (numbers below), and scoring `terrain.txt` became the layered valley with the 525-unit spawn reject active. Next slice is boss anchors (ADR-015), client presents (ADR-014), or a performance baseline as directed.
+
+**Current scoring map (2026-12-18 later, ADR-017; kept after ramp gate 2026-12-18).** Scoring `terrain.txt` is the experimental open-pads map (`CreateOpenPads()`, `free 3` / `hotspot 2`): layer 0 everywhere (160,000 cells, 0 blocked), nine 7x7 mask-3 pads at cell columns/rows 80/200/320 (441 layer-1 hotspot cells), one 3x3 mask-9 locked-layer patch at columns 198..200, rows 140..142, and the 525-unit spawn reject active over open floor (140,875 legal cells). Validator empty. Published ReadyToRun binary ramps (8-core pin, seed 42, telemetry off, `--step 1000 --step-secs 60 --window 45 --half 500`): from `--start 10000 --max 15000`, all steps 10 000–15 000 PASS (cap hit; tie-break 34 859 B/player/s, visibility 100%); from `--start 14000 --max 20000`, 14 000–18 000 PASS (tick p50/p95/p99 8/19/27 ms at 18k, input p95 84 ms, vis 100%), **19 000 FAIL** (tick p95/p99 543/626 ms, input p95 112 ms, vis 100%, chasers 43%), half 18 500 FAIL (821/899 ms), score **18 000**, tie-break 49 808 B/player/s, odds PASS. Logs `tmp/perf/openpads-*`, `openpads14k-*`. No standalone `tide-bot --mode check` or telemetry-on tick stats yet. The layered valley remains a fixture generator; its gate history below is retained.
 
 > **History.** The distributed-spawning task below was written in `9665c38` on `perf-run` and was
 > overwritten when the valley merge replaced this file. It is restored here for continuity. Its
 > geometry was written against the old **atrium** map (`CreateAtriumDraft`, nine discs), not the
-> current valley. The **Valley update** section below is the current feasibility result and
-> supersedes the atrium-specific coordinates.
+> layered valley. The **Valley update** section below is the feasibility result for the
+> layered valley and supersedes the atrium-specific coordinates.
 
 ## Restored — town floor outside Santa's landing (from `9665c38`, atrium era)
 
@@ -87,9 +89,9 @@ Dynamic (bots, not in the C# validator):
 2. Official-style hold: **≥50% of chasers within 1.5 radii** one second before each hotspot jump.
 3. Re-run a local ramp at the last good count; a prettier map that drops the score rejects the map.
 
-## Valley update — layered valley for spawn rejection (ADR-016, 2026-12-18, Phase 1 landed)
+## Valley update — layered valley for spawn rejection (ADR-016, 2026-12-18, landed; fixture after ADR-017)
 
-Current valley (`CreateValley()`, `terrain.txt`) is `free 1` / `hotspot 1`: every layer-0 cell in the basin is hotspot-legal. There are **no** layer-0 cells more than 525 units from a hotspot cell, so a 525-unit spawn reject has nowhere legal to land. A terrain change is required before the reject can be turned on.
+The old valley (`CreateValley()`, now a fixture only) was `free 1` / `hotspot 1`: every layer-0 cell in the basin is hotspot-legal. There are **no** layer-0 cells more than 525 units from a hotspot cell, so a 525-unit spawn reject has nowhere legal to land. A terrain change was required before the reject could be turned on; the layered valley below is that change. It was scoring from the 2026-12-18 swap until the same-day experimental open-pads swap (ADR-017); it is now a fixture generator (`CreateLayeredValley()`).
 
 Layered valley, implemented as `TerrainMap.CreateLayeredValley()` with the same cell-center geometry as `CreateValley()` and `TerrainValidator`:
 
@@ -102,7 +104,7 @@ Layered valley, implemented as `TerrainMap.CreateLayeredValley()` with the same 
 
 Headers: `free 7` / `hotspot 4`.
 
-Paper counts from the proposed construction:
+Counts from the construction (match the paper):
 
 - Spawn cells (layer 0): **1,468** cells — the town disc around the square.
 - Hotspot cells (layer 2): **2,315** cells — about **36%** of the 6,352 basin cells, covering the eastern/southern valley including the mere and snow/pine.
@@ -111,12 +113,33 @@ Paper counts from the proposed construction:
 
 Notes and caveats:
 
-- **Hotspot path:** period 0 lands uniformly in the hotspot field. Later 3,000-unit jumps from inside the ~2,000-wide basin will usually miss the hotspot mask, redraw up to 1,000 tries, and `SnapToNearest` to a hotspot cell on the field boundary. That is legal core behavior and bots reproduce it. Verify the 50% chase hold on the real map; widen the hotspot field or shrink the town floor if the snap behavior feels off.
-- **Spawn redraw:** with layer 0 only in the town, the existing uniform `DrawUniformSpawn` loop (`[0, 10000]²`, redraw until layer 0) already lands outside 525 by construction. Do not change the distribution casually. Phase 2 implements the explicit 525-unit reject as a legal-spawn mask precomputed at map load (`TerrainMap.AllowsSpawn`; uniform world acceptance into the town floor is about 0.9%, roughly 110 draws per join), with a layer-0 fallback when the mask is empty. Reopening Q7 needs its own `Plan.md` decision/ADR.
+- **Hotspot path:** period 0 lands uniformly in the hotspot field. Later 3,000-unit jumps from inside the ~2,000-wide basin will usually miss the hotspot mask, redraw up to 1,000 tries, and `SnapToNearest` to a hotspot cell on the field boundary. That is legal core behavior and bots reproduce it. The 50% chase hold was verified on the real map 2026-12-18 (100% within 1.5 radii in the check, ≥99.5% across every passing ramp step); widen the hotspot field or shrink the town floor only with a new decision if snap behavior changes.
+- **Spawn redraw:** with layer 0 only in the town, the existing uniform `DrawUniformSpawn` loop (`[0, 10000]²`, redraw until layer 0) already lands outside 525 by construction. Do not change the distribution casually. Phase 2 implements the explicit 525-unit reject as a legal-spawn mask precomputed at map load (`TerrainMap.AllowsSpawn`; uniform world acceptance into the town floor is about 0.9%, roughly 110 draws per join), with a layer-0 fallback when the mask is empty. Q7 is reopened by ADR-016 and landed (no further spawn bias).
 - **Layers and REJECT 17:** `free 7` makes layer 1 free, so the old crag `2` mask cannot stay layer 1. Move the crag to locked layer 3 (`8`) and make one north-rim cell `10` (layer 1 + locked layer 3). Bots on free layer 1 can reach it and must get `REJECT 17` when asking for layer 3.
-- **Phase 1 landed:** `TerrainMap.CreateLayeredValley()` is the seeded generator beside `CreateValley()`. `TerrainLayeredValleyTests` covers F-SpawnFloor: `TerrainValidator.Validate` is empty, layer-0 cells are exactly the town floor (1,468), layer-2 cells are exactly the hotspot field (2,315), minimum cell-square gap is 525.5949 units (`25 * sqrt(442)`), no blocked cells or dead windows, and the trailhead is the north-rim nearest-center buffer cell `(183, 239)` reachable on free layer 1 with layer 3 locked. Generator counts match the paper numbers. The generator is not yet in scoring `terrain.txt`; `CreateValley()`, candidate/biome/preview artifacts, boss anchors, wire, and `web/` are unchanged. A draft preview artifact is not part of this phase.
-- **Phase 2 landed:** `TerrainMap` precomputes a compact legal-spawn mask at construction (`AllowsSpawn`/`AllowsSpawnCell`, `LegalSpawnCellCount`, `HasLegalSpawn`): a cell is legal when layer 0 is allowed and its square is more than 525 units from every hotspot-legal cell square (525 exactly rejects; the layered valley has 1,468 legal cells). `DrawUniformSpawn` accepts only legal-spawn cells when the mask is non-empty, and keeps the existing layer-0 rule when it is empty (current scoring valley and `CreateDensity()`); the open map still stands on the first draw. `TerrainSpawnRejectTests` (F-SpawnReject) cover the layered mask, parsed-map round trip, the 525/550 boundary, welcome redraws, and the legacy fallback. Scoring `terrain.txt`, hotspot-positioned boss, wire, and `web/` are unchanged.
-- **Next slice:** regenerate `ChristmasGame` candidate/biome/preview with the layered mask and colors, run `tide-bot --mode check` and a 200-bot chase sample, and clear a local ramp before replacing scoring `terrain.txt` and updating Plan Q6/Q7.
+- **Phase 1 landed:** `TerrainMap.CreateLayeredValley()` is the seeded generator beside `CreateValley()`. `TerrainLayeredValleyTests` covers F-SpawnFloor: `TerrainValidator.Validate` is empty, layer-0 cells are exactly the town floor (1,468), layer-2 cells are exactly the hotspot field (2,315), minimum cell-square gap is 525.5949 units (`25 * sqrt(442)`), no blocked cells or dead windows, and the trailhead is the north-rim nearest-center buffer cell `(183, 239)` reachable on free layer 1 with layer 3 locked. Generator counts match the paper numbers. At Phase 1 the generator was not yet in scoring `terrain.txt`; it was scoring from the 2026-12-18 swap until the same-day open-pads swap (ADR-017) and is now a fixture. `CreateValley()`, candidate/biome/preview artifacts, boss anchors, wire, and `web/` were unchanged in Phase 1.
+- **Phase 2 landed:** `TerrainMap` precomputes a compact legal-spawn mask at construction (`AllowsSpawn`/`AllowsSpawnCell`, `LegalSpawnCellCount`, `HasLegalSpawn`): a cell is legal when layer 0 is allowed and its square is more than 525 units from every hotspot-legal cell square (525 exactly rejects; the layered valley has 1,468 legal cells). `DrawUniformSpawn` accepts only legal-spawn cells when the mask is non-empty, and keeps the existing layer-0 rule when it is empty (`CreateDensity()` and the legacy `CreateValley()` fixture); the open map still stands on the first draw. `TerrainSpawnRejectTests` (F-SpawnReject) cover the layered mask, parsed-map round trip, the 525/550 boundary, welcome redraws, and the legacy fallback. Phase 2 left scoring `terrain.txt` unchanged; the 2026-12-18 swap then made the mask active (1,468 legal cells). Hotspot-positioned boss, wire, and `web/` are unchanged.
+- **Candidate artifacts and gate landed (2026-12-18):** `tools/GenTerrain` now emits the layered map from `TerrainMap.CreateLayeredValley()` and the preview colors mask `8` as crag rock and mask `10` as trailhead, with masks `2`/`3`/`6` showing the biome tint (snow/pine/cobble/ice). `ChristmasGame/terrain-candidate.txt` starts `free 7` / `hotspot 4`; `terrain-biome.txt` and `terrain-preview.html` were regenerated. `TerrainValleyTests` now expects scoring `terrain.txt` == `terrain-candidate.txt` == `CreateLayeredValley()` (biome matches, validator empty, `FreeMask == 7`, `HotspotMask == 4`; parsed file keeps `LegalSpawnCellCount == 1,468`), with a separate `CreateValley()` fixture test still green.
+- **Gate results (2026-12-18, candidate file, seed 42):** `tide-bot --mode check --count 200 --secs 120` on `PORT=7100` with `TERRAIN=<absolute candidate path>`: **CONFORMANT**, visibility 100% (0/43,945 near and 0/273,089 far missed), chase hold 100% within 1.5 radii at both checked periods (47% and 55% inside the 200 radius), `locked LAYER rejected (17)` 27/27 probes PASS, 0 hotspot/position/movement mismatches. Telemetry-off 8-core-pinned full ramp on the candidate (`taskset -c 0-7` server, `taskset -c 8-15 --threads 8` bot, `--start 1000 --step 1000 --step-secs 60 --window 45 --half 500`, `Features__LogTickTelemetry` unset): **SCORE 11,500**, tie-break **69,268 bytes/player/s**, first fail **12,000** (only `tick p95 137 ms; tick p99 226 ms`; visibility 100%, chase 50% in radius / 99.9% within 1.5 radii), half-step **11,500 PASS** (tick p95/p99 21/31 ms, visibility 100%, chasers 52% in radius, 99.7% within 1.5 radii). Every passing step (1,000–11,000 and 11,500) was conformant with 100% visibility and ≥99.5% within 1.5 radii; no hotspot, position, movement, or visibility mismatches. No prior current-branch baseline was recorded; the historical 14,000 was on the old atrium map, so 11,500 is the new layered-valley baseline (logs in gitignored `tmp/perf/layered-ramp-*`).
+- **Scoring map swapped 2026-12-18:** `terrain.txt` is now byte-identical to the verified layered candidate (`free 7` / `hotspot 4`); the legal-spawn mask is non-empty (1,468 legal cells) so the 525-unit reject is active in scoring runs; `Plan.md` Q6/Q7 and ADR-016 are updated. The old valley `CreateValley()` stays as a validator fixture. Next slice: boss anchors (ADR-015) or client presents (ADR-014), or a performance baseline (next ramp can start at 10,000 instead of 1,000, since 10,000–11,000 passed cleanly); do not change `DrawUniformSpawn`, `HotspotPath`, or the layered geometry without a new decision. This scoring swap was superseded the same day by the experimental open-pads map below; the layered geometry remains fixture coverage.
+
+## Open-pads experimental map (ADR-017, 2026-12-18, current scoring)
+
+`TerrainMap.CreateOpenPads()` replaces scoring `terrain.txt` to test whether the tiny 4%-basin layered map was the bottleneck. Top-leaderboard style: open walkable world plus tiny layer-masked hotspot pads.
+
+| Item | Value |
+|---|---|
+| Grid | 400×400 cells of 25 units (160,000 cells) |
+| Headers | `free 3` (layers 0 and 1 free) / `hotspot 2` (layer 1 only hotspot-legal) |
+| Default mask | `1` (layer 0 only) on 159,550 cells; 160,000 layer-0 cells; 0 blocked; no crag rim |
+| Pads | Nine 7x7 cells of mask `3` (layers 0 and 1), centers at cell columns/rows 80, 200, 320 (cols/rows 77..83, 197..203, 317..323); world centers 2000, 5000, 8000 on both axes; 3000-unit spacing; 441 cells |
+| Hotspot cells | 441 — the pads are the only layer-1 cells and the only hotspot-legal cells |
+| Locked-layer demo | 3x3 cells of mask `9` (layers 0 and 3) at columns 198..200, rows 140..142 (9 cells); open layer-0 floor outside every pad; layer 3 is not in `free 3`, so probing layer 3 gets `REJECT 17` |
+| Biome | Same valley stamps as the fixtures (snow/pine/cobble/ice), client tint only |
+| Spawn reject | Active over open floor: precomputed legal-spawn mask rejects within 525 units of any pad cell = 140,875 legal cells |
+| Validator | `TerrainValidator.Validate` empty; allowed and free graphs connected |
+| Placement at load | `HotspotPath` redraw accepts pad cells; 3,000-unit jumps match the 3,000-unit pad spacing |
+
+`ChristmasGame/terrain-candidate.txt` is byte-identical to scoring `terrain.txt`; `tools/GenTerrain` emits from `CreateOpenPads()` and previews mask `3` as pads and mask `9` as the locked-layer patch with mask `1` biome tint. `TerrainValleyTests` checks the committed file/candidate/biome, validator empty, headers `3`/`2`, 160,000 layer-0 cells, 441 hotspot cells, 9 mask-9 cells, and 140,875 legal spawn cells; `TerrainLayeredValleyTests` and layered `TerrainSpawnRejectTests` remain green fixture coverage. Ramp gate 2026-12-18: **18 000** local baseline from a 14 000 start (all steps 14 000–18 000 PASS, 19 000 FAIL, half 18 500 FAIL; 10 000 start reached 15 000 cap with all steps PASS); tie-break 49 808 B/player/s, odds PASS, visibility 100% on every passing step. The map is kept; the layered valley remains a fixture. No standalone `tide-bot --mode check` or telemetry-on cliff has been recorded yet.
 
 ## Presents as hotspots (ADR-014, 2026-12-18 review)
 
@@ -156,15 +179,72 @@ Caveats:
 ## What needs to change, ordered
 
 1. **Decisions first (paper):** recorded 2026-12-18 in `Plan.md` ADR-014/015/016 and mirrored in `ChristmasGame/docs/terrain-plan.md`, `ChristmasGame/content.md`, `docs/game-layer-constraints.md`, `docs/world-tick-flow.md`, `docs/client.md`, `ChristmasGame/Plan.md`, `ChristmasGame/GameIdeas.md`, `docs/phase-2.md`, and `AGENTS.md`. Update `Plan.md` in the same change whenever a decision moves.
-2. **Terrain generator (ADR-016, Phase 1 landed):** `CreateLayeredValley()` beside `CreateValley()` (free 7 / hotspot 4, town floor, buffer, hotspot field, locked crag/trailhead), validator clean, and `TerrainLayeredValleyTests` covering F-SpawnFloor. Still pending in a later slice: regenerate `ChristmasGame` candidate/biome/preview artifacts and wire preview colors for the layered masks.
-3. **Spawn reject (ADR-016, landed):** the precomputed legal-spawn mask/reject is in `DrawUniformSpawn` with an empty-mask layer-0 fallback; next is candidate/biome/preview artifacts, then chase sample and ramp.
+2. **Terrain generator (ADR-016 fixture, ADR-017 scoring):** `CreateLayeredValley()` beside `CreateValley()` remains fixture coverage (`free 7` / `hotspot 4`, town floor, buffer, hotspot field, locked crag/trailhead; `TerrainLayeredValleyTests`); `CreateOpenPads()` is the current scoring generator (`free 3` / `hotspot 2`, 160,000 layer-0 cells, nine 7x7 pads = 441 hotspot cells, 9-cell mask-9 patch, validator clean). `tools/GenTerrain` emits the open-pads candidate/biome/preview (preview colors mask `3` pads and mask `9` locked patch, mask `1` biome tint).
+3. **Spawn reject (ADR-016, landed and active):** the precomputed legal-spawn mask/reject is in `DrawUniformSpawn` with an empty-mask layer-0 fallback; scoring `terrain.txt` is the open-pads map, so the 525-unit reject is active over open floor (140,875 legal cells; layered fixture has 1,468).
 4. **Boss anchors (ADR-015):** roster constants + `World`/packer anchor switch + client anchor drawing + tests (F-BossAnchor, update F-Cast); keep the 11-byte frame if using the shared table.
 5. **Client presents (ADR-014):** local deterministic present field, contact/count, USE input gating and flourish; docs/client updates. No server wire change.
-6. **Then measure:** `tide-bot --mode check`, chase sample, then a local ramp before changing scoring `terrain.txt`; revert anything that drops the locked score.
+6. **Measure (2026-12-18 done for open-pads):** the open-pads map is scoring and kept: published-binary ramps from 10 000 (to 15 000 cap, all PASS) and from 14 000 (**18 000** PASS, 19 000 FAIL, half 18 500 FAIL), tie-break 49 808 B/player/s, odds PASS, every passing step visibility 100%. Optional follow-ups: a standalone `tide-bot --mode check` and a telemetry-on cliff around the 18–19k fail (see `PerformancePlan.md`). Story-lane next: boss anchors (ADR-015) then client presents (ADR-014).
 
 ## Out of scope here
 
-- Swapping scoring `terrain.txt` or updating Q6/Q7 before the chase sample and ramp gate.
+- Changing the layered/open-pads generator geometry or `DrawUniformSpawn` behavior without a new decision.
 - NPC townsfolk, shops, chat, or extra bosses.
 - Changing visibility cell size or movement speed.
 - Treating Docker Desktop chase % as the official hold.
+
+## Story-lane next prompt (ADR-015 boss anchors, ADR-014 client presents)
+
+The map work is parked at the kept ADR-017 open-pads score (18 000 local baseline). To continue the story elements, use this prompt in a fresh session:
+
+```text
+Read first:
+1. submissions/fantasy-mmo-pilotMike/AGENTS.md
+2. submissions/fantasy-mmo-pilotMike/Plan.md — ADR-014, ADR-015, ADR-016, ADR-017, §7 pipeline, §12 fixtures
+3. submissions/fantasy-mmo-pilotMike/ChristmasGame/content.md and ChristmasGame/Plan.md
+4. submissions/fantasy-mmo-pilotMike/docs/client.md and docs/terrain-world-plan.md
+5. submissions/fantasy-mmo-pilotMike/ChristmasGame/docs/terrain-plan.md and terrain-picture.md
+
+State:
+- Scoring terrain.txt is the ADR-017 open-pads map (CreateOpenPads(), free 3 /
+  hotspot 2): layer 0 on every cell, nine 7x7 layer-1 hotspot pads at world
+  2000/5000/8000, 3x3 mask-9 locked-layer patch for REJECT 17, 525-unit spawn
+  reject active over open floor. Local published-binary baseline is 18 000
+  (14k start; 19 000 fails). Do not change terrain, spawn, or the wire.
+- ADR-014 presents and ADR-015 boss anchors are accepted paper decisions;
+  current code still draws/positions the boss at the hotspot and has no present
+  shower. Implement them in the order below, updating Plan.md/status/docs in the
+  same change.
+
+Slice 1 — ADR-015 boss anchors (server + client):
+- Add the static period-anchor table beside BossRoster (Goblin King (5000,5000),
+  Arakokra (5000,5900), Medusa (5400,4600), Tannenbaum/Santa/Krampus (4600,5400));
+  Krampus (phase 1 of period 4) shares the period-4 anchor. Export the table to
+  web/protocol.js through tools/GenProtocolJs. Keep the 11-byte 0xA0 payload
+  x/y-free.
+- Switch CAST range/hit target, TICK_END bit 0 Engaged, 0xA0 recipients, and the
+  engaged telemetry split from Hotspot.X/Y to the period anchor. Add F-BossAnchor
+  and update F-Cast/boss-frame tests. Keep bots chasing the core hotspot.
+- Client: draw boss silhouette/HP band/cast bar/telegraph and the period floor at
+  the anchor; the hotspot ring becomes the present visual (or stays a ring until
+  ADR-014). Update docs/client.md and terrain-plan ring-skin notes.
+
+Slice 2 — ADR-014 client presents (web only, no server/wire/opcode change):
+- Deterministic present field inside the hotspot ring seeded from
+  (hotspot.x, hotspot.y, period jump tick); contact against local TICK_END
+  position updates a tab-local count and a catch/lid flourish.
+- Client sends core USE only while local count > 0 and decrements it; at 0 it
+  shows "no presents" and sends nothing. Server USE stays the unchanged frozen
+  UseTable roll; never add a server present count or zero-present reject.
+- Keep RESULT toast gift names and USE box flourish; add local present HUD.
+  Update docs/client.md, ChristmasGame/content.md/GameIdeas.md notes.
+
+Verify after each slice:
+- export PATH="$HOME/.dotnet:$PATH"; cd submissions/fantasy-mmo-pilotMike;
+  dotnet test FantasyPilotMikeTests/FantasyPilotMikeTests.csproj
+- Publish with ./build.sh (ReadyToRun) and run one telemetry-off 8-core quick
+  check (~200 bots, 120 s) and, if the anchor/observer set changed, a local ramp
+  at the last baseline (18 000 on open-pads). Revert any slice that breaks
+  conformance or regresses the baseline.
+- Regenerate web/protocol.js with dotnet run --project tools/GenProtocolJs when
+  constants move, and commit the output.
+```
