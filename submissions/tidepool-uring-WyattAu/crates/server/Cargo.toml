@@ -1,0 +1,21 @@
+[package]
+name = "tide-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mimalloc = { version = "0.1", default-features = false }
+io-uring = "0.7"
+uring-kit = "0.2.6"
+lru-policy = "0.1"
+percentile-kit = "0.1"
+conformance-kit = "0.1"
+pprof = { version = "0.14", optional = true, features = ["flamegraph"] }
+tide = { path = "../common" }
+mio = { version = "1", features = ["os-poll", "net"] }
+rayon = "1"
+libc = "0.2"
+
+[features]
+mimalloc = []
+prof = ["dep:pprof"]
