@@ -44,6 +44,50 @@ const BOSS_FILL = ['#6b4f2a', '#4a5560', '#1f6b4a', '#0d5c2e', '#8e1b1b', '#2a24
 const BOSS_CAST_ACCENT = ['#c9a227', '#8a8f86', '#7dffb3', '#f0c84b', '#e24b4b', '#3a3a3a'];
 const BOSS_HAS_TROPHY = [true, true, true, true, true, false];
 
+// Client-side wizard trophy beat (docs/client.md, 2026-12-20). No server entity/wire.
+const WIZARD_K = 0.24;
+const WIZARD_FIG_W = 34;
+const WIZARD_TEXT_START_MS = 500;
+const WIZARD_EXIT_MS = 500;
+const WIZARD_MIN_TEXT_MS = 3500;
+const WIZARD_MAX_TEXT_MS = 4200;
+const WIZARD_ROBE = '#5b3a9a';
+const WIZARD_HAT = '#3d2570';
+const WIZARD_TRIM = '#d9c8f0';
+const WIZARD_BEARD = '#f4f4f4';
+const WIZARD_SKIN = '#e8d7c0';
+const WIZARD_STAFF = '#7a5a3a';
+const WIZARD_ORB_GOLD = '#c9a227';
+const WIZARD_ORB_PURPLE = '#b48cff';
+const WIZARD_SMOKE_COLORS = ['#8e5bd6', '#ba84ff', '#5834a0'];
+const WIZARD_LINE_POOLS = [
+  [
+    "The Goblin King's bell-crown, for strength!",
+    "A bell-crown from the Goblin King!",
+    "That's one piece closer to the summoning!",
+  ],
+  [
+    "A wing-cloak from the Arakokra, for strength!",
+    "The Arakokra's wing-cloak, for the summoning!",
+    "One wing-cloak, and the summoning draws near!",
+  ],
+  [
+    "Medusa's snake-hat, for the summoning!",
+    "A snake-hat from Medusa, for strength!",
+    "That's another piece for the summoning!",
+  ],
+  [
+    "The Tannenbaum's star, for the summoning!",
+    "A star from the Tannenbaum, for strength!",
+    "Another piece for the summoning!",
+  ],
+];
+const WIZARD_SHARED_LINES = [
+  'Just one more piece and he can be summoned!',
+  'Another piece for the summoning!',
+  'His summoning draws near!',
+];
+
 const $ = (s) => document.querySelector(s);
 const canvas = $('#scene');
 const ctx = canvas.getContext('2d');
@@ -94,6 +138,8 @@ let dressMode = false;
 let dressOutcome = 1;
 /** @type {{ t0: number, fromId: number, toId: number, kind: 'trophy' | 'santaKrampus' } | null} */
 let periodFx = null;
+/** @type {{ t0: number, fromId: number, toId: number, line: string, textMs: number, textEnd: number, exitStart: number, totalMs: number, puffs: Array<{ angle: number, dist: number, size: number, delay: number, rise: number, color: string }> } | null} */
+let wizardFx = null;
 let prevBossKey = null;
 let prevTicksLeft = 0;
 /** @type {'idle' | 'telegraph' | 'recovery'} */
@@ -1054,13 +1100,435 @@ function drawHotspot() {
   ctx.fill();
 }
 
+// Client-side wizard trophy beat: purple smoke, a flat-path wizard, a seeded
+// readable speech bubble, and an extended linger on the four trophy periods.
+function wizardMulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function wizardSeed(fromId, toId, b) {
+  return (
+    Math.imul((fromId + 1) >>> 0, 73856093) ^
+    Math.imul((toId + 1) >>> 0, 19349663) ^
+    Math.imul(((b.period >>> 0) + 1), 83492791) ^
+    Math.imul(((b.phase >>> 0) + 1), 2654435761) ^
+    0x51a7c0de
+  ) >>> 0;
+}
+
+function pickWizardLine(fromId, toId, b) {
+  const bossPool = WIZARD_LINE_POOLS[fromId] || WIZARD_LINE_POOLS[0];
+  const pool = bossPool.concat(WIZARD_SHARED_LINES);
+  const rng = wizardMulberry32(wizardSeed(fromId, toId, b) ^ 0x9e3779b9);
+  return pool[Math.floor(rng() * pool.length) % pool.length];
+}
+
+function makeWizardPuffs(seed) {
+  const rng = wizardMulberry32(seed ^ 0x85ebca6b);
+  const puffs = [];
+  const n = 8 + Math.floor(rng() * 5);
+  for (let i = 0; i < n; i++) {
+    puffs.push({
+      angle: rng() * Math.PI * 2,
+      dist: 12 + rng() * 34,
+      size: 7 + rng() * 13,
+      delay: rng() * 0.28,
+      rise: 10 + rng() * 26,
+      color: WIZARD_SMOKE_COLORS[Math.floor(rng() * WIZARD_SMOKE_COLORS.length)],
+    });
+  }
+  return puffs;
+}
+
+function startWizardFx(t0, fromId, toId, b) {
+  if (!(fromId >= 0 && fromId <= 3)) {
+    wizardFx = null;
+    return;
+  }
+  const line = pickWizardLine(fromId, toId, b);
+  const textMs = Math.max(
+    WIZARD_MIN_TEXT_MS,
+    Math.min(WIZARD_MAX_TEXT_MS, 1500 + line.length * 45),
+  );
+  const textEnd = WIZARD_TEXT_START_MS + textMs;
+  const exitStart = textEnd - 100;
+  const totalMs = textEnd + WIZARD_EXIT_MS;
+  const seed = wizardSeed(fromId, toId, b);
+  wizardFx = {
+    t0,
+    fromId,
+    toId,
+    line,
+    textMs,
+    textEnd,
+    exitStart,
+    totalMs,
+    puffs: makeWizardPuffs(seed),
+  };
+}
+
+function wizardAnchor() {
+  if (!boss) return null;
+  if (typeof anchorForPeriod === 'function') {
+    const anchor = anchorForPeriod(boss.period);
+    if (anchor) return anchor;
+  }
+  return hotspot;
+}
+
+function wizardPose(now) {
+  if (!wizardFx || !boss) return null;
+  const fx = wizardFx;
+  const ms = now - fx.t0;
+  if (ms >= fx.totalMs) {
+    wizardFx = null;
+    return null;
+  }
+  const anchor = wizardAnchor();
+  if (!anchor) return null;
+  const feetX = sx(anchor.x);
+  const feetY = sy(anchor.y);
+  const side = feetX > CW * 0.62 ? -1 : 1;
+  const enter = Math.min(1, Math.max(0, ms / 450));
+  const enterEase = 1 - Math.pow(1 - enter, 3);
+  const exitDur = Math.max(1, fx.totalMs - fx.exitStart);
+  const exitQ = Math.min(1, Math.max(0, (ms - fx.exitStart) / exitDur));
+  const exitEase = exitQ * exitQ * (3 - 2 * exitQ);
+  const alpha = Math.max(0, Math.min(enterEase, 1 - exitEase));
+  const scale = Math.max(0.01, (0.65 + 0.35 * enterEase) * (1 - 0.35 * exitEase));
+  const rise = (1 - enterEase) * 14;
+  const bob = ms >= 450 && exitQ <= 0
+    ? Math.sin((now / BOSS_BOB_MS) * Math.PI * 2) * BOSS_BOB_PX
+    : 0;
+  const x = feetX + side * 56;
+  const y = feetY + rise + bob;
+  const wk = WIZARD_K * scale;
+  const toK = BOSS_K[Math.min(5, fx.toId >>> 0)];
+  const handX = feetX;
+  const handY = feetY - 0.55 * 100 * toK;
+  return { fx, ms, feetX, feetY, side, x, y, wk, alpha, exitQ, handX, handY };
+}
+
+function drawWizardSmoke(now, front) {
+  const pose = wizardPose(now);
+  if (!pose) return;
+  const { fx, ms } = pose;
+  let phase = 0;
+  const baseX = pose.x;
+  let baseY = pose.feetY - 8;
+  let smokeAlpha = pose.alpha;
+  if (!front) {
+    if (ms >= 450) return;
+    phase = ms / 450;
+    smokeAlpha = Math.max(pose.alpha, Math.min(1, ms / 150));
+  } else {
+    if (ms < fx.exitStart) return;
+    const exitDur = Math.max(1, fx.totalMs - fx.exitStart);
+    phase = Math.min(1, (ms - fx.exitStart) / exitDur);
+    baseY = pose.feetY - 12;
+  }
+  if (phase <= 0) return;
+  ctx.save();
+  for (let i = 0; i < fx.puffs.length; i++) {
+    const puff = fx.puffs[i];
+    const delay = puff.delay * (front ? 0.5 : 0.7);
+    const p = (phase - delay) / (1 - delay);
+    if (p <= 0 || p >= 1) continue;
+    const alpha = Math.sin(Math.PI * p) * (front ? 0.55 : 0.5) * smokeAlpha;
+    if (alpha <= 0.005) continue;
+    const drift = (front ? 1 : 0.65) * (5 + puff.dist * p);
+    const px = baseX + Math.cos(puff.angle) * drift;
+    const py = baseY - puff.rise * p - 5 * p + Math.sin(puff.angle) * 5 * p;
+    const radius = puff.size * (0.45 + 0.9 * p);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = puff.color;
+    ctx.beginPath();
+    ctx.arc(px, py, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function pathWizardRobe() {
+  ctx.moveTo(-13, -3);
+  ctx.lineTo(-9, -46);
+  ctx.lineTo(-7, -55);
+  ctx.lineTo(7, -55);
+  ctx.lineTo(9, -46);
+  ctx.lineTo(13, -3);
+  ctx.lineTo(8, 0);
+  ctx.lineTo(-8, 0);
+  ctx.closePath();
+}
+
+function pathWizardTrim() {
+  ctx.moveTo(-12.6, -8);
+  ctx.lineTo(12.6, -8);
+  ctx.lineTo(13, -3);
+  ctx.lineTo(8, 0);
+  ctx.lineTo(-8, 0);
+  ctx.lineTo(-13, -3);
+  ctx.closePath();
+}
+
+function pathWizardBeard() {
+  ctx.moveTo(-8, -58);
+  ctx.quadraticCurveTo(-10, -42, 0, -35);
+  ctx.quadraticCurveTo(10, -42, 8, -58);
+  ctx.closePath();
+}
+
+function pathWizardHat() {
+  ctx.moveTo(-15, -68);
+  ctx.lineTo(0, -100);
+  ctx.lineTo(15, -68);
+  ctx.closePath();
+  ctx.moveTo(-17, -68);
+  ctx.lineTo(17, -68);
+  ctx.lineTo(14, -64);
+  ctx.lineTo(-14, -64);
+  ctx.closePath();
+}
+
+function drawWizardFigure(now) {
+  const pose = wizardPose(now);
+  if (!pose) return;
+  const { fx, ms, x, y, wk, alpha, side } = pose;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.ellipse(x, y + 1, 0.7 * WIZARD_FIG_W * wk, 5 * (wk / WIZARD_K), 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.fill();
+  ctx.restore();
+
+  if (alpha > 0.01) {
+    const armP = Math.min(1, Math.max(0, (ms - 300) / 350));
+    const armEase = 1 - Math.pow(1 - armP, 3);
+    const shoulderX = x - side * 6 * wk;
+    const shoulderY = y - 44 * wk;
+    const restX = x - side * 10 * wk;
+    const restY = y - 26 * wk;
+    const armX = restX + (pose.handX - restX) * armEase;
+    const armY = restY + (pose.handY - restY) * armEase;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(shoulderX, shoulderY);
+    ctx.lineTo(armX, armY);
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(shoulderX, shoulderY);
+    ctx.lineTo(armX, armY);
+    ctx.strokeStyle = WIZARD_ROBE;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(armX, armY, 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = WIZARD_SKIN;
+    ctx.fill();
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.scale(wk, wk);
+    ctx.lineWidth = 2 / wk;
+    ctx.strokeStyle = '#1a1a1a';
+
+    // Staff behind the body, orb in gold and purple.
+    ctx.beginPath();
+    ctx.moveTo(side * 13, 0);
+    ctx.lineTo(side * 13, -82);
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = 4 / wk;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(side * 13, 0);
+    ctx.lineTo(side * 13, -82);
+    ctx.strokeStyle = WIZARD_STAFF;
+    ctx.lineWidth = 2.4 / wk;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(side * 13, -84, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = WIZARD_ORB_GOLD;
+    ctx.fill();
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = 2 / wk;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(side * 13, -84, 2.1, 0, Math.PI * 2);
+    ctx.fillStyle = WIZARD_ORB_PURPLE;
+    ctx.fill();
+
+    ctx.lineWidth = 2 / wk;
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.beginPath();
+    pathWizardRobe();
+    ctx.fillStyle = WIZARD_ROBE;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    pathWizardTrim();
+    ctx.fillStyle = WIZARD_TRIM;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -62, 8, 0, Math.PI * 2);
+    ctx.fillStyle = WIZARD_SKIN;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    pathWizardBeard();
+    ctx.fillStyle = WIZARD_BEARD;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    pathWizardHat();
+    ctx.fillStyle = WIZARD_HAT;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-11.5, -74);
+    ctx.lineTo(11.5, -74);
+    ctx.lineTo(13, -70);
+    ctx.lineTo(-13, -70);
+    ctx.closePath();
+    ctx.fillStyle = WIZARD_TRIM;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (ms >= 560 && ms <= 720) {
+    const q = (ms - 560) / 160;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.PI * q) * alpha);
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + 0.25;
+      const r0 = 3 + q * 8;
+      const r1 = r0 + 3 + (1 - q) * 5;
+      ctx.beginPath();
+      ctx.moveTo(pose.handX + Math.cos(ang) * r0, pose.handY + Math.sin(ang) * r0);
+      ctx.lineTo(pose.handX + Math.cos(ang) * r1, pose.handY + Math.sin(ang) * r1);
+      ctx.strokeStyle = i % 2 ? WIZARD_ORB_GOLD : WIZARD_ORB_PURPLE;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(pose.handX, pose.handY, 2 + 4 * q, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(186,132,255,0.55)';
+    ctx.fill();
+    ctx.restore();
+  }
+  return fx;
+}
+
+function wrapWizardLine(text, maxWidth) {
+  ctx.font = '11px "IBM Plex Sans", sans-serif';
+  const words = text.split(' ');
+  const lines = [];
+  let cur = '';
+  for (let i = 0; i < words.length; i++) {
+    const next = cur ? `${cur} ${words[i]}` : words[i];
+    if (cur && ctx.measureText(next).width > maxWidth) {
+      lines.push(cur);
+      cur = words[i];
+    } else {
+      cur = next;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function drawWizardBubble(now, pose) {
+  const fx = pose.fx;
+  if (pose.ms < WIZARD_TEXT_START_MS || pose.ms > fx.textEnd) return;
+  const fadeIn = Math.min(1, (pose.ms - WIZARD_TEXT_START_MS) / 150);
+  const fadeOut = Math.min(1, (fx.textEnd - pose.ms) / 200);
+  const alpha = Math.max(0, Math.min(fadeIn, fadeOut));
+  if (alpha <= 0.01) return;
+
+  const maxTextW = Math.max(60, Math.min(220, CW - 32));
+  const lines = wrapWizardLine(fx.line, maxTextW);
+  ctx.save();
+  ctx.font = '11px "IBM Plex Sans", sans-serif';
+  let maxW = 0;
+  for (let i = 0; i < lines.length; i++) {
+    maxW = Math.max(maxW, ctx.measureText(lines[i]).width);
+  }
+  const padX = 9;
+  const padY = 7;
+  const lineH = 14;
+  const bw = Math.max(48, Math.min(maxTextW + padX * 2, maxW + padX * 2));
+  const bh = lines.length * lineH + padY * 2;
+  const headTop = pose.y - 100 * pose.wk;
+  let bx = pose.x - bw / 2;
+  if (bx < 8) bx = 8;
+  if (bx + bw > CW - 8) bx = Math.max(8, CW - 8 - bw);
+  let by = headTop - bh - 10;
+  if (by < 8) by = 8;
+  const tailX = Math.max(bx + 12, Math.min(bx + bw - 12, pose.x));
+
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(30,20,50,0.88)';
+  ctx.strokeStyle = 'rgba(186,132,255,0.55)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(tailX - 5, by + bh);
+  ctx.lineTo(pose.x, headTop - 2);
+  ctx.lineTo(tailX + 5, by + bh);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.rect(bx, by, bw, bh);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#f4efff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], bx + bw / 2, by + padY + lineH * (i + 0.5));
+  }
+  ctx.restore();
+}
+
+function drawWizardFront(now) {
+  const pose = wizardPose(now);
+  if (!pose) return;
+  drawWizardSmoke(now, true);
+  drawWizardBubble(now, pose);
+}
+
 function noteBossFrame(b) {
   const key = `${b.period}:${b.phase}`;
   if (prevBossKey !== null && prevBossKey !== key) {
     const fromId = bossIdentityCast(prevBossKey);
     const toId = b.castId >>> 0;
     const kind = fromId === 4 && toId === 5 ? 'santaKrampus' : 'trophy';
-    periodFx = { t0: performance.now(), fromId, toId, kind };
+    const t0 = performance.now();
+    periodFx = { t0, fromId, toId, kind };
+    if (kind === 'trophy' && fromId >= 0 && fromId <= 3) {
+      startWizardFx(t0, fromId, toId, b);
+    } else {
+      wizardFx = null;
+    }
   }
   prevBossKey = key;
   // Infer cast UI: idle ticks are 40; telegraph/recovery share ≤20.
@@ -1783,8 +2251,10 @@ function frame(t) {
   paintSnow(snowFar, 1.05, 1.2, 'rgba(255,255,255,0.82)');
   drawHotspot();
   // D1–D2: silhouette, then telegraph under dots, then actors, then locked bars.
+  drawWizardSmoke(t, false);
   drawBossFigure(t);
   drawBossTelegraph(t);
+  drawWizardFigure(t);
 
   const list = [];
   for (const e of ents.values()) {
@@ -1804,6 +2274,7 @@ function frame(t) {
 
   stepSnow(snowNear, dt, t, 46, 20);
   paintSnow(snowNear, 1.65, 2.3, 'rgba(255,255,255,0.94)');
+  drawWizardFront(t);
   // Dress fixture: re-pop only after a flourish has played, so first paint shows the boss.
   if (dressMode && useFx && performance.now() - useFx.t0 > USE_FX_MS + 2000) {
     startUseFx('result', 1);
@@ -1870,6 +2341,7 @@ function dressFixtureAt(hx, hy, px, py) {
   me.flags = P.FLAG_ENGAGED;
   boss = { period: 0, phase: 0, castId: 0, aim: 8192, ticksLeft: 12, hpBand: 200 };
   prevBossKey = null;
+  wizardFx = null;
   castUi = 'idle';
   prevTicksLeft = 0;
   noteBossFrame(boss);
@@ -1907,6 +2379,7 @@ window.__fpm = {
   get balance() { return balance; },
   get useFx() { return useFx; },
   get periodFx() { return periodFx; },
+  get wizardFx() { return wizardFx; },
   get castUi() { return castUi; },
   get dir() { return dir; },
   sendUse,
