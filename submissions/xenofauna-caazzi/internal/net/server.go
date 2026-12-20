@@ -145,6 +145,10 @@ type Server struct {
 	// the serial WriteToUDP fallback for A/B comparison and debugging.
 	batchSend bool
 
+	// gsoSend enables UDP GSO coalescing on batched sockets when the platform
+	// supports it. XF_SEND_GSO=0 keeps the plain sendmmsg path for A/B.
+	gsoSend bool
+
 	// pool recycles DATA datagrams between the send fan-out and the socket
 	// writer. Buffers are capped at DgramMax and owned by the writer until it
 	// returns them. poolHook, when set by tests, observes every buffer return
@@ -178,6 +182,12 @@ type socket struct {
 	msgs  []ipv4.Message
 	bufs  [][1][]byte
 	batch []outbound
+
+	// Writer-owned GSO state. gso is cleared if the kernel rejects
+	// UDP_SEGMENT, after which the plain sendmmsg path takes over.
+	gso     bool
+	gsoPlan []gsoGroup
+	gsoBuf  []byte
 
 	// Reader-owned scratch reused by every batch. Only readLoop touches it.
 	rmsgs      []ipv4.Message // ipv4.ReadBatch fallback scratch
@@ -255,6 +265,7 @@ func New(cfg Config) (*Server, error) {
 		sessions:  make(map[uint32]*session),
 		byAddr:    make(map[string]*session),
 		batchSend: os.Getenv("XF_SEND_BATCH") != "0",
+		gsoSend:   gsoSupported() && os.Getenv("XF_SEND_GSO") != "0",
 	}
 	s.schedObs = s.obs.Observer()
 	if _, err := rand.Read(s.key[:]); err != nil {
@@ -289,6 +300,11 @@ func New(cfg Config) (*Server, error) {
 			sock.pc = ipv4.NewPacketConn(conn)
 			sock.msgs = make([]ipv4.Message, sendBatchMax)
 			sock.bufs = make([][1][]byte, sendBatchMax)
+			if s.gsoSend && gsoSupported() {
+				sock.gso = true
+				sock.gsoPlan = make([]gsoGroup, 0, sendBatchMax)
+				sock.gsoBuf = make([]byte, 0, sendBatchMax*gsoSegmentSize)
+			}
 			sock.rawConn = setupRawRead(conn, sock)
 			if sock.rawConn == nil {
 				sock.rmsgs = make([]ipv4.Message, readBatchMax)
@@ -551,6 +567,9 @@ func (s *Server) writeBatchWith(sock *socket, pkts []outbound, send func([]ipv4.
 // returns the final send completion timestamp, or the zero time when timing is
 // disabled so no telemetry clock reads happen.
 func (s *Server) writeBatchCore(sock *socket, pkts []outbound, send func([]ipv4.Message, int) (int, error), writeObs *obs.Observer, rec *obs.Recorder, start time.Time) time.Time {
+	if sock.gso {
+		return s.writeBatchCoreGSO(sock, pkts, send, writeObs, rec, start)
+	}
 	off := 0
 	var datagrams, bytes, writeErrors, wouldBlocks uint64
 	var lastEnd time.Time
