@@ -34,6 +34,19 @@ The item is the core `USE` roll. The balance is still the sum of USE rewards onl
 
 Next step: name the USE result in the client. Do not add a new reward into the balance.
 
+## Wizard lines (client-side only, 2026-12-20)
+
+On the four trophy period-change beats (Goblin King, Arakokra, Medusa, The Tannenbaum) the client draws a wizard figure beside the boss in purple smoke, takes the outgoing trophy, and speaks one line in a readable speech bubble. The line is chosen deterministically from the period transition so nearby tabs show the same text; it is a client drawing only, not a second NPC, inventory, or server entity.
+
+| Outgoing boss | Trophy label | Line pool |
+|---|---|---|
+| Goblin King | bell-crown | "The Goblin King's bell-crown, for strength!", "A bell-crown from the Goblin King!", "That's one piece closer to the summoning!" |
+| Arakokra | wing-cloak | "A wing-cloak from the Arakokra, for strength!", "The Arakokra's wing-cloak, for the summoning!", "One wing-cloak, and the summoning draws near!" |
+| Medusa | snake-hat | "Medusa's snake-hat, for the summoning!", "A snake-hat from Medusa, for strength!", "That's another piece for the summoning!" |
+| The Tannenbaum | Tannenbaum star | "The Tannenbaum's star, for the summoning!", "A star from the Tannenbaum, for strength!", "Another piece for the summoning!" |
+
+Shared summon lines (available on any of the four beats): "Just one more piece and he can be summoned!", "Another piece for the summoning!", "His summoning draws near!"
+
 ## Not instantiated
 
 Camps, townsfolk, extra bosses, and demo cheats stay in [GameIdeas.md](GameIdeas.md). They are not rows in the table above and they are not server entities in this phase. Boss anchors are static positions, not extra entities. Present showers are a client drawing of the core hotspot, not spawned present entities. The old per-period `hotspot`-mask idea is rejected: one `hotspot` mask stays, and the boss uses the anchor table instead of the hotspot.

@@ -81,7 +81,7 @@ Cosmetic substitutes (allowed with the silhouette pass):
 | Krampus as a jagged pelt with a tongue, and three wedge stripes | Reject | Nowhere | Replaces the annulus with lashes | Horns and the heavier trapezoid stay. Annulus inner 100, outer 125. A tongue path alone is not this proposal; see the path-list review |
 | Optional `a0`, `a1`, `len` on the boss message | Reject | Nowhere | Wire fields before the opcode ADR. The roster already fixes the shape | The table above is the shape |
 | Telegraph fill under the dots, alpha following the cast bar, a short white flash on resolve | Accept | This file | A length that grows with that alpha | Fill under the dots. Alpha follows the bar. Lengths stay |
-| A wizard glyph that rises from a seam and takes a part | Reshape | This file | A second live entity / NPC (fails ChristmasGame Plan) | Story stands: the wizard grabs the piece. Drawing: paths separate, one path shrinks to the trophy; a brief glyph may mark the hand-off. No spawned wizard, hat module, cloak, or staff NPC |
+| A wizard glyph that rises from a seam and takes a part | Accept as a client-side drawing | This file | A second live entity / NPC (fails ChristmasGame Plan) | Story stands: a flat-path wizard figure drawn only on the client appears in purple smoke on each trophy beat, grabs the piece, speaks one readable line in a bubble, and vanishes. No spawned server wizard, no second NPC entity, no hat module, cloak, or staff NPC |
 | That beat driven by a death message and spent HP | Reject now; defer | Nowhere as Phase 2 law | Death opcode, HP 0 despawn, or kill-gated period advance before freeze | Period-change beat stands in for “die” through 2026-12-26. A real HP death system is post-deadline paper (see review below) |
 | USE branching on a positive gain, a curse flag, or a missing payload | Reshape | This file | Coal is reward 1, so "positive" draws it as a gift. A curse flag is a new field | Branch on `RESULT` outcome. A missing frame draws nothing |
 | Snow, as two screen-space layers and a white cap | Accept, later | This file | Drawing it before the boss frame | Later. Not in `web/` |
@@ -99,7 +99,25 @@ A telegraph is the shape in the table, drawn under the dots. Its fill alpha rise
 
 The HP band is a strip with no number. The frame may carry a spent `hpBand` (ADR-013); this phase still does **not** treat HP 0 as death or a period advance.
 
-On a period change, the current paths separate for one second and one of them shrinks to the trophy label: the bell (bell-crown), one wing (wing-cloak), the hair (snake-hat), or the star (The Tannenbaum). That hand-off is the wizard “grab” on the canvas: a brief glyph may sit at the hand point; there is still no second live figure. Santa to Krampus is the path swap on the same anchor, with no label. The beat waits on the boss frame’s period index. It is not a death opcode.
+On a period change, the current paths separate for one second and one of them shrinks to the trophy label: the bell (bell-crown), one wing (wing-cloak), the hair (snake-hat), or the star (The Tannenbaum). That hand-off is the wizard “grab” on the canvas: a client-drawn wizard figure appears in purple smoke beside the boss, reaches the trophy hand point, speaks one readable line in a speech bubble, and then vanishes in purple smoke after the bubble has had time to be read. The wizard is a drawing only — no server entity, no wire bytes, and no second live figure in world state. Santa to Krampus is the path swap on the same anchor, with no label and no wizard. The beat waits on the boss frame’s period index. It is not a death opcode.
+
+### Wizard trophy drawing (client-side only, 2026-12-20)
+
+Trigger: only when the outgoing boss has a piece — Goblin King, Arakokra, Medusa, or The Tannenbaum. No wizard on Santa → Krampus, no wizard when Krampus leaves (no outgoing piece), and no trigger on initial join. It rides the existing `noteBossFrame` / `periodFx` transition; there is no new opcode, server entity, inventory, or balance.
+
+Placement and shape: beside the boss at the same period anchor as the boss figure, in screen space. Flat canvas paths and colors only, matching the boss style: 100-tall local box, feet at `(0, 0)`, `k ≈ 0.24`, 2 px `#1a1a1a` stroke, ground ellipse `~0.7·width × 5 px` `rgba(0,0,0,0.18)`. Robe `#5b3a9a`, darker pointed hat `#3d2570`, pale trim `#d9c8f0`, white beard `#f4f4f4`, skin `#e8d7c0`, staff `#7a5a3a` with a gold/purple orb `#c9a227` / `#b48cff`. One arm reaches toward the trophy hand point during the grab.
+
+| ms from period change | Draw |
+|---|---|
+| 0–450 | 8–12 purple smoke puffs (`#8e5bd6`, `#ba84ff`, darker `#5834a0`) rise and expand beside the anchor; wizard fades/rises in behind them (`alpha 0 → 1`, `scale 0.65 → 1`) |
+| 300–650 | Wizard extends its arm to the trophy hand point (`(0, -0.55·H_new)` of the incoming boss); a small purple/gold grab burst marks the hand-off around 600–650 |
+| 500–text end | Speech bubble shows one line from the pools in `ChristmasGame/content.md`; minimum read time 3.5 s, length-aware (up to about 4.2 s for longer lines). The transition is seeded from the period change so nearby tabs show the same line |
+| 620–1000 | Incoming boss grow and HP wipe are unchanged; the wizard remains beside the incoming boss with a ±3 px bob on the ~0.8 s clock |
+| text end − 100 to text end + 500 | Purple smoke puff-out in front of the wizard; wizard fades/shrinks away. No cast or HUD suppression extends past the original 1000 ms beat |
+
+Speech bubble: dark purple panel `rgba(30,20,50,0.88)`, border `rgba(186,132,255,0.55)`, text `#f4efff` 11 px `IBM Plex Sans`, 1–2 wrapped lines (max width ~220 px), small tail to the wizard, centered above the wizard and clamped to the viewport. Draw it after near snow so it stays readable.
+
+The wizard intentionally outlasts the 1000 ms boss beat so its line can be read; the bubble text duration is `max(3500, min(4200, 1500 + 45 × length))` ms. No server behavior or wire frame changes for this beat.
 
 The USE toast shows the **gift name and the balance** (no tier word). The USE flourish is three rects (body, lid, ribbon) at the attacker's own dot, on that client only, for about 350ms. Branch on the frame already sent:
 
@@ -123,7 +141,7 @@ Fiction under review: the wizard collects pieces from fallen bosses to summon Sa
 | Gate Santa until ≥3 pieces on the wire | Reject now; defer | GameIdeas Deferred | New opcode/bits, inventory, or world counter; breaks clock period 4 | Santa stays roster period 4. Pieces are client trophy labels only this phase |
 | Piece = new reliable / world opcode or `flags` bits | Reject | Nowhere | ADR-013 `0xA3–0xAF` and bits 1–7 reserved | No new bytes. Trophy paths already name the four pieces |
 | Pickup / killing blow / USE on a corpse | Reject | Nowhere | Corpse noun, second USE protocol, or inventory | “Grab” = period-change trophy hand-off (wizard story on the canvas) |
-| Wizard is a second NPC who collects trophies | Reject entity; Accept story | This file + GameIdeas | Fails ChristmasGame Plan entity row | Brief glyph optional; trophy shrink is the piece |
+| Wizard is a second NPC who collects trophies | Reject entity; Accept story | This file + GameIdeas | Fails ChristmasGame Plan entity row | Client-drawn wizard trophy beat (2026-12-20); no second entity, trophy shrink is the piece |
 | Santa → Krampus on defeat | Reject now; defer | GameIdeas Deferred | Replaces ADR-012 mid-window phase (`tick % 1200 >= 600`) | Clock phase flip stays. Later: defeat of Santa enters Krampus |
 | Cosmetic trophies + clock Santa through freeze | Accept | This file | — | Period-change beat already ships (dressing D3). No server gate |
 

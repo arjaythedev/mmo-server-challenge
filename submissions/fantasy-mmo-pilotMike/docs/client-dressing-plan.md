@@ -69,7 +69,7 @@ Gate met in `docs/phase-2.md` (frame on the unreliable tail; 3500 still passes).
 |---|---|---|
 | D1 | Ground ellipse + `scale(k)` paths from KagiPathLists | Shipped in `web/app.js`, no `bosses.js` |
 | D2 | Telegraph under dots; cast bar + HP strip | Shipped. Canvas 40×4 / 40×3 |
-| D3 | Period-change 1000 ms beat | Shipped. Trophy hand-off; Santa→Krampus swap. `B` cycles on `?dress=1` |
+| D3 | Period-change 1000 ms beat | Shipped. Trophy hand-off; Santa→Krampus swap; client-drawn wizard trophy beat (purple smoke, seeded readable line bubble, extended linger) on the four trophy transitions. `B` cycles on `?dress=1` |
 | D4 | Tongue on Krampus | Shipped. Silhouette only |
 | D5 | Snow cap on boss | Shipped with D1–D4 (B6) |
 

@@ -15,15 +15,16 @@ code within the Actor pattern.
 - **Boss locations (ADR-015):** the boss is anchored by period at `(5000,5000)` Goblin King, `(5000,5900)` Arakokra, `(5400,4600)` Medusa over the frozen mere, and `(4600,5400)` Tannenbaum / Santa / Krampus at the square/market. The hotspot remains the present shower. Current code stays hotspot-positioned until the slice lands.
 - **Layered valley (ADR-016):** a town spawn floor on layer 0, layer-1 buffer, layer-2 hotspot/present field >525 units away, and locked layer-3 crag with a layer-1 trailhead. This gives new players a spawn away from the hotspot. Landed as a fixture; the 525-unit legal-spawn reject remains active.
 - **Open-pads scoring map (ADR-017):** scoring `terrain.txt` is now an open walkable world (`free 3` / `hotspot 2`, layer 0 on every cell, 0 blocked), with nine 7x7 layer-1 hotspot/present pads at world 2000/5000/8000 (3,000u spacing), a 3x3 mask-9 locked-layer patch for `REJECT 17`, and the 525-unit spawn reject active over the open floor. Local published-binary ramps scored 15,000 (10k start, cap) and 18,000 (14k start; 19,000 FAIL). The layered valley remains a fixture.
+- **Wizard piece grab (client-side, 2026-12-20):** on the four trophy period-change beats (Goblin King, Arakokra, Medusa, Tannenbaum), the client draws a flat-path wizard beside the boss in purple smoke, takes the outgoing trophy, speaks one seeded line in a readable bubble, and vanishes. No server NPC, no wire change, no inventory or balance change.
 
-The Deferred fiction below (HP death, wizard pieces, Santa unlock, Krampus on defeat) stays deferred until after 2026-12-26.
+The Deferred fiction below (HP death, piece-gated Santa, Krampus on defeat) stays deferred until after 2026-12-26. The wizard grab itself is now the client-side drawing above.
 
 ## Deferred fiction (after 2026-12-26)
 
 Accepted as the desired fun arc; **not** implemented before feature freeze. Clock periods and mid-window Krampus stay law until a new ADR.
 
 1. **HP death.** Bosses fall when HP reaches 0 (not only when the 1,200-tick clock rolls). Clock-only “death” is too short and thin for a demo; a real HP system is the later feature.
-2. **Wizard pieces.** On a fall, the wizard grabs a piece (bell / wing / hair / star). Story stands now; the canvas may show a brief glyph on the period-change beat. No second entity.
+2. **Wizard pieces (client beat now; gating deferred).** On a fall, the wizard grabs a piece (bell-crown / wing-cloak / snake-hat / Tannenbaum star). The client-side wizard drawing, purple smoke, seeded speech line, and extended readable bubble now ship on the four trophy period-change beats. Still deferred: gating Santa or an inventory on the pieces; no second entity.
 3. **Santa unlock.** Santa appears only after at least **3 distinct** pieces have been taken. Until then Phase 2 still shows Santa as roster period 4 on the clock.
 4. **Krampus on defeat.** Santa turns into Krampus when Santa is defeated, not only when `tick % 1200 >= 600`. The clock phase flip remains current law.
 
