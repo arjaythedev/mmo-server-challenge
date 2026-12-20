@@ -398,3 +398,293 @@ Do NOT in this session:
 - Do not run two ramps at once. Do not change game rules or spawn.
 - Do not commit tmp/perf logs.
 ```
+
+## 2026-12-20 results — open-pads cliff, top-PR study, steady-state near tick
+
+Ran the diagnostic cliffs above on the published ReadyToRun binary (fresh `./build.sh`,
+8-core pin: server `taskset -c 0-7`, bot `taskset -c 8-15 --threads 8`, seed 42,
+`terrain.txt` open-pads, `Features__LogTickTelemetry=true`, Production). Logs are
+gitignored in `tmp/perf/cliff-*`. Telemetry-on is debug only; none of these numbers
+replace the telemetry-off **18 000** lock.
+
+### Cliff runs
+
+| Run | Shape | Result |
+|---|---|---|
+| `cliff-openpads` | start 16 000, max 19 000 | 16k–19k all PASS. 19k: jitter 9/22/50 ms, input p95 94 ms, vis 100%, tie-break 41 367 B/player/s |
+| `cliff20-openpads` | start 18 000, max 22 000 | 18k PASS; 19k FAIL (532/600 ms); half 18.5k PASS. **Contaminated:** an unrelated `dotnet test` (testhost on CPU 1, inside the server's 0–7 mask) started at the exact tick the stall began and exited during the half step; the server recovered once it went away. Not used for the diagnosis. |
+| `cliff-clean` | start 16 000, max 22 000, quiet host | 16k, 17k, 18k, **19k PASS**; **20k FAIL** (jitter p50/p95/p99 261/468/602 ms, input p95 121 ms, vis 100%); half **19.5k FAIL** (2 001 capped, input p95/p99 207/239 ms, missed ticks 29.47%, chasers 0%). Score 19 000, tie-break 50 789 B/player/s, odds PASS. |
+
+19 000 is borderline on this laptop: it passed two clean telemetry-on cliffs and failed
+once under outside CPU load. 20 000 fails on a quiet host.
+
+### `cliff-clean` per-step medians (`ticklog.py`; steady windows after the join/hotspot pulse)
+
+| Players | tick p50/p95/p99 | late p99 | drain p99 | interest p99 | pack p99 | near CPU p50 (cell/held) | far CPU p50 | mailbox p99 | send p99 | pairs | state | state_max | bytes_max / p99 | dgram_max | dgram_rel/s | alloc B/s | gc |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 000 | 13/21/24 | 0 | 11 | 6 | 4 | 8 (3/2) | 7 | 15 | 15 | 5.2e5 | 1.85e5 | 349 | 5.2K / 4.1K | 5 | 1.14e5 | 3.5e6 | 0 |
+| 17 000 | 21/30/37 | 2 | 11 | 18 | 7 | 29 (10/14) | 34 | 15 | 18 | 6.68e6 | 2.31e6 | 1 610 | 23.4K / 32.8K | 17 | 1.47e5 | 6.4e6 | 0 |
+| 18 000 | 25/33/47 | 2 | 13 | 23 | 8 | 39 (13/21) | 50 | 17 | 20 | 1.00e7 | 3.46e6 | 1 900 | 27.4K / 32.8K | 21 | 1.15e5 | 0.8e6 | 0 |
+| 19 000 (rows 228–239) | 27/34/44 | 5 | 13 | 21 | 8 | 43 (14/23) | 55 | 16 | 19 | 1.13e7 | 3.88e6 | 1 990 | 28.6K / 32.8K | 22 | 1.16e5 | 0.7e6 | 0 |
+| 19 000 (run 1, `cliff-openpads`) | 27/36/51 | 18 | 13 | 27 | 7 | 38 (15/23) | 56 | 17 | 20 | 1.14e7 | 3.96e6 | 1 980 | 28.7K / 32.8K | 22 | 1.29e5 | 0.9e6 | 0 |
+| 20 000 fail — pulse rows 240–245 | 28→46 / 70 / 81 | 216→1 341 | 26 | 52 | 17 | 54 (17/29) | 65 | 22–35 | 31–54 | 1.19e7 | 4.61e6 | 2 090 | 30.2K / 32.8K | 25 | 1.89e5 | 1.2e6 | 0 |
+| 20 000 fail — late steady rows 290–303 | 46/57/61 | 367 | 27 | 41 | 11 | 68 (21/38) | 76 | 24 | 33 | 1.27e7 | 4.95e6 | 2 160 | 31.0K / 32.8K | 25 | 1.54e5 | 0.7e6 | 0 |
+| 19 500 half collapse rows 325–360 | 76/113/135 | up to 20 367 | 52 | 76 | 25 | 140 (47/76) | 144 | 52 | 59 | 1.84e7 | 8.83e6 | 3 570 | 51.9K / 65.5K | 40 | 1.7–3.2e5 | 1.0e6 | 0 |
+
+`slot_replace` stayed 0, `snapshot_omit` 0, `udp_fail` 0, `pauses` 0, `gc_pause_ms` 0,
+`gen2` 0 in every steady window. `state/pairs` was 0.34–0.35 at 19k and 0.39–0.40 in
+the collapse.
+
+### Diagnosis
+
+**The 20k cliff is a lateness runaway (congestion collapse) set off by the join + 60 s
+hotspot-period pulse, not by pack, egress, GC, or the datagram/byte budget.**
+
+1. **Trigger.** Each +1 000 join lands on the 60 s hotspot jump: pairs pulse from
+   ~1.13e7 to 1.8–2.1e7 for a few seconds. At 19k the step p50 is 27 ms with ~15–20 ms
+   of headroom, so the pulse raises late p99 to ~0.6–1.1 s and the tick drains it back
+   to 0 within ~15–20 s (visible in `cliff-clean` rowwise and in `cliff-openpads`).
+2. **Runaway at 20k.** There the same pulse pushes the tick over 50 ms and it does not
+   recover. Once late, the tick thread never sleeps, egress overlaps the tick
+   continuously, and every phase slows ~2x at equal work: serial drain 13→27→52 ms, grid
+   0→5.5→7 ms, near CPU 43→68→140 ms/tick, far 55→76→144 ms/tick, interest p99
+   21→41→76 ms, pack 8→11→25 ms. Ticks run below 20 Hz, bots miss 29% of their tick
+   markers, and the hotspot transit lasts longer in tick time: chasers stay spread
+   (pairs 1.8e7, chasers 0%) and visible pairs/state grow to 2.2e7/9.9e6 while late
+   p99 reaches 20 s — a positive feedback loop that only breaks when the ramp is
+   stopped (the half step was still at step p50 69 ms when killed).
+3. **What is not the wall.** Mailbox p99 16 ms and send p99 19 ms at 19k steady
+   (24/33 ms at 20k late), well under step p99; `udp_fail` 0; `slot_replace` 0; no GC
+   pause or gen2 in any steady second; `snapshot_omit` 0; visibility 100%; worst
+   observer 28.6 KB and 22 datagrams/tick, far under the 100 KB cap. Pack stays ≤8 ms
+   p99 at 19k. The failing gate is tick timing / input p95.
+4. **Where the tick time goes.** Interest dominates: at 19k steady, of a 27 ms p50 step
+   interest is p99 21 ms, pack 8 ms, drain 13 ms. Inside interest, near-tick sessions
+   (75%, 3×3 walk) cost 43 ms CPU/tick summed over workers (near_held 23, near_cell 14)
+   and stripe sessions (25%, 9×9 keep walk) cost 55 ms CPU/tick summed (far p99 94).
+   In the pulse, far p99 jumps to 175 and held p99 to 148 — the two biggest movers.
+5. **Server shape on the 8 pinned CPUs at 19k.** 58 threads: 16 blocking `ingress-recv`
+   threads, 8 `akka.actor.egress` workers, 10 .NET TP workers (8 interest workers),
+   1 tick thread, 8 Server GC + 5 BGC. Egress sends ~1.16M datagrams/s (1.04 GB/s of
+   STATE datagrams) in ~1 280 `sendmmsg` syscalls/s. Total process CPU ~4.6 cores.
+
+Reproduce:
+```bash
+# from submissions/fantasy-mmo-pilotMike, after ./build.sh
+NAME=cliff-clean START=16000 MAX=22000 tmp/perf/run-cliff-openpads.sh
+python3 tools/ticklog.py median tmp/perf/cliff-clean-server.txt
+```
+
+### Goal B — top PR techniques vs our cliff numbers (PRs #3, #6, #7, #8, #9)
+
+1. **Stateless / history-backed AOI (Snow Man's Land `vis.rs`, DOORBUSTER `grid.rs`/`game.rs`, Ghost Town shared snapshots, ABYSS stagger).**
+   - What: no per-viewer visible hash set. Snow builds per-phase grid buckets each tick (up to 64 players per bucket) with per-cell current/old AABBs, near pass every tick and phased far pass on `tick % 4`; membership "was visible" is proven from positions 4 ticks ago in a 5-tick ring; records are emitted as runs of set bits in grid order, and packing copies contiguous grid-record spans (`grid.recs_bytes`). DOORBUSTER also carries `prev4_aabb` per cell for exact box culling, retired-session bins, and fresh-spawn lists. ABYSS skips stamping on partial turns when no joins happened in 4+ ticks (all viewers were fulled after the join and 10 u/tick keeps near pairs inside).
+   - Expected effect here: matches the measured bottleneck (interest = near 43 + far 55 ms CPU/tick at 19k; far p99 175 ms in the pulse). Removes FillBands/CopyTo, per-id gather in pack, and the stamp passes; box culling skips whole sparse cells; grid-order spans cut the dense-hotspot per-hit branch cost.
+   - Could break: ADR-009 hysteresis (enter 150 / keep 155 / same-tick LEAVE), F-SnapshotOmit (held stripe still packs far, non-stripe no far STATE/LEAVE), F-FarSkip, F-Leave/F-LeaveSplit, F-Info (no re-INFO for held far ids), `NearBand_FarOwedMiddle_RepaysIntoStateIds` and the 255-cap near-prefix rule. A stateless design must reproduce our 150/155 hysteresis and same-tick closes, which Snow's leave-at-150 does not.
+   - Smallest experiment: our own `ABYSS`-style **near-tick steady fast path** — when no join/teleport in four ticks and no drops/far-owed, skip the stamp table (already prototyped this session, see below). A second, larger step is grid-order record spans for the stripe; test with a differential fixture before any ramp.
+
+2. **SIMD distance kernels.**
+   - What: DOORBUSTER/ABYSS use AVX-512F masked tails / AVX2 / NEON with IEEE-754 non-FMA math; Hell Casino uses a 32-lane `circle_mask` `movemask` bitmask. We already pick AVX-512→AVX2→SSE→scalar at construction and keep multiply/add separate. This host (Core Ultra 9 386H) has **AVX2 only, no AVX-512**.
+   - Expected effect here: our kernel is not the gap on this box; per-hit scalar bookkeeping (`OnHit` Stamp/PendingInfo/band push) and per-id passes are the far cost, not the lane math.
+   - Could break: exact ULP edge tests (`DistanceKernelTests`, `F_Window`).
+   - Smallest experiment: none now; only widen tails if a profile shows lane time.
+
+3. **UDP GSO / batched TX / async senders / sysctls.**
+   - What: DOORBUSTER 358 KiB×12 `TxBlock`s per port, sticky 8 senders over disjoint sockets, socket-level `UDP_SEGMENT=1400` + `sendmmsg(128)`; ABYSS 8 fan-out workers → TxBlocks → 8 senders, 64 KB/snapshot reliable-first drain, GSO 46 segments; Ghost Town direct-to-slice GSO packer with 58-entry/256 KiB flush; Snow `IP_PMTUDISC_DO` + fixed `sk_txhash` + GSO; setup.sh raises rmem/wmem to 128 MiB, backlog 250k, udp_mem, NAPI budget; DOORBUSTER/Hell keep ENA `mq` (do not switch root qdisc to single-queue `fq`). Hell's research found 64-entry batches halved syscalls vs 32, and 96/160 KiB block caps made it worse.
+   - Expected effect here: not the initiating gate at steady state (send p99 19 ms, mailbox 16 ms, no drops), but egress + ingress CPU is ~1.5–2 cores of the 8 pinned CPUs and is what overlaps the tick in the runaway (mb/send double to 52–59 ms). Cutting the 1.16M-datagram/s loopback cost (send syscalls + loopback RX on the sender's cores) and the 16-thread blocking-`recvfrom` ingress wakeups (~380k moves/s) buys tick recovery headroom. `setup.sh` socket buffers are a cheap, isolated test; GSO is the bigger lever but belongs behind an unprofiled ramp that still shows overlap.
+   - Could break: Plan Q2 wire/lanes (TICK_END must stay last, 255-seg snapshot cap), F-Nser/F-Info/RESULT 2-tick reply, F-Resend 5-tick pacing, burst reserve accounting; GSO must fall back per-socket when refused (`SO_NO_CHECK` test exists in Snow). Our `setup.sh` does not exist yet in the entry folder; the scoring contract runs challenge `ops/tune-linux.sh` and optional `./setup.sh`.
+   - Smallest experiment: a `setup.sh` with the leaders' sysctl set (no qdisc change) + one 8-core cliff; separately, batch ingress into one `recvmmsg(64)` loop per port (no wire change) and measure `drain_ms`/context switches.
+
+4. **Join / cohort storm handling.**
+   - What: leaders keep joins cheap and staggered (DOORBUSTER staggered reliable HOTSPOT; ABYSS reliable-first drain with 64 KB/snapshot cap and slow-client drop past 512 KB; pre-warmed buffers). We already have join slack (1 MB/tick, paused when interest p99 ≥28 ms), burst reserve, coalesced HOTSPOT bodies, no INFO cache (closed v1).
+   - Expected effect here: during the pulse, pack rises 8→17 ms and alloc spikes 12–72 MB/s on join seconds; once `interest_ms ≥ 28` the reserve gate (`JoinSlackMaxInterestMs`) turns off, so buffer growth is paid inside the pack phase while late. The join INFO wave also sets the pulse's pairs.
+   - Could break: JoinSlack/burst-reserve accounting (F-Nser, F-Hello single datagram, F-Info), F-Resend pacing, `MaxUnackedReliableBytes` close path.
+   - Smallest experiment: enable telemetry only around the join pulse and read `alloc_B` / `pack_ms` / `near_cell` for 5 s after each +1000; try keeping join slack on during the pulse (or budget by pack time) as a one-lever cliff.
+
+5. **Spawn distribution (best-of-8 quiet neighborhood, Kronecker R2, 525u buffer).**
+   - What: Snow best-of-8 candidates picking the quietest 300×300 box; DOORBUSTER Kronecker R2 outside a 525u atrium buffer; Hell spawns moved around the map. We already have uniform over the legal-spawn mask with the 525u reject (140,875 legal cells), Q7 closed unless an ADR reopens it.
+   - Expected effect here: new spawns are already off the pads; the pulse comes from chasers in transit between hotspot pads, not from spawn clustering. Low expected effect on this cliff.
+   - Could break: ADR-016/017, Q6/Q7, F-SpawnReject/F-SpawnFloor/TerrainSpawn tests, chase hold.
+   - Smallest experiment: none; not indicated by the cliff.
+
+### Next lever (implemented this session)
+
+Recommended first lever, matching the measured bottleneck (interest phase wall time and
+the pulse): **ABYSS-style steady-state fast path for near ticks** — when no session was
+welcomed and nobody teleported in the last four ticks, `DropGeneration == 0`, and the
+session is not `FarOwed`, the 75% non-stripe near tick skips stamping the held stamp
+band, skips the per-hit `Stamp` read/write and `PendingInfo` check in `ScanNear`
+(no player found within 50 can be new: in three hops none can come from beyond 150 at
+the last stripe), and skips the stamp dedupe in `KeepEdge`. Visible list order, near
+`STATE`, INFO/LEAVE cadence, and `Held*` bands are unchanged by proof and by all 176
+fixtures (`F-SnapshotOmit`, `F-FarSkip`, `F-Leave`, `F-Info`, `F-Window` green;
+`dotnet test` 176/176).
+
+**Lever result (`cliff-steady`, start 16 000 max 21 000, telemetry on, same pin/seed).**
+
+| Players | Baseline jitter p50/p95/p99 | Steady-near jitter p50/p95/p99 | Baseline input p95 | Steady input p95 |
+|---|---:|---:|---:|---:|
+| 16 000 | 16/32/38 | 12/25/32 | 74 | 67 |
+| 17 000 | 17/32/43 | 15/29/39 | 85 | 81 |
+| 18 000 | 10/25/42 | 9/22/34 | 91 | 86 |
+| 19 000 | 11/36/57 | **10/23/35** | 97 | 92 |
+| 20 000 | FAIL 261/468/602 | **FAIL 10/55/75** (only tick p95 55 ms; input 98, p99 75, vis 100%) | 121 | 98 |
+| half 19 500 | FAIL 2001 (missed 29.47%) | FAIL 2001 (missed 8.37%, chasers 0%) | 207 | 159 |
+
+Score 19 000, tie-break 50 629 B/player/s, odds PASS. Steady per-step medians with
+the lever: 16k step 8/17/22, interest p99 5, pack 3, near CPU 5 (cell 1 / held 1),
+far 4, mb 12, send 13; 17k 19/26/31, interest 16, pack 7, near 24 (9/11), far 31;
+18k 23/29/33, interest 20, pack 6, near 34 (12/17), far 46; 19k rows 228–239
+26/33/42, late 2, drain 9, interest 22, pack 8, near 37 (13/19), far 49, mb 16.5,
+send 20, pairs 1.11e7, state 3.83e6. At 20k the pulse raised late to 735 ms (not
+1 341 or a runaway) and the tick recovered to 26/34/42, late 1, interest 22 by rows
+290–303; 20k only misses the tick p95 < 50 ms gate (55 ms). The half step still
+fails during the far-pad hotspot transit (pairs 1.24e7 → 2.21e7 over ~30 s, step p50
+26 → 62, late 7 480 ms, chasers 0%), same phase as baseline.
+
+Effect at 19k steady: near CPU 43 → 37 ms/tick (−14%; held 23 → 19, cell 14 → 13),
+far 55 → 49 (−11%, partly less contention), interest p99 21 → 22 (noise), 19k bot
+jitter p95/p99 36/57 → 23/35. The pulse no longer collapses the server at 20k; the
+remaining gap is the far-pad transit phase (~2× steady pairs for ~30 s).
+
+**Second lever — `InterestChunk` 64 → 16 (`SnapshotPacker.InterestChunk`).** The
+outer `Parallel.For` runs 8 workers that pull 64-session chunks off one `Interlocked`
+cursor; dense stripe sessions cluster the tail of a 64-chunk on one worker. Chunk 16
+(1 188 pulls/tick vs 297) passed all 176 fixtures. First attempt (`cliff-chunk16`,
+14:30) was **invalid and discarded**: eight stray 100%-CPU bash loops left by a
+limited thermal test ran on CPUs 0–7 for the whole run (16k step p50 26 ms at pairs
+5e5). The clean rerun `cliff-chunk16b` (start 16 000 max 21 000, telemetry on, same
+pin/seed, quiet host) on top of the steady-near path:
+
+| Players | Baseline (`cliff-clean`) | Steady-near + chunk 16 (`cliff-chunk16b`) |
+|---|---:|---:|
+| 16 000 | PASS 16/32/38 | PASS 15/28/34 |
+| 17 000 | PASS 17/32/43 | PASS 15/29/37 |
+| 18 000 | PASS 10/25/42 | PASS 9/19/27 |
+| 19 000 | PASS 11/36/57 | PASS **8/17/23** |
+| 20 000 | FAIL 261/468/602 | PASS **9/19/24** (input p95 92, vis 100%) |
+| 21 000 | — | FAIL 2001 (missed 7.47%, chasers 0%) |
+| half 20 500 | — | FAIL 2001 (missed 15.69%, chasers 0%) |
+
+Score **20 000**, tie-break **56 489 B/player/s**, odds PASS. Steady medians at 19k
+(rows 228–239): step 23/29/31 (was 27/34/44 baseline, 26/33/42 chunk 64), late 0,
+drain 7, interest 18, pack 7, near CPU 35 (cell 12 / held 18), far 49, pairs 1.12e7,
+state 3.87e6; 20k steady: step 26/32/34, late 1, drain 8, interest 18, pack 7, near 40
+(14/21), far 54, pairs 1.25e7, state 4.30e6. The 20k join pulse still happens
+(pairs 2.08e7, late 758 ms at rows 241–245) but the server recovers before the bot's
+45 s window; 20k passes with p95 19 ms against the 50 ms gate.
+
+**Where the next cliff sits (21k).** The 21k step fails during the far-pad hotspot
+transit: after the period jump at row ~302 pairs climb from 1.25e7 to 2.15e7 over
+~30 s while chasers cross 3 000 u; tick p50 climbs 26 → 56 ms, late reaches 5.1 s,
+step p95/p99 66/75 (true values hidden by the 512-tick percentile once late), missed
+ticks 7.47%, chasers 0%. Half 20.5k hits the same transit at pairs 1.92e7 and also
+fails. This phase is the wall now, not egress/pack/GC.
+
+**Telemetry-off validation (`ramp-off-openpads`, `--start 14000 --step 1000
+--step-secs 60 --window 45 --half 500 --max 21000`, `Features__LogTickTelemetry`
+unset, published R2R binary with both levers, 8-core pin, seed 42, quiet host).**
+14k–18k PASS (18k jitter 9/21/35 ms, input p95 86, vis 100%), **19k FAIL** (p50/p95/p99
+16/1093/1201 ms, input p95 122), half **18.5k FAIL** (46/1218/1305 ms, input p95 123).
+Score **18 000**, tie-break 50 625 B/player/s, odds PASS — same score as the baseline.
+The 19k step of a 14k-start ramp lands at the same absolute tick (t≈300 s) as the 21k
+step of a 16k-start cliff, i.e. the far-pad hotspot transit where pairs reach ~2× steady;
+both fail there. The levers do not regress the locked 18 000 (18k still passes with
+similar margin), and they clear the join-pulse phase that used to fail at 19k in the
+16k-start cliff. 19 000 / 20 000 telemetry-off needs the transit phase handled.
+
+**Recommended next lever: grid-ordered STATE spans / no per-id gather (Snow `vis.rs`
++ DOORBUSTER `grid.rs` family).** It is the one AOI change big enough for the 2× pair
+phase: emit stripe records as runs over grid-ordered encoded records (one memcpy per
+run into the datagram), drop `FillBands` + `StateIds` copy + per-id record gather,
+box-cull cells whose AABB is outside 155, and keep the 150/155 hysteresis + same-tick
+LEAVE proofs. Gate: a differential fixture against `InterestView` output on a
+randomized moving crowd (same STATE/INFO/LEAVE every tick), the existing
+F-SnapshotOmit/F-FarSkip/F-Leave/F-Info/F-Window set, then one 8-core telemetry-on
+cliff at 16k→21k and a telemetry-off ramp from 14k. Second candidate if the transit
+phase still shows the late-state overlap: transport CPU (ingress `recvmmsg` batching
+of the 16 blocking `recvfrom` threads, socket-level `UDP_SEGMENT` once a ramp shows
+mailbox/send p99 near 50 ms in the transit, or preserving ENI/loopback core headroom).
+
+## Next-chat prompt — close the far-pad transit phase (21k cliff, 19k telemetry-off) (2026-12-20)
+
+> **For the next session:** keep the two landed levers (steady near tick + `InterestChunk` 16) and attack the far-pad hotspot transit, the phase that now fails at 21k (telemetry on) and 19k (telemetry off). One lever at a time; no terrain, spawn, wire, or rules changes.
+
+```text
+Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it (2026-12-20
+sections first). v1 history is docs/PerformancePlan-v1.md. Plan.md wins on
+architecture and the wire format.
+Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only, gitignored).
+Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
+Do not write a new regex for those lines.
+
+State: branch perf/runs at the commit after 4eac34b. Two levers are in the tree and
+tested (dotnet test 176/176 green):
+1. Steady-state near-tick fast path (World._lastJoinTick/_lastJumpTick, InterestView.
+   BuildNearInterest(..., steadyWorld), DistanceScanner.ScanNear(..., steady),
+   KeepEdge(..., steady)): when no join or teleport in the last 4 ticks,
+   DropGeneration == 0, and !session.FarOwed, near ticks skip the held-band stamp
+   pass, per-hit Stamp/PendingInfo work, and edge stamp dedupe.
+2. InterestChunk 64 -> 16 (SnapshotPacker.InterestChunk).
+Scoring terrain.txt is TerrainMap.CreateOpenPads() (ADR-017): free 3 / hotspot 2,
+layer 0 on all 160,000 cells, nine 7x7 layer-1 pads (441 hotspot cells) at cols/rows
+80/200/320 (3,000u spacing), 3x3 mask-9 locked patch, 0 blocked, 525-unit spawn
+reject over open floor (140,875 legal cells).
+
+Results with both levers (published R2R binary from ./build.sh, 8-core pin
+server taskset -c 0-7, bot taskset -c 8-15 --threads 8, seed 42):
+- Telemetry-on cliff (tmp/perf/run-cliff-openpads.sh, NAME=cliff-chunk16b START=16000
+  MAX=21000): 16k-20k PASS (20k jitter 9/19/24 ms, input p95 92, vis 100%), 21k FAIL
+  (2001 capped, missed 7.47%, chasers 0%), half 20.5k FAIL. Score 20 000, tie-break
+  56 489, odds PASS.
+- Telemetry-off ramp (tmp/perf/run-ramp-off.sh, start 14000 max 21000):
+  14k-18k PASS (18k 9/21/35, input p95 86), 19k FAIL (16/1093/1201 ms, input p95 122),
+  half 18.5k FAIL. Score 18 000, tie-break 50 625, odds PASS (same as before levers;
+  no regression, no score gain yet).
+- Helper scripts tmp/perf/run-cliff-openpads.sh (env NAME START MAX, telemetry on) and
+  tmp/perf/run-ramp-off.sh (telemetry off) are gitignored; recreate them from the
+  PerformancePlan "How to run" shape if missing. One ramp at a time; check
+  `ss -lunp | grep :70` is free and `ps` shows no FantasyPilotMike / tide-bot /
+  dotnet test / burn loops on CPUs 0-7 before starting. A stray load on 0-7
+  invalidates a run (see the discarded cliff-chunk16 entry).
+
+The wall now: the 60 s hotspot-period jump at t~302 s. While chasers cross the 3,000u
+gap between pads, visible pairs go ~1.25e7 -> ~2.15e7 for ~30 s, tick p50 climbs
+26 -> 56 ms, late reaches 5.1 s, every phase slows ~2x (near CPU 40 -> 76, far 54 -> 87,
+drain 8 -> 27, interest p99 18 -> 48, pack 7 -> 14), chasers 0%, missed 7.47%. Steady
+19k-20k is comfortable (step 23-26 ms p50, late <=2, mailbox 16 ms, send 20 ms,
+slot_replace 0, gc 0, worst observer ~30 KB / 23 datagrams). Egress is not the
+trigger in steady state; it is transport CPU + AOI under the 2x pair phase.
+
+Goal A (ship the recommended AOI lever, one lever):
+- Grid-ordered STATE spans / no per-id gather, Snow vis.rs + DOORBUSTER grid.rs
+  family. Keep 150/155 hysteresis, same-tick LEAVE, near-prefix 255-cap rule,
+  F-SnapshotOmit/F-FarSkip/F-Leave/F-Info/F-Window semantics. Plan says the wire
+  does not change (STATE records stay id/x/y/flags, same near-then-far order rules).
+  If the wire would change, stop and write it as paper only.
+- Add a differential fixture first: randomized crowd of viewers/targets moving for
+  several ticks, compare the per-tick (STATE id order, INFO ids, LEAVE ids, Visible)
+  of the new path against the current InterestView on the same world. Keep the
+  existing fixtures green.
+- Then one 8-core telemetry-on cliff at 16k -> 21k (or 17k start if the earlier
+  periods are already settled), read with ticklog.py median and climb. Do not treat
+  telemetry-on as a score.
+- If it moves the 21k fail, run one telemetry-off ramp from 14k (tmp/perf/run-ramp-off.sh)
+  and record the score. Revert nothing that makes 18k fail.
+
+Goal B (only if Goal A does not close the transit or after A is measured):
+- Transport CPU for the transit: batch ingress per port (recvmmsg(64) in the
+  existing ingress thread instead of per-datagram blocking recvfrom; 16 threads on
+  8 pinned CPUs) or socket-level UDP_SEGMENT once the transit telemetry shows
+  mailbox/send p99 near 50 ms. Do not open Track C/D without that transit evidence.
+- Spawn/hotspot/terrain stay frozen. Do not retry closed v1 levers.
+
+Do NOT in this session:
+- Do not edit terrain.txt, TerrainMap.cs, DrawUniformSpawn, HotspotPath, the wire,
+  boss anchors, presents, web/, or game rules.
+- Do not open Track D or a native rewrite.
+- Do not run two ramps at once. Leave no burn loops or background dotnet/test
+  processes running on CPUs 0-7.
+- Do not commit tmp/perf logs. Update PerformancePlan.md with numbers and the next
+  prompt; update Plan.md in the same change if a decision moves.
+```

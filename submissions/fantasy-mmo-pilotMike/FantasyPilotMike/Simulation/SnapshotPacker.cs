@@ -17,7 +17,7 @@ internal sealed class SnapshotPacker
     /// Sessions a worker takes before asking for another range. Matches the reference
     /// fan-out minimum so a crowded observer does not pin one core for the rest of a port.
     /// </summary>
-    internal const int InterestChunk = 64;
+    internal const int InterestChunk = 16;
 
     private readonly PortBatchPool _pool = new();
     private readonly PortBatch[] _packed = new PortBatch[ProtocolConstants.PortCount];

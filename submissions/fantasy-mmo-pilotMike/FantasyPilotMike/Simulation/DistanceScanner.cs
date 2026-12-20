@@ -37,7 +37,8 @@ internal abstract class DistanceScanner
         SessionRow session,
         PortScratch scratch,
         int gen,
-        bool copyIds);
+        bool copyIds,
+        bool steady);
 
     internal abstract void CollectKeep(
         World world,
@@ -160,7 +161,8 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         SessionRow session,
         PortScratch scratch,
         int gen,
-        bool copyIds)
+        bool copyIds,
+        bool steady)
     {
         var sx = world.Soa.X[selfSlot];
         var sy = world.Soa.Y[selfSlot];
@@ -173,6 +175,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
             Scratch = scratch,
             Gen = gen,
             CopyIds = copyIds,
+            Steady = steady,
             SelfSlot = selfSlot,
             Scan = session.VisibleScratch,
         };
@@ -292,6 +295,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         public PortScratch Scratch;
         public int Gen;
         public bool CopyIds;
+        public bool Steady;
         public int SelfSlot;
         public List<ushort> Scan;
 
@@ -303,14 +307,17 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
                 return;
             var id = World.Soa.GridId[index];
             var narrow = (ushort)id;
-            if (Scratch.Stamp[id] != Gen)
-                Session.PendingInfoIds.Add(narrow);
-
-            Scratch.Stamp[id] = Gen + 1;
-            if (CopyIds)
+            if (!Steady)
             {
-                Scan.Add(narrow);
-                Scratch.Dist2.Add(d2);
+                if (Scratch.Stamp[id] != Gen)
+                    Session.PendingInfoIds.Add(narrow);
+
+                Scratch.Stamp[id] = Gen + 1;
+                if (CopyIds)
+                {
+                    Scan.Add(narrow);
+                    Scratch.Dist2.Add(d2);
+                }
             }
 
             View.AppendState(Session, narrow);

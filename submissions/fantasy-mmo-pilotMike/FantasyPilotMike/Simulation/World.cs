@@ -61,6 +61,12 @@ public sealed class World
     internal int[] DropStamp = new int[InitialCapacity];
     private readonly List<uint> _pendingDropIds = new(4);
     private readonly List<uint> _removedIds = new(4);
+    /// <summary>Tick being stepped.</summary>
+    private uint _tick;
+    /// <summary>Last tick a session was welcomed. None in the last four ticks lets a near tick skip stamps.</summary>
+    private uint _lastJoinTick;
+    /// <summary>Tick before the last teleport. None in the last four ticks lets a near tick skip stamps.</summary>
+    private uint _lastJumpTick;
     /// <summary>Next session to offer join slack. A full pass wraps to zero.</summary>
     private int _headroomCursor;
 
@@ -216,6 +222,7 @@ public sealed class World
         Soa.X[slot] = Math.Clamp(x, 0f, size);
         Soa.Y[slot] = Math.Clamp(y, 0f, size);
         ForceFullHeldWalk = true;
+        _lastJumpTick = _tick;
         return true;
     }
 
@@ -261,6 +268,7 @@ public sealed class World
     public PortBatch[] Step(uint tick)
     {
         Stats.Reset();
+        _tick = tick;
         var drainStart = Stopwatch.GetTimestamp();
         try
         {
@@ -355,6 +363,7 @@ public sealed class World
             row.NeedsWelcome = true;
             row.NeedsHotspot = true;
             row.WelcomeTick = tick;
+            _lastJoinTick = tick;
         }
 
         // 2. LAYER, then USE, then CAST (ADR-010 / Plan §7 / ADR-012 player attack).
@@ -602,6 +611,12 @@ public sealed class World
         var hotR2 = ProtocolConstants.HotspotRadius * ProtocolConstants.HotspotRadius;
         var hotX = (float)Hotspot.X;
         var hotY = (float)Hotspot.Y;
+        // With no join or teleport in the last four ticks and no drops, every player
+        // a near scan can find within 50 was inside 150 at the viewer's last stripe
+        // and is already in the visible set. The near tick then needs no stamps.
+        var nearSteady = DropGeneration == 0
+            && (uint)(tick - _lastJoinTick) >= 4
+            && (uint)(tick - _lastJumpTick) >= 4;
         var workers = Packer.InterestWorkers;
         var cursor = 0;
         Parallel.For(0, workers.Length, worker =>
@@ -628,7 +643,7 @@ public sealed class World
                     }
                     else
                     {
-                        _interest.BuildNearInterest(this, slot, session, scratch);
+                        _interest.BuildNearInterest(this, slot, session, scratch, nearSteady);
                         scratch.NearTicks += Stopwatch.GetTimestamp() - callStart;
                     }
 

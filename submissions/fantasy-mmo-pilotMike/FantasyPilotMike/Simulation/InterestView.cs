@@ -80,7 +80,7 @@ internal sealed class InterestView
     /// copied as a block. The edge tail and a teleport still walk ids. A closing player is
     /// dropped from the stamp and middle bands by id, without a distance test.
     /// </summary>
-    internal void BuildNearInterest(World world, int selfSlot, SessionRow session, PortScratch scratch)
+    internal void BuildNearInterest(World world, int selfSlot, SessionRow session, PortScratch scratch, bool steadyWorld)
     {
         session.PendingInfoIds.Clear();
         session.PendingLeaveIds.Clear();
@@ -91,24 +91,27 @@ internal sealed class InterestView
             && session.HeldCoreCount <= session.Visible.Count
             && !world.ForceFullHeldWalk;
         if (banded)
-            BuildNearBanded(world, selfSlot, session, scratch, gen);
+            BuildNearBanded(world, selfSlot, session, scratch, gen, steadyWorld && !session.FarOwed);
         else
             BuildNearFull(world, selfSlot, session, scratch, gen);
     }
 
-    private void BuildNearBanded(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen)
+    private void BuildNearBanded(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen, bool steady)
     {
         var old = session.Visible;
         var oldStamp = session.HeldStampCount;
         var oldCore = session.HeldCoreCount;
         var heldStart = Stopwatch.GetTimestamp();
-        for (var i = 0; i < oldStamp; i++)
-            scratch.Stamp[old[i]] = gen;
+        if (!steady)
+        {
+            for (var i = 0; i < oldStamp; i++)
+                scratch.Stamp[old[i]] = gen;
+        }
 
         scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
 
         var cellStart = Stopwatch.GetTimestamp();
-        ScanNear(world, selfSlot, session, scratch, gen, copyIds: false);
+        ScanNear(world, selfSlot, session, scratch, gen, copyIds: false, steady);
         scratch.NearCellTicks += Stopwatch.GetTimestamp() - cellStart;
         session.StateNearCount = session.StateCount;
 
@@ -135,7 +138,7 @@ internal sealed class InterestView
         // With nobody closing, that test is positions only: the session row is the same check
         // DropStamp already covers, and it does not change who leaves.
         if (world.DropGeneration == 0)
-            KeepEdge(world, session, scratch, gen, oldSpan.Slice(oldCore), scan, sx, sy);
+            KeepEdge(world, session, scratch, gen, oldSpan.Slice(oldCore), scan, sx, sy, steady);
         else
         {
             for (var i = oldCore; i < oldSpan.Length; i++)
@@ -174,7 +177,7 @@ internal sealed class InterestView
         scan.Clear();
         scratch.Dist2.Clear();
         var cellStart = Stopwatch.GetTimestamp();
-        ScanNear(world, selfSlot, session, scratch, gen, copyIds: true);
+        ScanNear(world, selfSlot, session, scratch, gen, copyIds: true, steady: false);
         scratch.NearCellTicks += Stopwatch.GetTimestamp() - cellStart;
 
         session.StateNearCount = session.StateCount;
@@ -211,9 +214,10 @@ internal sealed class InterestView
         SessionRow session,
         PortScratch scratch,
         int gen,
-        bool copyIds)
+        bool copyIds,
+        bool steady)
     {
-        _distance.ScanNear(this, world, selfSlot, session, scratch, gen, copyIds);
+        _distance.ScanNear(this, world, selfSlot, session, scratch, gen, copyIds, steady);
     }
 
     /// <summary>
@@ -334,7 +338,8 @@ internal sealed class InterestView
         ReadOnlySpan<ushort> edge,
         List<ushort> scan,
         float sx,
-        float sy)
+        float sy,
+        bool steady)
     {
         if (edge.Length == 0)
             return;
@@ -355,7 +360,7 @@ internal sealed class InterestView
         for (var i = 0; i < edge.Length; i++)
         {
             var id = edge[i];
-            if ((uint)id < (uint)stamp.Length && stamp[id] == seen)
+            if (!steady && (uint)id < (uint)stamp.Length && stamp[id] == seen)
                 continue;
             if ((uint)id >= (uint)slots.Length)
             {
