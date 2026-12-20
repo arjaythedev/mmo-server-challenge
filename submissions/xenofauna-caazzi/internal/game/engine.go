@@ -455,7 +455,7 @@ func (e *Engine) Run(ctx context.Context) error {
 // tick's movement, so the world stays single-threaded.
 func (e *Engine) Join(session uint32, name string) (id uint32, tick uint32, x, y float32) {
 	id = e.nextID.Add(2) - 2
-	x, y = e.world.SpawnFor(id)
+	x, y = spawnFor(e.cfg.Seed, id)
 	name = cleanName(name, id)
 
 	e.joinMu.Lock()

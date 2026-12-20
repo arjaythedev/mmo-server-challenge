@@ -2,7 +2,7 @@ package game
 
 // Crowd benchmarks model the official bot mix rather than a uniform disc:
 // 40% Swarmer clustered around the hotspot, 40% Wanderer uniform in the world,
-// 20% User on the real spawn spiral.
+// 20% User on the production wide spawn.
 //
 // The bot mode puts every Swarmer inside 1.5 hotspot radii (300 units), which
 // is exactly the disc the official Swarmer role targets. Measured at 8k, it
@@ -114,8 +114,8 @@ func newCrowdEngine(cfg crowdConfig, tr transport) (*Engine, float32, float32) {
 		case 2, 3: // Wanderer: uniform over the walkable world.
 			x = float32(500 + 9000*rng.F64())
 			y = float32(500 + 9000*rng.F64())
-		default: // User: the real spawn spiral.
-			x, y = w.SpawnFor(id)
+		default: // User: the production wide spawn.
+			x, y = spawnFor(cfg.seed, id)
 		}
 		x, y = crowdPos(x), crowdPos(y)
 		if !w.Add(id, "p", x, y) {

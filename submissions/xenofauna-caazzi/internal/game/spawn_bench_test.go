@@ -25,7 +25,7 @@ func newSpawnCohortEngine(players int, seed uint64, tr transport) (*Engine, floa
 	}
 	for i := 0; i < players; i++ {
 		id := uint32(2*i + 3)
-		x, y := w.SpawnFor(id)
+		x, y := spawnFor(seed, id)
 		x, y = crowdPos(x), crowdPos(y)
 		if !w.Add(id, "p", x, y) {
 			panic(fmt.Sprintf("spawn cohort: world.Add(%d) failed", id))
