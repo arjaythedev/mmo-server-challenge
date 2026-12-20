@@ -106,6 +106,15 @@ const WIZARD_SHARED_LINES = [
   'His summoning draws near!',
 ];
 
+// Client-only Christmas market vendors (terrain-picture.md). Drawings and
+// proximity speech bubbles only: no inventory, purchase, chat, or server entity.
+const VENDOR_ENTER_R = 80;
+const VENDOR_STAY_R = 95;
+const VENDOR_FADE_IN_MS = 120;
+const VENDOR_FADE_OUT_MS = 200;
+const VENDOR_STALL_W = 58;
+const VENDOR_STALL_H = 66;
+
 const $ = (s) => document.querySelector(s);
 const canvas = $('#scene');
 const ctx = canvas.getContext('2d');
@@ -162,6 +171,8 @@ let dressOutcome = 1;
 let periodFx = null;
 /** @type {{ t0: number, fromId: number, toId: number, line: string, textMs: number, textEnd: number, exitStart: number, totalMs: number, puffs: Array<{ angle: number, dist: number, size: number, delay: number, rise: number, color: string }> } | null} */
 let wizardFx = null;
+/** @type {{ prop: { x: number, y: number, vendor: { id: string, name: string, line: string, enterR: number, stayR: number, topOffset: number } } | null, alpha: number }} */
+let vendorTalk = { prop: null, alpha: 0 };
 let prevBossKey = null;
 let prevTicksLeft = 0;
 /** @type {'idle' | 'telegraph' | 'recovery'} */
@@ -783,6 +794,12 @@ function addTri(path, ax, ay, bx, by, cx, cy) {
   path.closePath();
 }
 
+function addDisc(path, cx, cy, r) {
+  path.moveTo(cx + r, cy);
+  path.arc(cx, cy, r, 0, Math.PI * 2);
+  path.closePath();
+}
+
 // Local +y is screen-up (decreasing world y). Anchor is the bottom center.
 function makeTree() {
   const body = new Path2D();
@@ -866,9 +883,145 @@ function makeStall() {
   ];
 }
 
+// Client-only market vendor stalls: 58 x 66 cached flat paths. Feet at (0, 0),
+// local +y is screen-up, same billboard convention as the other props.
+function makeVendorStall(kind) {
+  const themes = {
+    cocoa: {
+      awning: '#6f3b2a',
+      stripe: '#f0d9b5',
+      body: '#7a4a2e',
+      hat: '#f0d9b5',
+      item: '#f4e6cc',
+      itemAccent: '#5a2f20',
+    },
+    candy: {
+      awning: '#b02a2a',
+      stripe: '#f4f4f4',
+      body: '#f4f4f4',
+      hat: '#b02a2a',
+      item: '#f4f4f4',
+      itemAccent: '#b02a2a',
+    },
+    gingerbread: {
+      awning: '#2f6b45',
+      stripe: '#e0b050',
+      body: '#3a7a50',
+      hat: '#f0d9b5',
+      item: '#a66a3a',
+      itemAccent: '#f4f4f4',
+    },
+  };
+  const theme = themes[kind] || themes.cocoa;
+
+  const wood = new Path2D();
+  wood.rect(-27, 0, 4, 50);
+  wood.rect(23, 0, 4, 50);
+  wood.rect(-26, 13, 52, 6);
+  wood.rect(-22, 0, 44, 5);
+
+  const body = new Path2D();
+  body.moveTo(-9, 19);
+  body.quadraticCurveTo(-9, 35, -6, 36);
+  body.lineTo(6, 36);
+  body.quadraticCurveTo(9, 35, 9, 19);
+  body.closePath();
+
+  const skin = new Path2D();
+  addDisc(skin, 0, 40, 4.5);
+  addDisc(skin, -11, 22, 2.2);
+  addDisc(skin, 11, 22, 2.2);
+
+  const hat = new Path2D();
+  if (kind === 'candy') {
+    hat.moveTo(-5, 43);
+    hat.lineTo(5, 43);
+    hat.lineTo(0, 50);
+    hat.closePath();
+  } else if (kind === 'gingerbread') {
+    hat.rect(-5, 43, 10, 3);
+    hat.rect(-6, 46, 12, 4);
+  } else {
+    hat.moveTo(-5, 43);
+    hat.lineTo(5, 43);
+    hat.lineTo(4, 49);
+    hat.lineTo(-4, 49);
+    hat.closePath();
+  }
+
+  const awning = new Path2D();
+  awning.moveTo(-29, 50);
+  awning.lineTo(29, 50);
+  awning.lineTo(18, 66);
+  awning.lineTo(-18, 66);
+  awning.closePath();
+
+  const stripes = new Path2D();
+  const addStripe = (x0, x1) => {
+    const t = 18 / 29;
+    stripes.moveTo(x0, 50);
+    stripes.lineTo(x1, 50);
+    stripes.lineTo(x1 * t, 66);
+    stripes.lineTo(x0 * t, 66);
+    stripes.closePath();
+  };
+  addStripe(-22, -14);
+  addStripe(-4, 4);
+  addStripe(14, 22);
+
+  const goods = new Path2D();
+  const goodsAccent = new Path2D();
+  if (kind === 'candy') {
+    // Candy cane: white hooked stick with red bands.
+    goods.rect(14, 20, 4, 15);
+    goods.rect(14, 31, 8, 4);
+    goods.rect(18, 27, 4, 8);
+    goodsAccent.moveTo(14, 23);
+    goodsAccent.lineTo(18, 24.5);
+    goodsAccent.lineTo(18, 27);
+    goodsAccent.lineTo(14, 25.5);
+    goodsAccent.closePath();
+    goodsAccent.moveTo(14, 29);
+    goodsAccent.lineTo(18, 30.5);
+    goodsAccent.lineTo(18, 33);
+    goodsAccent.lineTo(14, 31.5);
+    goodsAccent.closePath();
+  } else if (kind === 'gingerbread') {
+    // Gingerbread figure with white icing eyes and buttons.
+    addDisc(goods, 18, 34, 3.5);
+    goods.rect(16, 25, 4, 6);
+    goods.rect(12, 28, 12, 2.4);
+    goods.rect(14.5, 20, 2.4, 6);
+    goods.rect(19.1, 20, 2.4, 6);
+    addDisc(goodsAccent, 16.7, 35.2, 0.6);
+    addDisc(goodsAccent, 19.3, 35.2, 0.6);
+    addDisc(goodsAccent, 18, 29.5, 0.6);
+    addDisc(goodsAccent, 18, 27, 0.6);
+  } else {
+    // Hot chocolate mug with a dark cocoa rim.
+    goods.rect(13, 20, 10, 10);
+    goods.rect(22, 22, 4, 5);
+    goodsAccent.rect(13, 27, 10, 3);
+  }
+
+  return [
+    { color: '#3a2a22', path: wood },
+    { color: theme.body, path: body },
+    { color: '#e8d7c0', path: skin },
+    { color: theme.hat, path: hat },
+    { color: theme.item, path: goods },
+    { color: theme.itemAccent, path: goodsAccent },
+    { color: theme.awning, path: awning },
+    { color: theme.stripe, path: stripes },
+  ];
+}
+
 const treeParts = makeTree();
 const pineParts = makePine();
 const stallParts = makeStall();
+const cocoaStallParts = makeVendorStall('cocoa');
+const candyStallParts = makeVendorStall('candy');
+const gingerbreadStallParts = makeVendorStall('gingerbread');
 const PROPS = [
   { x: 4600, y: 5400, w: 40, parts: treeParts },
   { x: 4440, y: 5290, w: 96, parts: makeRoof('west') },
@@ -876,6 +1029,39 @@ const PROPS = [
   { x: 4640, y: 5290, w: 96, parts: makeRoof('east') },
   { x: 4707, y: 5191, w: 44, parts: stallParts },
   { x: 4809, y: 5293, w: 44, parts: stallParts },
+  {
+    x: 4435, y: 5440, w: VENDOR_STALL_W, parts: cocoaStallParts,
+    vendor: {
+      id: 'cocoa',
+      name: 'Hot Chocolate',
+      line: "Here's your overpriced hot chocolate!",
+      enterR: VENDOR_ENTER_R,
+      stayR: VENDOR_STAY_R,
+      topOffset: VENDOR_STALL_H,
+    },
+  },
+  {
+    x: 4600, y: 5535, w: VENDOR_STALL_W, parts: candyStallParts,
+    vendor: {
+      id: 'candy',
+      name: 'Candy Cane',
+      line: "Here's a candy cane!",
+      enterR: VENDOR_ENTER_R,
+      stayR: VENDOR_STAY_R,
+      topOffset: VENDOR_STALL_H,
+    },
+  },
+  {
+    x: 4765, y: 5435, w: VENDOR_STALL_W, parts: gingerbreadStallParts,
+    vendor: {
+      id: 'gingerbread',
+      name: 'Gingerbread',
+      line: "Here's a gingerbread man!",
+      enterR: VENDOR_ENTER_R,
+      stayR: VENDOR_STAY_R,
+      topOffset: VENDOR_STALL_H,
+    },
+  },
   { x: 5217, y: 4672, w: 36, parts: pineParts },
   { x: 5327, y: 4783, w: 36, parts: pineParts },
   { x: 5320, y: 4442, w: 36, parts: pineParts },
@@ -1760,6 +1946,115 @@ function drawWizardFront(now) {
   drawWizardBubble(now, pose);
 }
 
+function nearestVendorTarget() {
+  if (!me.id) return null;
+  let target = null;
+  let best = Infinity;
+  for (let i = 0; i < PROPS.length; i++) {
+    const p = PROPS[i];
+    if (!p.vendor) continue;
+    const d = Math.hypot(me.rx - p.x, me.ry - p.y);
+    const active = vendorTalk.prop === p;
+    const limit = active ? p.vendor.stayR : p.vendor.enterR;
+    if (d <= limit && d < best) {
+      best = d;
+      target = p;
+    }
+  }
+  return target;
+}
+
+function stepVendorTalk(dt) {
+  const target = nearestVendorTarget();
+  if (vendorTalk.prop && target !== vendorTalk.prop) {
+    vendorTalk.alpha -= (dt * 1000) / VENDOR_FADE_OUT_MS;
+    if (vendorTalk.alpha <= 0) {
+      vendorTalk.alpha = 0;
+      vendorTalk.prop = target;
+    }
+    return;
+  }
+  if (!target) {
+    vendorTalk.alpha = Math.max(0, vendorTalk.alpha - (dt * 1000) / VENDOR_FADE_OUT_MS);
+    return;
+  }
+  if (!vendorTalk.prop) {
+    vendorTalk.prop = target;
+    vendorTalk.alpha = 0;
+  }
+  vendorTalk.alpha = Math.min(1, vendorTalk.alpha + (dt * 1000) / VENDOR_FADE_IN_MS);
+}
+
+function wrapVendorLine(text, maxWidth) {
+  ctx.font = '11px "IBM Plex Sans", sans-serif';
+  const words = text.split(' ');
+  const lines = [];
+  let cur = '';
+  for (let i = 0; i < words.length; i++) {
+    const next = cur ? `${cur} ${words[i]}` : words[i];
+    if (cur && ctx.measureText(next).width > maxWidth) {
+      lines.push(cur);
+      cur = words[i];
+    } else {
+      cur = next;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function drawVendorTalk() {
+  const p = vendorTalk.prop;
+  const alpha = vendorTalk.alpha;
+  if (!p || !me.id || alpha <= 0.01) return;
+  const v = p.vendor;
+  const maxTextW = Math.max(60, Math.min(220, CW - 32));
+  const lines = wrapVendorLine(v.line, maxTextW);
+  ctx.save();
+  ctx.font = '11px "IBM Plex Sans", sans-serif';
+  let maxW = 0;
+  for (let i = 0; i < lines.length; i++) {
+    maxW = Math.max(maxW, ctx.measureText(lines[i]).width);
+  }
+  const padX = 9;
+  const padY = 7;
+  const lineH = 14;
+  const bw = Math.max(48, Math.min(maxTextW + padX * 2, maxW + padX * 2));
+  const bh = lines.length * lineH + padY * 2;
+  const headX = sx(p.x);
+  const headY = sy(p.y - v.topOffset);
+  let bx = headX - bw / 2;
+  if (bx < 8) bx = 8;
+  if (bx + bw > CW - 8) bx = Math.max(8, CW - 8 - bw);
+  let by = headY - bh - 10;
+  if (by < 8) by = 8;
+  const tailX = Math.max(bx + 12, Math.min(bx + bw - 12, headX));
+
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(48, 28, 18, 0.90)';
+  ctx.strokeStyle = 'rgba(240, 200, 120, 0.65)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(tailX - 5, by + bh);
+  ctx.lineTo(headX, headY - 2);
+  ctx.lineTo(tailX + 5, by + bh);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.rect(bx, by, bw, bh);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fff4dc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], bx + bw / 2, by + padY + lineH * (i + 0.5));
+  }
+  ctx.restore();
+}
+
 function noteBossFrame(b) {
   const key = `${b.period}:${b.phase}`;
   if (prevBossKey !== null && prevBossKey !== key) {
@@ -2527,6 +2822,8 @@ function frame(t) {
   stepSnow(snowNear, dt, t, 46, 20);
   paintSnow(snowNear, 1.65, 2.3, 'rgba(255,255,255,0.94)');
   drawWizardFront(t);
+  stepVendorTalk(dt);
+  drawVendorTalk();
   // Dress fixture: re-pop only after a flourish has played, so first paint shows the boss.
   if (dressMode && useFx && performance.now() - useFx.t0 > USE_FX_MS + 2000) {
     startUseFx('result', 1);
@@ -2605,6 +2902,7 @@ function dressFixtureAt(hx, hy, px, py, period = 0) {
   };
   prevBossKey = null;
   wizardFx = null;
+  vendorTalk = { prop: null, alpha: 0 };
   castUi = 'idle';
   prevTicksLeft = 0;
   noteBossFrame(boss);
@@ -2629,6 +2927,7 @@ function dressFixture() {
 const dress = new URLSearchParams(location.search).get('dress');
 if (dress === '1') dressFixture();
 else if (dress === 'square') dressFixtureAt(4600, 5400, 4600, 5400, 4);
+else if (dress === 'market') dressFixtureAt(4600, 5400, 4510, 5435, 4);
 else if (dress === 'mere') dressFixtureAt(5400, 4600, 5400, 4600, 2);
 else if (dress === 'path') dressFixtureAt(5008, 4992, 5008, 4992, 0);
 
@@ -2647,6 +2946,10 @@ window.__fpm = {
   get useFx() { return useFx; },
   get periodFx() { return periodFx; },
   get wizardFx() { return wizardFx; },
+  get vendorTalk() {
+    const p = vendorTalk.prop;
+    return p ? { id: p.vendor.id, name: p.vendor.name, line: p.vendor.line, alpha: vendorTalk.alpha } : null;
+  },
   get castUi() { return castUi; },
   get dir() { return dir; },
   sendUse,
