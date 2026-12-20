@@ -1,6 +1,6 @@
 # Game catalog
 
-Paper only. [`../Plan.md`](../Plan.md) is the server rule: ADR-011/ADR-015 give one boss at a fixed period anchor, ADR-014 makes presents a client-side presentation of the core hotspot, and ADR-017 makes scoring `terrain.txt` the open-pads map (`free 3` / `hotspot 2`, layer 0 on every cell, nine 7x7 layer-1 hotspot pads at world 2000/5000/8000, 525-unit spawn reject active). This file is the roster those identities and anchors are chosen from. Nothing here is spawned except the identity for the current 1,200-tick period. Current code is still hotspot-positioned until the ADR-015 slice lands; the anchors below are the accepted paper table.
+Paper only. [`../Plan.md`](../Plan.md) is the server rule: ADR-011/ADR-015 give one boss at a fixed period anchor, ADR-014 makes presents a client-side presentation of the core hotspot, and ADR-017 makes scoring `terrain.txt` the open-pads map (`free 3` / `hotspot 2`, layer 0 on every cell, nine 7x7 layer-1 hotspot pads at world 2000/5000/8000, 525-unit spawn reject active). This file is the roster those identities and anchors are chosen from. Nothing here is spawned except the identity for the current 1,200-tick period. ADR-015 anchors landed 2026-12-20 (`BossAnchors`, exported as `BOSS_ANCHORS` in `web/protocol.js`); the anchor table below is live, and the hotspot remains the client present shower.
 
 Plot notes stay in [GameIdeas.md](GameIdeas.md). If this file and the plan disagree, the plan wins.
 
@@ -12,8 +12,8 @@ Period still advances on the **clock** (every 1,200 ticks). HP 0 does not despaw
 
 | Period | Name | Anchor `(x, y)` (ADR-015) | Place | Phases | Cast id | Notes |
 |---|---|---|---|---|---|---|
-| 0 | Goblin King | `(5000, 5000)` | Valley center / center hotspot pad on scoring open-pads map; layer 0 walkable | 1 | 0 | ADR-013 |
-| 1 | Arakokra | `(5000, 5900)` | North valley floor (open snow; crag is client tint); layer 0 walkable | 1 | 1 | |
+| 0 | Goblin King | `(5000, 4350)` | Open snow just south of the center hotspot pad on scoring open-pads map; layer 0 walkable | 1 | 0 | ADR-013 |
+| 1 | Arakokra | `(5000, 5650)` | North valley floor open snow, north of the center pad; layer 0 walkable | 1 | 1 | |
 | 2 | Medusa | `(5400, 4600)` | Frozen mere center (client tint; ice stays layer-0 walkable) | 1 | 2 | Range 150 reaches the mere's long axis and most of the short axis; do not make the mere unwalkable water |
 | 3 | Interim | `(4600, 5400)` | Tree sprite at the square center (client tint); layer 0 walkable | 1 | 3 | Name still open. See GameIdeas.md |
 | 4 | Santa | `(4600, 5400)` | Christmas market / square (client tint); layer 0 walkable | 2 | 4 | Second phase is Krampus, cast id 5. Same entity and anchor. Phase 1 today when `tick % 1200 >= 600` |
@@ -30,9 +30,9 @@ Cast ids are ADR-013. Client opcode `0xA1` (`i16 aim`). Attacker-only `0xA2` (`u
 
 The item is the core `USE` roll. The balance is still the sum of USE rewards only. There is no second inventory or second balance.
 
-**Presents (ADR-014, client-side only).** The hotspot is presented as a shower of presents: the browser derives a deterministic field inside the ring from `HOTSPOT` and the local player's `TICK_END` position. Contact adds to a count in that browser tab only. While the local count is >0 the client may send the core `USE`; at 0 it sends nothing and draws "no presents". Every `USE` the server receives still rolls the table below and answers `RESULT`. Do not add a server present counter, a present entity, a new opcode, or a reward change.
+**Presents (ADR-014, client-side only).** The hotspot is presented as a shower of presents: the browser derives a deterministic field inside the ring from `HOTSPOT` and the local player's `TICK_END` position. Contact adds to a count in that browser tab only. While the local count is >0 the client sends the core `USE` (opens a present) or `CAST` (`F` at the boss), decrementing once per send; at 0 it sends neither and draws "No presents". Every `USE`/`CAST` the server receives is still handled by the unchanged server path (`USE` rolls the table below and answers `RESULT`; `CAST` is range/cooldown checked at the boss anchor). Do not add a server present counter, a present entity, a new opcode, or a reward change.
 
-Next step: name the USE result in the client. Do not add a new reward into the balance.
+The client names the USE result in the toast and plays the existing gift flourish; do not add a new reward into the balance.
 
 ## Wizard lines (client-side only, 2026-12-20)
 
@@ -59,10 +59,10 @@ Paste the block below into a new Kagi Search AI session. Attach [GameIdeas.md](G
 You are helping fill a paper game catalog. The attached GameIdeas.md is the fiction reference. Do not treat it as the architecture.
 
 Hard limits:
-- Exactly one live boss. It sits at its fixed period anchor from ADR-015 (Goblin King `(5000,5000)`, Arakokra `(5000,5900)`, Medusa `(5400,4600)` over the frozen mere, Tannenbaum/Santa/Krampus `(4600,5400)` at the square/market). Every 60 seconds (1,200 ticks) that identity is replaced; Krampus is phase 1 of Santa at the same anchor. The core hotspot is the separate seeded present-shower point (ADR-014).
+- Exactly one live boss. It sits at its fixed period anchor from ADR-015 (Goblin King `(5000,4350)`, Arakokra `(5000,5650)`, Medusa `(5400,4600)` over the frozen mere, Tannenbaum/Santa/Krampus `(4600,5400)` at the square/market). Every 60 seconds (1,200 ticks) that identity is replaced; Krampus is phase 1 of Santa at the same anchor. The core hotspot is the separate seeded present-shower point (ADR-014).
 - Five periods, in order: Goblin King, Arakokra, Medusa, one interim still unnamed, Santa. Santa's second phase is Krampus on the same entity. A wizard who "collects a trophy" is a client moment, not a second NPC.
 - Players hit the boss from 150 units away with a direction-only cast, at most once per 0.5 seconds. No melee ring, no aim point, no extra monsters in the fight.
-- Loot is the existing USE roll (once per second). Name the rewards. Presents at the hotspot are a client-side count/input gate only (ADR-014), not a new inventory or reward. Do not invent a second inventory or a balance besides that roll.
+- Loot is the existing USE roll (once per second). Name the rewards. Presents at the hotspot are a client-side count/input gate for client `USE` and `CAST` only (ADR-014), not a new inventory or reward. Do not invent a second inventory or a balance besides that roll.
 - Fun that needs another spawned character, a shopkeeper, or a camp is out of scope. Say so and offer a cosmetic or a name instead.
 
 Please return:

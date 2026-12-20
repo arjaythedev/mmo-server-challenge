@@ -17,7 +17,8 @@ internal static class BossCastPhase
 }
 
 /// <summary>
-/// The one boss. Position is the hotspot, not a field here.
+/// The one boss. Position is the fixed period anchor from
+/// <see cref="BossAnchors"/> (ADR-015), not a field here.
 /// A period boundary or the Krampus midpoint replaces the identity in place.
 /// HP is a scalar; <see cref="HpBand"/> is the 0–255 display for the frame.
 /// </summary>

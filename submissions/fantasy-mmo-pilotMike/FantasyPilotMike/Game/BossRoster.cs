@@ -57,4 +57,12 @@ internal static class BossRoster
         var row = Rows[periodIndex];
         return phase == 0 ? row.CastId : row.PhaseCastId;
     }
+
+    /// <summary>Period index for a tick (ADR-015: <c>tick / 1200 % 5</c>).</summary>
+    internal static byte PeriodIndexAtTick(uint tick) =>
+        (byte)((tick / (uint)ProtocolConstants.HotspotPeriodTicks) % PeriodCount);
+
+    /// <summary>Fixed anchor for a period; Krampus shares period 4's anchor.</summary>
+    internal static BossAnchors.Anchor AnchorAtTick(uint tick) =>
+        BossAnchors.ForPeriod(PeriodIndexAtTick(tick));
 }

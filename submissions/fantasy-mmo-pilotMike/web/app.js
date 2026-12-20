@@ -1,5 +1,5 @@
 // Lean core-loop client: HELLO / MOVE / USE over the official bridge.
-import { C, S, P } from './protocol.js';
+import { C, S, P, BOSS_ANCHORS } from './protocol.js';
 import { W, createSplitter } from './wire.js';
 
 // Gift labels on the six RESULT outcomes (paper 2026-12-13). Toast stays DOM.
@@ -27,6 +27,24 @@ const USE_BOX_LID_H = 4;
 const USE_BOX_RIBBON_W = 2;
 const USE_BOX_RIBBON_H = 15;
 const USE_FX_MS = 350;
+
+// ADR-014: client-only falling presents inside the core hotspot ring.
+// All clients sharing the hotspot seed the same field; collection is tab-local.
+const PRESENT_COUNT = 20;
+const PRESENT_CYCLE_TICKS = 200;
+const PRESENT_FALL_TICKS = 16;
+const PRESENT_REST_TICKS = 132;
+const PRESENT_FADE_TICKS = 16;
+const PRESENT_FALL_HEIGHT = 180; // world units above the landing point
+const PRESENT_PICKUP_R = 18; // world units; local dot radius is 7
+const PRESENT_BODY_W = 8;
+const PRESENT_BODY_H = 7;
+const PRESENT_LID_H = 2;
+const PRESENT_RIBBON_W = 1.5;
+const PRESENT_CATCH_MS = 320;
+const PRESENT_BODY_COLOR = '#b02a2a';
+const PRESENT_LID_COLOR = '#8e1b1b';
+const PRESENT_RIBBON_COLOR = '#f0c84b';
 
 // D1–D4: locked paper geometry (client.md / KagiPathLists). No bosses.js.
 const PLAYER_R = 7;
@@ -94,6 +112,8 @@ const ctx = canvas.getContext('2d');
 const posEl = $('#pos');
 const balEl = $('#bal');
 const tickEl = $('#tick');
+const presentsEl = $('#presents');
+const presentsWrapEl = $('#presents-wrap');
 const toastEl = $('#toast');
 const combatEl = $('#combat');
 const bossNameEl = $('#boss-name');
@@ -123,9 +143,11 @@ const ents = new Map();
 let hotspot = null; // { x, y, r, tick }
 /** @type {{ period: number, phase: number, castId: number, aim: number, ticksLeft: number, hpBand: number } | null} */
 let boss = null;
-// Ring skin fade: restart when period floor identity or hotspot position jumps.
+// Ring skin fade: restart when period floor identity or boss anchor position jumps.
 let ringFade = { key: '', start: 0 };
 let balance = 0;
+/** ADR-014: tab-local collected present count. Not server state or balance. */
+let presents = 0;
 let moveSeq = 0;
 let useSeq = 0;
 let dir = [0, 0];
@@ -145,9 +167,34 @@ let prevTicksLeft = 0;
 /** @type {'idle' | 'telegraph' | 'recovery'} */
 let castUi = 'idle';
 let dressBossCycle = 0;
+/** Deterministic present field for the current hotspot, or null before <c>HOTSPOT</c>. */
+let presentField = null;
+/** @type {Map<number, number>} present index -> cycle already collected in this tab */
+let presentTaken = new Map();
+/** @type {{ t0: number } | null} */
+let catchFx = null;
+let dressPresentStart = 0;
+let dressPresentTickBase = 0;
 
 function startUseFx(kind, outcome) {
   useFx = { kind, outcome: outcome >>> 0, t0: performance.now() };
+}
+
+function updatePresentsHud() {
+  if (presentsEl) presentsEl.textContent = String(presents);
+  if (presentsWrapEl) presentsWrapEl.classList.toggle('empty', presents <= 0);
+}
+
+/** Client input gate (ADR-014): USE and CAST spend one tab-local present. */
+function consumePresent() {
+  if (presents <= 0) {
+    updatePresentsHud();
+    toast('No presents');
+    return false;
+  }
+  presents -= 1;
+  updatePresentsHud();
+  return true;
 }
 
 /** Aim units: 0 = +x, CCW, full circle = 65536 (ADR-013). */
@@ -292,6 +339,7 @@ function handle(op, r) {
       me.y = y;
       me.flags = r.u8();
       me.layer = r.p < r.end ? r.u8() : 0;
+      collectPresents();
       break;
     }
     case S.REJECT: {
@@ -339,6 +387,7 @@ function updateDir() {
 
 function sendUse() {
   if (!me.id) return;
+  if (!consumePresent()) return;
   if (dressMode) {
     // Fixture: cycle outcomes so ?dress=1 can screenshot the flourish without a socket.
     const outcome = dressOutcome % OUTCOMES.length;
@@ -353,6 +402,7 @@ function sendUse() {
 
 function sendCast() {
   if (!me.id) return;
+  if (!consumePresent()) return;
   const aim = aimOf(me.hx || 1, me.hy || 0);
   send(new W(C.CAST).i16(aim));
 }
@@ -1001,7 +1051,7 @@ function drawProp(p) {
   });
 }
 
-// Period floor (terrain-plan ring skin). Position from HOTSPOT; identity from
+// Period floor / boss anchor (ADR-015). Position from BOSS_ANCHORS; identity from
 // tick / 1200 % 5, Krampus after tick 600 of Santa's period. Not from walk mask.
 const RING_OUTER = P.HOTSPOT_R * 1.5; // chase checkpoint
 const RING_FADE_MS = 1500;
@@ -1019,27 +1069,48 @@ function hexRgba(hex, a) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
+function periodIndexAt(tick) {
+  return Math.floor((tick >>> 0) / P.HOTSPOT_PERIOD) % 5;
+}
+
+function anchorForPeriod(period) {
+  const i = Math.max(0, Math.min(BOSS_ANCHORS.length - 1, (period >>> 0)));
+  return BOSS_ANCHORS[i];
+}
+
+function anchorForTick(tick) {
+  return anchorForPeriod(periodIndexAt(tick));
+}
+
+function ringFadeKey(tick) {
+  const color = ringFloorColor(tick);
+  const anchor = anchorForTick(tick);
+  return `${color}@${anchor.x.toFixed(1)},${anchor.y.toFixed(1)}`;
+}
+
 function ringFloorColor(tick) {
-  const period = Math.floor(tick / P.HOTSPOT_PERIOD) % 5;
-  if (period === 4 && tick % P.HOTSPOT_PERIOD >= P.HOTSPOT_PERIOD / 2) {
+  const period = periodIndexAt(tick);
+  if (period === 4 && (tick >>> 0) % P.HOTSPOT_PERIOD >= P.HOTSPOT_PERIOD / 2) {
     return KRAMPUS_FLOOR;
   }
   return PERIOD_FLOOR[period];
 }
 
 function drawRingSkin(now) {
-  if (!hotspot) return;
-  const tick = me.tick || hotspot.tick;
+  // The floor sits at the fixed period anchor even when no BOSS frame is in range.
+  if (!me.id) return;
+  const tick = me.tick >>> 0;
   const color = ringFloorColor(tick);
-  const key = `${color}@${hotspot.x.toFixed(1)},${hotspot.y.toFixed(1)}`;
+  const anchor = anchorForTick(tick);
+  const key = `${color}@${anchor.x.toFixed(1)},${anchor.y.toFixed(1)}`;
   if (key !== ringFade.key) {
     ringFade = { key, start: now };
   }
   const fade = Math.min(1, Math.max(0, (now - ringFade.start) / RING_FADE_MS));
   if (fade <= 0) return;
 
-  const x = sx(hotspot.x);
-  const y = sy(hotspot.y);
+  const x = sx(anchor.x);
+  const y = sy(anchor.y);
   const rInner = P.HOTSPOT_R * zoom;
   const rOuter = RING_OUTER * zoom;
 
@@ -1077,7 +1148,7 @@ function drawHotspot() {
   const x = sx(hotspot.x);
   const y = sy(hotspot.y);
   const r = hotspot.r * zoom;
-  // B4: one warm glow at the ritual center
+  // B4: one warm glow at the ritual center; the ring is the present-drop visual.
   const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 0.55);
   glow.addColorStop(0, 'rgba(255, 196, 120, 0.45)');
   glow.addColorStop(0.45, 'rgba(232, 140, 70, 0.18)');
@@ -1103,6 +1174,31 @@ function drawHotspot() {
 // Client-side wizard trophy beat: purple smoke, a flat-path wizard, a seeded
 // readable speech bubble, and an extended linger on the four trophy periods.
 function wizardMulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ADR-014 presents. Deterministic field seeded from quantized hotspot position
+// plus the canonical period jump tick, so nearby tabs draw the same shower.
+function presentSeed(qx, qy, jumpTick) {
+  let h = 2166136261 >>> 0;
+  const mix = (v) => {
+    h ^= v >>> 0;
+    h = Math.imul(h, 16777619) >>> 0;
+  };
+  mix(qx);
+  mix(qy);
+  mix(jumpTick);
+  mix(0x9e3779b9);
+  return h >>> 0;
+}
+
+function mulberry32(seed) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -1251,6 +1347,154 @@ function drawWizardSmoke(now, front) {
     ctx.beginPath();
     ctx.arc(px, py, radius, 0, Math.PI * 2);
     ctx.fill();
+  }
+  ctx.restore();
+}
+
+function presentsTick() {
+  if (!dressMode) return me.tick >>> 0;
+  return (dressPresentTickBase + Math.floor((performance.now() - dressPresentStart) / P.TICK_MS)) >>> 0;
+}
+
+function ensurePresentField() {
+  if (!hotspot) return null;
+  const hTick = hotspot.tick >>> 0;
+  const periodNumber = Math.floor(hTick / P.HOTSPOT_PERIOD);
+  const jumpTick = periodNumber * P.HOTSPOT_PERIOD;
+  const qx = Math.round(hotspot.x * 10);
+  const qy = Math.round(hotspot.y * 10);
+  const key = `${qx}:${qy}:${jumpTick}`;
+  if (presentField && presentField.key === key) return presentField;
+
+  const rng = mulberry32(presentSeed(qx, qy, jumpTick));
+  const radius = hotspot.r || P.HOTSPOT_R;
+  const list = [];
+  for (let i = 0; i < PRESENT_COUNT; i++) {
+    const angle = rng() * Math.PI * 2;
+    const rad = Math.sqrt(rng()) * radius * 0.82;
+    const offset = Math.floor(rng() * PRESENT_CYCLE_TICKS);
+    list.push({
+      i,
+      x: hotspot.x + Math.cos(angle) * rad,
+      y: hotspot.y + Math.sin(angle) * rad,
+      offset,
+    });
+  }
+  list.sort((a, b) => a.y - b.y || a.i - b.i);
+  presentField = { key, x: hotspot.x, y: hotspot.y, r: radius, jumpTick, presents: list };
+  presentTaken = new Map();
+  return presentField;
+}
+
+function presentState(p, tick) {
+  const local = (tick >>> 0) + p.offset;
+  const phase = local % PRESENT_CYCLE_TICKS;
+  const cycle = Math.floor(local / PRESENT_CYCLE_TICKS);
+  if (phase < PRESENT_FALL_TICKS) {
+    const u = phase / PRESENT_FALL_TICKS;
+    return { kind: 'falling', cycle, height: 1 - u * u, alpha: 1 };
+  }
+  const restEnd = PRESENT_FALL_TICKS + PRESENT_REST_TICKS;
+  if (phase < restEnd) return { kind: 'landed', cycle, height: 0, alpha: 1 };
+  const fadeEnd = restEnd + PRESENT_FADE_TICKS;
+  if (phase < fadeEnd) {
+    return { kind: 'fading', cycle, height: 0, alpha: 1 - (phase - restEnd) / PRESENT_FADE_TICKS };
+  }
+  return { kind: 'hidden', cycle, height: 0, alpha: 0 };
+}
+
+function drawPresent(p, st) {
+  const baseX = sx(p.x);
+  const baseY = sy(p.y);
+  const w = PRESENT_BODY_W * zoom;
+  const h = PRESENT_BODY_H * zoom;
+  const lidH = PRESENT_LID_H * zoom;
+  const ribW = Math.max(1, PRESENT_RIBBON_W * zoom);
+  const drop = st.kind === 'falling' ? st.height : 0;
+  const shadowScale = 1 - drop * 0.45;
+  const y = baseY - drop * PRESENT_FALL_HEIGHT * zoom;
+
+  ctx.save();
+  ctx.globalAlpha = st.alpha;
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.beginPath();
+  ctx.ellipse(baseX, baseY + 1, w * 0.55 * shadowScale, Math.max(2, 5 * shadowScale), 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = PRESENT_BODY_COLOR;
+  ctx.fillRect(Math.round(baseX - w / 2), Math.round(y - h), w, h);
+  ctx.fillStyle = PRESENT_LID_COLOR;
+  ctx.fillRect(Math.round(baseX - (w + 2) / 2), Math.round(y - h - lidH), w + 2, lidH);
+  ctx.fillStyle = PRESENT_RIBBON_COLOR;
+  ctx.fillRect(Math.round(baseX - ribW / 2), Math.round(y - h - lidH), ribW, h + lidH);
+  ctx.restore();
+}
+
+function drawPresentField() {
+  const field = ensurePresentField();
+  if (!field) return;
+  const tick = presentsTick();
+  for (let i = 0; i < field.presents.length; i++) {
+    const p = field.presents[i];
+    const st = presentState(p, tick);
+    if (st.kind === 'hidden') continue;
+    if (presentTaken.get(p.i) === st.cycle) continue;
+    drawPresent(p, st);
+  }
+}
+
+function collectPresents() {
+  if (!me.id || !hotspot) return;
+  const field = ensurePresentField();
+  if (!field) return;
+  const tick = me.tick >>> 0;
+  const r2 = PRESENT_PICKUP_R * PRESENT_PICKUP_R;
+  let got = false;
+  for (let i = 0; i < field.presents.length; i++) {
+    const p = field.presents[i];
+    const st = presentState(p, tick);
+    if (st.kind !== 'landed') continue;
+    if (presentTaken.get(p.i) === st.cycle) continue;
+    const dx = p.x - me.x;
+    const dy = p.y - me.y;
+    if (dx * dx + dy * dy > r2) continue;
+    presentTaken.set(p.i, st.cycle);
+    presents += 1;
+    got = true;
+  }
+  if (got) {
+    catchFx = { t0: performance.now() };
+    updatePresentsHud();
+  }
+}
+
+function drawCatchFx() {
+  if (!catchFx || !me.id) return;
+  const elapsed = performance.now() - catchFx.t0;
+  if (elapsed >= PRESENT_CATCH_MS) {
+    catchFx = null;
+    return;
+  }
+  const u = elapsed / PRESENT_CATCH_MS;
+  const x = sx(me.rx);
+  const y = sy(me.ry) - 28;
+  ctx.save();
+  ctx.globalAlpha = 1 - u;
+  const lidY = y - 4 - u * 10;
+  ctx.fillStyle = PRESENT_LID_COLOR;
+  ctx.fillRect(x - 8, lidY, 16, 4);
+  ctx.fillStyle = PRESENT_RIBBON_COLOR;
+  ctx.fillRect(x - 1, lidY, 2, 4);
+  const bits = [
+    { dx: -9, dy: 2, c: '#f4f4f4' },
+    { dx: 8, dy: -2, c: PRESENT_RIBBON_COLOR },
+    { dx: 0, dy: -12, c: '#f4f4f4' },
+  ];
+  for (let i = 0; i < bits.length; i++) {
+    const b = bits[i];
+    ctx.fillStyle = b.c;
+    const bx = x + b.dx * (0.6 + u * 0.8);
+    const by = y + b.dy * (0.4 + u * 0.9);
+    ctx.fillRect(bx - 2, by - 2, 4, 4);
   }
   ctx.restore();
 }
@@ -1572,6 +1816,10 @@ function dressCycleBoss() {
     aim: 8192,
     hpBand: 200,
   };
+  me.tick = next.period * P.HOTSPOT_PERIOD + (next.phase ? P.HOTSPOT_PERIOD / 2 : 0);
+  if (hotspot) hotspot.tick = me.tick;
+  dressPresentTickBase = me.tick;
+  dressPresentStart = performance.now();
   // Force period beat from previous identity.
   prevBossKey = `${prev.period}:${prev.phase}`;
   noteBossFrame(boss);
@@ -1927,12 +2175,13 @@ function drawBossSilhouetteAt(feetX, feetY, id, now, beat) {
 }
 
 function drawBossTelegraph(now) {
-  if (!boss || !hotspot) return;
+  if (!boss) return;
   if (!(me.flags & P.FLAG_ENGAGED) && me.id) return;
   if (periodFx) return;
   if (castUi !== 'telegraph') return;
-  const x = sx(hotspot.x);
-  const y = sy(hotspot.y);
+  const anchor = anchorForPeriod(boss.period);
+  const x = sx(anchor.x);
+  const y = sy(anchor.y);
   const id = boss.castId >>> 0;
   const t = Math.max(0, Math.min(1, (BOSS_TELEGRAPH_TICKS - boss.ticksLeft) / BOSS_TELEGRAPH_TICKS));
   const flash = boss.ticksLeft <= 1;
@@ -2036,20 +2285,22 @@ function drawBossTelegraph(now) {
 }
 
 function drawBossFigure(now) {
-  if (!boss || !hotspot) return;
+  if (!boss) return;
   if (!(me.flags & P.FLAG_ENGAGED) && me.id) return;
-  const feetX = sx(hotspot.x);
-  const feetY = sy(hotspot.y);
+  const anchor = anchorForPeriod(boss.period);
+  const feetX = sx(anchor.x);
+  const feetY = sy(anchor.y);
   const beat = periodBeatState(now);
   const id = boss.castId >>> 0;
   drawBossSilhouetteAt(feetX, feetY, id, now, beat);
 }
 
 function drawBossHud(now) {
-  if (!boss || !hotspot) return;
+  if (!boss) return;
   if (!(me.flags & P.FLAG_ENGAGED) && me.id) return;
-  const feetX = sx(hotspot.x);
-  const feetY = sy(hotspot.y);
+  const anchor = anchorForPeriod(boss.period);
+  const feetX = sx(anchor.x);
+  const feetY = sy(anchor.y);
   const beat = periodFx ? { ms: now - periodFx.t0, ...periodFx } : null;
   const id = beat && beat.ms >= 620 ? beat.toId : boss.castId >>> 0;
   const k = BOSS_K[Math.min(5, id)];
@@ -2250,10 +2501,11 @@ function frame(t) {
   stepSnow(snowFar, dt, t, 18, 12);
   paintSnow(snowFar, 1.05, 1.2, 'rgba(255,255,255,0.82)');
   drawHotspot();
-  // D1–D2: silhouette, then telegraph under dots, then actors, then locked bars.
+  // D1–D2: wizard back smoke, silhouette, telegraph, presents, wizard figure, actors, locked bars.
   drawWizardSmoke(t, false);
   drawBossFigure(t);
   drawBossTelegraph(t);
+  drawPresentField();
   drawWizardFigure(t);
 
   const list = [];
@@ -2279,6 +2531,7 @@ function frame(t) {
   if (dressMode && useFx && performance.now() - useFx.t0 > USE_FX_MS + 2000) {
     startUseFx('result', 1);
   }
+  drawCatchFx();
   drawUseFx();
 
   if (t - lastHud > 100) {
@@ -2287,6 +2540,7 @@ function frame(t) {
       posEl.textContent = `${me.rx.toFixed(0)}, ${me.ry.toFixed(0)}`;
       balEl.textContent = String(balance);
       tickEl.textContent = String(me.tick);
+      updatePresentsHud();
     }
     updateCombatHud();
   }
@@ -2294,12 +2548,14 @@ function frame(t) {
 // Screenshot fixture. Same fields the draw loop already reads; no socket.
 // Landmark flags reuse this crowd. ?dress=1 keeps the open-snow ring shot
 // plus the engaged boss / USE flourish state from the phase-2 dressing track.
-function dressFixtureAt(hx, hy, px, py) {
+function dressFixtureAt(hx, hy, px, py, period = 0) {
   dressMode = true;
   $('#join').classList.add('hidden');
   const face = -Math.PI / 5;
   me.id = 1;
-  me.tick = 0;
+  me.tick = period * P.HOTSPOT_PERIOD;
+  dressPresentTickBase = me.tick;
+  dressPresentStart = performance.now();
   me.name = 'Mara';
   me.x = me.rx = px;
   me.y = me.ry = py;
@@ -2335,11 +2591,18 @@ function dressFixtureAt(hx, hy, px, py) {
       hy: Math.sin(heading),
     });
   }
-  hotspot = { x: hx, y: hy, r: P.HOTSPOT_R, tick: 0 };
+  hotspot = { x: hx, y: hy, r: P.HOTSPOT_R, tick: me.tick };
   // Full strength for the dress shot (fade already elapsed).
-  ringFade = { key: `${ringFloorColor(0)}@${hx.toFixed(1)},${hy.toFixed(1)}`, start: performance.now() - RING_FADE_MS };
+  ringFade = { key: ringFadeKey(me.tick), start: performance.now() - RING_FADE_MS };
   me.flags = P.FLAG_ENGAGED;
-  boss = { period: 0, phase: 0, castId: 0, aim: 8192, ticksLeft: 12, hpBand: 200 };
+  boss = {
+    period,
+    phase: 0,
+    castId: period === 4 ? 4 : period,
+    aim: 8192,
+    ticksLeft: 12,
+    hpBand: 200,
+  };
   prevBossKey = null;
   wizardFx = null;
   castUi = 'idle';
@@ -2347,6 +2610,8 @@ function dressFixtureAt(hx, hy, px, py) {
   noteBossFrame(boss);
   dressBossCycle = 0;
   balance = 42;
+  presents = 3;
+  updatePresentsHud();
   // Space / E still cycles RESULT branches; auto-repop keeps C1 screenshotable without covering the boss on first paint.
   dressOutcome = 2;
   toast(`${OUTCOMES[1]} · balance ${balance}`);
@@ -2355,18 +2620,17 @@ function dressFixtureAt(hx, hy, px, py) {
 
 function dressFixture() {
   // Hotspot on free snow. Camera on the r=200 ring so zoom 2.4 frames
-  // period floor inward, the blend, and permanent tint past 300.
-  // Boss sits at the hotspot; engaged HUD / silhouette still draw from there.
+  // the present ring; period 0 floor/boss sit at the fixed anchor (ADR-015).
   const hx = FREE_WORLD0 + 400;
   const hy = 5000;
-  dressFixtureAt(hx, hy, hx + P.HOTSPOT_R, hy);
+  dressFixtureAt(hx, hy, hx + P.HOTSPOT_R, hy, 0);
 }
 
 const dress = new URLSearchParams(location.search).get('dress');
 if (dress === '1') dressFixture();
-else if (dress === 'square') dressFixtureAt(4600, 5400, 4600, 5400);
-else if (dress === 'mere') dressFixtureAt(5400, 4600, 5400, 4600);
-else if (dress === 'path') dressFixtureAt(5008, 4992, 5008, 4992);
+else if (dress === 'square') dressFixtureAt(4600, 5400, 4600, 5400, 4);
+else if (dress === 'mere') dressFixtureAt(5400, 4600, 5400, 4600, 2);
+else if (dress === 'path') dressFixtureAt(5008, 4992, 5008, 4992, 0);
 
 requestAnimationFrame(frame);
 
@@ -2377,6 +2641,9 @@ window.__fpm = {
   get hotspot() { return hotspot; },
   get boss() { return boss; },
   get balance() { return balance; },
+  get presents() { return presents; },
+  get presentField() { return presentField; },
+  get catchFx() { return catchFx; },
   get useFx() { return useFx; },
   get periodFx() { return periodFx; },
   get wizardFx() { return wizardFx; },
@@ -2384,6 +2651,7 @@ window.__fpm = {
   get dir() { return dir; },
   sendUse,
   sendCast,
+  collectPresents,
   dressCycleBoss,
   aimOf,
   startUseFx,

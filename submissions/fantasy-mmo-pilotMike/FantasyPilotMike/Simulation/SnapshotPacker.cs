@@ -747,7 +747,10 @@ internal sealed class SnapshotPacker
             row.PendingLeaveIds.Clear();
         }
 
-        var inRange = CastGeometry.InRange(x, y, world.Hotspot.X, world.Hotspot.Y);
+        // ADR-015: BOSS frame, its tail reservation, and TICK_END Engaged follow the
+        // period anchor. HOTSPOT stays the core seeded present-shower point.
+        var anchor = BossAnchors.ForPeriod(world.Boss.PeriodIndex);
+        var inRange = CastGeometry.InRange(x, y, anchor.X, anchor.Y);
         var flags = world.Soa.Flags[slot];
         if (inRange)
             flags |= PlayerFlags.Engaged;

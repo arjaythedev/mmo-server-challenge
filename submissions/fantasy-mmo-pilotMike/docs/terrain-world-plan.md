@@ -6,7 +6,7 @@ The map decisions live in [`../ChristmasGame/docs/terrain-plan.md`](../Christmas
 
 `CreateDensity()` remains a fixture for density-shaped unit tests. It no longer describes the scoring file.
 
-**Status 2026-12-18 (ADR-016 Phase 1, Phase 2, and the scoring-map swap landed).** The accepted directions are recorded in [`../Plan.md`](../Plan.md) as **ADR-014** (client presents at the hotspot), **ADR-015** (fixed boss period anchors), and **ADR-016** (layered valley and 525-unit spawn reject). This file is the implementation plan for those ADRs. ADR-016 Phase 1 added `TerrainMap.CreateLayeredValley()` and `TerrainLayeredValleyTests` (F-SpawnFloor): validator empty, 1,468 spawn cells, 2,315 hotspot cells, 6,352 basin cells, minimum cell-square gap 525.5949, trailhead `(column 183, row 239)`. Phase 2 precomputes the legal-spawn mask at map load and applies the 525-unit reject in `DrawUniformSpawn` (`TerrainSpawnRejectTests`, F-SpawnReject), falling back to the layer-0 rule when the mask is empty (`CreateDensity()` and the legacy `CreateValley()` fixture). The remaining slice landed 2026-12-18: `tools/GenTerrain` emitted the layered candidate/biome/preview, the candidate passed the conformance, chase, and local ramp gate (numbers below), and scoring `terrain.txt` became the layered valley with the 525-unit spawn reject active. Next slice is boss anchors (ADR-015), client presents (ADR-014), or a performance baseline as directed.
+**Status 2026-12-18 (ADR-016 Phase 1, Phase 2, and the scoring-map swap landed); 2026-12-20 story slices (ADR-015 boss anchors, ADR-014 client presents) landed.** The accepted directions are recorded in [`../Plan.md`](../Plan.md) as **ADR-014** (client presents at the hotspot), **ADR-015** (fixed boss period anchors), and **ADR-016** (layered valley and 525-unit spawn reject). This file is the implementation plan for those ADRs. ADR-016 Phase 1 added `TerrainMap.CreateLayeredValley()` and `TerrainLayeredValleyTests` (F-SpawnFloor): validator empty, 1,468 spawn cells, 2,315 hotspot cells, 6,352 basin cells, minimum cell-square gap 525.5949, trailhead `(column 183, row 239)`. Phase 2 precomputes the legal-spawn mask at map load and applies the 525-unit reject in `DrawUniformSpawn` (`TerrainSpawnRejectTests`, F-SpawnReject), falling back to the layer-0 rule when the mask is empty (`CreateDensity()` and the legacy `CreateValley()` fixture). The remaining slice landed 2026-12-18: `tools/GenTerrain` emitted the layered candidate/biome/preview, the candidate passed the conformance, chase, and local ramp gate (numbers below), and scoring `terrain.txt` became the layered valley with the 525-unit spawn reject active. Next slice is boss anchors (ADR-015), client presents (ADR-014), or a performance baseline as directed.
 
 **Current scoring map (2026-12-18 later, ADR-017; kept after ramp gate 2026-12-18).** Scoring `terrain.txt` is the experimental open-pads map (`CreateOpenPads()`, `free 3` / `hotspot 2`): layer 0 everywhere (160,000 cells, 0 blocked), nine 7x7 mask-3 pads at cell columns/rows 80/200/320 (441 layer-1 hotspot cells), one 3x3 mask-9 locked-layer patch at columns 198..200, rows 140..142, and the 525-unit spawn reject active over open floor (140,875 legal cells). Validator empty. Published ReadyToRun binary ramps (8-core pin, seed 42, telemetry off, `--step 1000 --step-secs 60 --window 45 --half 500`): from `--start 10000 --max 15000`, all steps 10 000–15 000 PASS (cap hit; tie-break 34 859 B/player/s, visibility 100%); from `--start 14000 --max 20000`, 14 000–18 000 PASS (tick p50/p95/p99 8/19/27 ms at 18k, input p95 84 ms, vis 100%), **19 000 FAIL** (tick p95/p99 543/626 ms, input p95 112 ms, vis 100%, chasers 43%), half 18 500 FAIL (821/899 ms), score **18 000**, tie-break 49 808 B/player/s, odds PASS. Logs `tmp/perf/openpads-*`, `openpads14k-*`. No standalone `tide-bot --mode check` or telemetry-on tick stats yet. The layered valley remains a fixture generator; its gate history below is retained.
 
@@ -148,9 +148,9 @@ Notes and caveats:
 - The hotspot itself stays core and server-owned: position/radius from the seed and map, `HOTSPOT` (`0x86`) on join/jump, bots recompute and check it. The browser does not receive `HOTSPOT_SEED`; it only receives the `HOTSPOT` frame plus `TICK_END` positions. "Presents fall at the hotspot" is therefore a client presentation of the existing core hotspot, not a client-generated hotspot.
 - Client design: derive a deterministic present field inside the hotspot ring from `(x, y, period/jump tick)` with a small JS PRNG so every nearby client shows the same shower; fall/contact against the local player's `TICK_END` position; keep a local `presents` count in the tab. Contact increments the count and plays a catch flourish. No new opcode, no server state, no extra per-observer bytes; bots ignore all of it.
 - `USE` rule: the core `USE` action cannot be refused because the local count is 0. Every accepted `USE` must roll the frozen `UseTable`, add to the balance, and answer `RESULT` within 2 ticks; the only legal `USE` reject is `REJECT(0x03, 15)` for cooldown. Bots stand and `USE` all run and must keep passing odds/balance checks; the server must answer them from the same code path.
-- Smallest compliant game rule: the local client shows a present count and only sends the core `USE` input when the local count is above 0 (decrementing it). At 0 it shows "no presents" and does not send. The server still answers any valid `USE` it receives. This is client input gating, not a server reject; do not add a server-side present counter or gate before a new ADR/opcode.
+- Smallest compliant game rule: the local client shows a present count and only sends the core `USE` input when the local count is above 0 (decrementing it). At 0 it shows "No presents" and does not send. The client applies the same tab-local gate to its `CAST` (`F`) input: one present per sent `USE` or `CAST`; server `CAST` stays independent and never reads a present count. The server still answers any valid `USE`/`CAST` it receives. This is client input gating, not a server reject; do not add a server-side present counter or gate before a new ADR/opcode.
 - Later option (post-freeze, new ADR): server-authoritative present count as one cold field on `SessionRow` (beside `NextUseTick`) plus a rare reliable personal frame — still cannot change the core USE odds/balance.
-- Files to update later: `web/app.js` (present field, contact, local count, USE input behavior), `web/index.html` copy, `docs/client.md` (present layer and USE flow), `ChristmasGame/content.md` (gift names already label `USE` outcomes), and ring-skin docs once the boss leaves the hotspot. No `Plan.md`, opcode, or server tick change is needed for the client-only version.
+- Files updated 2026-12-20: `web/app.js` (present field, contact, tab-local count, catch flourish, `USE` and `CAST` input gating), `web/index.html`/`web/style.css` copy and HUD count, `docs/client.md` (present layer and input flow), `ChristmasGame/content.md` (gift names label `USE` outcomes; present gate note), and ring-skin docs (period floor now at boss anchor, hotspot ring is the present visual). No `Plan.md` wire/opcode or server tick behavior change was needed for the client presentation; ADR-015 separately added the anchor table.
 
 ## Bosses at fixed sensible locations (ADR-015, 2026-12-18 review)
 
@@ -160,8 +160,8 @@ Proposed period anchor table (all inside the walkable basin, on layer 0/1 free g
 
 | Period | Boss | Anchor `(x, y)` | Why |
 |---|---|---|---|
-| 0 | Goblin King | `(5000, 5000)` | Open snow at valley center; outside the town floor, in the layer-1 buffer |
-| 1 | Arakokra | `(5000, 5900)` | North crag approach; crag stays locked scenery outside the basin |
+| 0 | Goblin King | `(5000, 4350)` | Open snow just south of the center pad/hotspot bubble |
+| 1 | Arakokra | `(5000, 5650)` | Open snow north of the center pad |
 | 2 | Medusa | `(5400, 4600)` | Center of the mere (frozen lake). Keep the ice walkable on layer 0/1; all sides are then within the 150 range |
 | 3 | Tannenbaum | `(4600, 5400)` | The tree sprite at the square center |
 | 4 | Santa / Krampus | `(4600, 5400)` | The Christmas market / square; phase 1 swaps silhouette and cast on the same anchor |
@@ -174,7 +174,7 @@ Caveats:
 - **Server changes:** add one anchor lookup (pure table) beside the roster; change cast range/hit target in `World.ApplyParkedCasts` from `Hotspot.X/Y` to the anchor; change the `Engaged` flag/threshold in `SnapshotPacker` and the engaged telemetry split in `World` from hotspot to anchor; emit `0xA0` to observers within 150 of the anchor (worst-observer extension bytes stay the same or drop — hotspot observers are no longer forced to receive the boss frame). `BossSim` remains one struct; `Boss.Sync` and the clock roster are unchanged.
 - **Benchmark:** bots ignore `0xA0` and still chase the core hotspot (presents). Only humans split between hotspot presents and boss anchors, so the core score should not regress; still re-run a local ramp because the active observer set for the 11-byte frame changes.
 - **Client:** draw boss silhouette, cast bar, HP band, telegraph, and period floor at the anchor table instead of the hotspot; the hotspot ring becomes the present-drop/ring visual. Update the ring skin in `web/app.js` (currently period floor color is painted at the hotspot) and `docs/client.md` / `ChristmasGame/docs/terrain-plan.md` ring-skin sections.
-- **Fixtures/docs:** update `F-Cast`/boss-frame tests to the anchor and add the F-BossAnchor period/anchor test (anchor inside walkable basin, reachable from free ground). ADR-015 is recorded in `Plan.md`; `docs/game-layer-constraints.md`, `docs/world-tick-flow.md`, `docs/client.md`, `ChristmasGame/content.md`, `ChristmasGame/Plan.md`, and `ChristmasGame/docs/terrain-plan.md` are updated with the anchor table. Keep them in sync when the server slice lands; current code still references `Hotspot.X/Y`.
+- **Fixtures/docs:** update `F-Cast`/boss-frame tests to the anchor and add the F-BossAnchor period/anchor test (anchor inside walkable basin, reachable from free ground). ADR-015 is recorded in `Plan.md`; `docs/game-layer-constraints.md`, `docs/world-tick-flow.md`, `docs/client.md`, `ChristmasGame/content.md`, `ChristmasGame/Plan.md`, and `ChristmasGame/docs/terrain-plan.md` are updated with the anchor table. Landed 2026-12-20: `BossAnchors` is beside `BossRoster`, `World`/`SnapshotPacker` use the period anchor, `BOSS_ANCHORS` is exported to `web/protocol.js`, and `F-BossAnchor` is green.
 
 ## What needs to change, ordered
 
@@ -210,14 +210,15 @@ State:
   2000/5000/8000, 3x3 mask-9 locked-layer patch for REJECT 17, 525-unit spawn
   reject active over open floor. Local published-binary baseline is 18 000
   (14k start; 19 000 fails). Do not change terrain, spawn, or the wire.
-- ADR-014 presents and ADR-015 boss anchors are accepted paper decisions;
-  current code still draws/positions the boss at the hotspot and has no present
-  shower. Implement them in the order below, updating Plan.md/status/docs in the
-  same change.
+- ADR-014 presents and ADR-015 boss anchors were accepted paper decisions and
+  landed 2026-12-20 (this prompt is historical). The client now draws the boss
+  and period floor at the anchor, the hotspot is a falling-present shower with a
+  tab-local count, and client USE/F are gated on that count; server wire and
+  bots are unchanged.
 
 Slice 1 — ADR-015 boss anchors (server + client):
-- Add the static period-anchor table beside BossRoster (Goblin King (5000,5000),
-  Arakokra (5000,5900), Medusa (5400,4600), Tannenbaum/Santa/Krampus (4600,5400));
+- Add the static period-anchor table beside BossRoster (Goblin King (5000,4350),
+  Arakokra (5000,5650), Medusa (5400,4600), Tannenbaum/Santa/Krampus (4600,5400));
   Krampus (phase 1 of period 4) shares the period-4 anchor. Export the table to
   web/protocol.js through tools/GenProtocolJs. Keep the 11-byte 0xA0 payload
   x/y-free.

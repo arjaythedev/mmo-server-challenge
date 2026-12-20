@@ -82,6 +82,14 @@ body {
   margin-left: 6px;
 }
 
+#presents-wrap b {
+  color: var(--accent);
+}
+
+#presents-wrap.empty b {
+  color: var(--hot);
+}
+
 #combat {
   position: absolute;
   left: 50%;

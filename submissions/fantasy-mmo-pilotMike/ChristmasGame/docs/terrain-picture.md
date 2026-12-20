@@ -4,7 +4,7 @@ Client drawing of the Christmas valley. [`terrain-plan.md`](terrain-plan.md) win
 
 The server never reads this picture. `terrain.txt` is now the ADR-017 open-pads walk mask (`free 3` / `hotspot 2`: layer 0 on every cell, nine 7x7 layer-1 pads at world 2000/5000/8000, 3x3 mask-9 locked-layer patch); the valley fills are client tint only and the old basin/crag masks remain fixture history. Props are drawings, not entities.
 
-**2026-12-18 plan deltas (ADR-014–017, paper; client slice pending).** Current `web/` still paints the period disk at the hotspot and uses the static valley picture. Under ADR-015 the period floor/boss disk is painted at the boss anchor (`(5000,5000)` open snow, `(5000,5900)` north approach, `(5400,4600)` mere, `(4600,5400)` square/market); the hotspot ring becomes the present-shower ring (ADR-014) and no longer takes the period floor. Under ADR-017 scoring `terrain.txt` is the open-pads map (layer 0 everywhere, nine 7x7 layer-1 pads at 2000/5000/8000 for hotspot/present landing, mask-9 locked patch), so the valley fills/props are visual dressing over open floor, not a fenced basin. Do not redraw these until the client slice updates `web/app.js` and the dress fixtures.
+**2026-12-18 plan deltas; 2026-12-20 client slice landed (ADR-014, ADR-015).** `web/` now paints the period floor/boss disk at the fixed boss anchor (`BOSS_ANCHORS`: `(5000,4350)` open snow south of center pad, `(5000,5650)` open snow north of center pad, `(5400,4600)` mere, `(4600,5400)` square/market) and draws the hotspot ring as the present-shower ring (ADR-014), which no longer takes the period floor. The static valley picture remains over the ADR-017 open-pads map (layer 0 everywhere, nine 7x7 layer-1 pads at 2000/5000/8000 for hotspot/present landing, mask-9 locked patch), so the valley fills/props are visual dressing over open floor, not a fenced basin. The dress fixtures set the matching period: `?dress=1` period 0 at `(4400,5000)` hotspot (anchor off-frame), `?dress=square` period 4 at `(4600,5400)`, `?dress=mere` period 2 at `(5400,4600)`, `?dress=path` period 0 near `(5000,5000)` path camera (anchor off-frame at `(5000,4350)`).
 
 ## What was decided
 
@@ -158,7 +158,7 @@ In `frame()`, after this slice:
 1. Region fills.
 2. Chamfer lip and seam.
 3. Path ribbon.
-4. Ring skin: current code paints full period floor inside 200, blend to 300, track at 300 at the hotspot; ADR-015/014 planned slice moves the period floor to the boss anchor and draws the hotspot as the present ring.
+4. Ring skin: side effect of the landed ADR-015/ADR-014 slice: full period floor inside 200, blend to 300, track at 300 at the boss anchor; the hotspot ring draws the present shower (presents render after the boss/telegraph and before actors).
 5. Kerb, shore, inner rim.
 6. Prop shadows.
 7. Far snow, then the hotspot glow. Counts and colors unchanged (`SNOW_FAR_N` 40).
@@ -173,9 +173,9 @@ Add three flags. Each reuses the dress crowd and sets `me.tick` so the ring is a
 
 | Flag | Camera and hotspot | What it shows |
 |---|---|---|
-| `?dress=square` | `(4600, 5400)`, tick 0 | Goblin King cobble on cobble. Tree, roofs, stalls, and the kerb stay visible |
-| `?dress=mere` | `(5400, 4600)`, tick 0 | Cobble disk covering the ice. Shore, rim, and four pines stay visible |
-| `?dress=path` | `(5008, 4992)`, tick 0 | The band entering the disk, mouths still visible past the blend |
+| `?dress=square` | `(4600, 5400)`, tick 4800 (period 4) | Santa period floor at the square anchor; tree, roofs, stalls, and the kerb stay visible; presents at the hotspot ring |
+| `?dress=mere` | `(5400, 4600)`, tick 2400 (period 2) | Medusa period floor on the frozen mere anchor; shore, rim, and four pines stay visible; presents at the hotspot ring |
+| `?dress=path` | `(5008, 4992)`, tick 0 (period 0) | Valley path band; period 0 anchor/floor is off-frame at `(5000,4350)`; presents at the hotspot ring |
 
 Serve `web/` over HTTP and open those four URLs. Zoom stays 2.4.
 
