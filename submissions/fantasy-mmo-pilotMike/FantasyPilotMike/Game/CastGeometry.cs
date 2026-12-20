@@ -56,8 +56,8 @@ internal static class CastGeometry
         halfAngle: 4096);
 
     /// <summary>
-    /// Euclidean distance to the hotspot is within <see cref="ProtocolConstants.EnterRadius"/>.
-    /// Kept-visible at 155 is outside.
+    /// Euclidean distance to the boss anchor (ADR-015) is within
+    /// <see cref="ProtocolConstants.EnterRadius"/>. Kept-visible at 155 is outside.
     /// </summary>
     internal static bool InRange(float x, float y, double bossX, double bossY)
     {

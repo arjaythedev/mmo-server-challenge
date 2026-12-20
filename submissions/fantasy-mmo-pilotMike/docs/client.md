@@ -15,37 +15,36 @@ The browser client is the committed canvas in `web/`. ADR-002 stands: no WebGL, 
 The boss frame is on the wire (ADR-013, opcode `0xA0` in `web/protocol.js`). The Dec 19–23 canvas task in [phase-2.md](phase-2.md) draws it. Path lists and locked HUD sizes below are the silhouette pass (dressing slice 6 / D1–D4).
 
 - Local player, already on the canvas
-- The one boss at its period anchor from the shared constants (currently drawn at the hotspot position; ADR-015 planned slice moves it)
+- The one boss at its period anchor from the shared constants (`web/protocol.js` `BOSS_ANCHORS`, ADR-015)
 - An HP band and a cast bar from the same frame
-- `F` sends `0xA1` aimed with the facing direction
+- `F` sends `0xA1` aimed with the facing direction (client-gated on the local present count, ADR-014)
 - Shapes are enough. No icon atlas and no asset pipeline in this phase
 
-A personal hit result (`0xA2`) is shown only to the attacker. Dress smoke: `web/?dress=1`.
+A personal hit result (`0xA2`) is shown only to the attacker. Falling presents at the core hotspot ring, a tab-local count, and the client `USE`/`CAST` gate are in `web/app.js` (ADR-014). Dress smoke: `web/?dress=1`, `web/?dress=square`, `web/?dress=mere`, `web/?dress=path`.
 
 ## Not this lane
 
 Icons, character art, and a second client stack. Do not add an npm build. `build.sh` does not compile JavaScript.
 
-## 2026-12-18 planned slices (ADR-014 presents, ADR-015 boss anchors)
+## Presents at the hotspot and boss anchors (ADR-014, ADR-015) — implemented 2026-12-20
 
-Current `web/` still draws the period floor and boss at the hotspot. The next client slice changes presentation only; no server/opcode work is needed beyond exporting the anchor table in ADR-015.
+`web/app.js` now draws the period floor, boss silhouette, HP band, cast bar, telegraph, and HUD at the fixed period anchor from generated `BOSS_ANCHORS`. The core hotspot stays the server's `HOTSPOT` frame (x, y, radius 200) and is drawn as the falling-present shower: a deterministic field seeded from quantized `(hotspot.x, hotspot.y)` and the canonical period jump tick with a small local PRNG, so nearby tabs show the same shower. The browser never invents or overrides the hotspot position and never receives `HOTSPOT_SEED`.
 
-### Presents at the hotspot (ADR-014)
-- The hotspot stays the server's `HOTSPOT` frame (x, y, radius 200). The client draws a deterministic present field inside that ring seeded from `(hotspot.x, hotspot.y, period jump tick)` with a small local PRNG so nearby tabs show the same shower. Do not invent or override the hotspot position; the browser never receives `HOTSPOT_SEED`.
-- Test contact against the local player's `TICK_END` position. A contact increments a present count held only in this browser tab and plays a catch/lid flourish at the local dot. Other tabs have their own count (or share nothing).
-- `USE` input: when the local count is >0, the client sends the core `USE` as today and decrements the local count. At 0 it draws "no presents" and sends nothing. The server's `USE` behavior is unchanged: every accepted `USE` rolls `UseTable`, adds to balance, and answers `RESULT`; the only legal reject is cooldown `REJECT(0x03, 15)`. Never branch `RESULT`/balance on the local count; never expect a server zero-present reject.
+### Present collection and client input gating (ADR-014)
+- Present landing/rest/fade/respawn phases are driven by the server tick (`me.tick`) in live play. Contact is tested against the local player's `TICK_END` position; a contact marks that present cycle collected in this tab, increments a tab-local `presents` count, and plays a catch/lid flourish at the local dot. Other tabs have their own counts. The count resets on reload; there is no server present entity, inventory, or counter.
+- Client `USE` (`E`/`Space`) and `CAST` (`F`) inputs are both gated on the tab-local count: when >0 the client sends the unchanged core frame and decrements the count once; at 0 it shows "No presents" and sends nothing. Server `USE`/`CAST` behavior is unchanged: `USE` rolls `UseTable`, adds to balance, and answers `RESULT` (only legal reject is cooldown `REJECT(0x03, 15)`); `CAST` stays range/cooldown-checked against the boss anchor. Never branch `RESULT`/balance on the local count; never expect a server zero-present reject. Bots are unaffected.
 - Keep the existing `RESULT` toast gift names and the 350 ms USE box flourish; the present count is an additional local HUD element. No new opcode, flag bit, inventory, or balance.
-- `docs/client.md` and `ChristmasGame/content.md` own the names; `Plan.md` ADR-014 is the rule. Keep the same code path for bot and human (present drawing is client-side and ignored by bots).
+- `docs/client.md` and `ChristmasGame/content.md` own the names; `Plan.md` ADR-014 is the rule. Present drawing is client-side and ignored by bots.
 
 ### Boss anchors and floor (ADR-015)
-- Import the fixed period-anchor table through generated `web/protocol.js` (`tools/GenProtocolJs`). Period index is `tick / 1200 % 5`; period 4 phase 1 (Krampus) shares Santa's anchor. See `Plan.md` ADR-015 for the exact `(x, y)` table.
-- Draw the boss silhouette, HP band, cast bar, telegraph, and period floor at that anchor instead of the hotspot. The `0xA0` frame stays 11 bytes; it carries no x/y and the client derives the anchor from the period index.
-- The core hotspot frame/ring becomes the present-drop visual around the ring. Keep the ring-skin radii and fade timings in `ChristmasGame/docs/terrain-plan.md`, but the period floor color follows the boss anchor, not the hotspot. The `?dress=` fixtures and `?dress=1` coordinates stay as documented in `terrain-picture.md` until that slice updates them.
-- Scoring `terrain.txt` is now the ADR-017 open-pads map (`free 3` / `hotspot 2`): layer 0 on every cell, nine 7x7 layer-1 pads at world 2000/5000/8000 (the only hotspot/present landing pads), and a 3x3 mask-9 locked-layer patch. The client valley fill/biome is still a static picture of the valley (snow/pine/cobble/ice) over the open floor; it must not treat the old basin/crag as unwalkable or paint only the basin. The layered valley (`free 7` / `hotspot 4`) is a fixture. The walk mask is not a visibility split.
+- `tools/GenProtocolJs` emits the fixed period-anchor table as `BOSS_ANCHORS` in `web/protocol.js`. Period index is `tick / 1200 % 5`; period 4 phase 1 (Krampus) shares Santa's anchor. See `Plan.md` ADR-015 for the exact `(x, y)` table.
+- The boss silhouette, HP band, cast bar, telegraph, and period floor draw at that anchor instead of the hotspot. The `0xA0` frame stays 11 bytes; it carries no x/y and the client derives the anchor from the period index. The period floor opens at the anchor even when no boss frame is in range.
+- The core hotspot frame/ring is the present-drop visual around the ring. Keep the ring-skin radii and fade timings in `ChristmasGame/docs/terrain-plan.md`; the period floor color follows the boss anchor, not the hotspot. `?dress=1` remains the open-snow present ring at `(4400, 5000)` with period 0 (period 0 anchor at `(5000, 4350)` is off-frame); `?dress=square` uses period 4 at `(4600, 5400)`, `?dress=mere` period 2 at `(5400, 4600)`, and `?dress=path` keeps the path camera near `(5000, 5000)` with period 0 (anchor off-frame at `(5000, 4350)`).
+- Scoring `terrain.txt` is the ADR-017 open-pads map (`free 3` / `hotspot 2`): layer 0 on every cell, nine 7x7 layer-1 pads at world 2000/5000/8000 (the only hotspot/present landing pads), and a 3x3 mask-9 locked-layer patch. The client valley fill/biome is still a static picture of the valley (snow/pine/cobble/ice) over the open floor; it must not treat the old basin/crag as unwalkable or paint only the basin. The layered valley (`free 7` / `hotspot 4`) is a fixture. The walk mask is not a visibility split.
 
 ## Silhouettes and telegraphs
 
-One boss at its period anchor (the hotspot in current code; ADR-015 anchors planned). Paths and colors only. No sprite sheet. Aim 0 is +X. Full path text is [`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasGame/docs/KagiPathLists.md).
+One boss at its fixed period anchor (`BOSS_ANCHORS`; ADR-015 landed 2026-12-20). Paths and colors only. No sprite sheet. Aim 0 is +X. Full path text is [`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasGame/docs/KagiPathLists.md).
 
 | Row | Silhouette | Telegraph |
 |---|---|---|
@@ -93,7 +92,7 @@ Cosmetic substitutes (allowed with the silhouette pass):
 
 USE toast names (gift label + balance) and the silhouette pass below ship in `web/app.js`.
 
-The boss is one screen-space figure whose feet sit on the hotspot. Height is a multiple of the local player radius (7): periods 0–3 are **3×**, Saint Nick is **4×**, Krampus is **5×** (taller than 5× is still open). Ground ellipse: about **1.4×** figure width by **10 px** high, fill `rgba(0,0,0,0.18)`. Stroke is **2 px** `#1a1a1a`. Paths bob **±3 px** on a **~0.8 s** period. They are not a part list and not another file.
+The boss is one screen-space figure whose feet sit on its period anchor (`BOSS_ANCHORS`; ADR-015). Height is a multiple of the local player radius (7): periods 0–3 are **3×**, Saint Nick is **4×**, Krampus is **5×** (taller than 5× is still open). Ground ellipse: about **1.4×** figure width by **10 px** high, fill `rgba(0,0,0,0.18)`. Stroke is **2 px** `#1a1a1a`. Paths bob **±3 px** on a **~0.8 s** period. They are not a part list and not another file.
 
 A telegraph is the shape in the table, drawn under the dots. Its fill alpha rises while the cast bar runs. The cast bar spans the **telegraph only** (18 ticks). Resolve flash is **1 tick**, white. Grubnash's wedge may carry a few specks in the three strip colors. The arc stays ±30° and the length stays 150.
 
@@ -194,7 +193,7 @@ Paper path lists, bar placement, period-change timeline, and USE box size are ju
 
 Full path text lives in [`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasGame/docs/KagiPathLists.md) §1; this file keeps the rules that passed.
 
-Draw order at the hotspot: ground ellipse → silhouette (`scale(k,k)`, feet on hotspot) → telegraph under dots → HP strip → cast bar (telegraph ticks only). Bob ±3 px on the figure after scale. Skree does not need a separate wing-flap clock.
+Draw order at the boss anchor: ground ellipse → silhouette (`scale(k,k)`, feet on anchor) → telegraph under dots → presents at the hotspot ring → actors → HP strip / cast bar (telegraph ticks only). Bob ±3 px on the figure after scale. Skree does not need a separate wing-flap clock.
 
 Period change (1000 ms) when the outgoing row has a trophy (Grubnash, Skree, Nerissa, The Tannenbaum). Leaving Krampus into Grubnash uses the same separation without an outgoing trophy part.
 

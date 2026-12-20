@@ -478,6 +478,9 @@ public sealed class World
 
     private void ApplyParkedCasts(SessionRow row, int slot, uint tick)
     {
+        // ADR-015: boss range and hit target use the fixed period anchor for this tick.
+        // Boss.Sync runs later in Step, so resolve the period index from the tick.
+        var anchor = BossRoster.AnchorAtTick(tick);
         foreach (var aim in row.ParkedCasts)
         {
             if (row.NextCastTick != 0 && tick < row.NextCastTick)
@@ -489,7 +492,7 @@ public sealed class World
             row.NextCastTick = tick + (uint)ProtocolConstants.CastCooldownTicks;
             var x = Soa.X[slot];
             var y = Soa.Y[slot];
-            if (!CastGeometry.InRange(x, y, Hotspot.X, Hotspot.Y))
+            if (!CastGeometry.InRange(x, y, anchor.X, anchor.Y))
             {
                 Wire.AppendPersonal(row.PendingReply, PersonalOutcome.OutOfRange, Boss.HpBand);
                 continue;
@@ -499,8 +502,8 @@ public sealed class World
                 CastGeometry.PlayerBolt,
                 x,
                 y,
-                (float)Hotspot.X,
-                (float)Hotspot.Y,
+                anchor.X,
+                anchor.Y,
                 aim);
             if (!hit)
             {
@@ -602,6 +605,10 @@ public sealed class World
         var hotR2 = ProtocolConstants.HotspotRadius * ProtocolConstants.HotspotRadius;
         var hotX = (float)Hotspot.X;
         var hotY = (float)Hotspot.Y;
+        // ADR-015: engagement telemetry splits on the fixed boss anchor, not the hotspot.
+        var bossAnchor = BossAnchors.ForPeriod(Boss.PeriodIndex);
+        var bossX = bossAnchor.X;
+        var bossY = bossAnchor.Y;
         var workers = Packer.InterestWorkers;
         var cursor = 0;
         Parallel.For(0, workers.Length, worker =>
@@ -635,7 +642,7 @@ public sealed class World
                     var dx = Soa.X[slot] - hotX;
                     var dy = Soa.Y[slot] - hotY;
                     var stripe = (tick & 3) == (session.PlayerId & 3);
-                    var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], Hotspot.X, Hotspot.Y);
+                    var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], bossX, bossY);
                     scratch.NoteVisible(
                         dx * dx + dy * dy <= hotR2,
                         engaged,
@@ -684,7 +691,7 @@ public sealed class World
                 var packed = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes - before;
                 var dx = Soa.X[slot] - hotX;
                 var dy = Soa.Y[slot] - hotY;
-                var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], Hotspot.X, Hotspot.Y);
+                var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], bossX, bossY);
                 scratch.NotePacked(
                     dx * dx + dy * dy <= hotR2,
                     engaged,

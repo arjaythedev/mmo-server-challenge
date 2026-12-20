@@ -92,10 +92,9 @@ public sealed class BossFrameTests
         ctx.GameHello(2, "Bea", portIndex: 1);
         ctx.Step(1);
 
-        var hx = (float)ctx.World.Hotspot.X;
-        var hy = (float)ctx.World.Hotspot.Y;
-        Assert.That(ctx.World.TrySetPosition(1, hx, hy), Is.True);
-        Assert.That(ctx.World.TrySetPosition(2, hx + 10f, hy), Is.True);
+        var anchor = BossAnchors.ForPeriod(0);
+        Assert.That(ctx.World.TrySetPosition(1, anchor.X, anchor.Y), Is.True);
+        Assert.That(ctx.World.TrySetPosition(2, anchor.X + 10f, anchor.Y), Is.True);
 
         var batches = ctx.Step(2);
         AssertPackedBoss(batches[0], expectBoss: true, expectState: true, castId: BossRoster.CastGoblinKing);
@@ -107,10 +106,9 @@ public sealed class BossFrameTests
     {
         var ctx = new WorldTestContext(seed: 1);
         ctx.Welcome(1);
-        var hx = (float)ctx.World.Hotspot.X;
-        var hy = (float)ctx.World.Hotspot.Y;
-        Assert.That(ctx.World.TrySetPosition(1, hx + ProtocolConstants.KeepRadius, hy), Is.True);
-        Assert.That(CastGeometry.InRange(hx + ProtocolConstants.KeepRadius, hy, ctx.World.Hotspot.X, ctx.World.Hotspot.Y), Is.False);
+        var anchor = BossAnchors.ForPeriod(0);
+        Assert.That(ctx.World.TrySetPosition(1, anchor.X + ProtocolConstants.KeepRadius, anchor.Y), Is.True);
+        Assert.That(CastGeometry.InRange(anchor.X + ProtocolConstants.KeepRadius, anchor.Y, anchor.X, anchor.Y), Is.False);
 
         var batches = ctx.Step(2);
         AssertPackedBoss(batches[0], expectBoss: false, expectState: false, castId: 0);
