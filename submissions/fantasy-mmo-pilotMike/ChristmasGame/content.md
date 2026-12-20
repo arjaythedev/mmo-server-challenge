@@ -47,9 +47,19 @@ On the four trophy period-change beats (Goblin King, Arakokra, Medusa, The Tanne
 
 Shared summon lines (available on any of the four beats): "Just one more piece and he can be summoned!", "Another piece for the summoning!", "His summoning draws near!"
 
+## Market vendors (client-side only, 2026-12-20)
+
+Three static client-only vendor stalls sit around the square tree. Each stall is a drawing in `web/app.js` with a proximity speech bubble; the vendor is not a spawned NPC. The line is display text only and does not grant an item, open a shop, or change the balance. Proximity enters at 80 units and stays until 95; only the nearest qualifying vendor speaks. See [`../docs/client.md`](../docs/client.md) and [`docs/terrain-picture.md`](docs/terrain-picture.md).
+
+| Vendor | Anchor `(x, y)` | Line |
+|---|---|---|
+| Hot Chocolate | `(4435, 5440)` | "Here's your overpriced hot chocolate!" |
+| Candy Cane | `(4600, 5535)` | "Here's a candy cane!" |
+| Gingerbread | `(4765, 5435)` | "Here's a gingerbread man!" |
+
 ## Not instantiated
 
-Camps, townsfolk, extra bosses, and demo cheats stay in [GameIdeas.md](GameIdeas.md). They are not rows in the table above and they are not server entities in this phase. Boss anchors are static positions, not extra entities. Present showers are a client drawing of the core hotspot, not spawned present entities. The old per-period `hotspot`-mask idea is rejected: one `hotspot` mask stays, and the boss uses the anchor table instead of the hotspot.
+Camps, live townsfolk, extra bosses, shops, and demo cheats stay in [GameIdeas.md](GameIdeas.md). They are not rows in the table above and they are not server entities in this phase. The three market vendor stalls above are client-only drawings with speech bubbles, not spawned NPCs, items, shop UI, inventory, or balance changes. Boss anchors are static positions, not extra entities. Present showers are a client drawing of the core hotspot, not spawned present entities. The old per-period `hotspot`-mask idea is rejected: one `hotspot` mask stays, and the boss uses the anchor table instead of the hotspot.
 
 ## Kagi prompt
 

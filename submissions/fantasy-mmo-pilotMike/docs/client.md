@@ -20,7 +20,7 @@ The boss frame is on the wire (ADR-013, opcode `0xA0` in `web/protocol.js`). The
 - `F` sends `0xA1` aimed with the facing direction (client-gated on the local present count, ADR-014)
 - Shapes are enough. No icon atlas and no asset pipeline in this phase
 
-A personal hit result (`0xA2`) is shown only to the attacker. Falling presents at the core hotspot ring, a tab-local count, and the client `USE`/`CAST` gate are in `web/app.js` (ADR-014). Dress smoke: `web/?dress=1`, `web/?dress=square`, `web/?dress=mere`, `web/?dress=path`.
+A personal hit result (`0xA2`) is shown only to the attacker. Falling presents at the core hotspot ring, a tab-local count, the client `USE`/`CAST` gate (ADR-014), and static client-only market vendor stalls with proximity speech bubbles are in `web/app.js`. Dress smoke: `web/?dress=1`, `web/?dress=square`, `web/?dress=market`, `web/?dress=mere`, `web/?dress=path`.
 
 ## Not this lane
 
@@ -39,7 +39,7 @@ Icons, character art, and a second client stack. Do not add an npm build. `build
 ### Boss anchors and floor (ADR-015)
 - `tools/GenProtocolJs` emits the fixed period-anchor table as `BOSS_ANCHORS` in `web/protocol.js`. Period index is `tick / 1200 % 5`; period 4 phase 1 (Krampus) shares Santa's anchor. See `Plan.md` ADR-015 for the exact `(x, y)` table.
 - The boss silhouette, HP band, cast bar, telegraph, and period floor draw at that anchor instead of the hotspot. The `0xA0` frame stays 11 bytes; it carries no x/y and the client derives the anchor from the period index. The period floor opens at the anchor even when no boss frame is in range.
-- The core hotspot frame/ring is the present-drop visual around the ring. Keep the ring-skin radii and fade timings in `ChristmasGame/docs/terrain-plan.md`; the period floor color follows the boss anchor, not the hotspot. `?dress=1` remains the open-snow present ring at `(4400, 5000)` with period 0 (period 0 anchor at `(5000, 4350)` is off-frame); `?dress=square` uses period 4 at `(4600, 5400)`, `?dress=mere` period 2 at `(5400, 4600)`, and `?dress=path` keeps the path camera near `(5000, 5000)` with period 0 (anchor off-frame at `(5000, 4350)`).
+- The core hotspot frame/ring is the present-drop visual around the ring. Keep the ring-skin radii and fade timings in `ChristmasGame/docs/terrain-plan.md`; the period floor color follows the boss anchor, not the hotspot. `?dress=1` remains the open-snow present ring at `(4400, 5000)` with period 0 (period 0 anchor at `(5000, 4350)` is off-frame); `?dress=square` uses period 4 at `(4600, 5400)`, `?dress=market` uses period 4 at player/camera `(4510, 5435)` within the Hot Chocolate vendor's talk radius, `?dress=mere` period 2 at `(5400, 4600)`, and `?dress=path` keeps the path camera near `(5000, 5000)` with period 0 (anchor off-frame at `(5000, 4350)`).
 - Scoring `terrain.txt` is the ADR-017 open-pads map (`free 3` / `hotspot 2`): layer 0 on every cell, nine 7x7 layer-1 pads at world 2000/5000/8000 (the only hotspot/present landing pads), and a 3x3 mask-9 locked-layer patch. The client valley fill/biome is still a static picture of the valley (snow/pine/cobble/ice) over the open floor; it must not treat the old basin/crag as unwalkable or paint only the basin. The layered valley (`free 7` / `hotspot 4`) is a fixture. The walk mask is not a visibility split.
 
 ## Silhouettes and telegraphs
@@ -117,6 +117,16 @@ Placement and shape: beside the boss at the same period anchor as the boss figur
 Speech bubble: dark purple panel `rgba(30,20,50,0.88)`, border `rgba(186,132,255,0.55)`, text `#f4efff` 11 px `IBM Plex Sans`, 1–2 wrapped lines (max width ~220 px), small tail to the wizard, centered above the wizard and clamped to the viewport. Draw it after near snow so it stays readable.
 
 The wizard intentionally outlasts the 1000 ms boss beat so its line can be read; the bubble text duration is `max(3500, min(4200, 1500 + 45 × length))` ms. No server behavior or wire frame changes for this beat.
+
+### Christmas market vendors (client-side only, 2026-12-20)
+
+Three static vendor stalls sit around the square tree in `web/app.js` at the anchors and colors in `ChristmasGame/docs/terrain-picture.md`: Hot Chocolate `(4435, 5440)`, Candy Cane `(4600, 5535)`, and Gingerbread `(4765, 5435)`. Each is a cached flat-path billboard (striped awning, wood posts/counter, vendor figure, goods) with `vendor` metadata (name, line, `topOffset: 66`, `enterR: 80`, `stayR: 95`). They are drawings, not live NPCs, not `ents` rows, and not collidable.
+
+Talk bubbles are tab-local and derived each frame from the local player's position (`me.rx`, `me.ry`). Enter a vendor's radius at `<= 80` units; stay while `<= 95` (hysteresis). Only the nearest qualifying vendor is targeted, so bubbles never stack. Fade in is 120 ms, fade out is 200 ms; standing near keeps the bubble visible, leaving fades it out, and re-entering restarts the fade. Draw nothing when there is no local player (`me.id` falsy).
+
+Bubble style: warm dark panel `rgba(48, 28, 18, 0.90)`, border `rgba(240, 200, 120, 0.65)`, text `#fff4dc` in 11 px `IBM Plex Sans`, 1–2 wrapped lines (max ~220 px), small tail to the stall top (`anchor.y - 66`), centered above the stall and clamped to the viewport. Draw it after near snow and the wizard front so it stays readable. Lines are in `ChristmasGame/content.md`: "Here's your overpriced hot chocolate!", "Here's a candy cane!", and "Here's a gingerbread man!".
+
+There is no inventory, purchase, price, item grant, balance change, persistence, chat, shop UI, new opcode/flag bit, server entity, or wire change. `E`/`Space` (`USE`) and `F` (`CAST`) keep their existing present-gated behavior; proximity talk does not consume presents or override input. `?dress=market` is the proof fixture (period 4, player at `(4510, 5435)` inside the Hot Chocolate radius); `?dress=square` shows all three stalls with no bubble.
 
 The USE toast shows the **gift name and the balance** (no tier word). The USE flourish is three rects (body, lid, ribbon) at the attacker's own dot, on that client only, for about 350ms. Branch on the frame already sent:
 
