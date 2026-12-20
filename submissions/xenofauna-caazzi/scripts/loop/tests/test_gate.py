@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Pure unit tests for scripts/loop/gate.py (no full gate runs)."""
 
+import contextlib
+import io
 import json
 import socket
 import sys
@@ -160,6 +162,299 @@ class PreregValidationTests(unittest.TestCase):
         custom = [{"label": "x", "regex": "y", "env": {}}]
         self.assertEqual(gate.resolve_benchmarks({"benchmarks": custom}), custom)
 
+    def test_screen_prereg_validation(self):
+        prereg = self.base_prereg()
+        self.assertEqual(
+            gate.validate_prereg(prereg, "exp-1", "a" * 40, "b" * 40, "screen"),
+            [],
+        )
+        prereg["accept"] = []
+        errors = gate.validate_prereg(prereg, "exp-1", "a" * 40, "b" * 40, "screen")
+        self.assertTrue(any("accept" in error for error in errors))
+
+    def test_screen_rejects_hold_and_telemetry_metrics(self):
+        prereg = self.base_prereg()
+        prereg["guards"].append(
+            {"metric": "telemetry.anomalies.totals.slow", "op": "==", "value": 0}
+        )
+        errors = gate.validate_prereg(prereg, "exp-1", "a" * 40, "b" * 40, "screen")
+        self.assertTrue(any("screen profile metric" in error for error in errors))
+
+    def test_screen_percentile_modes(self):
+        prereg = self.base_prereg()
+        self.assertEqual(gate.screen_percentile_modes(prereg), ["off"])
+        prereg["guards"].append({"metric": "pct.obs.12000.p99_us", "op": "<=", "value": 55000})
+        self.assertEqual(gate.screen_percentile_modes(prereg), ["off", "obs"])
+        prereg["guards"] = []
+        self.assertEqual(gate.screen_percentile_modes(prereg), [])
+
+
+class ReuseFullVerdictTests(unittest.TestCase):
+    def make_verdict(self):
+        stages = [
+            "make_check",
+            "build",
+            "conformance",
+            "hold",
+            "hold_bot_checks",
+            "telemetry",
+            "percentiles-off",
+            "percentiles-obs",
+            "prereg_conditions",
+            "ab-tick8k_off",
+        ]
+        return {
+            "schema_version": 1,
+            "id": "exp-1",
+            "profile": "full",
+            "status": "accepted",
+            "exit_code": 0,
+            "base_sha": "a" * 40,
+            "candidate_sha": "b" * 40,
+            "prereg_sha256": "c" * 64,
+            "stages": [{"name": name, "status": "pass"} for name in stages],
+            "metrics": {"ab.tick8k_off.ratio": 0.9},
+            "conditions": [
+                {
+                    "group": "accept",
+                    "metric": "ab.tick8k_off.ratio",
+                    "op": "<=",
+                    "value": 0.97,
+                    "actual": 0.9,
+                    "ok": True,
+                    "detail": "ok",
+                }
+            ],
+        }
+
+    def validate(self, verdict):
+        return gate.validate_reuse_full_verdict(
+            verdict,
+            experiment_id="exp-1",
+            base_sha="a" * 40,
+            candidate_sha="b" * 40,
+            prereg_sha256="c" * 64,
+            benchmark_labels=["tick8k_off"],
+        )
+
+    def test_valid_verdict(self):
+        self.assertEqual(self.validate(self.make_verdict()), [])
+
+    def test_rejects_non_accepted_or_wrong_identity(self):
+        for field, value, needle in (
+            ("profile", "promotion", "profile"),
+            ("status", "rejected", "status"),
+            ("exit_code", 1, "exit_code"),
+            ("id", "other", "id"),
+            ("base_sha", "d" * 40, "base_sha"),
+            ("candidate_sha", "e" * 40, "candidate_sha"),
+            ("prereg_sha256", "f" * 64, "prereg_sha256"),
+        ):
+            verdict = self.make_verdict()
+            verdict[field] = value
+            errors = self.validate(verdict)
+            self.assertTrue(any(needle in error for error in errors), (field, errors))
+
+    def test_rejects_missing_or_failed_stage(self):
+        verdict = self.make_verdict()
+        verdict["stages"] = [s for s in verdict["stages"] if s["name"] != "hold"]
+        errors = self.validate(verdict)
+        self.assertTrue(any("missing required stage 'hold'" in error for error in errors))
+
+        verdict = self.make_verdict()
+        verdict["stages"].append({"name": "ab-tick8k_off", "status": "fail"})
+        errors = self.validate(verdict)
+        self.assertTrue(any("stage 'ab-tick8k_off'" in error for error in errors))
+
+    def test_rejects_bad_metrics_or_conditions(self):
+        verdict = self.make_verdict()
+        verdict["metrics"] = []
+        errors = self.validate(verdict)
+        self.assertTrue(any("metrics" in error for error in errors))
+
+        verdict = self.make_verdict()
+        verdict["conditions"][0]["ok"] = False
+        errors = self.validate(verdict)
+        self.assertTrue(any("conditions[0]" in error for error in errors))
+
+        verdict = self.make_verdict()
+        verdict["conditions"] = []
+        errors = self.validate(verdict)
+        self.assertTrue(any("conditions" in error for error in errors))
+
+
+class RecordingRunner(gate.GateRunner):
+    def __init__(self, args, root):
+        super().__init__(args, root, root, root / "run", root / "ledger.jsonl")
+        self.calls = []
+
+    def preflight(self):
+        self.calls.append("preflight")
+
+    def stage_make_check(self):
+        self.calls.append("make_check")
+
+    def stage_build(self):
+        self.calls.append("build")
+
+    def _run_conformance(self, stage_name, log_name, seed, bot_seed):
+        self.calls.append(stage_name)
+
+    def stage_hold(self):
+        self.calls.append("hold")
+
+    def stage_telemetry(self):
+        self.calls.append("telemetry")
+
+    def _run_percentiles(self, stage_name, mode, obs):
+        self.calls.append(stage_name)
+
+    def stage_ab(self):
+        self.calls.append("ab")
+
+    def stage_conditions(self):
+        self.calls.append("conditions")
+
+    def stage_reuse_full(self):
+        self.calls.append("reuse_full")
+
+
+class PipelineDispatchTests(unittest.TestCase):
+    def make_runner(self, root, profile, prereg, reuse_full=None):
+        argv = [
+            "--base",
+            str(root),
+            "--candidate",
+            str(root),
+            "--id",
+            "exp-1",
+            "--profile",
+            profile,
+        ]
+        if reuse_full is not None:
+            argv.extend(["--reuse-full", reuse_full])
+        args = gate.build_arg_parser().parse_args(argv)
+        runner = RecordingRunner(args, root)
+        runner.prereg = prereg
+        return runner
+
+    def test_screen_runs_only_cheap_checks(self):
+        prereg = {
+            "accept": [{"metric": "ab.tick.ratio", "op": "<=", "value": 0.97}],
+            "guards": [],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            runner = self.make_runner(Path(td), "screen", prereg)
+            runner.pipeline()
+        self.assertEqual(
+            runner.calls,
+            ["preflight", "make_check", "build", "ab", "conditions"],
+        )
+
+    def test_screen_runs_requested_percentile_modes(self):
+        prereg = {
+            "accept": [{"metric": "ab.tick.ratio", "op": "<=", "value": 0.97}],
+            "guards": [
+                {"metric": "pct.obs.12000.p99_us", "op": "<=", "value": 55000},
+                {"metric": "pct.off.12000.p99_us", "op": "<=", "value": 55000},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            runner = self.make_runner(Path(td), "screen", prereg)
+            runner.pipeline()
+        self.assertEqual(
+            runner.calls,
+            [
+                "preflight",
+                "make_check",
+                "build",
+                "percentiles-off",
+                "percentiles-obs",
+                "ab",
+                "conditions",
+            ],
+        )
+
+    def test_full_dispatch_unchanged(self):
+        prereg = {"accept": [], "guards": []}
+        with tempfile.TemporaryDirectory() as td:
+            runner = self.make_runner(Path(td), "full", prereg)
+            runner.pipeline()
+        self.assertEqual(
+            runner.calls,
+            [
+                "preflight",
+                "make_check",
+                "build",
+                "conformance",
+                "hold",
+                "telemetry",
+                "percentiles-off",
+                "percentiles-obs",
+                "ab",
+                "conditions",
+            ],
+        )
+
+    def test_promotion_without_reuse_runs_everything(self):
+        prereg = {"accept": [], "guards": []}
+        with tempfile.TemporaryDirectory() as td:
+            runner = self.make_runner(Path(td), "promotion", prereg)
+            runner.pipeline()
+        self.assertEqual(
+            runner.calls,
+            [
+                "preflight",
+                "make_check",
+                "build",
+                "conformance",
+                "conformance_heldout",
+                "hold",
+                "telemetry",
+                "percentiles-off",
+                "percentiles-obs",
+                "ab",
+                "conditions",
+            ],
+        )
+
+    def test_promotion_with_reuse_skips_soak_and_runs_heldout(self):
+        prereg = {"accept": [], "guards": []}
+        with tempfile.TemporaryDirectory() as td:
+            runner = self.make_runner(Path(td), "promotion", prereg, "/tmp/full/verdict.json")
+            runner.pipeline()
+        self.assertEqual(
+            runner.calls,
+            [
+                "preflight",
+                "reuse_full",
+                "make_check",
+                "build",
+                "conformance_heldout",
+                "conditions",
+            ],
+        )
+
+    def test_reuse_full_requires_promotion_profile(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = gate.main(
+                [
+                    "--base",
+                    ".",
+                    "--candidate",
+                    ".",
+                    "--id",
+                    "exp-1",
+                    "--profile",
+                    "screen",
+                    "--reuse-full",
+                    "/tmp/full/verdict.json",
+                ]
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("--reuse-full requires --profile promotion", stderr.getvalue())
+
 
 class ConditionEvalTests(unittest.TestCase):
     def test_all_numeric_ops(self):
@@ -305,6 +600,12 @@ class BotHoldParserTests(unittest.TestCase):
         ok, reasons = gate.evaluate_hold_result(parsed)
         self.assertFalse(ok)
         self.assertTrue(any("VOID" in r for r in reasons))
+
+    def test_is_loadgen_void(self):
+        self.assertFalse(gate.is_loadgen_void(BOT_HOLD_PASS))
+        self.assertFalse(gate.is_loadgen_void(BOT_HOLD_FAIL))
+        self.assertTrue(gate.is_loadgen_void(BOT_HOLD_VOID))
+        self.assertTrue(gate.is_loadgen_void("the load generator itself fell behind"))
 
     def test_missing_odds_allowed_if_absent(self):
         text = BOT_HOLD_PASS.replace("odds over the whole run: PASS", "")

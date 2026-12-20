@@ -365,6 +365,16 @@ def evaluate_hold_result(
     return (not reasons, reasons)
 
 
+def is_loadgen_void(text: str) -> bool:
+    """Return true when bot output reports a load-generator overload VOID."""
+    parsed = parse_bot_hold(text)
+    if parsed.get("verdict") is not None:
+        return parsed.get("verdict") == "VOID"
+    return (
+        "VOID: load generator overloaded" in text or "the load generator itself fell behind" in text
+    )
+
+
 def validate_condition(cond: Any, where: str) -> list[str]:
     errors: list[str] = []
     if not isinstance(cond, dict):
@@ -457,17 +467,132 @@ def validate_prereg(
 
     for group in ("accept", "guards"):
         if group not in prereg:
-            if group == "accept" and profile in ("full", "promotion"):
+            if group == "accept" and profile in ("screen", "full", "promotion"):
                 errors.append("prereg accept must be a non-empty list")
             continue
         conditions = prereg[group]
         if not isinstance(conditions, list):
             errors.append(f"prereg {group} must be a list")
             continue
-        if group == "accept" and profile in ("full", "promotion") and not conditions:
+        if group == "accept" and profile in ("screen", "full", "promotion") and not conditions:
             errors.append("prereg accept must be a non-empty list")
         for index, cond in enumerate(conditions):
             errors.extend(validate_condition(cond, f"{group}[{index}]"))
+    if profile == "screen":
+        errors.extend(validate_screen_metrics(prereg))
+    return errors
+
+
+def prereg_metric_names(prereg: dict[str, Any] | None) -> list[str]:
+    """Return accept/guard metric names in declaration order."""
+    if not isinstance(prereg, dict):
+        return []
+    names: list[str] = []
+    for group in ("accept", "guards"):
+        conditions = prereg.get(group)
+        if not isinstance(conditions, list):
+            continue
+        for cond in conditions:
+            if not isinstance(cond, dict):
+                continue
+            metric = cond.get("metric")
+            if isinstance(metric, str) and metric:
+                names.append(metric)
+    return names
+
+
+def validate_screen_metrics(prereg: dict[str, Any] | None) -> list[str]:
+    """Screen only runs A/B and percentile benchmarks; reject other metrics."""
+    errors: list[str] = []
+    for metric in prereg_metric_names(prereg):
+        if metric.startswith("ab."):
+            continue
+        if metric.startswith(("pct.off.", "pct.obs.")):
+            continue
+        errors.append(
+            f"screen profile metric {metric!r} is unsupported; "
+            "use ab.* or pct.{off,obs}.*, or run the full profile"
+        )
+    return errors
+
+
+def screen_percentile_modes(prereg: dict[str, Any] | None) -> list[str]:
+    """Return the percentile telemetry modes requested by a prereg."""
+    modes: list[str] = []
+    for metric in prereg_metric_names(prereg):
+        if metric.startswith("pct.off.") and "off" not in modes:
+            modes.append("off")
+        elif metric.startswith("pct.obs.") and "obs" not in modes:
+            modes.append("obs")
+    return [mode for mode in ("off", "obs") if mode in modes]
+
+
+def validate_reuse_full_verdict(
+    verdict: Any,
+    *,
+    experiment_id: str,
+    base_sha: str | None,
+    candidate_sha: str | None,
+    prereg_sha256: str | None,
+    benchmark_labels: list[str],
+) -> list[str]:
+    """Validate an accepted full-profile verdict before promoting from it."""
+    errors: list[str] = []
+    if not isinstance(verdict, dict):
+        return ["reused verdict must be a JSON object"]
+    if verdict.get("profile") != "full":
+        errors.append(f"profile is {verdict.get('profile')!r}, expected 'full'")
+    if verdict.get("status") != "accepted":
+        errors.append(f"status is {verdict.get('status')!r}, expected 'accepted'")
+    if verdict.get("exit_code") != 0:
+        errors.append(f"exit_code is {verdict.get('exit_code')!r}, expected 0")
+    if verdict.get("id") != experiment_id:
+        errors.append(f"id is {verdict.get('id')!r}, expected {experiment_id!r}")
+    for field, expected in (
+        ("base_sha", base_sha),
+        ("candidate_sha", candidate_sha),
+        ("prereg_sha256", prereg_sha256),
+    ):
+        if verdict.get(field) != expected:
+            errors.append(f"{field} is {verdict.get(field)!r}, expected {expected!r}")
+
+    stages = verdict.get("stages")
+    if not isinstance(stages, list):
+        errors.append("stages must be a list")
+    else:
+        by_name = {
+            stage.get("name"): stage
+            for stage in stages
+            if isinstance(stage, dict) and isinstance(stage.get("name"), str)
+        }
+        required = [
+            "make_check",
+            "build",
+            "conformance",
+            "hold",
+            "hold_bot_checks",
+            "telemetry",
+            "percentiles-off",
+            "percentiles-obs",
+            "prereg_conditions",
+            *(f"ab-{label}" for label in benchmark_labels),
+        ]
+        for name in required:
+            stage = by_name.get(name)
+            if stage is None:
+                errors.append(f"missing required stage {name!r}")
+            elif stage.get("status") != "pass":
+                errors.append(f"stage {name!r} status is {stage.get('status')!r}, expected 'pass'")
+
+    if not isinstance(verdict.get("metrics"), dict):
+        errors.append("metrics must be an object")
+    conditions = verdict.get("conditions")
+    if not isinstance(conditions, list) or not conditions:
+        errors.append("conditions must be a non-empty list")
+    else:
+        for index, cond in enumerate(conditions):
+            if not isinstance(cond, dict) or cond.get("ok") is not True:
+                errors.append(f"conditions[{index}] is not a passing condition")
     return errors
 
 
@@ -683,6 +808,7 @@ class GateRunner:
         self.load_before: float | None = None
         self.load_after: float | None = None
         self.telemetry_summary: dict[str, Any] | None = None
+        self.reused_full_path: Path | None = None
 
     # -- bookkeeping --------------------------------------------------------
 
@@ -969,7 +1095,7 @@ class GateRunner:
                 artifact=self.artifacts["prereg"],
             )
         else:
-            if self.profile in ("full", "promotion"):
+            if self.profile in ("screen", "full", "promotion"):
                 detail = f"{self.profile} profile requires --prereg"
                 self.add_stage(
                     "preflight_prereg",
@@ -1058,8 +1184,16 @@ class GateRunner:
             time.monotonic() - started,
         )
 
-        # Bot resolution.
+        # Bot resolution. Screen runs no tide-bot stages.
         started = time.monotonic()
+        if self.profile == "screen":
+            self.add_stage(
+                "preflight_bot",
+                "pass",
+                "not required for screen profile",
+                time.monotonic() - started,
+            )
+            return
         try:
             self.bot = self._resolve_bot()
         except GateStop as stop:
@@ -1185,6 +1319,13 @@ class GateRunner:
             detail = f"conformance infra error: {error}"
             self.add_stage(stage_name, "invalid", detail, duration, artifact)
             self.stop("invalid", detail)
+        if is_loadgen_void(text):
+            detail = (
+                f"seed={seed} bot_seed={bot_seed}: conformance VOID "
+                f"(host/load generator overloaded) ({self._tail(text)})"
+            )
+            self.add_stage(stage_name, "invalid", detail, duration, artifact)
+            self.stop("invalid", detail)
         problems: list[str] = []
         if code != 0:
             problems.append(f"exit {code}")
@@ -1264,6 +1405,10 @@ class GateRunner:
             detail = f"hold infra error: {error}"
             self.add_stage("hold", "invalid", detail, duration, artifact)
             self.stop("invalid", detail)
+        if is_loadgen_void(text):
+            detail = f"hold VOID (host/load generator overloaded): {self._tail(text)}"
+            self.add_stage("hold", "invalid", detail, duration, artifact)
+            self.stop("invalid", detail)
         if code != 0:
             detail = f"bench.sh exited {code}: {self._tail(text)}"
             self.add_stage("hold", "fail", detail, duration, artifact)
@@ -1296,6 +1441,10 @@ class GateRunner:
 
         bot_text = (hold_dir / "bot.txt").read_text(encoding="utf-8", errors="replace")
         parsed = parse_bot_hold(bot_text)
+        if parsed.get("verdict") == "VOID":
+            detail = f"hold VOID (host/load generator overloaded): {self._tail(bot_text)}"
+            self.add_stage("hold", "invalid", detail, duration, artifact)
+            self.stop("invalid", detail)
         for key in (
             "players",
             "verdict",
@@ -1582,10 +1731,84 @@ class GateRunner:
             f"{len(self.conditions)} condition(s) passed",
         )
 
+    def stage_reuse_full(self) -> None:
+        started = time.monotonic()
+        raw = Path(str(self.args.reuse_full)).expanduser()
+        if raw.is_dir():
+            raw = raw / "verdict.json"
+        path = raw.resolve()
+        if not path.is_file():
+            detail = f"reused full verdict not found: {path}"
+            self.add_stage("reuse_full", "invalid", detail, time.monotonic() - started)
+            self.stop("invalid", detail)
+        try:
+            parsed = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            detail = f"cannot read reused full verdict {path}: {exc}"
+            self.add_stage("reuse_full", "invalid", detail, time.monotonic() - started)
+            self.stop("invalid", detail)
+        labels = [str(entry.get("label")) for entry in resolve_benchmarks(self.prereg)]
+        errors = validate_reuse_full_verdict(
+            parsed,
+            experiment_id=self.args.id,
+            base_sha=self.base_sha,
+            candidate_sha=self.candidate_sha,
+            prereg_sha256=self.prereg_sha256,
+            benchmark_labels=labels,
+        )
+        if errors or not isinstance(parsed, dict):
+            detail = "; ".join(errors or ["reused verdict must be a JSON object"])
+            self.add_stage("reuse_full", "invalid", detail, time.monotonic() - started)
+            self.stop("invalid", f"reused full verdict invalid: {detail}")
+        metrics = parsed.get("metrics")
+        if isinstance(metrics, dict):
+            self.metrics.update(copy.deepcopy(metrics))
+        telemetry_summary = parsed.get("telemetry")
+        if isinstance(telemetry_summary, dict):
+            self.telemetry_summary = copy.deepcopy(telemetry_summary)
+        copy_path = self.run_dir / "reused-full-verdict.json"
+        try:
+            if path != copy_path.resolve():
+                shutil.copy2(path, copy_path)
+        except OSError as exc:
+            detail = f"cannot preserve reused full verdict {path}: {exc}"
+            self.add_stage("reuse_full", "invalid", detail, time.monotonic() - started)
+            self.stop("invalid", detail)
+        self.reused_full_path = path
+        artifact = self.relative_artifact(copy_path)
+        self.artifacts["reused_full"] = artifact
+        self.add_stage(
+            "reuse_full",
+            "pass",
+            f"reused accepted full verdict {path} (sha256={common.sha256_file(copy_path)})",
+            time.monotonic() - started,
+            artifact,
+        )
+
     # -- pipeline and finalization -----------------------------------------
 
     def pipeline(self) -> None:
         self.preflight()
+        if self.profile == "screen":
+            self.stage_make_check()
+            self.stage_build()
+            for mode in screen_percentile_modes(self.prereg):
+                self._run_percentiles(f"percentiles-{mode}", mode, "0" if mode == "off" else "1")
+            self.stage_ab()
+            self.stage_conditions()
+            return
+        if self.profile == "promotion" and self.args.reuse_full:
+            self.stage_reuse_full()
+            self.stage_make_check()
+            self.stage_build()
+            self._run_conformance(
+                "conformance_heldout",
+                "conformance-heldout.log",
+                HELDOUT_SEED,
+                HELDOUT_BOT_SEED,
+            )
+            self.stage_conditions()
+            return
         self.stage_make_check()
         self.stage_build()
         self.stage_conformance()
@@ -1617,6 +1840,8 @@ class GateRunner:
             f"max_load={host['max_load']}"
         )
         lines.append(f"- prereg_sha256: `{verdict['prereg_sha256']}`")
+        if verdict.get("reused_full"):
+            lines.append(f"- reused_full: `{verdict['reused_full']}`")
         if host.get("load_after_warning"):
             lines.append(f"- warning: {host['load_after_warning']}")
         lines.append("")
@@ -1723,6 +1948,8 @@ class GateRunner:
         }
         if self.telemetry_summary is not None:
             verdict["telemetry"] = self.telemetry_summary
+        if self.reused_full_path is not None:
+            verdict["reused_full"] = str(self.reused_full_path)
 
         verdict_path = self.run_dir / "verdict.json"
         verdict_md_path = self.run_dir / "verdict.md"
@@ -1760,6 +1987,8 @@ class GateRunner:
                 "metrics": self.metrics,
                 "verdict_path": str(verdict_path),
             }
+        if self.reused_full_path is not None:
+            record["reused_full"] = str(self.reused_full_path)
         try:
             common.append_ledger(self.ledger_path, record)
         except Exception as exc:
@@ -1814,9 +2043,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--profile",
         required=True,
-        choices=("baseline", "full", "promotion"),
+        choices=("baseline", "screen", "full", "promotion"),
     )
     parser.add_argument("--prereg", default=None, help="prereg JSON file")
+    parser.add_argument(
+        "--reuse-full",
+        default=None,
+        help="accepted full-profile verdict.json or run dir to reuse for promotion",
+    )
     parser.add_argument(
         "--ledger",
         default=str(common.DEFAULT_LEDGER),
@@ -1852,6 +2086,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.pairs < 1:
         print("gate: --pairs must be >= 1", file=sys.stderr)
+        return 2
+    if args.reuse_full and args.profile != "promotion":
+        print("gate: --reuse-full requires --profile promotion", file=sys.stderr)
         return 2
 
     base_dir = Path(args.base).expanduser().resolve()
