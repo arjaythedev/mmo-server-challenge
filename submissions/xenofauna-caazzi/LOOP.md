@@ -25,8 +25,12 @@ Banked official state from `PROGRESS.md` (2026-12-19):
   hold passed p95/p99 25/34 ms at 31,295 bytes/player/s).
 - Latest official score: **10,000 players** on `73f05a9` (run `50335031045`).
   Candidate D (`8b66f66`) was rejected locally by its promotion gate
-  (send-path ratio 1.0126, 2/5 pairs). Candidate D2 (`8e02104`) is the next
-  unmeasured send-staging slice.
+  (send-path ratio 1.0126, 2/5 pairs). Candidate D2 (`8e02104`) was rejected
+  by its promotion gate (`ab.sendpath11k.ratio` 1.0645, 2/5 pairs; 12k p99
+  guards 143/163 ms). Spawn spread (`4a20751`) passed its full gate
+  `2026-12-19-cand-spawn-wide-4a20751` on a quiet host after a load-generator
+  VOID and host CPU contention invalidated earlier attempts (ledger
+  correction), and is promoted locally.
 - Active target: push the hold above 10,500 players, then climb toward the
   public top-5 bar (about 19,000 at the 2026-12-16 snapshot).
 
@@ -51,22 +55,33 @@ Never describe a local gate or local hold as an official score. Only an
 
 ```text
 python3 scripts/loop/gate.py --base <sha> --candidate <sha> --id <id> \
-    --profile {baseline,full,promotion} --prereg <file.json> [more flags]
+    --profile {baseline,screen,full,promotion} --prereg <file.json> [more flags]
 ```
 
 Use the script's `--help` for the full flag list. Profiles:
 
 - `baseline`: record a baseline experiment and its measurements without an
   accept/reject decision against a candidate.
-- `full`: run the full local gate set for a candidate against the base and
-  apply the preregistered accept and guard rules.
+- `screen`: fast prereg screen (about 2-4 minutes): preflight, scope and frozen
+  checks, `make check`, `build.sh`, only the percentile telemetry modes named
+  in the prereg (`pct.off.*` and/or `pct.obs.*`), paired A/B benchmarks, and
+  the prereg accept/guard conditions. It skips conformance and the 1k hold, so
+  it is only a reject filter: a screen accept still needs a `full` gate.
+- `full`: the full local gate set for a candidate against the base and apply
+  the preregistered accept and guard rules.
 - `promotion`: the full gate set plus held-out-seed conformance, used only for
-  a candidate proposed for an official run.
+  a candidate proposed for an official run. With `--reuse-full <verdict.json
+  or run dir>`, an accepted `full` verdict for the same id, base SHA, candidate
+  SHA, and prereg SHA is validated and reused; promotion then reruns only
+  `make check`, `build.sh`, held-out conformance, and the prereg conditions.
+  Without `--reuse-full`, promotion runs every stage.
 
 Exit codes: `0` baseline recorded or candidate accepted, `1` candidate
 rejected, `2` invalid run (bad prereg, missing artifact, host noisy, broken
-setup). An invalid run is neither accepted nor rejected; fix the cause and
-rerun, or record the miss.
+setup, or a load-generator VOID). An invalid run is neither accepted nor
+rejected; fix the cause and rerun, or record the miss. VOID output from the
+official bot (`load generator overloaded`, `the load generator itself fell
+behind`) marks conformance or hold invalid instead of rejected.
 
 ### `scripts/loop/telemetry.py`
 
@@ -191,8 +206,11 @@ Hard gates from the active plan and `AGENTS.md`:
 ## 4. Ledger, state, and terminal states
 
 `LOOP_LEDGER.jsonl` is append-only JSONL, written under an exclusive flock with
-canonical JSON. Event types: `baseline`, `experiment`, `official_result`, and
-`day_state`. Experiment records carry the sealed prereg SHA. Raw logs live
+canonical JSON. Event types: `baseline`, `experiment`, `official_result`,
+`day_state`, and `correction`. A `correction` record marks earlier experiment
+records invalid (for example a run later found to be host-noisy) without
+editing the append-only history; it names the invalidated timestamps, reasons,
+and verdict backups. Experiment records carry the sealed prereg SHA. Raw logs live
 under the gitignored `bench-results/loop/<id>/`; the ledger points at them.
 `PROGRESS.md` remains the human evidence log with commands and measured
 numbers.
@@ -259,18 +277,33 @@ when the schedule or time budget is exhausted.
   both conformance seeds PASS, and 0 allocs/tick at 8k/10.5k/11k/12k with
   telemetry off and on. Evidence is in `PROGRESS.md`. Not pushed or officially
   benchmarked.
-- **Candidate D2 (next)**: `8450c76` test-only commit adds production-like
-  `BenchmarkSendPath`/`BenchmarkProductionTick` harnesses on top of `73f05a9`;
-  `8e02104` makes `stageTick` read the clock only when reliable work exists,
-  resets an outbound in `newTickSegment` instead of copying the struct, and
-  writes DATA headers in place. Unmeasured; prereg and promotion/full gate
-  needed. Local 11k send-path profiling ranks `stageTick` and
-  `newTickSegment` at the top of `EndTick` CPU.
-- **Candidate C (conditional)**: reliable arena compaction churn only if
-  profiling shows join-burst cost; **Candidate D (rejected)**: `8b66f66`
-  batched EndTick enqueue failed its promotion gate (`ab.sendpath10k5.ratio`
-  1.0126, 2/5 pairs favoring). Do not add speculative levers without a
-  measured reason.
+- **Spawn spread (promoted locally)**: base `8fb2f35`, candidate `4a20751`
+  hashes deterministic spawns uniformly over the open world instead of the
+  center spiral while keeping id 1 at the center and the spawn policy pure on
+  `(seed, id)`. Prereg `2026-12-19-cand-spawn-wide-4a20751` measures
+  `BenchmarkSpawnCohort` at 8k/11k, `BenchmarkCrowd/8k-bot` as a guard, and
+  off/on 12k p99/allocation guards. Full gate accepted exit 0: conformance
+  seed 42 PASS; 1k hold p50/p95/p99 5/9/19 ms, 0 missed ticks, 0 drops, 100%
+  visibility, 0 slow ticks, 0 resends/timeouts/errors; paired
+  `BenchmarkSpawnCohort` ratios 0.7062 at 8k and 0.7172 at 11k (5/5 pairs
+  each); `BenchmarkCrowd/8k` guard ratio 1.0168 (1/5); 0 allocs/tick at
+  8k/10.5k/11k/12k with telemetry off and on. The first attempt hit a
+  load-generator VOID during the 1k hold (now classified invalid by the gate),
+  the second hit host CPU contention during the 1k hold (invalidated by a
+  ledger correction), and the third was an invalid preflight host load; all
+  verdicts are backed up under `bench-results/loop/`. Evidence is in
+  `PROGRESS.md`. Not pushed or officially benchmarked.
+- **Candidate D2 (rejected)**: `8e02104` made `stageTick` clock reads lazy,
+  reset outbound structs in `newTickSegment`, and wrote DATA headers in place.
+  Its promotion gate rejected it: `ab.sendpath11k.ratio` 1.0645 (2/5 pairs),
+  plus 12k p99 guards 143/163 ms against the 55 ms ceiling. Do not retry it
+  as-is.
+- **Candidate D (rejected)**: `8b66f66` batched EndTick enqueue failed its
+  promotion gate (`ab.sendpath10k5.ratio` 1.0126, 2/5 pairs favoring).
+- **Next after spawn**: transport/socket tuning (GSO with plain `sendmmsg`
+  fallback, buffer and sysctl tuning), then the send-path de-staging/worker
+  rewrite if profiling still justifies it. Do not add speculative levers
+  without a measured reason.
 
 No server, wire, or frozen-core change without a measured reason. AOI policy
 (150/155/50, far every 4 ticks), tick rate, STATE rate, and core behavior are
@@ -287,11 +320,24 @@ python3 scripts/loop/gate.py \
     --candidate /path/to/candidate/submissions/xenofauna-caazzi \
     --id 2026-12-18-baseline --profile baseline
 
+# Fast prereg screen against a candidate (A/B and percentile guards only)
+python3 scripts/loop/gate.py \
+    --base /path/to/base/submissions/xenofauna-caazzi \
+    --candidate /path/to/candidate/submissions/xenofauna-caazzi \
+    --id 2026-12-20-example --profile screen --prereg prereg.json
+
 # Full gate against a candidate
 python3 scripts/loop/gate.py \
     --base /path/to/base/submissions/xenofauna-caazzi \
     --candidate /path/to/candidate/submissions/xenofauna-caazzi \
     --id 2026-12-18-telemetry-hotpath --profile full --prereg prereg.json
+
+# Promotion after an accepted full verdict (held-out conformance only)
+python3 scripts/loop/gate.py \
+    --base /path/to/base/submissions/xenofauna-caazzi \
+    --candidate /path/to/candidate/submissions/xenofauna-caazzi \
+    --id 2026-12-18-telemetry-hotpath --profile promotion --prereg prereg.json \
+    --reuse-full bench-results/loop/<id>/verdict.json
 
 # Telemetry summary
 python3 scripts/loop/telemetry.py summary bench-results/loop/<id>/hold/server.log \

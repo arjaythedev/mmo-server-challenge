@@ -1857,3 +1857,52 @@ allocations: `splitReliableFrames` 10.75 MB / 410,974 objects,
   `stageTick` staging overhead. Gate coverage still needed: paired
   `BenchmarkSendPath/10k5` and `/11k`, 1k hold, percentiles, and frozen/wire
   audits before any official request. Local evidence only.
+
+## 2026-12-20: Candidate D2 rejection and spawn-spread full gate
+
+### Candidate D2 rejected
+
+- Promotion gate `2026-12-19-cand-d2-staging-8e02104` rejected exit 1
+  (base `8450c7618614e5c14d62a9b4d92ca1529c0e8385`, candidate
+  `8e02104b4daa8e51475eaf78ebc716c74cdb515e`, prereg sha256
+  `02442e3f738999b66cbbf6d970ab6dcc6c9cf22fb2f3e02076535cf3026b7029`).
+- Failed accept conditions: `ab.sendpath11k.ratio` 1.0645 against `<= 0.97`
+  and `ab.sendpath11k.favoring_pairs` 2/5 against `>= 4`;
+  `ab.sendpath10k5.ratio` was 0.839 (3/5 pairs). Failed 12k p99 guards:
+  telemetry off 143,252 us and on 162,926 us against 55,000 us.
+- Conformance (both seeds), 1k hold (p50/p95/p99 8/27/38 ms, 0 missed ticks,
+  0 drops, 100% visibility, 0 resends/timeouts/errors), frozen audit, and
+  0 allocs/tick passed. Do not retry this shape as-is.
+
+### Spawn spread full gate accepted
+
+- Commits: `8450c76` production-like send-path benchmark prep (base),
+  `8fb2f35` spawn cohort benchmark prep, `4a20751` wide spawn implementation.
+  `internal/game/spawn.go` maps `(engine seed, player id)` deterministically
+  to uniformly distributed open-world coordinates with margin 100, keeping
+  id 1 at the center; `Engine.Join` uses it. No frozen path changed; wire
+  bytes change only through spawn coordinates. The three commits were
+  cherry-picked onto `xf-v2` as `dc6613f`, `add6d05`, and `984df5a`.
+- Full gate `2026-12-19-cand-spawn-wide-4a20751` accepted exit 0
+  (03:03:31Z to 03:11:11Z), prereg sha256
+  `cbe31cfcfab7b33d01112df5c1ff138be6e5119bbbb9db8d57cb45f412a208f0`,
+  preflight load1 0.23.
+- Preflight/stages: scope 5 changed paths within submission, 16 frozen files
+  identical, `make check` exit 0, `build.sh` exit 0, conformance seed 42
+  PASS (200 players, p95/p99 10/13 ms, 100% visibility, odds PASS), 1k hold
+  PASS (p50/p95/p99 5/9/19 ms, 100% visibility over 1,497,201 checks, 0
+  missed ticks, 0 drops, 0 slow ticks), telemetry 76 windows with 0
+  slow/missed ticks and 0 resends/timeouts/drops/errors/write errors.
+- Paired A/B: `BenchmarkSpawnCohort/8k` ratio 0.7062 (5/5 pairs favoring,
+  base 11.50 ms / candidate 8.22 ms, 0 allocs/op), `/11k` ratio 0.7172 (5/5
+  pairs, base 15.58 ms / candidate 11.22 ms, 0 allocs/op), `BenchmarkCrowd/8k`
+  guard ratio 1.0168 (1/5 pairs, base 25.41 ms / candidate 25.74 ms).
+  Percentile probes had 0 allocs/tick at 8k/10.5k/11k/12k with telemetry off
+  and on.
+- Gate attempts 1 and 2 were invalid: a load-generator VOID during the 1k
+  hold (misrecorded by pre-fix gate), then host CPU contention during the 1k
+  hold (contiguous ~30 s burst with 69 slow ticks, 23 missed ticks and 1.2
+  server cores; backed up as
+  `bench-results/loop/2026-12-19-cand-spawn-wide-4a20751-hostnoisy/`). An
+  append-only ledger correction invalidated both; attempt 3 was invalid at
+  preflight host load 1.36. Local evidence only, not an official score.
