@@ -1797,3 +1797,63 @@ allocations: `splitReliableFrames` 10.75 MB / 410,974 objects,
   (`verdict.json`, `verdict.md`, logs, telemetry summary, hold artifacts).
   The ledger appends this accepted run after the baseline and Candidate A
   history. Local evidence only, not an official score.
+
+## 2026-12-19: Official benchmark run 50335031045 and Candidate D rejection
+
+### Official result
+
+- Commit `73f05a9` (Candidates A+B plus loop docs/tooling), run
+  `50335031045`, seed `152441726`. Conformance PASS. Score: **10,000
+  players** (ramp best 11,000).
+- Ramp: 1,000-11,000 pass; 11,000 p95/p99 12/14 ms; 12,000 fail p99 350 ms;
+  11,500 probe fail tick p95/p99 2,001/2,001 ms, input p95 115 ms, 4.34%
+  missed ticks, 0% dropped connections, 100% visibility.
+- Holds: 11,000 fail p95/p99 328/540 ms, 100% visibility, 32,208
+  bytes/player/s; 10,000 pass p95/p99 25/34 ms, 100% visibility, 31,295
+  bytes/player/s. The workflow steps down by 1,000, skipping 10,500.
+- `official.py record --experiment 2026-12-17-cand-b-snapshot-8a6bd19`
+  appended the `official_result` event. The sealed prediction for that
+  experiment was `expected_hold: 10500`, `ramp_best: 11000`; `ramp_best`
+  matched, the hold landed at 10,000 (`expected_hold` is not a parsed key, so
+  it is recorded as skipped, not matched). Recalibrate the local-proxy hold
+  prediction downward before the next prereg.
+
+### Diagnosis: 11k hold is send/fanout saturation during post-jump bursts
+
+- Hold 11,000 telemetry (91 windows, 201-18,200 ticks): window totals slow
+  418, missed 1, late 8,777, reliable resends 39, timeouts 0, send drops 0,
+  queue evictions 0, write errors 0. Maxima: CPU 6.72 cores, queue high water
+  3,578/4,096, input high water 324, backlog 1,130,494 bytes, oldest 157 ms,
+  start lag p99 1,000 ms, send_pack p99 30 ms, phase `send` max 50 ms, phase
+  `snapshot` per-window p99 mean 2.7 ms / max 10 ms.
+- Worst windows line up with the 11,000-player plateau after tick ~12,000,
+  especially around the 1,200-tick hotspot periods (e.g. tick 15,793: total
+  83 ms, send 37.5 ms, send_pack 41.1 ms, snapshot 3.8 ms, queue high water
+  3,578, backlog 1,034,652 bytes). Slow ticks are dominated by `send` and
+  `send_pack`, not snapshot or telemetry locking.
+- Hold 10,000 telemetry (85 windows, 201-17,001 ticks) stayed inside the pass
+  marks: p95/p99 25/34 ms, 17 slow ticks, 0 missed, 0 resends, CPU peak 5.98
+  cores, queue high water 3,185, backlog 940,966 bytes.
+- Candidate D (`8b66f66`, batched EndTick enqueue) was rejected by
+  `2026-12-17-cand-d-endtick-8b66f66`: paired `BenchmarkSendPath/10k5` ratio
+  1.0126 (2/5 pairs favoring), threshold <= 0.97 and >= 4 pairs; guards passed
+  and candidate allocations were 0. Do not pursue that shape as-is.
+
+### Local send-path profile at 11k
+
+- On `xf-cand-d2` (test benchmarks on top of `73f05a9`; production code
+  identical to base), `GOMAXPROCS=2` `BenchmarkSendPath/11k`:
+  24,223,681 ns/op, 24,750 dgram/tick, 1,447 B/op, 17 allocs/op. CPU profile
+  top cumulative: `stageTick` 59.2%, `newTickSegment` 33.1% (flat 21.9%),
+  `collectSession` 12.3%, mutex Lock/Unlock about 13.5%, `outQueue.push`
+  5.8%, `runtime.memmove` 9.2%, `sync.Pool.Get` 10.8%.
+- `BenchmarkProductionTick/11k`: 83,125,339 ns/op, 581 B/op, 0 allocs/op;
+  `sendView` 91.3% cumulative (57.2% flat), `asyncPreempt` 18.9% flat,
+  `writeRecord` 8.1% cumulative. `TestSendPathPhases` and
+  `TestProductionTickPhases` confirm `sendAll` (frame build plus per-session
+  staging) dominates the tick, followed by `EndTick`.
+- Next slice: Candidate D2 (`8e02104`, lazy staging clock, outbound reset in
+  `newTickSegment`, in-place DATA header write) targets the profiled
+  `stageTick` staging overhead. Gate coverage still needed: paired
+  `BenchmarkSendPath/10k5` and `/11k`, 1k hold, percentiles, and frozen/wire
+  audits before any official request. Local evidence only.

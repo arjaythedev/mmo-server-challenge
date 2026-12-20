@@ -17,13 +17,17 @@ deadline. It has two layers:
   human-gated end to end. Each official run uses fresh AWS boxes and a random
   seed, so it is a sample, not a repeatable measurement.
 
-Banked official state from `PROGRESS.md` (2026-12-17):
+Banked official state from `PROGRESS.md` (2026-12-19):
 
-- Best official score: **10,000 players** on `f407340` (run `49804678844`).
-- Latest official score: **9,500 players** on `e4db7ba` (run `50085104061`).
-  The 10,500 hold failed after a ~1 second schedule slip during post-jump
-  crowd bursts; the 1,000 step-down skipped 10,000.
-- Active target: recover margin above 10,500 players, then climb toward the
+- Best official score: **10,000 players** on `f407340` (run `49804678844`),
+  matched on `73f05a9` (run `50335031045`, ramp best 11,000; the 11,000 hold
+  failed tick p95/p99 328/540 ms during send/fanout bursts, and the 10,000
+  hold passed p95/p99 25/34 ms at 31,295 bytes/player/s).
+- Latest official score: **10,000 players** on `73f05a9` (run `50335031045`).
+  Candidate D (`8b66f66`) was rejected locally by its promotion gate
+  (send-path ratio 1.0126, 2/5 pairs). Candidate D2 (`8e02104`) is the next
+  unmeasured send-staging slice.
+- Active target: push the hold above 10,500 players, then climb toward the
   public top-5 bar (about 19,000 at the 2026-12-16 snapshot).
 
 Never describe a local gate or local hold as an official score. Only an
@@ -255,10 +259,18 @@ when the schedule or time budget is exhausted.
   both conformance seeds PASS, and 0 allocs/tick at 8k/10.5k/11k/12k with
   telemetry off and on. Evidence is in `PROGRESS.md`. Not pushed or officially
   benchmarked.
+- **Candidate D2 (next)**: `8450c76` test-only commit adds production-like
+  `BenchmarkSendPath`/`BenchmarkProductionTick` harnesses on top of `73f05a9`;
+  `8e02104` makes `stageTick` read the clock only when reliable work exists,
+  resets an outbound in `newTickSegment` instead of copying the struct, and
+  writes DATA headers in place. Unmeasured; prereg and promotion/full gate
+  needed. Local 11k send-path profiling ranks `stageTick` and
+  `newTickSegment` at the top of `EndTick` CPU.
 - **Candidate C (conditional)**: reliable arena compaction churn only if
-  profiling shows join-burst cost; **Candidate D (conditional)**: measured
-  send and send_pack headroom under dense crowds. Do not add speculative levers
-  without a measured reason.
+  profiling shows join-burst cost; **Candidate D (rejected)**: `8b66f66`
+  batched EndTick enqueue failed its promotion gate (`ab.sendpath10k5.ratio`
+  1.0126, 2/5 pairs favoring). Do not add speculative levers without a
+  measured reason.
 
 No server, wire, or frozen-core change without a measured reason. AOI policy
 (150/155/50, far every 4 ticks), tick rate, STATE rate, and core behavior are
