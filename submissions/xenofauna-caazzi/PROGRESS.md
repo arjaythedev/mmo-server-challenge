@@ -1906,3 +1906,69 @@ allocations: `splitReliableFrames` 10.75 MB / 410,974 objects,
   `bench-results/loop/2026-12-19-cand-spawn-wide-4a20751-hostnoisy/`). An
   append-only ledger correction invalidated both; attempt 3 was invalid at
   preflight host load 1.36. Local evidence only, not an official score.
+
+## 2026-12-20: UDP GSO send coalescing full and promotion gates accepted
+
+### Implementation
+
+- Base `f8f6d5e973d0b18a32a7692fabd66283a7562ebd` is the accepted spawn tree
+  (`a261803`) plus test-only `f8f6d5e` adding
+  `internal/net/send_path_syscall_bench_test.go` (`BenchmarkSendPathSyscall`,
+  16 sockets x 28 sessions, 1,024 logical DATA datagrams per tick through
+  production `New`, `BeginTick`/`SendTick`/`EndTick`, `writeBatchCore`, and
+  real `PacketConn.WriteBatch` over loopback).
+- Candidate `04fb3ea785ac909565090df377eae94900bd8a55` adds
+  `internal/net/gso.go`, `gso_linux.go`, `gso_other.go`, `gso_test.go`, and
+  a GSO branch in `internal/net/server.go`. It coalesces consecutive
+  same-destination DATA datagrams up to 40 segments of 1,400 bytes, zero-pads
+  non-final segments, keeps singletons and non-DATA frames plain, counts
+  logical datagrams and kernel bytes, retries partial sends, falls back to
+  plain ordered `sendmmsg` on `EINVAL`/`EOPNOTSUPP`/`ENOPROTOOPT`, and honors
+  `XF_SEND_GSO=0`. Only 5 paths changed from base; all 16 frozen files are
+  identical. Zero padding in the unreliable tail is allowed by
+  `docs/PROTOCOL.md`.
+- Correctness commands on the candidate: `make check` passed (build, vet,
+  `go test ./...`, `go test -race ./...`, 12 JS tests); `make -C
+  scripts/loop check` passed (ruff, ty, 103 pytest tests).
+
+### Gates
+
+- Prereg `2026-12-20-cand-gso-04fb3ea` sealed canonical sha256
+  `177e40f634a7d200a35c8e9cab88305964856c8032d9d15ae2943443cde49043`:
+  accept `ab.gso.ratio <= 0.97` and `ab.gso.favoring_pairs >= 4`; guards
+  `pct.{off,obs}.12000.p99_us <= 55000` and `allocs_per_tick == 0`.
+  Ledger lines 13-14 record two invalid preflight attempts (host load 0.66,
+  then a dirty candidate ledger from the first invalid append) before the gate
+  was invoked from `xf-v2` with the clean runtime candidate.
+- Screen accepted (10:45:38Z, preflight load1 0.31): paired A/B ratio 0.7861
+  with 5/5 pairs favoring; 12k p99 51,058 us off / 49,092 us on; 0 allocs/tick.
+- Full gate accepted (10:47:34Z to 10:53:45Z, preflight load1 0.33):
+  scope 5 paths, frozen 16 files identical, `make check` and `build.sh` exit
+  0, conformance seed 42 PASS, and 1k hold PASS with p50/p95/p99 5/12/24 ms,
+  input p95 55 ms, 100% visibility over 1,707,845 checks, 0.00% missed ticks,
+  0 drops, and odds PASS. Telemetry: 76 windows, CPU max 0.40 cores, 0 slow,
+  0 resends/timeouts/queue evictions/send drops/state drops/input drops/read
+  errors/write errors/would_block/catchup. One 80.3 ms server interval
+  triggered the missed-tick heuristic (`missed=1`); the hold bot still
+  reported 0.00% missed ticks and 100% of expected tick slots.
+- Paired A/B `BenchmarkSendPathSyscall` (5 alternating pairs, benchtime 3 s,
+  GOMAXPROCS=2): median base 10.94 ms/tick, candidate 9.02 ms/tick, ratio
+  0.8327 (-16.7%), 5/5 pairs favoring. Percentiles: 12k p99 40,440 us off /
+  43,610 us on (guards <= 55,000); 0 allocs/tick at 8k/10.5k/11k/12k with
+  telemetry off and on.
+- Promotion accepted (10:56:24Z to 10:58:47Z, reused full verdict sha256
+  `f22b1eebd9fd5ed39663c5c1e3fe850169a256572f79a42586030d1b694c6214`):
+  `make check` and `build.sh` exit 0, held-out conformance seed 1337 / bot
+  seed 20261217 PASS, and all prereg conditions passed.
+- Cost signal: hold telemetry `bytes_out` rose from 479,726,503 bytes on the
+  spawn full gate to 531,207,875 bytes on GSO (+10.7%) while logical
+  `datagrams_out` stayed similar (2,842,322 vs 2,834,729), because non-final
+  GSO segments pad to 1,400 bytes. The 1k run averaged about 3.5 KB/player/s,
+  well below the official 100 KB/player/s budget, but the next official run
+  must confirm the padding overhead at the hold player count.
+- Artifacts: `bench-results/loop/2026-12-20-cand-gso-04fb3ea/` (full verdict,
+  logs, telemetry, hold) and
+  `bench-results/promotion/2026-12-20-cand-gso-04fb3ea/` (held-out
+  conformance verdict). Candidate runtime is on `xf-v2` at `04fb3ea`; this
+  docs commit records the evidence. Local evidence only, not an official
+  score.

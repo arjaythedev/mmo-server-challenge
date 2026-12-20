@@ -14,11 +14,11 @@ check (`CONFORMANT`, all rows PASS). Official benchmark run `49804678844`
 scored **10,000 players** on commit `f407340`: 10,000 hold PASS with tick p95
 25 ms / p99 97 ms, visibility 100%, 29,225 bytes/player/s. The 11,000 and
 12,000 holds failed on periodic 60-second tick stalls aligned with the hotspot
-jump, with large allocation bursts and send/pack tails. The current branch
-adds three local performance slices (`5be194a`, `92e8fb3`, `6bb44e7`)
-targeting the far snapshot layout and reliable/scheduler churn, with local A/B
-evidence recorded in `PROGRESS.md`. The official score remains 10,000 players
-on `f407340` until a new approved official run passes.
+jump, with large allocation bursts and send/pack tails. The current branch adds local performance slices (far snapshot layout,
+reliable/scheduler churn, uniform spawns, and UDP GSO send coalescing) with
+local A/B evidence recorded in `PROGRESS.md`. These are local gate results, not
+official scores. The official score remains 10,000 players on `f407340` until
+a new approved official run passes.
 
 The game layer is client-driven. The browser client sends `GAME_HELLO` after
 the handshake, then scans fauna, fills a 3 x 3 codex, tracks world-first
@@ -52,6 +52,13 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
   up to 64 datagrams per `recvmmsg` call with the same fallback;
   linux/amd64 uses a zero-allocation raw `recvmmsg` batch loop with ABI layout
   checks, while other platforms use `ipv4.ReadBatch`.
+- On linux/amd64 the writer coalesces consecutive same-destination `DATA`
+  datagrams into one UDP GSO (`UDP_SEGMENT`) message, up to 40 segments of
+  1,400 bytes. Non-final segments are zero-padded to 1,400 bytes (allowed by
+  `docs/PROTOCOL.md`; parsers ignore trailing zeros), singletons and non-DATA
+  frames stay plain, and a kernel rejection disables GSO on that socket and
+  retries the remaining datagrams as plain `sendmmsg` messages in order.
+  `XF_SEND_GSO=0` forces the plain path; other platforms never enable GSO.
 - The send fan-out builds final DATA datagrams directly into pooled buffers,
   reliable frames first, then `STATE`, then `TICK_END`. Each session stages its
   datagrams for `EndTick`, which commits socket batches in parallel per socket

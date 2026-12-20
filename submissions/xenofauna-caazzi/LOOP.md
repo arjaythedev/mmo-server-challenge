@@ -30,7 +30,9 @@ Banked official state from `PROGRESS.md` (2026-12-19):
   guards 143/163 ms). Spawn spread (`4a20751`) passed its full gate
   `2026-12-19-cand-spawn-wide-4a20751` on a quiet host after a load-generator
   VOID and host CPU contention invalidated earlier attempts (ledger
-  correction), and is promoted locally.
+  correction), and is promoted locally. UDP GSO (`04fb3ea`, on top of spawn)
+  passed screen, full, and promotion gates as `2026-12-20-cand-gso-04fb3ea`
+  and is promoted locally as the next official candidate.
 - Active target: push the hold above 10,500 players, then climb toward the
   public top-5 bar (about 19,000 at the 2026-12-16 snapshot).
 
@@ -293,6 +295,26 @@ when the schedule or time budget is exhausted.
   ledger correction), and the third was an invalid preflight host load; all
   verdicts are backed up under `bench-results/loop/`. Evidence is in
   `PROGRESS.md`. Not pushed or officially benchmarked.
+- **UDP GSO (promoted locally)**: base `f8f6d5e` (spawn tree plus test-only
+  real-syscall loopback benchmark), candidate `04fb3ea` adds UDP GSO
+  coalescing in `internal/net` with plain `sendmmsg` fallback and
+  `XF_SEND_GSO=0`. Prereg `2026-12-20-cand-gso-04fb3ea` sealed
+  `ab.gso.ratio <= 0.97`, `ab.gso.favoring_pairs >= 4`, and off/on 12k
+  p99/allocation guards. Screen accepted ratio 0.7861 (5/5 pairs); full gate
+  accepted ratio 0.8327 (5/5 pairs, base 10.94 ms / candidate 9.02 ms), 1k
+  hold p50/p95/p99 5/12/24 ms, 0.00% missed ticks and drops, 100% visibility,
+  0 slow ticks, 0 resends/timeouts/queue evictions/drops/errors/would_block,
+  and 0 allocs/tick at 8k/10.5k/11k/12k with telemetry off and on. Promotion
+  reused the full verdict and passed held-out conformance seed 1337 / bot seed
+  20261217. GSO zero padding raised hold `bytes_out` from 479.7 MB (spawn
+  full gate) to 531.2 MB (+10.7%) while logical datagram counts stayed
+  similar; the hold bot still passed every check. One server telemetry
+  interval of 80.3 ms triggered the missed-tick heuristic (`missed=1`); the
+  bot reported 0.00% missed ticks and 100% of expected tick slots. Two
+  preflight attempts were invalid at host load 0.65-0.66 before the quiet
+  run; all verdicts are under `bench-results/loop/` and
+  `bench-results/promotion/`. Evidence is in `PROGRESS.md`. Not pushed or
+  officially benchmarked.
 - **Candidate D2 (rejected)**: `8e02104` made `stageTick` clock reads lazy,
   reset outbound structs in `newTickSegment`, and wrote DATA headers in place.
   Its promotion gate rejected it: `ab.sendpath11k.ratio` 1.0645 (2/5 pairs),
@@ -300,10 +322,9 @@ when the schedule or time budget is exhausted.
   as-is.
 - **Candidate D (rejected)**: `8b66f66` batched EndTick enqueue failed its
   promotion gate (`ab.sendpath10k5.ratio` 1.0126, 2/5 pairs favoring).
-- **Next after spawn**: transport/socket tuning (GSO with plain `sendmmsg`
-  fallback, buffer and sysctl tuning), then the send-path de-staging/worker
-  rewrite if profiling still justifies it. Do not add speculative levers
-  without a measured reason.
+- **Next after GSO**: buffer and sysctl tuning (setup.sh), then the send-path
+  de-staging/worker rewrite if profiling still justifies it. Do not add
+  speculative levers without a measured reason.
 
 No server, wire, or frozen-core change without a measured reason. AOI policy
 (150/155/50, far every 4 ticks), tick rate, STATE rate, and core behavior are
