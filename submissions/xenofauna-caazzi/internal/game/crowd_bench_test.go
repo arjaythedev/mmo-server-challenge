@@ -581,7 +581,7 @@ func TestMeterCounts(t *testing.T) {
 					t.Fatalf("tick %d viewer %d: player %d at %.2f is missing from STATE", tick, i, j, math.Sqrt(float64(d2)))
 				}
 				if d2 > aoiKeep*aoiKeep && seen {
-					t.Fatalf("tick %d viewer %d: player %d at %.2f was sent beyond 155", tick, i, j, math.Sqrt(float64(d2)))
+					t.Fatalf("tick %d viewer %d: player %d at %.2f was sent beyond the far-exit radius", tick, i, j, math.Sqrt(float64(d2)))
 				}
 			}
 		}

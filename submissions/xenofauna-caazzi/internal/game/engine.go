@@ -24,8 +24,10 @@ const (
 	tickEvery = 50 * time.Millisecond
 	tickHz    = 20
 
-	aoi         = float32(150)
-	aoiKeep     = float32(155)
+	aoi = float32(150)
+	// aoiKeep is the far-exit radius. It stays inside the rule's 150-155
+	// window: new entries require aoi, retained entries leave beyond aoiKeep.
+	aoiKeep     = float32(150.25)
 	near        = float32(50)
 	farEvery    = uint32(4)
 	cellSize    = float32(25)

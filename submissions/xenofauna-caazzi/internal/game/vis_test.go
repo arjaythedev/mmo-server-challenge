@@ -121,8 +121,8 @@ func TestVisGenerationWrap(t *testing.T) {
 
 // TestVisAOIBoundary checks that a new entry at 149 units is tracked with
 // INFO and STATE, an entry at exactly 150 units is still tracked, and a new
-// entry at 151 is ignored entirely even though the scan radius is 155. The
-// peers use phase 3 so they are due on tick 1 (-1 & 3 == 3).
+// entry at 151 is ignored entirely. The peers use phase 3 so they are due on
+// tick 1 (-1 & 3 == 3).
 func TestVisAOIBoundary(t *testing.T) {
 	e, ft := newExtEngine(t, 7)
 	watcher := addExtViewer(e, 1, 3, 1000, 1000, false)
@@ -157,6 +157,87 @@ func TestVisAOIBoundary(t *testing.T) {
 	}
 	if visHas(watcher, farPeer.playerID) {
 		t.Fatal("151-unit peer present in vis")
+	}
+}
+
+// TestVisAOIExitHysteresis checks that the far-exit radius stays inside the
+// 150-155 rule window: a visible peer just past 150 units is retained on its
+// due tick, leaves once it passes aoiKeep, and a new peer past 150 units is
+// not admitted even though it is inside the scan radius.
+func TestVisAOIExitHysteresis(t *testing.T) {
+	if aoiKeep < aoi || aoiKeep > 155 {
+		t.Fatalf("aoiKeep = %v, want inside the [%v, 155] rule window", aoiKeep, aoi)
+	}
+	e, ft := newExtEngine(t, 7)
+	watcher := addExtViewer(e, 1, 1, 1000, 1000, false)
+	watcher.sess = &net.Session{}
+	peer := addExtViewer(e, 2, 7, 1150, 1000, false) // phase 3, 150 units
+	peer.sess = &net.Session{}
+	newFar := addExtViewer(e, 3, 15, 1150.2, 1000, false) // past aoi, inside scan radius
+	newFar.sess = &net.Session{}
+
+	sendTick := func(tick uint32) {
+		ft.reset()
+		e.buildSnapshot()
+		e.sendAll(tick, false, 0, 0, false, 0)
+	}
+	advance := func() { e.world.Step() }
+
+	// Tick 1 is due for phase 3. The 150-unit peer enters; the 150.2-unit new
+	// peer is inside the scan radius but past the entry radius and is ignored.
+	sendTick(1)
+	rel := ft.reliableFramesFor(t, watcher.sess)
+	unrel := ft.unreliableFramesFor(t, watcher.sess)
+	if !infoIDSet(rel)[peer.playerID] || !stateIDSet(unrel)[peer.playerID] {
+		t.Fatalf("150-unit peer missing INFO/STATE: info=%v state=%v", infoIDSet(rel)[peer.playerID], stateIDSet(unrel)[peer.playerID])
+	}
+	if infoIDSet(rel)[newFar.playerID] || stateIDSet(unrel)[newFar.playerID] || visHas(watcher, newFar.playerID) {
+		t.Fatal("new peer at 150.2 was admitted past the entry radius")
+	}
+	if !visHas(watcher, peer.playerID) {
+		t.Fatal("150-unit peer missing from vis")
+	}
+
+	// Move the peer up 5 units: distance is sqrt(150^2+5^2), inside aoiKeep.
+	e.world.Move(peer.playerID, 2, 0, 1)
+	advance()
+	e.world.Move(peer.playerID, 3, 0, 0)
+	for tick := uint32(2); tick <= 5; tick++ {
+		if tick > 2 {
+			advance()
+		}
+		sendTick(tick)
+	}
+	if !visHas(watcher, peer.playerID) {
+		t.Fatal("peer inside aoiKeep was dropped on its due tick")
+	}
+	if !stateIDSet(ft.unreliableFramesFor(t, watcher.sess))[peer.playerID] {
+		t.Fatal("peer inside aoiKeep missing STATE on its due tick")
+	}
+	if _, ids := leaveIDsAndTick(ft.reliableFramesFor(t, watcher.sess)); len(ids) != 0 {
+		t.Fatalf("unexpected LEAVE inside aoiKeep: %v", ids)
+	}
+
+	// Move up 5 more units: distance is sqrt(150^2+10^2), past aoiKeep but
+	// still below 155. The next due tick drops the peer with a LEAVE.
+	e.world.Move(peer.playerID, 4, 0, 1)
+	advance()
+	e.world.Move(peer.playerID, 5, 0, 0)
+	for tick := uint32(6); tick <= 9; tick++ {
+		if tick > 6 {
+			advance()
+		}
+		sendTick(tick)
+	}
+	leaveTick, ids := leaveIDsAndTick(ft.reliableFramesFor(t, watcher.sess))
+	if leaveTick != 9 || len(ids) != 1 || ids[0] != peer.playerID {
+		t.Fatalf("LEAVE tick/ids = %d/%v, want 9/[%d]", leaveTick, ids, peer.playerID)
+	}
+	if visHas(watcher, peer.playerID) {
+		t.Fatal("peer past aoiKeep survived its due tick")
+	}
+	if visHas(watcher, newFar.playerID) {
+		t.Fatal("new far peer became visible")
 	}
 }
 
