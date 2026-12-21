@@ -64,9 +64,17 @@ internal static partial class PortIo
     private const int Eintr = 4;
     private const int Ebadf = 9;
     private const int MaxMmsg = 1024;
+    /// <summary>
+    /// <c>MSG_WAITFORONE</c> (Linux): a blocking <c>recvmmsg</c> without it waits until
+    /// all <see cref="RecvVectors.Batch"/> datagrams arrive, so a quiet port's inputs sit
+    /// in the kernel until enough traffic accumulates. With it, the call blocks for the
+    /// first datagram and then returns everything already queued (up to the batch).
+    /// </summary>
+    private const int MsgWaitForOne = 0x10000;
 
     /// <summary>
     /// Linux: receive up to <see cref="RecvVectors.Batch"/> datagrams in one <c>recvmmsg</c>.
+    /// Blocks until at least one datagram arrives (never until the batch is full).
     /// Returns the message count (&gt;= 1), <see cref="RecvClosed"/>, or -1 on error.
     /// Each message's length, sockaddr length, and <see cref="EndpointId"/> are stored in
     /// <paramref name="vectors"/>.
@@ -111,7 +119,7 @@ internal static partial class PortIo
                     };
                 }
 
-                var rc = recvmmsg(fd, msgBase, (uint)batch, 0, null);
+                var rc = recvmmsg(fd, msgBase, (uint)batch, MsgWaitForOne, null);
                 if (rc >= 0)
                 {
                     for (var i = 0; i < rc; i++)

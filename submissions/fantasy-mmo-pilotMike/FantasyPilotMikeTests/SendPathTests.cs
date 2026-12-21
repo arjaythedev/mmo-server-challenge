@@ -255,6 +255,37 @@ public class SendPathTests
     }
 
     [Test]
+    public void PortIo_RecvMmsg_PartialBatchReturnsPromptly()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        using var source = BindLoopback();
+        using var sink = BindLoopback();
+        // Three seconds is the fallback timeout: the old blocking recvmmsg (no
+        // MSG_WAITFORONE) waited for the whole 64-datagram batch or this timeout.
+        sink.ReceiveTimeout = 3000;
+        var remote = (IPEndPoint)sink.LocalEndPoint!;
+
+        var sent = source.SendTo(new byte[] { 0x33, 0x7E }, remote);
+        Assert.That(sent, Is.EqualTo(2));
+
+        var vectors = new RecvVectors();
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var count = PortIo.RecvMmsg(sink, vectors);
+        var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0
+            / System.Diagnostics.Stopwatch.Frequency;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(count, Is.EqualTo(1));
+            Assert.That(vectors.Lengths[0], Is.EqualTo(2));
+            Assert.That(vectors.Buffer(0, 2)[0], Is.EqualTo((byte)0x33));
+            Assert.That(elapsedMs, Is.LessThan(1000.0), $"RecvMmsg waited {elapsedMs:F0} ms for one datagram");
+        }
+    }
+
+    [Test]
     public void PortBatch_TakeSlot_ReturnsAddressOfItsOwnBuffer()
     {
         var batch = new PortBatch(0);
