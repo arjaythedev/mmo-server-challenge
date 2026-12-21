@@ -15,7 +15,7 @@ public sealed class BossRosterTests
             Assert.That(rows.Select(r => r.Period), Is.EqualTo(new byte[] { 0, 1, 2, 3, 4 }));
             Assert.That(rows.Select(r => r.Name), Is.EqualTo(new[]
             {
-                "Goblin King", "Arakokra", "Medusa", "Interim", "Santa",
+                "Grubnas the Goblin King", "Arakokra", "Medusa", "The Tannenbaum", "Santa",
             }));
             Assert.That(rows.Count(r => r.Phases == 2), Is.EqualTo(1));
             Assert.That(rows[BossRoster.SantaPeriod].Phases, Is.EqualTo(2));

@@ -14,9 +14,8 @@ public sealed class CastTests
     {
         var ctx = new WorldTestContext(seed: 1);
         ctx.Welcome(sessionId: 1);
-        var hx = (float)ctx.World.Hotspot.X;
-        var hy = (float)ctx.World.Hotspot.Y;
-        Assert.That(ctx.World.TrySetPosition(1, hx - 80f, hy), Is.True);
+        var anchor = BossAnchors.ForPeriod(0);
+        Assert.That(ctx.World.TrySetPosition(1, anchor.X - 80f, anchor.Y), Is.True);
         Assert.That(ctx.World.TryGetSession(1, out var before), Is.True);
         var balance = before.Balance;
         var hpBefore = ctx.World.Boss.Hp;
@@ -50,9 +49,8 @@ public sealed class CastTests
     {
         var ctx = new WorldTestContext(seed: 1);
         ctx.Welcome(sessionId: 1);
-        var hx = (float)ctx.World.Hotspot.X;
-        var hy = (float)ctx.World.Hotspot.Y;
-        Assert.That(ctx.World.TrySetPosition(1, hx + ProtocolConstants.KeepRadius, hy), Is.True);
+        var anchor = BossAnchors.ForPeriod(0);
+        Assert.That(ctx.World.TrySetPosition(1, anchor.X + ProtocolConstants.KeepRadius, anchor.Y), Is.True);
         var hpBefore = ctx.World.Boss.Hp;
 
         ctx.Cast(sessionId: 1, reliableSeq: 2, aim: 0);
@@ -70,9 +68,8 @@ public sealed class CastTests
     {
         var ctx = new WorldTestContext(seed: 1);
         ctx.Welcome(sessionId: 1);
-        var hx = (float)ctx.World.Hotspot.X;
-        var hy = (float)ctx.World.Hotspot.Y;
-        Assert.That(ctx.World.TrySetPosition(1, hx - 40f, hy), Is.True);
+        var anchor = BossAnchors.ForPeriod(0);
+        Assert.That(ctx.World.TrySetPosition(1, anchor.X - 40f, anchor.Y), Is.True);
         var aim = CastGeometry.AimOf(40f, 0f);
 
         ctx.Cast(sessionId: 1, reliableSeq: 2, aim: aim);
@@ -94,9 +91,8 @@ public sealed class CastTests
     {
         var ctx = new WorldTestContext(seed: 1);
         ctx.Welcome(sessionId: 1);
-        var hx = (float)ctx.World.Hotspot.X;
-        var hy = (float)ctx.World.Hotspot.Y;
-        Assert.That(ctx.World.TrySetPosition(1, hx - 40f, hy), Is.True);
+        var anchor = BossAnchors.ForPeriod(0);
+        Assert.That(ctx.World.TrySetPosition(1, anchor.X - 40f, anchor.Y), Is.True);
         var hpBefore = ctx.World.Boss.Hp;
 
         // Aim away from the boss (+y while boss is +x of the player).

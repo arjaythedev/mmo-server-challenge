@@ -58,11 +58,10 @@ public sealed class BossFrameTests
     }
 
     [Test]
-    public void StepAcrossPeriodBoundary_ReplacesTheLiveIdentity()
+    public void StepAfterDefeatHold_ReplacesTheLiveIdentity()
     {
         var ctx = new WorldTestContext(seed: 1);
-        for (uint t = 0; t < ProtocolConstants.HotspotPeriodTicks; t++)
-            ctx.Step(t);
+        ctx.Step(0);
 
         using (Assert.EnterMultipleScope())
         {
@@ -70,10 +69,23 @@ public sealed class BossFrameTests
             Assert.That(ctx.World.Boss.CastId, Is.EqualTo(BossRoster.CastGoblinKing));
         }
 
-        ctx.Step(ProtocolConstants.HotspotPeriodTicks);
+        // ADR-018: identity advances on defeat, not on the hotspot clock.
+        ctx.World.Boss.ApplyHit(BossRoster.MaxHp);
+        ctx.Step(1);
+        Assert.That(ctx.World.Boss.Defeated, Is.True);
+        Assert.That(ctx.World.Boss.CastId, Is.EqualTo(BossRoster.CastGoblinKing));
+
+        for (uint t = 2; t <= BossRoster.DefeatHoldTicks; t++)
+            ctx.Step(t);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(ctx.World.Hotspot.Period, Is.EqualTo(1ul));
+            Assert.That(ctx.World.Boss.Defeated, Is.True);
+            Assert.That(ctx.World.Boss.PeriodIndex, Is.EqualTo(0));
+        }
+
+        ctx.Step(BossRoster.DefeatHoldTicks + 1);
+        using (Assert.EnterMultipleScope())
+        {
             Assert.That(ctx.World.Boss.PeriodIndex, Is.EqualTo(1));
             Assert.That(ctx.World.Boss.Phase, Is.EqualTo(0));
             Assert.That(ctx.World.Boss.CastId, Is.EqualTo(BossRoster.CastArakokra));
@@ -92,10 +104,9 @@ public sealed class BossFrameTests
         ctx.GameHello(2, "Bea", portIndex: 1);
         ctx.Step(1);
 
-        var hx = (float)ctx.World.Hotspot.X;
-        var hy = (float)ctx.World.Hotspot.Y;
-        Assert.That(ctx.World.TrySetPosition(1, hx, hy), Is.True);
-        Assert.That(ctx.World.TrySetPosition(2, hx + 10f, hy), Is.True);
+        var anchor = BossAnchors.ForPeriod(0);
+        Assert.That(ctx.World.TrySetPosition(1, anchor.X, anchor.Y), Is.True);
+        Assert.That(ctx.World.TrySetPosition(2, anchor.X + 10f, anchor.Y), Is.True);
 
         var batches = ctx.Step(2);
         AssertPackedBoss(batches[0], expectBoss: true, expectState: true, castId: BossRoster.CastGoblinKing);
@@ -107,10 +118,9 @@ public sealed class BossFrameTests
     {
         var ctx = new WorldTestContext(seed: 1);
         ctx.Welcome(1);
-        var hx = (float)ctx.World.Hotspot.X;
-        var hy = (float)ctx.World.Hotspot.Y;
-        Assert.That(ctx.World.TrySetPosition(1, hx + ProtocolConstants.KeepRadius, hy), Is.True);
-        Assert.That(CastGeometry.InRange(hx + ProtocolConstants.KeepRadius, hy, ctx.World.Hotspot.X, ctx.World.Hotspot.Y), Is.False);
+        var anchor = BossAnchors.ForPeriod(0);
+        Assert.That(ctx.World.TrySetPosition(1, anchor.X + ProtocolConstants.KeepRadius, anchor.Y), Is.True);
+        Assert.That(CastGeometry.InRange(anchor.X + ProtocolConstants.KeepRadius, anchor.Y, anchor.X, anchor.Y), Is.False);
 
         var batches = ctx.Step(2);
         AssertPackedBoss(batches[0], expectBoss: false, expectState: false, castId: 0);

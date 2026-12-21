@@ -4,7 +4,7 @@ Iterative plan to make the canvas read as a Christmas fantasy fight at **Tidepoo
 
 Safe to run in a **separate worktree** while server work continues, as long as merges do not draw the boss before the Dec 19 canvas task or add a Node build step. The frame itself is ADR-013. The scene an agent screenshots is a client fixture (`?dress=1`), described under **Scene to photograph**. A terrain pass and the challenge’s Rust sample stack do not supply that scene.
 
-**2026-12-18 plan note.** `Plan.md` ADR-014–017 record client-side presents at the hotspot, fixed boss anchors, the layered valley fixture, and the ADR-017 open-pads scoring map (layer 0 everywhere, nine 7x7 layer-1 pads for the hotspot/present ring, mask-9 locked patch, 525-unit spawn reject active). The planned client slices are in [`client.md`](client.md). This dressing file's fixtures and paint order remain current until that slice lands; then the period floor moves to the boss anchor and the hotspot ring becomes the present ring, over the open-pads map.
+**2026-12-18 plan note; 2026-12-20 update (incl. ADR-018).** `Plan.md` ADR-014–018 record client-side presents at the hotspot, fixed boss anchors, the layered valley fixture, the ADR-017 open-pads scoring map (layer 0 everywhere, nine 7x7 layer-1 pads for the hotspot/present ring, mask-9 locked patch, 525-unit spawn reject active), and the defeat-driven final battle (ADR-018: HP-0 hold, distinct pieces, 3-piece Santa summon at the market anchor, Santa→Krampus on defeat, Krampus reset, reliable STORY). The client slices in [`client.md`](client.md) landed 2026-12-20: the period floor and boss/telegraph/HUD draw at the fixed boss anchor (`BOSS_ANCHORS`) driven by `STORY`, the hotspot ring draws the deterministic falling-present shower with a tab-local count and catch flourish, the pieces HUD shows `pieces X/3`, and the client gates its `USE`/`CAST` inputs on that present count. The `?dress=` fixtures set the matching period (`?dress=1` period 0, `?dress=square` period 4, `?dress=mere` period 2, `?dress=path` period 0) over the open-pads map.
 
 ## North star
 
@@ -69,7 +69,7 @@ Gate met in `docs/phase-2.md` (frame on the unreliable tail; 3500 still passes).
 |---|---|---|
 | D1 | Ground ellipse + `scale(k)` paths from KagiPathLists | Shipped in `web/app.js`, no `bosses.js` |
 | D2 | Telegraph under dots; cast bar + HP strip | Shipped. Canvas 40×4 / 40×3 |
-| D3 | Period-change 1000 ms beat | Shipped. Trophy hand-off; Santa→Krampus swap. `B` cycles on `?dress=1` |
+| D3 | Defeat / spawn beat (ADR-018) | Shipped. HP-0 defeat beat with trophy hand-off; spawn grow-in; Santa→Krampus path swap; client-drawn wizard trophy beat (purple smoke, seeded readable line bubble, extended linger) on the four trophy boss defeats; no wizard on Santa/Krampus. `B` steps the arc (defeat/wizard/spawn/Santa→Krampus/loop) on `?dress=1` |
 | D4 | Tongue on Krampus | Shipped. Silhouette only |
 | D5 | Snow cap on boss | Shipped with D1–D4 (B6) |
 
@@ -140,7 +140,7 @@ One plan-mode session per slice, then implement that plan on the dressing worktr
 | 3. Terrain tint | B2 from the current density square | Done. Locked `#9aafc2`, free `#d4e0ec` square; fixture on seam |
 | 4. Snow | B5, cap 58 (40 far + 18 near) | Done. Two screen-space layers; crowd, ring, and seam still read |
 | 5. USE flourish | C1 | Done. Gift toast names restored; three-rect box on RESULT / USE REJECT; Space cycles on `?dress=1` |
-| 6. Boss | D1–D4 (+ B6 cap) | Done. Ground ellipse, scale(k) paths, telegraph under dots, 40×4 / 40×3 bars, period beat, Krampus tongue, white cap |
+| 6. Boss | D1–D4 (+ B6 cap) | Done. Ground ellipse, scale(k) paths, telegraph under dots, 40×4 / 40×3 bars, defeat/spawn beats (ADR-018), Krampus tongue, white cap |
 
 ## Setup
 

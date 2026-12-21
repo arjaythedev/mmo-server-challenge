@@ -32,6 +32,7 @@
     <ItemGroup>
         <InternalsVisibleTo Include="FantasyPilotMikeTests" />
         <InternalsVisibleTo Include="FantasyPilotMikeBenchmarks" />
+        <InternalsVisibleTo Include="GenProtocolJs" />
     </ItemGroup>
 
     <ItemGroup>

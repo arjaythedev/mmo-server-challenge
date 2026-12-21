@@ -43,7 +43,7 @@ public sealed class HelloTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(
-                    FrameInspector.HasOpcodeInOrder(frames, Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd),
+                    FrameInspector.HasOpcodeInOrder(frames, Opcodes.Welcome, Opcodes.Hotspot, Opcodes.Story, Opcodes.TickEnd),
                     Is.True,
                     $"frame order: {string.Join(',', frames.Select(f => f.Opcode.ToString("X2")))}");
             Assert.That(frames.Any(f => f.Opcode == Opcodes.State), Is.False);

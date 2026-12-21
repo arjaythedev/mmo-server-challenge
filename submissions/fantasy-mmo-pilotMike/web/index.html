@@ -16,7 +16,7 @@
   <div id="hud">
     <div id="hud-top">
       <div class="brand">FantasyPilotMike</div>
-      <div class="stat">pos <b id="pos">—</b> · bal <b id="bal">0</b> · tick <b id="tick">0</b></div>
+      <div class="stat">pos <b id="pos">—</b> · <span id="presents-wrap" class="presents empty">presents <b id="presents">0</b></span> · <span id="pieces-wrap" class="pieces">pieces <b id="pieces">0/3</b></span> · bal <b id="bal">0</b> · tick <b id="tick">0</b></div>
     </div>
     <div id="combat" class="hidden" aria-hidden="true">
       <div class="combat-name" id="boss-name">Boss</div>
@@ -26,8 +26,8 @@
     <div id="hud-bottom">
       <div id="keys">
         <span><kbd>WASD</kbd> move</span>
-        <span><kbd>E</kbd> / <kbd>Space</kbd> use</span>
-        <span><kbd>F</kbd> cast</span>
+        <span><kbd>E</kbd> / <kbd>Space</kbd> open present (use)</span>
+        <span><kbd>F</kbd> cast at boss (1 present)</span>
         <span><kbd>B</kbd> dress boss</span>
       </div>
       <div id="toast" role="status"></div>
@@ -38,13 +38,13 @@
 <div id="join">
   <form id="join-form">
     <h1>FantasyPilotMike</h1>
-    <p>Open world on the core loop. Walk the map, tap use near the hotspot.</p>
+    <p>Open world on the core loop. Catch falling presents at the glowing hotspot ring, then open them with E/Space to roll loot or F to cast at the boss.</p>
     <input id="join-name" maxlength="16" placeholder="Your name" autocomplete="off" required aria-label="Your name">
     <button class="btn" type="submit">Enter</button>
     <div class="join-keys">
       <span><kbd>WASD</kbd> move</span>
-      <span><kbd>E</kbd> or <kbd>Space</kbd> use</span>
-      <span><kbd>F</kbd> cast at boss</span>
+      <span><kbd>E</kbd> or <kbd>Space</kbd> open a present (USE)</span>
+      <span><kbd>F</kbd> cast at boss (uses 1 present)</span>
     </div>
   </form>
 </div>

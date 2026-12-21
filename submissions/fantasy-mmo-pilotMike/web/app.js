@@ -1,5 +1,5 @@
 // Lean core-loop client: HELLO / MOVE / USE over the official bridge.
-import { C, S, P } from './protocol.js';
+import { C, S, P, BOSS_ANCHORS } from './protocol.js';
 import { W, createSplitter } from './wire.js';
 
 // Gift labels on the six RESULT outcomes (paper 2026-12-13). Toast stays DOM.
@@ -12,7 +12,7 @@ const OUTCOMES = [
   'The Unopened Gift',
 ];
 const PERSONAL = ['Hit', 'Miss', 'Out of range', 'Cast cooling down'];
-const BOSS_NAMES = ['Goblin King', 'Arakokra', 'Medusa', 'Interim', 'Santa', 'Krampus'];
+const BOSS_NAMES = ['Grubnas the Goblin King', 'Arakokra', 'Medusa', 'The Tannenbaum', 'Santa', 'Krampus'];
 const REJECT = {
   15: 'Use needs a second to cool down',
   16: 'Layer not allowed here',
@@ -27,6 +27,24 @@ const USE_BOX_LID_H = 4;
 const USE_BOX_RIBBON_W = 2;
 const USE_BOX_RIBBON_H = 15;
 const USE_FX_MS = 350;
+
+// ADR-014: client-only falling presents inside the core hotspot ring.
+// All clients sharing the hotspot seed the same field; collection is tab-local.
+const PRESENT_COUNT = 20;
+const PRESENT_CYCLE_TICKS = 200;
+const PRESENT_FALL_TICKS = 16;
+const PRESENT_REST_TICKS = 132;
+const PRESENT_FADE_TICKS = 16;
+const PRESENT_FALL_HEIGHT = 180; // world units above the landing point
+const PRESENT_PICKUP_R = 18; // world units; local dot radius is 7
+const PRESENT_BODY_W = 8;
+const PRESENT_BODY_H = 7;
+const PRESENT_LID_H = 2;
+const PRESENT_RIBBON_W = 1.5;
+const PRESENT_CATCH_MS = 320;
+const PRESENT_BODY_COLOR = '#b02a2a';
+const PRESENT_LID_COLOR = '#8e1b1b';
+const PRESENT_RIBBON_COLOR = '#f0c84b';
 
 // D1–D4: locked paper geometry (client.md / KagiPathLists). No bosses.js.
 const PLAYER_R = 7;
@@ -44,12 +62,69 @@ const BOSS_FILL = ['#6b4f2a', '#4a5560', '#1f6b4a', '#0d5c2e', '#8e1b1b', '#2a24
 const BOSS_CAST_ACCENT = ['#c9a227', '#8a8f86', '#7dffb3', '#f0c84b', '#e24b4b', '#3a3a3a'];
 const BOSS_HAS_TROPHY = [true, true, true, true, true, false];
 
+// Client-side wizard trophy beat (docs/client.md, 2026-12-20). No server entity/wire.
+const WIZARD_K = 0.24;
+const WIZARD_FIG_W = 34;
+const WIZARD_TEXT_START_MS = 500;
+const WIZARD_EXIT_MS = 500;
+const WIZARD_MIN_TEXT_MS = 3500;
+const WIZARD_MAX_TEXT_MS = 4200;
+const WIZARD_ROBE = '#5b3a9a';
+const WIZARD_HAT = '#3d2570';
+const WIZARD_TRIM = '#d9c8f0';
+const WIZARD_BEARD = '#f4f4f4';
+const WIZARD_SKIN = '#e8d7c0';
+const WIZARD_STAFF = '#7a5a3a';
+const WIZARD_ORB_GOLD = '#c9a227';
+const WIZARD_ORB_PURPLE = '#b48cff';
+const WIZARD_SMOKE_COLORS = ['#8e5bd6', '#ba84ff', '#5834a0'];
+const WIZARD_LINE_POOLS = [
+  [
+    "Grubnas the Goblin King's bell-crown, for strength!",
+    "A bell-crown from Grubnas the Goblin King!",
+    "That's one piece closer to the summoning!",
+  ],
+  [
+    "A wing-cloak from the Arakokra, for strength!",
+    "The Arakokra's wing-cloak, for the summoning!",
+    "One wing-cloak, and the summoning draws near!",
+  ],
+  [
+    "Medusa's snake-hat, for the summoning!",
+    "A snake-hat from Medusa, for strength!",
+    "That's another piece for the summoning!",
+  ],
+  [
+    "The Tannenbaum's star, for the summoning!",
+    "A star from the Tannenbaum, for strength!",
+    "Another piece for the summoning!",
+  ],
+];
+const WIZARD_SHARED_LINES = [
+  'Just one more piece and he can be summoned!',
+  'Another piece for the summoning!',
+  'His summoning draws near!',
+];
+
+// Client-only Christmas market vendors (terrain-picture.md). Drawings and
+// proximity speech bubbles only: no inventory, purchase, chat, or server entity.
+const VENDOR_ENTER_R = 80;
+const VENDOR_STAY_R = 95;
+const VENDOR_FADE_IN_MS = 120;
+const VENDOR_FADE_OUT_MS = 200;
+const VENDOR_STALL_W = 58;
+const VENDOR_STALL_H = 66;
+
 const $ = (s) => document.querySelector(s);
 const canvas = $('#scene');
 const ctx = canvas.getContext('2d');
 const posEl = $('#pos');
 const balEl = $('#bal');
 const tickEl = $('#tick');
+const presentsEl = $('#presents');
+const presentsWrapEl = $('#presents-wrap');
+const piecesEl = $('#pieces');
+const piecesWrapEl = $('#pieces-wrap');
 const toastEl = $('#toast');
 const combatEl = $('#combat');
 const bossNameEl = $('#boss-name');
@@ -79,9 +154,14 @@ const ents = new Map();
 let hotspot = null; // { x, y, r, tick }
 /** @type {{ period: number, phase: number, castId: number, aim: number, ticksLeft: number, hpBand: number } | null} */
 let boss = null;
-// Ring skin fade: restart when period floor identity or hotspot position jumps.
+/** ADR-018: reliable story state ({ period, phase, castId, pieces, defeated }). Authoritative identity. */
+/** @type {{ period: number, phase: number, castId: number, pieces: number, defeated: boolean } | null} */
+let story = null;
+// Ring skin fade: restart when period floor identity or boss anchor position jumps.
 let ringFade = { key: '', start: 0 };
 let balance = 0;
+/** ADR-014: tab-local collected present count. Not server state or balance. */
+let presents = 0;
 let moveSeq = 0;
 let useSeq = 0;
 let dir = [0, 0];
@@ -92,16 +172,54 @@ let lastHud = 0;
 let useFx = null;
 let dressMode = false;
 let dressOutcome = 1;
-/** @type {{ t0: number, fromId: number, toId: number, kind: 'trophy' | 'santaKrampus' } | null} */
+/** @type {{ t0: number, fromId: number, toId: number, kind: 'spawn' | 'santaKrampus' } | null} */
 let periodFx = null;
+/** @type {{ t0: number, id: number } | null} */
+let defeatFx = null;
+/** @type {{ t0: number, fromId: number, toId: number, line: string, textMs: number, textEnd: number, exitStart: number, totalMs: number, anchorX: number, anchorY: number, puffs: Array<{ angle: number, dist: number, size: number, delay: number, rise: number, color: string }> } | null} */
+let wizardFx = null;
+/** @type {{ prop: { x: number, y: number, vendor: { id: string, name: string, line: string, enterR: number, stayR: number, topOffset: number } } | null, alpha: number }} */
+let vendorTalk = { prop: null, alpha: 0 };
 let prevBossKey = null;
 let prevTicksLeft = 0;
 /** @type {'idle' | 'telegraph' | 'recovery'} */
 let castUi = 'idle';
 let dressBossCycle = 0;
+/** Deterministic present field for the current hotspot, or null before <c>HOTSPOT</c>. */
+let presentField = null;
+/** @type {Map<number, number>} present index -> cycle already collected in this tab */
+let presentTaken = new Map();
+/** @type {{ t0: number } | null} */
+let catchFx = null;
+let dressPresentStart = 0;
+let dressPresentTickBase = 0;
 
 function startUseFx(kind, outcome) {
   useFx = { kind, outcome: outcome >>> 0, t0: performance.now() };
+}
+
+function updatePresentsHud() {
+  if (presentsEl) presentsEl.textContent = String(presents);
+  if (presentsWrapEl) presentsWrapEl.classList.toggle('empty', presents <= 0);
+}
+
+function updatePiecesHud() {
+  if (!piecesEl) return;
+  const n = story ? story.pieces >>> 0 : 0;
+  piecesEl.textContent = `${n}/${P.PIECES_TO_SANTA}`;
+  if (piecesWrapEl) piecesWrapEl.classList.toggle('full', n >= P.PIECES_TO_SANTA);
+}
+
+/** Client input gate (ADR-014): USE and CAST spend one tab-local present. */
+function consumePresent() {
+  if (presents <= 0) {
+    updatePresentsHud();
+    toast('No presents');
+    return false;
+  }
+  presents -= 1;
+  updatePresentsHud();
+  return true;
 }
 
 /** Aim units: 0 = +x, CCW, full circle = 65536 (ADR-013). */
@@ -246,6 +364,7 @@ function handle(op, r) {
       me.y = y;
       me.flags = r.u8();
       me.layer = r.p < r.end ? r.u8() : 0;
+      collectPresents();
       break;
     }
     case S.REJECT: {
@@ -264,6 +383,15 @@ function handle(op, r) {
       const hpBand = r.u8();
       boss = { period, phase, castId, aim, ticksLeft, hpBand };
       noteBossFrame(boss);
+      break;
+    }
+    case S.STORY: {
+      const period = r.u8();
+      const phase = r.u8();
+      const castId = r.u8();
+      const pieces = r.u8();
+      const defeated = r.u8() !== 0;
+      applyStory({ period, phase, castId, pieces, defeated });
       break;
     }
     case S.PERSONAL: {
@@ -293,6 +421,7 @@ function updateDir() {
 
 function sendUse() {
   if (!me.id) return;
+  if (!consumePresent()) return;
   if (dressMode) {
     // Fixture: cycle outcomes so ?dress=1 can screenshot the flourish without a socket.
     const outcome = dressOutcome % OUTCOMES.length;
@@ -307,23 +436,26 @@ function sendUse() {
 
 function sendCast() {
   if (!me.id) return;
+  if (!consumePresent()) return;
   const aim = aimOf(me.hx || 1, me.hy || 0);
   send(new W(C.CAST).i16(aim));
 }
 
 function updateCombatHud() {
-  if (!boss || !(me.flags & P.FLAG_ENGAGED)) {
+  const st = currentStory();
+  if (!st || !(me.flags & P.FLAG_ENGAGED)) {
     combatEl.classList.add('hidden');
     combatEl.setAttribute('aria-hidden', 'true');
     return;
   }
   combatEl.classList.remove('hidden');
   combatEl.setAttribute('aria-hidden', 'false');
-  bossNameEl.textContent = BOSS_NAMES[boss.castId] || `Boss ${boss.castId}`;
+  bossNameEl.textContent = BOSS_NAMES[st.castId] || `Boss ${st.castId}`;
   // Locked HP/cast bars are canvas (40×4 / 40×3). DOM bars stay as fallback hidden by CSS.
-  if (hpFillEl) hpFillEl.style.width = `${(boss.hpBand / 255) * 100}%`;
+  const hpBand = st.defeated ? 0 : (boss ? boss.hpBand : 255);
+  if (hpFillEl) hpFillEl.style.width = `${(hpBand / 255) * 100}%`;
   if (castFillEl) {
-    const telegraph = castUi === 'telegraph' && !periodFx;
+    const telegraph = castUi === 'telegraph' && !periodFx && !st.defeated;
     const t = telegraph
       ? Math.max(0, Math.min(1, (BOSS_TELEGRAPH_TICKS - boss.ticksLeft) / BOSS_TELEGRAPH_TICKS))
       : 0;
@@ -687,6 +819,12 @@ function addTri(path, ax, ay, bx, by, cx, cy) {
   path.closePath();
 }
 
+function addDisc(path, cx, cy, r) {
+  path.moveTo(cx + r, cy);
+  path.arc(cx, cy, r, 0, Math.PI * 2);
+  path.closePath();
+}
+
 // Local +y is screen-up (decreasing world y). Anchor is the bottom center.
 function makeTree() {
   const body = new Path2D();
@@ -770,9 +908,145 @@ function makeStall() {
   ];
 }
 
+// Client-only market vendor stalls: 58 x 66 cached flat paths. Feet at (0, 0),
+// local +y is screen-up, same billboard convention as the other props.
+function makeVendorStall(kind) {
+  const themes = {
+    cocoa: {
+      awning: '#6f3b2a',
+      stripe: '#f0d9b5',
+      body: '#7a4a2e',
+      hat: '#f0d9b5',
+      item: '#f4e6cc',
+      itemAccent: '#5a2f20',
+    },
+    candy: {
+      awning: '#b02a2a',
+      stripe: '#f4f4f4',
+      body: '#f4f4f4',
+      hat: '#b02a2a',
+      item: '#f4f4f4',
+      itemAccent: '#b02a2a',
+    },
+    gingerbread: {
+      awning: '#2f6b45',
+      stripe: '#e0b050',
+      body: '#3a7a50',
+      hat: '#f0d9b5',
+      item: '#a66a3a',
+      itemAccent: '#f4f4f4',
+    },
+  };
+  const theme = themes[kind] || themes.cocoa;
+
+  const wood = new Path2D();
+  wood.rect(-27, 0, 4, 50);
+  wood.rect(23, 0, 4, 50);
+  wood.rect(-26, 13, 52, 6);
+  wood.rect(-22, 0, 44, 5);
+
+  const body = new Path2D();
+  body.moveTo(-9, 19);
+  body.quadraticCurveTo(-9, 35, -6, 36);
+  body.lineTo(6, 36);
+  body.quadraticCurveTo(9, 35, 9, 19);
+  body.closePath();
+
+  const skin = new Path2D();
+  addDisc(skin, 0, 40, 4.5);
+  addDisc(skin, -11, 22, 2.2);
+  addDisc(skin, 11, 22, 2.2);
+
+  const hat = new Path2D();
+  if (kind === 'candy') {
+    hat.moveTo(-5, 43);
+    hat.lineTo(5, 43);
+    hat.lineTo(0, 50);
+    hat.closePath();
+  } else if (kind === 'gingerbread') {
+    hat.rect(-5, 43, 10, 3);
+    hat.rect(-6, 46, 12, 4);
+  } else {
+    hat.moveTo(-5, 43);
+    hat.lineTo(5, 43);
+    hat.lineTo(4, 49);
+    hat.lineTo(-4, 49);
+    hat.closePath();
+  }
+
+  const awning = new Path2D();
+  awning.moveTo(-29, 50);
+  awning.lineTo(29, 50);
+  awning.lineTo(18, 66);
+  awning.lineTo(-18, 66);
+  awning.closePath();
+
+  const stripes = new Path2D();
+  const addStripe = (x0, x1) => {
+    const t = 18 / 29;
+    stripes.moveTo(x0, 50);
+    stripes.lineTo(x1, 50);
+    stripes.lineTo(x1 * t, 66);
+    stripes.lineTo(x0 * t, 66);
+    stripes.closePath();
+  };
+  addStripe(-22, -14);
+  addStripe(-4, 4);
+  addStripe(14, 22);
+
+  const goods = new Path2D();
+  const goodsAccent = new Path2D();
+  if (kind === 'candy') {
+    // Candy cane: white hooked stick with red bands.
+    goods.rect(14, 20, 4, 15);
+    goods.rect(14, 31, 8, 4);
+    goods.rect(18, 27, 4, 8);
+    goodsAccent.moveTo(14, 23);
+    goodsAccent.lineTo(18, 24.5);
+    goodsAccent.lineTo(18, 27);
+    goodsAccent.lineTo(14, 25.5);
+    goodsAccent.closePath();
+    goodsAccent.moveTo(14, 29);
+    goodsAccent.lineTo(18, 30.5);
+    goodsAccent.lineTo(18, 33);
+    goodsAccent.lineTo(14, 31.5);
+    goodsAccent.closePath();
+  } else if (kind === 'gingerbread') {
+    // Gingerbread figure with white icing eyes and buttons.
+    addDisc(goods, 18, 34, 3.5);
+    goods.rect(16, 25, 4, 6);
+    goods.rect(12, 28, 12, 2.4);
+    goods.rect(14.5, 20, 2.4, 6);
+    goods.rect(19.1, 20, 2.4, 6);
+    addDisc(goodsAccent, 16.7, 35.2, 0.6);
+    addDisc(goodsAccent, 19.3, 35.2, 0.6);
+    addDisc(goodsAccent, 18, 29.5, 0.6);
+    addDisc(goodsAccent, 18, 27, 0.6);
+  } else {
+    // Hot chocolate mug with a dark cocoa rim.
+    goods.rect(13, 20, 10, 10);
+    goods.rect(22, 22, 4, 5);
+    goodsAccent.rect(13, 27, 10, 3);
+  }
+
+  return [
+    { color: '#3a2a22', path: wood },
+    { color: theme.body, path: body },
+    { color: '#e8d7c0', path: skin },
+    { color: theme.hat, path: hat },
+    { color: theme.item, path: goods },
+    { color: theme.itemAccent, path: goodsAccent },
+    { color: theme.awning, path: awning },
+    { color: theme.stripe, path: stripes },
+  ];
+}
+
 const treeParts = makeTree();
 const pineParts = makePine();
 const stallParts = makeStall();
+const cocoaStallParts = makeVendorStall('cocoa');
+const candyStallParts = makeVendorStall('candy');
+const gingerbreadStallParts = makeVendorStall('gingerbread');
 const PROPS = [
   { x: 4600, y: 5400, w: 40, parts: treeParts },
   { x: 4440, y: 5290, w: 96, parts: makeRoof('west') },
@@ -780,6 +1054,39 @@ const PROPS = [
   { x: 4640, y: 5290, w: 96, parts: makeRoof('east') },
   { x: 4707, y: 5191, w: 44, parts: stallParts },
   { x: 4809, y: 5293, w: 44, parts: stallParts },
+  {
+    x: 4435, y: 5440, w: VENDOR_STALL_W, parts: cocoaStallParts,
+    vendor: {
+      id: 'cocoa',
+      name: 'Hot Chocolate',
+      line: "Here's your overpriced hot chocolate!",
+      enterR: VENDOR_ENTER_R,
+      stayR: VENDOR_STAY_R,
+      topOffset: VENDOR_STALL_H,
+    },
+  },
+  {
+    x: 4600, y: 5535, w: VENDOR_STALL_W, parts: candyStallParts,
+    vendor: {
+      id: 'candy',
+      name: 'Candy Cane',
+      line: "Here's a candy cane!",
+      enterR: VENDOR_ENTER_R,
+      stayR: VENDOR_STAY_R,
+      topOffset: VENDOR_STALL_H,
+    },
+  },
+  {
+    x: 4765, y: 5435, w: VENDOR_STALL_W, parts: gingerbreadStallParts,
+    vendor: {
+      id: 'gingerbread',
+      name: 'Gingerbread',
+      line: "Here's a gingerbread man!",
+      enterR: VENDOR_ENTER_R,
+      stayR: VENDOR_STAY_R,
+      topOffset: VENDOR_STALL_H,
+    },
+  },
   { x: 5217, y: 4672, w: 36, parts: pineParts },
   { x: 5327, y: 4783, w: 36, parts: pineParts },
   { x: 5320, y: 4442, w: 36, parts: pineParts },
@@ -955,12 +1262,13 @@ function drawProp(p) {
   });
 }
 
-// Period floor (terrain-plan ring skin). Position from HOTSPOT; identity from
-// tick / 1200 % 5, Krampus after tick 600 of Santa's period. Not from walk mask.
+// Period floor / boss anchor (ADR-015, ADR-018). Position from BOSS_ANCHORS;
+// identity is the reliable STORY state (defeat-driven, no longer tick % period).
+// The fallback tick rule only applies before STORY arrives.
 const RING_OUTER = P.HOTSPOT_R * 1.5; // chase checkpoint
 const RING_FADE_MS = 1500;
 const PERIOD_FLOOR = [
-  '#c4a574', // Goblin King
+  '#c4a574', // Grubnas the Goblin King
   '#8a8078', // Arakokra
   '#2a3e4e', // Medusa
   '#2f6b45', // Tannenbaum
@@ -973,27 +1281,55 @@ function hexRgba(hex, a) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
-function ringFloorColor(tick) {
-  const period = Math.floor(tick / P.HOTSPOT_PERIOD) % 5;
-  if (period === 4 && tick % P.HOTSPOT_PERIOD >= P.HOTSPOT_PERIOD / 2) {
-    return KRAMPUS_FLOOR;
+/** Current boss story: server STORY state, falling back to the local BOSS frame. */
+function currentStory() {
+  if (story) return story;
+  if (boss) {
+    return {
+      period: boss.period >>> 0,
+      phase: boss.phase >>> 0,
+      castId: boss.castId >>> 0,
+      pieces: 0,
+      defeated: false,
+    };
   }
-  return PERIOD_FLOOR[period];
+  return null;
+}
+
+function anchorForPeriod(period) {
+  const i = Math.max(0, Math.min(BOSS_ANCHORS.length - 1, (period >>> 0)));
+  return BOSS_ANCHORS[i];
+}
+
+function storyFloorColor(st) {
+  const p = (st.period >>> 0) % 5;
+  if (p === 4 && (st.phase >>> 0) === 1) return KRAMPUS_FLOOR;
+  return PERIOD_FLOOR[p];
+}
+
+function ringFadeKey() {
+  const st = currentStory();
+  if (!st) return '';
+  const color = storyFloorColor(st);
+  const anchor = anchorForPeriod(st.period);
+  return `${color}@${anchor.x.toFixed(1)},${anchor.y.toFixed(1)}`;
 }
 
 function drawRingSkin(now) {
-  if (!hotspot) return;
-  const tick = me.tick || hotspot.tick;
-  const color = ringFloorColor(tick);
-  const key = `${color}@${hotspot.x.toFixed(1)},${hotspot.y.toFixed(1)}`;
+  // The floor sits at the boss anchor even when no BOSS frame is in range.
+  const st = currentStory();
+  if (!me.id || !st) return;
+  const color = storyFloorColor(st);
+  const anchor = anchorForPeriod(st.period);
+  const key = ringFadeKey();
   if (key !== ringFade.key) {
     ringFade = { key, start: now };
   }
   const fade = Math.min(1, Math.max(0, (now - ringFade.start) / RING_FADE_MS));
   if (fade <= 0) return;
 
-  const x = sx(hotspot.x);
-  const y = sy(hotspot.y);
+  const x = sx(anchor.x);
+  const y = sy(anchor.y);
   const rInner = P.HOTSPOT_R * zoom;
   const rOuter = RING_OUTER * zoom;
 
@@ -1031,7 +1367,7 @@ function drawHotspot() {
   const x = sx(hotspot.x);
   const y = sy(hotspot.y);
   const r = hotspot.r * zoom;
-  // B4: one warm glow at the ritual center
+  // B4: one warm glow at the ritual center; the ring is the present-drop visual.
   const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 0.55);
   glow.addColorStop(0, 'rgba(255, 196, 120, 0.45)');
   glow.addColorStop(0.45, 'rgba(232, 140, 70, 0.18)');
@@ -1054,15 +1390,754 @@ function drawHotspot() {
   ctx.fill();
 }
 
-function noteBossFrame(b) {
-  const key = `${b.period}:${b.phase}`;
-  if (prevBossKey !== null && prevBossKey !== key) {
-    const fromId = bossIdentityCast(prevBossKey);
-    const toId = b.castId >>> 0;
-    const kind = fromId === 4 && toId === 5 ? 'santaKrampus' : 'trophy';
-    periodFx = { t0: performance.now(), fromId, toId, kind };
+// Client-side wizard trophy beat: purple smoke, a flat-path wizard, a seeded
+// readable speech bubble, and an extended linger on the four trophy periods.
+function wizardMulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ADR-014 presents. Deterministic field seeded from quantized hotspot position
+// plus the canonical period jump tick, so nearby tabs draw the same shower.
+function presentSeed(qx, qy, jumpTick) {
+  let h = 2166136261 >>> 0;
+  const mix = (v) => {
+    h ^= v >>> 0;
+    h = Math.imul(h, 16777619) >>> 0;
+  };
+  mix(qx);
+  mix(qy);
+  mix(jumpTick);
+  mix(0x9e3779b9);
+  return h >>> 0;
+}
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function wizardSeed(fromId, toId, b) {
+  return (
+    Math.imul((fromId + 1) >>> 0, 73856093) ^
+    Math.imul((toId + 1) >>> 0, 19349663) ^
+    Math.imul(((b.period >>> 0) + 1), 83492791) ^
+    Math.imul(((b.phase >>> 0) + 1), 2654435761) ^
+    0x51a7c0de
+  ) >>> 0;
+}
+
+function pickWizardLine(fromId, toId, b) {
+  const bossPool = WIZARD_LINE_POOLS[fromId] || WIZARD_LINE_POOLS[0];
+  const pool = bossPool.concat(WIZARD_SHARED_LINES);
+  const rng = wizardMulberry32(wizardSeed(fromId, toId, b) ^ 0x9e3779b9);
+  return pool[Math.floor(rng() * pool.length) % pool.length];
+}
+
+function makeWizardPuffs(seed) {
+  const rng = wizardMulberry32(seed ^ 0x85ebca6b);
+  const puffs = [];
+  const n = 8 + Math.floor(rng() * 5);
+  for (let i = 0; i < n; i++) {
+    puffs.push({
+      angle: rng() * Math.PI * 2,
+      dist: 12 + rng() * 34,
+      size: 7 + rng() * 13,
+      delay: rng() * 0.28,
+      rise: 10 + rng() * 26,
+      color: WIZARD_SMOKE_COLORS[Math.floor(rng() * WIZARD_SMOKE_COLORS.length)],
+    });
   }
-  prevBossKey = key;
+  return puffs;
+}
+
+function startWizardFx(t0, fromId, toId, b, anchor) {
+  if (!(fromId >= 0 && fromId <= 3)) {
+    wizardFx = null;
+    return;
+  }
+  const line = pickWizardLine(fromId, toId, b);
+  const textMs = Math.max(
+    WIZARD_MIN_TEXT_MS,
+    Math.min(WIZARD_MAX_TEXT_MS, 1500 + line.length * 45),
+  );
+  const textEnd = WIZARD_TEXT_START_MS + textMs;
+  const exitStart = textEnd - 100;
+  const totalMs = textEnd + WIZARD_EXIT_MS;
+  const seed = wizardSeed(fromId, toId, b);
+  wizardFx = {
+    t0,
+    fromId,
+    toId,
+    line,
+    textMs,
+    textEnd,
+    exitStart,
+    totalMs,
+    anchorX: anchor ? anchor.x : NaN,
+    anchorY: anchor ? anchor.y : NaN,
+    puffs: makeWizardPuffs(seed),
+  };
+}
+
+function wizardAnchor() {
+  const fx = wizardFx;
+  if (fx && Number.isFinite(fx.anchorX) && Number.isFinite(fx.anchorY)) {
+    return { x: fx.anchorX, y: fx.anchorY };
+  }
+  const st = currentStory();
+  if (st) {
+    const anchor = anchorForPeriod(st.period);
+    if (anchor) return anchor;
+  }
+  return hotspot;
+}
+
+function wizardPose(now) {
+  if (!wizardFx) return null;
+  const fx = wizardFx;
+  const ms = now - fx.t0;
+  if (ms >= fx.totalMs) {
+    wizardFx = null;
+    return null;
+  }
+  const anchor = wizardAnchor();
+  if (!anchor) return null;
+  const feetX = sx(anchor.x);
+  const feetY = sy(anchor.y);
+  const side = feetX > CW * 0.62 ? -1 : 1;
+  const enter = Math.min(1, Math.max(0, ms / 450));
+  const enterEase = 1 - Math.pow(1 - enter, 3);
+  const exitDur = Math.max(1, fx.totalMs - fx.exitStart);
+  const exitQ = Math.min(1, Math.max(0, (ms - fx.exitStart) / exitDur));
+  const exitEase = exitQ * exitQ * (3 - 2 * exitQ);
+  const alpha = Math.max(0, Math.min(enterEase, 1 - exitEase));
+  const scale = Math.max(0.01, (0.65 + 0.35 * enterEase) * (1 - 0.35 * exitEase));
+  const rise = (1 - enterEase) * 14;
+  const bob = ms >= 450 && exitQ <= 0
+    ? Math.sin((now / BOSS_BOB_MS) * Math.PI * 2) * BOSS_BOB_PX
+    : 0;
+  const x = feetX + side * 56;
+  const y = feetY + rise + bob;
+  const wk = WIZARD_K * scale;
+  const toK = BOSS_K[Math.min(5, fx.toId >>> 0)];
+  const handX = feetX;
+  const handY = feetY - 0.55 * 100 * toK;
+  return { fx, ms, feetX, feetY, side, x, y, wk, alpha, exitQ, handX, handY };
+}
+
+function drawWizardSmoke(now, front) {
+  const pose = wizardPose(now);
+  if (!pose) return;
+  const { fx, ms } = pose;
+  let phase = 0;
+  const baseX = pose.x;
+  let baseY = pose.feetY - 8;
+  let smokeAlpha = pose.alpha;
+  if (!front) {
+    if (ms >= 450) return;
+    phase = ms / 450;
+    smokeAlpha = Math.max(pose.alpha, Math.min(1, ms / 150));
+  } else {
+    if (ms < fx.exitStart) return;
+    const exitDur = Math.max(1, fx.totalMs - fx.exitStart);
+    phase = Math.min(1, (ms - fx.exitStart) / exitDur);
+    baseY = pose.feetY - 12;
+  }
+  if (phase <= 0) return;
+  ctx.save();
+  for (let i = 0; i < fx.puffs.length; i++) {
+    const puff = fx.puffs[i];
+    const delay = puff.delay * (front ? 0.5 : 0.7);
+    const p = (phase - delay) / (1 - delay);
+    if (p <= 0 || p >= 1) continue;
+    const alpha = Math.sin(Math.PI * p) * (front ? 0.55 : 0.5) * smokeAlpha;
+    if (alpha <= 0.005) continue;
+    const drift = (front ? 1 : 0.65) * (5 + puff.dist * p);
+    const px = baseX + Math.cos(puff.angle) * drift;
+    const py = baseY - puff.rise * p - 5 * p + Math.sin(puff.angle) * 5 * p;
+    const radius = puff.size * (0.45 + 0.9 * p);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = puff.color;
+    ctx.beginPath();
+    ctx.arc(px, py, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function presentsTick() {
+  if (!dressMode) return me.tick >>> 0;
+  return (dressPresentTickBase + Math.floor((performance.now() - dressPresentStart) / P.TICK_MS)) >>> 0;
+}
+
+function ensurePresentField() {
+  if (!hotspot) return null;
+  const hTick = hotspot.tick >>> 0;
+  const periodNumber = Math.floor(hTick / P.HOTSPOT_PERIOD);
+  const jumpTick = periodNumber * P.HOTSPOT_PERIOD;
+  const qx = Math.round(hotspot.x * 10);
+  const qy = Math.round(hotspot.y * 10);
+  const key = `${qx}:${qy}:${jumpTick}`;
+  if (presentField && presentField.key === key) return presentField;
+
+  const rng = mulberry32(presentSeed(qx, qy, jumpTick));
+  const radius = hotspot.r || P.HOTSPOT_R;
+  const list = [];
+  for (let i = 0; i < PRESENT_COUNT; i++) {
+    const angle = rng() * Math.PI * 2;
+    const rad = Math.sqrt(rng()) * radius * 0.82;
+    const offset = Math.floor(rng() * PRESENT_CYCLE_TICKS);
+    list.push({
+      i,
+      x: hotspot.x + Math.cos(angle) * rad,
+      y: hotspot.y + Math.sin(angle) * rad,
+      offset,
+    });
+  }
+  list.sort((a, b) => a.y - b.y || a.i - b.i);
+  presentField = { key, x: hotspot.x, y: hotspot.y, r: radius, jumpTick, presents: list };
+  presentTaken = new Map();
+  return presentField;
+}
+
+function presentState(p, tick) {
+  const local = (tick >>> 0) + p.offset;
+  const phase = local % PRESENT_CYCLE_TICKS;
+  const cycle = Math.floor(local / PRESENT_CYCLE_TICKS);
+  if (phase < PRESENT_FALL_TICKS) {
+    const u = phase / PRESENT_FALL_TICKS;
+    return { kind: 'falling', cycle, height: 1 - u * u, alpha: 1 };
+  }
+  const restEnd = PRESENT_FALL_TICKS + PRESENT_REST_TICKS;
+  if (phase < restEnd) return { kind: 'landed', cycle, height: 0, alpha: 1 };
+  const fadeEnd = restEnd + PRESENT_FADE_TICKS;
+  if (phase < fadeEnd) {
+    return { kind: 'fading', cycle, height: 0, alpha: 1 - (phase - restEnd) / PRESENT_FADE_TICKS };
+  }
+  return { kind: 'hidden', cycle, height: 0, alpha: 0 };
+}
+
+function drawPresent(p, st) {
+  const baseX = sx(p.x);
+  const baseY = sy(p.y);
+  const w = PRESENT_BODY_W * zoom;
+  const h = PRESENT_BODY_H * zoom;
+  const lidH = PRESENT_LID_H * zoom;
+  const ribW = Math.max(1, PRESENT_RIBBON_W * zoom);
+  const drop = st.kind === 'falling' ? st.height : 0;
+  const shadowScale = 1 - drop * 0.45;
+  const y = baseY - drop * PRESENT_FALL_HEIGHT * zoom;
+
+  ctx.save();
+  ctx.globalAlpha = st.alpha;
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.beginPath();
+  ctx.ellipse(baseX, baseY + 1, w * 0.55 * shadowScale, Math.max(2, 5 * shadowScale), 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = PRESENT_BODY_COLOR;
+  ctx.fillRect(Math.round(baseX - w / 2), Math.round(y - h), w, h);
+  ctx.fillStyle = PRESENT_LID_COLOR;
+  ctx.fillRect(Math.round(baseX - (w + 2) / 2), Math.round(y - h - lidH), w + 2, lidH);
+  ctx.fillStyle = PRESENT_RIBBON_COLOR;
+  ctx.fillRect(Math.round(baseX - ribW / 2), Math.round(y - h - lidH), ribW, h + lidH);
+  ctx.restore();
+}
+
+function drawPresentField() {
+  const field = ensurePresentField();
+  if (!field) return;
+  const tick = presentsTick();
+  for (let i = 0; i < field.presents.length; i++) {
+    const p = field.presents[i];
+    const st = presentState(p, tick);
+    if (st.kind === 'hidden') continue;
+    if (presentTaken.get(p.i) === st.cycle) continue;
+    drawPresent(p, st);
+  }
+}
+
+function collectPresents() {
+  if (!me.id || !hotspot) return;
+  const field = ensurePresentField();
+  if (!field) return;
+  const tick = me.tick >>> 0;
+  const r2 = PRESENT_PICKUP_R * PRESENT_PICKUP_R;
+  let got = false;
+  for (let i = 0; i < field.presents.length; i++) {
+    const p = field.presents[i];
+    const st = presentState(p, tick);
+    if (st.kind !== 'landed') continue;
+    if (presentTaken.get(p.i) === st.cycle) continue;
+    const dx = p.x - me.x;
+    const dy = p.y - me.y;
+    if (dx * dx + dy * dy > r2) continue;
+    presentTaken.set(p.i, st.cycle);
+    presents += 1;
+    got = true;
+  }
+  if (got) {
+    catchFx = { t0: performance.now() };
+    updatePresentsHud();
+  }
+}
+
+function drawCatchFx() {
+  if (!catchFx || !me.id) return;
+  const elapsed = performance.now() - catchFx.t0;
+  if (elapsed >= PRESENT_CATCH_MS) {
+    catchFx = null;
+    return;
+  }
+  const u = elapsed / PRESENT_CATCH_MS;
+  const x = sx(me.rx);
+  const y = sy(me.ry) - 28;
+  ctx.save();
+  ctx.globalAlpha = 1 - u;
+  const lidY = y - 4 - u * 10;
+  ctx.fillStyle = PRESENT_LID_COLOR;
+  ctx.fillRect(x - 8, lidY, 16, 4);
+  ctx.fillStyle = PRESENT_RIBBON_COLOR;
+  ctx.fillRect(x - 1, lidY, 2, 4);
+  const bits = [
+    { dx: -9, dy: 2, c: '#f4f4f4' },
+    { dx: 8, dy: -2, c: PRESENT_RIBBON_COLOR },
+    { dx: 0, dy: -12, c: '#f4f4f4' },
+  ];
+  for (let i = 0; i < bits.length; i++) {
+    const b = bits[i];
+    ctx.fillStyle = b.c;
+    const bx = x + b.dx * (0.6 + u * 0.8);
+    const by = y + b.dy * (0.4 + u * 0.9);
+    ctx.fillRect(bx - 2, by - 2, 4, 4);
+  }
+  ctx.restore();
+}
+
+function pathWizardRobe() {
+  ctx.moveTo(-13, -3);
+  ctx.lineTo(-9, -46);
+  ctx.lineTo(-7, -55);
+  ctx.lineTo(7, -55);
+  ctx.lineTo(9, -46);
+  ctx.lineTo(13, -3);
+  ctx.lineTo(8, 0);
+  ctx.lineTo(-8, 0);
+  ctx.closePath();
+}
+
+function pathWizardTrim() {
+  ctx.moveTo(-12.6, -8);
+  ctx.lineTo(12.6, -8);
+  ctx.lineTo(13, -3);
+  ctx.lineTo(8, 0);
+  ctx.lineTo(-8, 0);
+  ctx.lineTo(-13, -3);
+  ctx.closePath();
+}
+
+function pathWizardBeard() {
+  ctx.moveTo(-8, -58);
+  ctx.quadraticCurveTo(-10, -42, 0, -35);
+  ctx.quadraticCurveTo(10, -42, 8, -58);
+  ctx.closePath();
+}
+
+function pathWizardHat() {
+  ctx.moveTo(-15, -68);
+  ctx.lineTo(0, -100);
+  ctx.lineTo(15, -68);
+  ctx.closePath();
+  ctx.moveTo(-17, -68);
+  ctx.lineTo(17, -68);
+  ctx.lineTo(14, -64);
+  ctx.lineTo(-14, -64);
+  ctx.closePath();
+}
+
+function drawWizardFigure(now) {
+  const pose = wizardPose(now);
+  if (!pose) return;
+  const { fx, ms, x, y, wk, alpha, side } = pose;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.ellipse(x, y + 1, 0.7 * WIZARD_FIG_W * wk, 5 * (wk / WIZARD_K), 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.fill();
+  ctx.restore();
+
+  if (alpha > 0.01) {
+    const armP = Math.min(1, Math.max(0, (ms - 300) / 350));
+    const armEase = 1 - Math.pow(1 - armP, 3);
+    const shoulderX = x - side * 6 * wk;
+    const shoulderY = y - 44 * wk;
+    const restX = x - side * 10 * wk;
+    const restY = y - 26 * wk;
+    const armX = restX + (pose.handX - restX) * armEase;
+    const armY = restY + (pose.handY - restY) * armEase;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(shoulderX, shoulderY);
+    ctx.lineTo(armX, armY);
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(shoulderX, shoulderY);
+    ctx.lineTo(armX, armY);
+    ctx.strokeStyle = WIZARD_ROBE;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(armX, armY, 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = WIZARD_SKIN;
+    ctx.fill();
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.scale(wk, wk);
+    ctx.lineWidth = 2 / wk;
+    ctx.strokeStyle = '#1a1a1a';
+
+    // Staff behind the body, orb in gold and purple.
+    ctx.beginPath();
+    ctx.moveTo(side * 13, 0);
+    ctx.lineTo(side * 13, -82);
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = 4 / wk;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(side * 13, 0);
+    ctx.lineTo(side * 13, -82);
+    ctx.strokeStyle = WIZARD_STAFF;
+    ctx.lineWidth = 2.4 / wk;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(side * 13, -84, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = WIZARD_ORB_GOLD;
+    ctx.fill();
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = 2 / wk;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(side * 13, -84, 2.1, 0, Math.PI * 2);
+    ctx.fillStyle = WIZARD_ORB_PURPLE;
+    ctx.fill();
+
+    ctx.lineWidth = 2 / wk;
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.beginPath();
+    pathWizardRobe();
+    ctx.fillStyle = WIZARD_ROBE;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    pathWizardTrim();
+    ctx.fillStyle = WIZARD_TRIM;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -62, 8, 0, Math.PI * 2);
+    ctx.fillStyle = WIZARD_SKIN;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    pathWizardBeard();
+    ctx.fillStyle = WIZARD_BEARD;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    pathWizardHat();
+    ctx.fillStyle = WIZARD_HAT;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-11.5, -74);
+    ctx.lineTo(11.5, -74);
+    ctx.lineTo(13, -70);
+    ctx.lineTo(-13, -70);
+    ctx.closePath();
+    ctx.fillStyle = WIZARD_TRIM;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (ms >= 560 && ms <= 720) {
+    const q = (ms - 560) / 160;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.PI * q) * alpha);
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + 0.25;
+      const r0 = 3 + q * 8;
+      const r1 = r0 + 3 + (1 - q) * 5;
+      ctx.beginPath();
+      ctx.moveTo(pose.handX + Math.cos(ang) * r0, pose.handY + Math.sin(ang) * r0);
+      ctx.lineTo(pose.handX + Math.cos(ang) * r1, pose.handY + Math.sin(ang) * r1);
+      ctx.strokeStyle = i % 2 ? WIZARD_ORB_GOLD : WIZARD_ORB_PURPLE;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(pose.handX, pose.handY, 2 + 4 * q, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(186,132,255,0.55)';
+    ctx.fill();
+    ctx.restore();
+  }
+  return fx;
+}
+
+function wrapWizardLine(text, maxWidth) {
+  ctx.font = '11px "IBM Plex Sans", sans-serif';
+  const words = text.split(' ');
+  const lines = [];
+  let cur = '';
+  for (let i = 0; i < words.length; i++) {
+    const next = cur ? `${cur} ${words[i]}` : words[i];
+    if (cur && ctx.measureText(next).width > maxWidth) {
+      lines.push(cur);
+      cur = words[i];
+    } else {
+      cur = next;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function drawWizardBubble(now, pose) {
+  const fx = pose.fx;
+  if (pose.ms < WIZARD_TEXT_START_MS || pose.ms > fx.textEnd) return;
+  const fadeIn = Math.min(1, (pose.ms - WIZARD_TEXT_START_MS) / 150);
+  const fadeOut = Math.min(1, (fx.textEnd - pose.ms) / 200);
+  const alpha = Math.max(0, Math.min(fadeIn, fadeOut));
+  if (alpha <= 0.01) return;
+
+  const maxTextW = Math.max(60, Math.min(220, CW - 32));
+  const lines = wrapWizardLine(fx.line, maxTextW);
+  ctx.save();
+  ctx.font = '11px "IBM Plex Sans", sans-serif';
+  let maxW = 0;
+  for (let i = 0; i < lines.length; i++) {
+    maxW = Math.max(maxW, ctx.measureText(lines[i]).width);
+  }
+  const padX = 9;
+  const padY = 7;
+  const lineH = 14;
+  const bw = Math.max(48, Math.min(maxTextW + padX * 2, maxW + padX * 2));
+  const bh = lines.length * lineH + padY * 2;
+  const headTop = pose.y - 100 * pose.wk;
+  let bx = pose.x - bw / 2;
+  if (bx < 8) bx = 8;
+  if (bx + bw > CW - 8) bx = Math.max(8, CW - 8 - bw);
+  let by = headTop - bh - 10;
+  if (by < 8) by = 8;
+  const tailX = Math.max(bx + 12, Math.min(bx + bw - 12, pose.x));
+
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(30,20,50,0.88)';
+  ctx.strokeStyle = 'rgba(186,132,255,0.55)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(tailX - 5, by + bh);
+  ctx.lineTo(pose.x, headTop - 2);
+  ctx.lineTo(tailX + 5, by + bh);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.rect(bx, by, bw, bh);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#f4efff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], bx + bw / 2, by + padY + lineH * (i + 0.5));
+  }
+  ctx.restore();
+}
+
+function drawWizardFront(now) {
+  const pose = wizardPose(now);
+  if (!pose) return;
+  drawWizardSmoke(now, true);
+  drawWizardBubble(now, pose);
+}
+
+function nearestVendorTarget() {
+  if (!me.id) return null;
+  let target = null;
+  let best = Infinity;
+  for (let i = 0; i < PROPS.length; i++) {
+    const p = PROPS[i];
+    if (!p.vendor) continue;
+    const d = Math.hypot(me.rx - p.x, me.ry - p.y);
+    const active = vendorTalk.prop === p;
+    const limit = active ? p.vendor.stayR : p.vendor.enterR;
+    if (d <= limit && d < best) {
+      best = d;
+      target = p;
+    }
+  }
+  return target;
+}
+
+function stepVendorTalk(dt) {
+  const target = nearestVendorTarget();
+  if (vendorTalk.prop && target !== vendorTalk.prop) {
+    vendorTalk.alpha -= (dt * 1000) / VENDOR_FADE_OUT_MS;
+    if (vendorTalk.alpha <= 0) {
+      vendorTalk.alpha = 0;
+      vendorTalk.prop = target;
+    }
+    return;
+  }
+  if (!target) {
+    vendorTalk.alpha = Math.max(0, vendorTalk.alpha - (dt * 1000) / VENDOR_FADE_OUT_MS);
+    return;
+  }
+  if (!vendorTalk.prop) {
+    vendorTalk.prop = target;
+    vendorTalk.alpha = 0;
+  }
+  vendorTalk.alpha = Math.min(1, vendorTalk.alpha + (dt * 1000) / VENDOR_FADE_IN_MS);
+}
+
+function wrapVendorLine(text, maxWidth) {
+  ctx.font = '11px "IBM Plex Sans", sans-serif';
+  const words = text.split(' ');
+  const lines = [];
+  let cur = '';
+  for (let i = 0; i < words.length; i++) {
+    const next = cur ? `${cur} ${words[i]}` : words[i];
+    if (cur && ctx.measureText(next).width > maxWidth) {
+      lines.push(cur);
+      cur = words[i];
+    } else {
+      cur = next;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function drawVendorTalk() {
+  const p = vendorTalk.prop;
+  const alpha = vendorTalk.alpha;
+  if (!p || !me.id || alpha <= 0.01) return;
+  const v = p.vendor;
+  const maxTextW = Math.max(60, Math.min(220, CW - 32));
+  const lines = wrapVendorLine(v.line, maxTextW);
+  ctx.save();
+  ctx.font = '11px "IBM Plex Sans", sans-serif';
+  let maxW = 0;
+  for (let i = 0; i < lines.length; i++) {
+    maxW = Math.max(maxW, ctx.measureText(lines[i]).width);
+  }
+  const padX = 9;
+  const padY = 7;
+  const lineH = 14;
+  const bw = Math.max(48, Math.min(maxTextW + padX * 2, maxW + padX * 2));
+  const bh = lines.length * lineH + padY * 2;
+  const headX = sx(p.x);
+  const headY = sy(p.y - v.topOffset);
+  let bx = headX - bw / 2;
+  if (bx < 8) bx = 8;
+  if (bx + bw > CW - 8) bx = Math.max(8, CW - 8 - bw);
+  let by = headY - bh - 10;
+  if (by < 8) by = 8;
+  const tailX = Math.max(bx + 12, Math.min(bx + bw - 12, headX));
+
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(48, 28, 18, 0.90)';
+  ctx.strokeStyle = 'rgba(240, 200, 120, 0.65)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(tailX - 5, by + bh);
+  ctx.lineTo(headX, headY - 2);
+  ctx.lineTo(tailX + 5, by + bh);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.rect(bx, by, bw, bh);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fff4dc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], bx + bw / 2, by + padY + lineH * (i + 0.5));
+  }
+  ctx.restore();
+}
+
+/** ADR-018: reliable STORY transitions drive identity beats (defeat, wizard grab, spawn). */
+function applyStory(next) {
+  const prev = story;
+  story = next;
+  const now = performance.now();
+  const nextKey = `${next.period}:${next.phase}`;
+  const prevKey = prev ? `${prev.period}:${prev.phase}` : null;
+  if (!prev) {
+    // First STORY on join: no transition beat.
+    prevBossKey = nextKey;
+    defeatFx = null;
+    updatePiecesHud();
+    return;
+  }
+  const sameIdentity = prevKey === nextKey;
+  if (!prev.defeated && next.defeated && sameIdentity) {
+    // The live boss fell at HP 0. Trophy bosses drop a piece and summon the wizard.
+    const anchor = anchorForPeriod(next.period);
+    defeatFx = { t0: now, id: next.castId >>> 0 };
+    periodFx = null;
+    if (next.period >= 0 && next.period <= 3) {
+      startWizardFx(now, next.castId >>> 0, next.castId >>> 0, next, anchor);
+    } else {
+      wizardFx = null;
+    }
+  } else if (prev.defeated && !next.defeated && !sameIdentity) {
+    // Next identity spawns after the defeat hold.
+    defeatFx = null;
+    const fromId = prev.castId >>> 0;
+    const toId = next.castId >>> 0;
+    const kind = fromId === 4 && toId === 5 ? 'santaKrampus' : 'spawn';
+    periodFx = { t0: now, fromId, toId, kind };
+    prevBossKey = nextKey;
+  } else if (!prev.defeated && !next.defeated && !sameIdentity) {
+    // Fallback identity replacement (fixture / story out of order).
+    defeatFx = null;
+    periodFx = { t0: now, fromId: prev.castId >>> 0, toId: next.castId >>> 0, kind: 'spawn' };
+    prevBossKey = nextKey;
+  }
+  updatePiecesHud();
+}
+
+function noteBossFrame(b) {
+  prevBossKey = `${b.period}:${b.phase}`;
   // Infer cast UI: idle ticks are 40; telegraph/recovery share ≤20.
   const tl = b.ticksLeft >>> 0;
   if (tl > BOSS_TELEGRAPH_TICKS) {
@@ -1075,26 +2150,26 @@ function noteBossFrame(b) {
   prevTicksLeft = tl;
 }
 
-function bossIdentityCast(key) {
-  const [period, phase] = key.split(':').map(Number);
-  if (period === 4 && phase === 1) return 5;
-  if (period === 4) return 4;
-  return period;
-}
+// Dress fixture steps through the ADR-018 arc: defeats, wizard grabs, spawns,
+// Santa -> Krampus, and the Krampus-defeat loop back to Grubnas.
+const DRESS_STORY_SEQ = [
+  { period: 0, phase: 0, castId: 0, pieces: 0, defeated: false },
+  { period: 0, phase: 0, castId: 0, pieces: 1, defeated: true },
+  { period: 1, phase: 0, castId: 1, pieces: 1, defeated: false },
+  { period: 1, phase: 0, castId: 1, pieces: 2, defeated: true },
+  { period: 2, phase: 0, castId: 2, pieces: 2, defeated: false },
+  { period: 2, phase: 0, castId: 2, pieces: 3, defeated: true },
+  { period: 4, phase: 0, castId: 4, pieces: 3, defeated: false },
+  { period: 4, phase: 0, castId: 4, pieces: 3, defeated: true },
+  { period: 4, phase: 1, castId: 5, pieces: 3, defeated: false },
+  { period: 4, phase: 1, castId: 5, pieces: 3, defeated: true },
+  { period: 0, phase: 0, castId: 0, pieces: 0, defeated: false },
+];
 
 function dressCycleBoss() {
   if (!boss) return;
-  const seq = [
-    { period: 0, phase: 0, castId: 0 },
-    { period: 1, phase: 0, castId: 1 },
-    { period: 2, phase: 0, castId: 2 },
-    { period: 3, phase: 0, castId: 3 },
-    { period: 4, phase: 0, castId: 4 },
-    { period: 4, phase: 1, castId: 5 },
-  ];
-  dressBossCycle = (dressBossCycle + 1) % seq.length;
-  const next = seq[dressBossCycle];
-  const prev = { ...boss };
+  dressBossCycle = (dressBossCycle + 1) % DRESS_STORY_SEQ.length;
+  const next = DRESS_STORY_SEQ[dressBossCycle];
   boss = {
     ...boss,
     period: next.period,
@@ -1102,10 +2177,18 @@ function dressCycleBoss() {
     castId: next.castId,
     ticksLeft: 12,
     aim: 8192,
-    hpBand: 200,
+    hpBand: next.defeated ? 0 : 200,
   };
-  // Force period beat from previous identity.
-  prevBossKey = `${prev.period}:${prev.phase}`;
+  if (!story) {
+    story = { ...next };
+    prevBossKey = `${next.period}:${next.phase}`;
+    updatePiecesHud();
+  } else {
+    applyStory({ ...next });
+  }
+  if (hotspot) hotspot.tick = me.tick;
+  dressPresentTickBase = me.tick;
+  dressPresentStart = performance.now();
   noteBossFrame(boss);
   updateCombatHud();
 }
@@ -1136,7 +2219,7 @@ function strokeFill(pathFn, fill, stroke = '#1a1a1a') {
 /** Local-box parts. Feet at (0,0), up is −y. Caller supplies scale(k). */
 function pathBossBody(id) {
   switch (id) {
-    case 0: // Grubnash
+    case 0: // Grubnas the Goblin King
       ctx.moveTo(-44, -60); ctx.lineTo(44, -60); ctx.lineTo(30, -4); ctx.lineTo(-30, -4); ctx.closePath();
       ctx.moveTo(-30, -4); ctx.lineTo(-28, 0); ctx.lineTo(-10, 0); ctx.lineTo(-12, -4); ctx.closePath();
       ctx.moveTo(30, -4); ctx.lineTo(28, 0); ctx.lineTo(10, 0); ctx.lineTo(12, -4); ctx.closePath();
@@ -1349,7 +2432,8 @@ function drawBossParts(id, opts) {
 function periodBeatState(now) {
   if (!periodFx) return null;
   const ms = now - periodFx.t0;
-  if (ms >= PERIOD_BEAT_MS) {
+  const duration = periodFx.kind === 'spawn' ? 500 : PERIOD_BEAT_MS;
+  if (ms >= duration) {
     periodFx = null;
     return null;
   }
@@ -1369,57 +2453,28 @@ function drawBossSilhouetteAt(feetX, feetY, id, now, beat) {
   ctx.fill();
 
   let opts = { showTongue: id === 5 };
-  if (beat && beat.kind === 'trophy') {
+  if (beat && beat.kind === 'spawn') {
+    // ADR-018: a fresh boss grows in at its anchor after the defeat hold.
     const ms = beat.ms;
-    const from = beat.fromId;
-    const to = beat.toId;
-    // Outgoing
-    if (ms < 620) {
-      const sep = ms < 40 ? 0 : Math.min(1, (ms - 40) / 220);
-      const fade = ms < 220 ? 1 : Math.max(0, 1 - (ms - 220) / 160);
-      const tScale = ms < 40 ? 1 : Math.max(0, 1 - (ms - 40) / 580);
-      const handY = -0.55 * 100 * bossRow(to).k;
-      const trophyY = ms < 260
-        ? -24 * sep
-        : -24 + (handY + 24) * Math.min(1, (ms - 260) / 360);
-      ctx.save();
-      ctx.translate(feetX, feetY + bob);
-      ctx.scale(bossRow(from).k, bossRow(from).k);
-      drawBossParts(from, {
-        bodyAlpha: fade,
-        headAlpha: fade,
-        trophyAlpha: bossRow(from).hasTrophy && ms < 620 ? 1 : 0,
-        bodyY: 10 * sep,
-        headY: -16 * sep,
-        bodyRot: 0.12 * sep,
-        headRot: -0.2 * sep,
-        trophyY,
-        trophyScale: Math.max(0.01, tScale * (ms < 40 ? 1 : 0.6 + 0.4 * (1 - sep))),
-        showTongue: from === 5,
-      });
-      ctx.restore();
-    }
-    // Incoming
-    if (ms >= 620) {
-      const grow = Math.min(1, (ms - 620) / 200);
-      const tGrow = ms < 620 ? 0 : Math.min(1, (ms - 620) / 160);
-      k = bossRow(to).k;
-      ctx.save();
-      ctx.translate(feetX, feetY + bob);
-      ctx.beginPath();
-      ctx.rect(-80 * k, -100 * k * grow - 2, 160 * k, 100 * k * grow + 8);
-      ctx.clip();
-      ctx.scale(k, k);
-      drawBossParts(to, {
-        bodyAlpha: grow,
-        headAlpha: grow,
-        trophyAlpha: tGrow,
-        trophyScale: tGrow,
-        showTongue: to === 5,
-      });
-      ctx.restore();
-    }
-    return { k: bossRow(beat.ms >= 620 ? beat.toId : beat.fromId).k, id: beat.ms >= 620 ? beat.toId : beat.fromId };
+    const to = beat.toId >>> 0;
+    const grow = Math.min(1, ms / 400);
+    const tGrow = Math.max(0, Math.min(1, (ms - 150) / 250));
+    k = bossRow(to).k;
+    ctx.save();
+    ctx.translate(feetX, feetY + bob);
+    ctx.beginPath();
+    ctx.rect(-80 * k, -100 * k * grow - 2, 160 * k, 100 * k * grow + 8);
+    ctx.clip();
+    ctx.scale(k, k);
+    drawBossParts(to, {
+      bodyAlpha: grow,
+      headAlpha: grow,
+      trophyAlpha: tGrow,
+      trophyScale: Math.max(0.01, tGrow),
+      showTongue: to === 5,
+    });
+    ctx.restore();
+    return { k, id: to };
   }
 
   if (beat && beat.kind === 'santaKrampus') {
@@ -1459,13 +2514,16 @@ function drawBossSilhouetteAt(feetX, feetY, id, now, beat) {
 }
 
 function drawBossTelegraph(now) {
-  if (!boss || !hotspot) return;
+  if (!boss) return;
   if (!(me.flags & P.FLAG_ENGAGED) && me.id) return;
   if (periodFx) return;
+  const st = currentStory();
+  if (st && st.defeated) return;
   if (castUi !== 'telegraph') return;
-  const x = sx(hotspot.x);
-  const y = sy(hotspot.y);
-  const id = boss.castId >>> 0;
+  const anchor = anchorForPeriod(st ? st.period : boss.period);
+  const x = sx(anchor.x);
+  const y = sy(anchor.y);
+  const id = st ? st.castId >>> 0 : boss.castId >>> 0;
   const t = Math.max(0, Math.min(1, (BOSS_TELEGRAPH_TICKS - boss.ticksLeft) / BOSS_TELEGRAPH_TICKS));
   const flash = boss.ticksLeft <= 1;
   const alpha = flash ? 0.85 : 0.18 + 0.55 * t;
@@ -1567,34 +2625,108 @@ function drawBossTelegraph(now) {
   ctx.restore();
 }
 
+/** ADR-018: outgoing figure falls at HP 0. Trophy bosses separate and shrink the piece. */
+function drawBossDefeatAt(feetX, feetY, now) {
+  const fx = defeatFx;
+  if (!fx) return;
+  const ms = now - fx.t0;
+  if (ms < 0 || ms >= 800) return;
+  const from = fx.id >>> 0;
+  const row = bossRow(from);
+  const hasTrophy = from >= 0 && from <= 3;
+  const figWpx = row.figW * row.k;
+  ctx.beginPath();
+  ctx.ellipse(feetX, feetY + 1, 0.7 * figWpx, 5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.fill();
+  ctx.save();
+  if (hasTrophy) {
+    const sep = ms < 40 ? 0 : Math.min(1, (ms - 40) / 220);
+    const fade = ms < 220 ? 1 : Math.max(0, 1 - (ms - 220) / 160);
+    const tScale = ms < 40 ? 1 : Math.max(0, 1 - (ms - 40) / 580);
+    const handY = -55;
+    const trophyY = ms < 260
+      ? -24 * sep
+      : -24 + (handY + 24) * Math.min(1, (ms - 260) / 360);
+    ctx.translate(feetX, feetY);
+    ctx.scale(row.k, row.k);
+    drawBossParts(from, {
+      bodyAlpha: fade,
+      headAlpha: fade,
+      trophyAlpha: ms < 620 ? 1 : 0,
+      bodyY: 10 * sep,
+      headY: -16 * sep,
+      bodyRot: 0.12 * sep,
+      headRot: -0.2 * sep,
+      trophyY,
+      trophyScale: Math.max(0.01, tScale * (ms < 40 ? 1 : 0.6 + 0.4 * (1 - sep))),
+      showTongue: from === 5,
+    });
+  } else {
+    const fade = Math.max(0, 1 - ms / 420);
+    const sep = Math.min(1, ms / 260) * 0.6;
+    ctx.translate(feetX, feetY);
+    ctx.scale(row.k, row.k);
+    drawBossParts(from, {
+      bodyAlpha: fade,
+      headAlpha: fade,
+      trophyAlpha: 0,
+      bodyY: 8 * sep,
+      headY: -10 * sep,
+      bodyRot: 0.08 * sep,
+      headRot: -0.14 * sep,
+      showTongue: from === 5,
+    });
+  }
+  ctx.restore();
+}
+
 function drawBossFigure(now) {
-  if (!boss || !hotspot) return;
+  const st = currentStory();
+  if (!st) return;
   if (!(me.flags & P.FLAG_ENGAGED) && me.id) return;
-  const feetX = sx(hotspot.x);
-  const feetY = sy(hotspot.y);
+  const anchor = anchorForPeriod(st.period);
+  const feetX = sx(anchor.x);
+  const feetY = sy(anchor.y);
+  if (st.defeated) {
+    drawBossDefeatAt(feetX, feetY, now);
+    return;
+  }
   const beat = periodBeatState(now);
-  const id = boss.castId >>> 0;
+  const id = st.castId >>> 0;
   drawBossSilhouetteAt(feetX, feetY, id, now, beat);
 }
 
 function drawBossHud(now) {
-  if (!boss || !hotspot) return;
+  const st = currentStory();
+  if (!st) return;
   if (!(me.flags & P.FLAG_ENGAGED) && me.id) return;
-  const feetX = sx(hotspot.x);
-  const feetY = sy(hotspot.y);
+  const anchor = anchorForPeriod(st.period);
+  const feetX = sx(anchor.x);
+  const feetY = sy(anchor.y);
   const beat = periodFx ? { ms: now - periodFx.t0, ...periodFx } : null;
-  const id = beat && beat.ms >= 620 ? beat.toId : boss.castId >>> 0;
+  const id = st.castId >>> 0;
   const k = BOSS_K[Math.min(5, id)];
   const top = feetY - 100 * k - 12;
   const left = feetX - BOSS_BAR_W / 2;
+  const baseHpFrac = boss ? boss.hpBand / 255 : (st.defeated ? 0 : 1);
 
-  // Suppress bars during period beat except HP wipe 700–1000
-  let hpFrac = boss.hpBand / 255;
-  let showCast = castUi === 'telegraph' && !periodFx;
+  // Suppress bars during transitions; defeated hold shows an empty HP strip only.
+  let hpFrac = baseHpFrac;
+  let showCast = castUi === 'telegraph' && !periodFx && !st.defeated;
   if (beat) {
     showCast = false;
-    if (beat.ms < 700) hpFrac = 0;
-    else hpFrac = Math.min(1, (beat.ms - 700) / 300) * (boss.hpBand / 255);
+    if (beat.kind === 'spawn') {
+      hpFrac = Math.min(1, beat.ms / 400) * baseHpFrac;
+    } else if (beat.ms < 700) {
+      hpFrac = 0;
+    } else {
+      hpFrac = Math.min(1, (beat.ms - 700) / 300) * baseHpFrac;
+    }
+  }
+  if (st.defeated) {
+    hpFrac = 0;
+    showCast = false;
   }
 
   ctx.fillStyle = '#2a2320';
@@ -1782,9 +2914,12 @@ function frame(t) {
   stepSnow(snowFar, dt, t, 18, 12);
   paintSnow(snowFar, 1.05, 1.2, 'rgba(255,255,255,0.82)');
   drawHotspot();
-  // D1–D2: silhouette, then telegraph under dots, then actors, then locked bars.
+  // D1–D2: wizard back smoke, silhouette, telegraph, presents, wizard figure, actors, locked bars.
+  drawWizardSmoke(t, false);
   drawBossFigure(t);
   drawBossTelegraph(t);
+  drawPresentField();
+  drawWizardFigure(t);
 
   const list = [];
   for (const e of ents.values()) {
@@ -1804,10 +2939,14 @@ function frame(t) {
 
   stepSnow(snowNear, dt, t, 46, 20);
   paintSnow(snowNear, 1.65, 2.3, 'rgba(255,255,255,0.94)');
+  drawWizardFront(t);
+  stepVendorTalk(dt);
+  drawVendorTalk();
   // Dress fixture: re-pop only after a flourish has played, so first paint shows the boss.
   if (dressMode && useFx && performance.now() - useFx.t0 > USE_FX_MS + 2000) {
     startUseFx('result', 1);
   }
+  drawCatchFx();
   drawUseFx();
 
   if (t - lastHud > 100) {
@@ -1816,6 +2955,8 @@ function frame(t) {
       posEl.textContent = `${me.rx.toFixed(0)}, ${me.ry.toFixed(0)}`;
       balEl.textContent = String(balance);
       tickEl.textContent = String(me.tick);
+      updatePresentsHud();
+      updatePiecesHud();
     }
     updateCombatHud();
   }
@@ -1823,12 +2964,14 @@ function frame(t) {
 // Screenshot fixture. Same fields the draw loop already reads; no socket.
 // Landmark flags reuse this crowd. ?dress=1 keeps the open-snow ring shot
 // plus the engaged boss / USE flourish state from the phase-2 dressing track.
-function dressFixtureAt(hx, hy, px, py) {
+function dressFixtureAt(hx, hy, px, py, period = 0) {
   dressMode = true;
   $('#join').classList.add('hidden');
   const face = -Math.PI / 5;
   me.id = 1;
-  me.tick = 0;
+  me.tick = period * P.HOTSPOT_PERIOD;
+  dressPresentTickBase = me.tick;
+  dressPresentStart = performance.now();
   me.name = 'Mara';
   me.x = me.rx = px;
   me.y = me.ry = py;
@@ -1864,17 +3007,41 @@ function dressFixtureAt(hx, hy, px, py) {
       hy: Math.sin(heading),
     });
   }
-  hotspot = { x: hx, y: hy, r: P.HOTSPOT_R, tick: 0 };
-  // Full strength for the dress shot (fade already elapsed).
-  ringFade = { key: `${ringFloorColor(0)}@${hx.toFixed(1)},${hy.toFixed(1)}`, start: performance.now() - RING_FADE_MS };
+  hotspot = { x: hx, y: hy, r: P.HOTSPOT_R, tick: me.tick };
   me.flags = P.FLAG_ENGAGED;
-  boss = { period: 0, phase: 0, castId: 0, aim: 8192, ticksLeft: 12, hpBand: 200 };
-  prevBossKey = null;
+  boss = {
+    period,
+    phase: 0,
+    castId: period === 4 ? 4 : period,
+    aim: 8192,
+    ticksLeft: 12,
+    hpBand: 200,
+  };
+  story = {
+    period,
+    phase: 0,
+    castId: boss.castId,
+    pieces: Math.min(P.PIECES_TO_SANTA, period),
+    defeated: false,
+  };
+  defeatFx = null;
+  periodFx = null;
+  // Full strength for the dress shot (fade already elapsed).
+  ringFade = { key: ringFadeKey(), start: performance.now() - RING_FADE_MS };
+  prevBossKey = `${period}:0`;
+  wizardFx = null;
+  vendorTalk = { prop: null, alpha: 0 };
   castUi = 'idle';
   prevTicksLeft = 0;
   noteBossFrame(boss);
-  dressBossCycle = 0;
+  const seqAt = DRESS_STORY_SEQ.findIndex(
+    (s) => s.period === period && s.phase === 0 && s.castId === boss.castId && !s.defeated,
+  );
+  dressBossCycle = seqAt >= 0 ? seqAt : 0;
   balance = 42;
+  presents = 3;
+  updatePresentsHud();
+  updatePiecesHud();
   // Space / E still cycles RESULT branches; auto-repop keeps C1 screenshotable without covering the boss on first paint.
   dressOutcome = 2;
   toast(`${OUTCOMES[1]} · balance ${balance}`);
@@ -1883,18 +3050,18 @@ function dressFixtureAt(hx, hy, px, py) {
 
 function dressFixture() {
   // Hotspot on free snow. Camera on the r=200 ring so zoom 2.4 frames
-  // period floor inward, the blend, and permanent tint past 300.
-  // Boss sits at the hotspot; engaged HUD / silhouette still draw from there.
+  // the present ring; period 0 floor/boss sit at the fixed anchor (ADR-015).
   const hx = FREE_WORLD0 + 400;
   const hy = 5000;
-  dressFixtureAt(hx, hy, hx + P.HOTSPOT_R, hy);
+  dressFixtureAt(hx, hy, hx + P.HOTSPOT_R, hy, 0);
 }
 
 const dress = new URLSearchParams(location.search).get('dress');
 if (dress === '1') dressFixture();
-else if (dress === 'square') dressFixtureAt(4600, 5400, 4600, 5400);
-else if (dress === 'mere') dressFixtureAt(5400, 4600, 5400, 4600);
-else if (dress === 'path') dressFixtureAt(5008, 4992, 5008, 4992);
+else if (dress === 'square') dressFixtureAt(4600, 5400, 4600, 5400, 4);
+else if (dress === 'market') dressFixtureAt(4600, 5400, 4510, 5435, 4);
+else if (dress === 'mere') dressFixtureAt(5400, 4600, 5400, 4600, 2);
+else if (dress === 'path') dressFixtureAt(5008, 4992, 5008, 4992, 0);
 
 requestAnimationFrame(frame);
 
@@ -1904,13 +3071,24 @@ window.__fpm = {
   ents,
   get hotspot() { return hotspot; },
   get boss() { return boss; },
+  get story() { return story; },
+  get defeatFx() { return defeatFx; },
   get balance() { return balance; },
+  get presents() { return presents; },
+  get presentField() { return presentField; },
+  get catchFx() { return catchFx; },
   get useFx() { return useFx; },
   get periodFx() { return periodFx; },
+  get wizardFx() { return wizardFx; },
+  get vendorTalk() {
+    const p = vendorTalk.prop;
+    return p ? { id: p.vendor.id, name: p.vendor.name, line: p.vendor.line, alpha: vendorTalk.alpha } : null;
+  },
   get castUi() { return castUi; },
   get dir() { return dir; },
   sendUse,
   sendCast,
+  collectPresents,
   dressCycleBoss,
   aimOf,
   startUseFx,

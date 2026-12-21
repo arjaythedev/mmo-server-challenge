@@ -724,6 +724,19 @@ internal sealed class SnapshotPacker
             }
         }
 
+        // ADR-018: reliable boss story state on join and on every defeat/spawn change.
+        if (row.NeedsStory)
+        {
+            Wire.AppendStory(
+                scratch.FrameScratch,
+                world.Boss.PeriodIndex,
+                world.Boss.Phase,
+                world.Boss.CastId,
+                world.Boss.Pieces,
+                world.Boss.Defeated ? (byte)1 : (byte)0);
+            row.NeedsStory = false;
+        }
+
         // Same order as Tidepool send_tick: events (REJECT/RESULT), then interest.
         if (row.PendingReply.Count > 0)
         {
@@ -748,7 +761,10 @@ internal sealed class SnapshotPacker
             row.PendingLeaveIds.Clear();
         }
 
-        var inRange = CastGeometry.InRange(x, y, world.Hotspot.X, world.Hotspot.Y);
+        // ADR-015: BOSS frame, its tail reservation, and TICK_END Engaged follow the
+        // period anchor. HOTSPOT stays the core seeded present-shower point.
+        var anchor = BossAnchors.ForPeriod(world.Boss.PeriodIndex);
+        var inRange = CastGeometry.InRange(x, y, anchor.X, anchor.Y);
         var flags = world.Soa.Flags[slot];
         if (inRange)
             flags |= PlayerFlags.Engaged;

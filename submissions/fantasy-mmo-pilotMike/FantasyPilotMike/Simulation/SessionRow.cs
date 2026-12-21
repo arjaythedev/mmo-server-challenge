@@ -25,6 +25,8 @@ internal sealed class SessionRow
     public string ParkedHelloName = "";
     public bool NeedsWelcome;
     public bool NeedsHotspot;
+    /// <summary>ADR-018: send the reliable STORY frame this tick.</summary>
+    public bool NeedsStory;
     public ulong Balance;
     public uint NextUseTick;
     public uint NextCastTick;

@@ -1,6 +1,7 @@
 ﻿using System.Globalization;
 using System.Text;
 using FantasyPilotMike.Contracts;
+using FantasyPilotMike.Game;
 using FantasyPilotMike.Net;
 
 // Dev-time only: emit web/protocol.js from the same constants the server uses.
@@ -34,6 +35,7 @@ AppendHex(sb, "TICK_END", Opcodes.TickEnd);
 AppendHex(sb, "REJECT", Opcodes.Reject);
 AppendHex(sb, "BOSS", Opcodes.Boss);
 AppendHex(sb, "PERSONAL", Opcodes.Personal);
+AppendHex(sb, "STORY", Opcodes.Story);
 FinishObject(sb);
 
 sb.AppendLine("/** @type {Readonly<Record<string, number>>} */");
@@ -61,8 +63,23 @@ AppendHex(sb, "EXT_FIRST", Opcodes.ExtFirst);
 AppendInt(sb, "FLAG_ENGAGED", 1);
 AppendInt(sb, "BOSS_FRAME_BYTES", Wire.BossFrameBytes);
 AppendInt(sb, "PERSONAL_FRAME_BYTES", Wire.PersonalFrameBytes);
+AppendInt(sb, "STORY_FRAME_BYTES", Wire.StoryFrameBytes);
+AppendInt(sb, "PIECES_TO_SANTA", BossRoster.PiecesToSummonSanta);
 AppendInt(sb, "AIM_CIRCLE", 65536);
 FinishObject(sb);
+
+sb.AppendLine("/** @type {ReadonlyArray<{ readonly x: number, readonly y: number }>} */");
+sb.AppendLine("export const BOSS_ANCHORS = Object.freeze([");
+foreach (var anchor in BossAnchors.All)
+{
+    sb.Append("  Object.freeze({ x: ");
+    sb.Append(anchor.X.ToString("G9", CultureInfo.InvariantCulture));
+    sb.Append(", y: ");
+    sb.Append(anchor.Y.ToString("G9", CultureInfo.InvariantCulture));
+    sb.AppendLine(" }),");
+}
+sb.AppendLine("]);");
+sb.AppendLine();
 
 File.WriteAllText(outPath, sb.ToString());
 Console.WriteLine($"Wrote {outPath}");
