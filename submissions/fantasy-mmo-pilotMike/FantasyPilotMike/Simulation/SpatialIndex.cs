@@ -30,12 +30,28 @@ internal sealed class SpatialIndex
         if (world.PosById.Length < world.Sessions.SlotOf.Length)
             Array.Resize(ref world.PosById, world.Sessions.SlotOf.Length);
         var posById = world.PosById;
+        if (world.GridPosById.Length < world.Sessions.SlotOf.Length)
+        {
+            var oldLen = world.GridPosById.Length;
+            var cap = oldLen;
+            while (cap < world.Sessions.SlotOf.Length)
+                cap *= 2;
+            Array.Resize(ref world.GridPosById, cap);
+            Array.Fill(world.GridPosById, World.NoGridPos, oldLen, cap - oldLen);
+        }
+
+        var gridPosById = world.GridPosById;
         Array.Clear(CellCounts);
         var live = 0;
         for (var i = 0; i < world.Sessions.Count; i++)
         {
-            if (world.Sessions[i].Phase != SessionPhase.Welcomed)
+            var row = world.Sessions[i];
+            if (row.Phase != SessionPhase.Welcomed)
+            {
+                if (row.PlayerId != 0 && row.PlayerId < gridPosById.Length)
+                    gridPosById[row.PlayerId] = World.NoGridPos;
                 continue;
+            }
             world.Soa.CellOf[i] = SpatialGrid.CellOf(world.Soa.Y[i]) * SpatialGrid.GridSize
                          + SpatialGrid.CellOf(world.Soa.X[i]);
             CellCounts[world.Soa.CellOf[i]]++;
@@ -87,6 +103,8 @@ internal sealed class SpatialIndex
             ref var pos = ref posById[id];
             pos.X = x;
             pos.Y = y;
+            if (id < gridPosById.Length)
+                gridPosById[id] = (ushort)at;
             _gridPos[i] = at;
             Wire.WriteStateRecord(_records.AsSpan(at * width, width), id, x, y, world.Soa.Flags[i]);
         }

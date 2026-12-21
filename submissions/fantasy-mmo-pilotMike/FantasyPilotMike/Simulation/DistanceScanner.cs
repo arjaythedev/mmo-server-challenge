@@ -93,12 +93,10 @@ internal interface IDistanceKernel
         float sx,
         float sy,
         float keepR2,
-        float enterR2,
         float nearR2,
         float stampR2,
         float coreR2,
         out ulong keep,
-        out ulong enter,
         out ulong near,
         out ulong stamp,
         out ulong core);
@@ -126,12 +124,10 @@ internal readonly struct ScalarDistance : IDistanceKernel
         float sx,
         float sy,
         float keepR2,
-        float enterR2,
         float nearR2,
         float stampR2,
         float coreR2,
         out ulong keep,
-        out ulong enter,
         out ulong near,
         out ulong stamp,
         out ulong core)
@@ -140,7 +136,6 @@ internal readonly struct ScalarDistance : IDistanceKernel
         var dy = y - sy;
         var d2 = dx * dx + dy * dy;
         keep = d2 > keepR2 ? 0ul : 1ul;
-        enter = d2 > enterR2 ? 0ul : 1ul;
         near = d2 <= nearR2 ? 1ul : 0ul;
         stamp = d2 <= stampR2 ? 1ul : 0ul;
         core = d2 <= coreR2 ? 1ul : 0ul;
@@ -171,12 +166,10 @@ internal readonly struct SseDistance : IDistanceKernel
         float sx,
         float sy,
         float keepR2,
-        float enterR2,
         float nearR2,
         float stampR2,
         float coreR2,
         out ulong keep,
-        out ulong enter,
         out ulong near,
         out ulong stamp,
         out ulong core)
@@ -186,7 +179,6 @@ internal readonly struct SseDistance : IDistanceKernel
         var dist = Sse.Add(Sse.Multiply(dx, dx), Sse.Multiply(dy, dy));
         var all = (1ul << Vector128<float>.Count) - 1;
         keep = (~(ulong)Vector128.ExtractMostSignificantBits(Sse.CompareGreaterThan(dist, Vector128.Create(keepR2)))) & all;
-        enter = (~(ulong)Vector128.ExtractMostSignificantBits(Sse.CompareGreaterThan(dist, Vector128.Create(enterR2)))) & all;
         near = (ulong)Vector128.ExtractMostSignificantBits(Sse.CompareLessThanOrEqual(dist, Vector128.Create(nearR2)));
         stamp = (ulong)Vector128.ExtractMostSignificantBits(Sse.CompareLessThanOrEqual(dist, Vector128.Create(stampR2)));
         core = (ulong)Vector128.ExtractMostSignificantBits(Sse.CompareLessThanOrEqual(dist, Vector128.Create(coreR2)));
@@ -217,12 +209,10 @@ internal readonly struct Avx2Distance : IDistanceKernel
         float sx,
         float sy,
         float keepR2,
-        float enterR2,
         float nearR2,
         float stampR2,
         float coreR2,
         out ulong keep,
-        out ulong enter,
         out ulong near,
         out ulong stamp,
         out ulong core)
@@ -232,7 +222,6 @@ internal readonly struct Avx2Distance : IDistanceKernel
         var dist = Avx.Add(Avx.Multiply(dx, dx), Avx.Multiply(dy, dy));
         var all = (1ul << Vector256<float>.Count) - 1;
         keep = (~(ulong)Vector256.ExtractMostSignificantBits(Avx.CompareGreaterThan(dist, Vector256.Create(keepR2)))) & all;
-        enter = (~(ulong)Vector256.ExtractMostSignificantBits(Avx.CompareGreaterThan(dist, Vector256.Create(enterR2)))) & all;
         near = (ulong)Vector256.ExtractMostSignificantBits(Avx.CompareLessThanOrEqual(dist, Vector256.Create(nearR2)));
         stamp = (ulong)Vector256.ExtractMostSignificantBits(Avx.CompareLessThanOrEqual(dist, Vector256.Create(stampR2)));
         core = (ulong)Vector256.ExtractMostSignificantBits(Avx.CompareLessThanOrEqual(dist, Vector256.Create(coreR2)));
@@ -263,12 +252,10 @@ internal readonly struct Avx512Distance : IDistanceKernel
         float sx,
         float sy,
         float keepR2,
-        float enterR2,
         float nearR2,
         float stampR2,
         float coreR2,
         out ulong keep,
-        out ulong enter,
         out ulong near,
         out ulong stamp,
         out ulong core)
@@ -278,7 +265,6 @@ internal readonly struct Avx512Distance : IDistanceKernel
         var dist = Avx512F.Add(Avx512F.Multiply(dx, dx), Avx512F.Multiply(dy, dy));
         var all = (1ul << Vector512<float>.Count) - 1;
         keep = (~Vector512.ExtractMostSignificantBits(Avx512F.CompareGreaterThan(dist, Vector512.Create(keepR2)))) & all;
-        enter = (~Vector512.ExtractMostSignificantBits(Avx512F.CompareGreaterThan(dist, Vector512.Create(enterR2)))) & all;
         near = Vector512.ExtractMostSignificantBits(Avx512F.CompareLessThanOrEqual(dist, Vector512.Create(nearR2)));
         stamp = Vector512.ExtractMostSignificantBits(Avx512F.CompareLessThanOrEqual(dist, Vector512.Create(stampR2)));
         core = Vector512.ExtractMostSignificantBits(Avx512F.CompareLessThanOrEqual(dist, Vector512.Create(coreR2)));
@@ -307,20 +293,19 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         var sx = world.Soa.X[selfSlot];
         var sy = world.Soa.Y[selfSlot];
         var window = SpatialGrid.NearWindow(sx, sy);
-        Span<float> dist = stackalloc float[MaxWidth];
         if (steady)
         {
-            var hit = new NearHitSteady
-            {
-                View = view,
-                World = world,
-                Session = session,
-                SelfSlot = selfSlot,
-            };
-            ScanWindow(world, window, sx, sy, InterestView.NearR2, dist, ref hit);
+            ScanNearSteady(world, window, sx, sy, session, world.Spatial.GridPos[selfSlot]);
             return;
         }
 
+        if (!copyIds)
+        {
+            ScanNearBanded(world, window, sx, sy, session, scratch, gen, world.Spatial.GridPos[selfSlot]);
+            return;
+        }
+
+        Span<float> dist = stackalloc float[MaxWidth];
         var gridHit = new NearHit
         {
             View = view,
@@ -335,6 +320,201 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         ScanWindow(world, window, sx, sy, InterestView.NearR2, dist, ref gridHit);
     }
 
+    private const float NearPruneSlack = 0.05f;
+
+    /// <summary>
+    /// Steady near scan: cull rows and columns to the 50-unit disc, then append near
+    /// grid positions in bulk against a local state count (capacity reserved per cell).
+    /// </summary>
+    private void ScanNearSteady(
+        World world,
+        SpatialGrid.CellWindow window,
+        float sx,
+        float sy,
+        SessionRow session,
+        int selfIndex)
+    {
+        ref var xs0 = ref MemoryMarshal.GetArrayDataReference(world.Soa.GridX);
+        ref var ys0 = ref MemoryMarshal.GetArrayDataReference(world.Soa.GridY);
+        var cellStart = world.Spatial.CellStart;
+        var cellCounts = world.Spatial.CellCounts;
+        ref var start0 = ref MemoryMarshal.GetArrayDataReference(cellStart);
+        ref var count0 = ref MemoryMarshal.GetArrayDataReference(cellCounts);
+        var limitR2 = InterestView.NearR2;
+        var width = TKernel.Width;
+        Span<float> dist = stackalloc float[MaxWidth];
+        var grid = session.StateGrid;
+        var n = session.StateCount;
+        for (var r = window.R0; r <= window.R1; r++)
+        {
+            var top = r * SpatialGrid.CellSize;
+            var bot = top + SpatialGrid.CellSize;
+            var rowDy = sy < top ? top - sy : sy > bot ? sy - bot : 0f;
+            if (rowDy > ProtocolConstants.NearRadius + NearPruneSlack)
+                continue;
+            var rem = limitR2 - rowDy * rowDy;
+            var half = MathF.Sqrt(MathF.Max(0f, rem)) + NearPruneSlack;
+            var c0 = Math.Max(window.C0, SpatialGrid.CellOf(sx - half));
+            var c1 = Math.Min(window.C1, SpatialGrid.CellOf(sx + half));
+            var rowBase = r * SpatialGrid.GridSize;
+            for (var c = c0; c <= c1; c++)
+            {
+                var cell = rowBase + c;
+                var count = Unsafe.Add(ref count0, cell);
+                if (count == 0)
+                    continue;
+                if (n + count > grid.Length)
+                {
+                    session.StateCount = n;
+                    InterestView.EnsureStateGridCapacity(session, n + count);
+                    grid = session.StateGrid;
+                }
+
+                var start = Unsafe.Add(ref start0, cell);
+                var end = start + count;
+                var k = start;
+                var last = end - width;
+                for (; k <= last; k += width)
+                {
+                    var bits = TKernel.InsideMask(
+                        ref Unsafe.Add(ref xs0, k),
+                        ref Unsafe.Add(ref ys0, k),
+                        sx,
+                        sy,
+                        limitR2,
+                        ref dist[0]);
+                    var selfRel = selfIndex - k;
+                    if ((uint)selfRel < (uint)width)
+                        bits &= ~(1UL << selfRel);
+                    while (bits != 0)
+                    {
+                        var lane = BitOperations.TrailingZeroCount(bits);
+                        bits &= bits - 1;
+                        grid[n++] = (ushort)(k + lane);
+                    }
+                }
+
+                for (; k < end; k++)
+                {
+                    if (k == selfIndex)
+                        continue;
+                    var dx = Unsafe.Add(ref xs0, k) - sx;
+                    var dy = Unsafe.Add(ref ys0, k) - sy;
+                    if (dx * dx + dy * dy > limitR2)
+                        continue;
+                    grid[n++] = (ushort)k;
+                }
+            }
+        }
+
+        session.StateCount = n;
+    }
+
+    /// <summary>
+    /// Banded near scan: same disc cull and bulk state append as the steady scan, plus
+    /// the generation tag and INFO check the banded turn needs.
+    /// </summary>
+    private void ScanNearBanded(
+        World world,
+        SpatialGrid.CellWindow window,
+        float sx,
+        float sy,
+        SessionRow session,
+        PortScratch scratch,
+        int gen,
+        int selfIndex)
+    {
+        ref var xs0 = ref MemoryMarshal.GetArrayDataReference(world.Soa.GridX);
+        ref var ys0 = ref MemoryMarshal.GetArrayDataReference(world.Soa.GridY);
+        ref var narrow0 = ref MemoryMarshal.GetArrayDataReference(world.Soa.GridNarrow);
+        var cellStart = world.Spatial.CellStart;
+        var cellCounts = world.Spatial.CellCounts;
+        ref var start0 = ref MemoryMarshal.GetArrayDataReference(cellStart);
+        ref var count0 = ref MemoryMarshal.GetArrayDataReference(cellCounts);
+        var limitR2 = InterestView.NearR2;
+        var width = TKernel.Width;
+        Span<float> dist = stackalloc float[MaxWidth];
+        var stamp = scratch.Stamp;
+        ref var stamp0 = ref MemoryMarshal.GetArrayDataReference(stamp);
+        var oldTag = (byte)gen;
+        var newTag = (byte)(gen + 1);
+        var info = session.PendingInfoIds;
+        var grid = session.StateGrid;
+        var n = session.StateCount;
+        for (var r = window.R0; r <= window.R1; r++)
+        {
+            var top = r * SpatialGrid.CellSize;
+            var bot = top + SpatialGrid.CellSize;
+            var rowDy = sy < top ? top - sy : sy > bot ? sy - bot : 0f;
+            if (rowDy > ProtocolConstants.NearRadius + NearPruneSlack)
+                continue;
+            var rem = limitR2 - rowDy * rowDy;
+            var half = MathF.Sqrt(MathF.Max(0f, rem)) + NearPruneSlack;
+            var c0 = Math.Max(window.C0, SpatialGrid.CellOf(sx - half));
+            var c1 = Math.Min(window.C1, SpatialGrid.CellOf(sx + half));
+            var rowBase = r * SpatialGrid.GridSize;
+            for (var c = c0; c <= c1; c++)
+            {
+                var cell = rowBase + c;
+                var count = Unsafe.Add(ref count0, cell);
+                if (count == 0)
+                    continue;
+                if (n + count > grid.Length)
+                {
+                    session.StateCount = n;
+                    InterestView.EnsureStateGridCapacity(session, n + count);
+                    grid = session.StateGrid;
+                }
+
+                var start = Unsafe.Add(ref start0, cell);
+                var end = start + count;
+                var k = start;
+                var last = end - width;
+                for (; k <= last; k += width)
+                {
+                    var bits = TKernel.InsideMask(
+                        ref Unsafe.Add(ref xs0, k),
+                        ref Unsafe.Add(ref ys0, k),
+                        sx,
+                        sy,
+                        limitR2,
+                        ref dist[0]);
+                    var selfRel = selfIndex - k;
+                    if ((uint)selfRel < (uint)width)
+                        bits &= ~(1UL << selfRel);
+                    while (bits != 0)
+                    {
+                        var lane = BitOperations.TrailingZeroCount(bits);
+                        bits &= bits - 1;
+                        var atIndex = k + lane;
+                        var narrow = Unsafe.Add(ref narrow0, atIndex);
+                        if (Unsafe.Add(ref stamp0, narrow) != oldTag)
+                            info.Add(narrow);
+                        Unsafe.Add(ref stamp0, narrow) = newTag;
+                        grid[n++] = (ushort)atIndex;
+                    }
+                }
+
+                for (; k < end; k++)
+                {
+                    if (k == selfIndex)
+                        continue;
+                    var dx = Unsafe.Add(ref xs0, k) - sx;
+                    var dy = Unsafe.Add(ref ys0, k) - sy;
+                    if (dx * dx + dy * dy > limitR2)
+                        continue;
+                    var narrow = Unsafe.Add(ref narrow0, k);
+                    if (Unsafe.Add(ref stamp0, narrow) != oldTag)
+                        info.Add(narrow);
+                    Unsafe.Add(ref stamp0, narrow) = newTag;
+                    grid[n++] = (ushort)k;
+                }
+            }
+        }
+
+        session.StateCount = n;
+    }
+
     private void ScanWindow<THit>(
         World world,
         SpatialGrid.CellWindow window,
@@ -347,9 +527,19 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
     {
         for (var r = window.R0; r <= window.R1; r++)
         {
-            for (var c = window.C0; c <= window.C1; c++)
+            var top = r * SpatialGrid.CellSize;
+            var bot = top + SpatialGrid.CellSize;
+            var rowDy = sy < top ? top - sy : sy > bot ? sy - bot : 0f;
+            if (rowDy > ProtocolConstants.NearRadius + NearPruneSlack)
+                continue;
+            var rem = limitR2 - rowDy * rowDy;
+            var half = MathF.Sqrt(MathF.Max(0f, rem)) + NearPruneSlack;
+            var c0 = Math.Max(window.C0, SpatialGrid.CellOf(sx - half));
+            var c1 = Math.Min(window.C1, SpatialGrid.CellOf(sx + half));
+            var rowBase = r * SpatialGrid.GridSize;
+            for (var c = c0; c <= c1; c++)
             {
-                var cell = r * SpatialGrid.GridSize + c;
+                var cell = rowBase + c;
                 var start = world.Spatial.CellStart[cell];
                 var end = start + world.Spatial.CellCounts[cell];
                 Walk(world.Soa.GridX, world.Soa.GridY, start, end, sx, sy, limitR2, dist, ref hit);
@@ -425,12 +615,10 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
                         sx,
                         sy,
                         keepR2,
-                        enterR2,
                         nearR2,
                         stampR2,
                         coreR2,
                         out var keepMask,
-                        out var enterMask,
                         out var nearMask,
                         out var stampMask,
                         out var coreMask);
@@ -454,7 +642,9 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
                         if ((seenWord & bit) == 0)
                         {
                             // New id: only inside the 150 enter radius (NaN enters, as scalar).
-                            if ((enterMask & (1UL << lane)) == 0)
+                            var dx = Unsafe.Add(ref xs0, index) - sx;
+                            var dy = Unsafe.Add(ref ys0, index) - sy;
+                            if (dx * dx + dy * dy > enterR2)
                             {
                                 accepted &= ~(1UL << lane);
                                 continue;
@@ -693,22 +883,6 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
                 Scratch.Dist2.Add(d2);
             }
 
-            View.AppendStateGrid(Session, (ushort)index);
-        }
-    }
-
-    private struct NearHitSteady : ILaneHit
-    {
-        public InterestView View;
-        public World World;
-        public SessionRow Session;
-        public int SelfSlot;
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void OnHit(int index, float d2)
-        {
-            if (World.Soa.Items[index] == SelfSlot)
-                return;
             View.AppendStateGrid(Session, (ushort)index);
         }
     }

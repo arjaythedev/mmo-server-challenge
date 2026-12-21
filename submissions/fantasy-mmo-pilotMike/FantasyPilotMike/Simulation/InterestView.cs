@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using FantasyPilotMike.Contracts;
 
 namespace FantasyPilotMike.Simulation;
@@ -87,12 +89,13 @@ internal sealed class InterestView
 
     private static void AppendStateForId(World world, SessionRow session, ushort id)
     {
-        if (id >= world.SlotOf.Length)
+        var gridPosById = world.GridPosById;
+        if (id >= gridPosById.Length)
             return;
-        var slot = world.SlotOf[id];
-        if ((uint)slot >= (uint)world.Sessions.Count)
+        var pos = gridPosById[id];
+        if (pos == World.NoGridPos)
             return;
-        AppendGrid(session, (ushort)world.Spatial.GridPos[slot]);
+        AppendGrid(session, pos);
     }
 
     /// <summary>A held id the near walk did not see. Closing and missing rows leave even inside 155.</summary>
@@ -135,7 +138,8 @@ internal sealed class InterestView
             && !world.ForceFullHeldWalk;
         if (banded)
         {
-            if (steadyWorld && !session.FarOwed)
+            if (steadyWorld && !session.FarOwed
+                && !world.HasRecentJoinNear(world.Soa.X[selfSlot], world.Soa.Y[selfSlot]))
                 BuildNearSteady(world, selfSlot, session, scratch, gen);
             else
                 BuildNearBanded(world, selfSlot, session, scratch, gen);
@@ -165,37 +169,142 @@ internal sealed class InterestView
         {
             var sx = world.Soa.X[selfSlot];
             var sy = world.Soa.Y[selfSlot];
-            var pos = world.PosById;
-            var idLimit = pos.Length;
             var span = CollectionsMarshal.AsSpan(list);
-            var write = edgeStart;
-            for (var i = edgeStart; i < span.Length; i++)
-            {
-                var id = span[i];
-                if ((uint)id >= (uint)idLimit)
-                {
-                    session.PendingLeaveIds.Add(id);
-                    continue;
-                }
-
-                var p = pos[id];
-                var dx = p.X - sx;
-                var dy = p.Y - sy;
-                if (dx * dx + dy * dy > KeepR2)
-                {
-                    session.PendingLeaveIds.Add(id);
-                    continue;
-                }
-
-                span[write++] = id;
-            }
-
-            if (write < span.Length)
-                CollectionsMarshal.SetCount(list, write);
+            var edge = span.Slice(edgeStart);
+            var written = KeepEdgeByPos(world, session, edge, edge, sx, sy);
+            if (edgeStart + written < span.Length)
+                CollectionsMarshal.SetCount(list, edgeStart + written);
         }
 
         scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
         scratch.Pairs += list.Count;
+    }
+
+    /// <summary>
+    /// Edge pass: ids beyond the core band are the only held ids a legal move can take
+    /// past the keep radius before the next stripe. AVX2 gathers position pairs by id
+    /// and skips the writeback when a block has no leaves. Source and destination may
+    /// be the same span (compacting forward) or separate spans.
+    /// </summary>
+    private static unsafe int KeepEdgeByPos(
+        World world,
+        SessionRow session,
+        ReadOnlySpan<ushort> source,
+        Span<ushort> span,
+        float sx,
+        float sy)
+    {
+        var pos = world.PosById;
+        var idLimit = pos.Length;
+        var write = 0;
+        var i = 0;
+        ref var sourceRef = ref MemoryMarshal.GetReference(source);
+        ref var spanRef = ref MemoryMarshal.GetReference(span);
+        if (Avx2.IsSupported && source.Length >= Vector256<float>.Count)
+        {
+            var limitVec = Vector256.Create(idLimit - 1);
+            var keepVec = Vector256.Create(KeepR2);
+            var sxVec = Vector256.Create(sx);
+            var syVec = Vector256.Create(sy);
+            const int width = 8;
+            var last = source.Length - width;
+            fixed (Pos* posPtr = pos)
+            {
+                var xBase = (float*)posPtr;
+                var yBase = xBase + 1;
+                for (; i <= last; i += width)
+                {
+                    var ids128 = Vector128.LoadUnsafe(ref sourceRef, (nuint)i);
+                    var ids = Avx2.ConvertToVector256Int32(ids128);
+                    if (Vector256.ExtractMostSignificantBits(Avx2.CompareGreaterThan(ids, limitVec)) != 0)
+                    {
+                        for (var lane = 0; lane < width; lane++)
+                        {
+                            var id = Unsafe.Add(ref sourceRef, i + lane);
+                            if ((uint)id >= (uint)idLimit)
+                            {
+                                session.PendingLeaveIds.Add(id);
+                                continue;
+                            }
+
+                            var p = pos[id];
+                            var dx = p.X - sx;
+                            var dy = p.Y - sy;
+                            if (dx * dx + dy * dy > KeepR2)
+                            {
+                                session.PendingLeaveIds.Add(id);
+                                continue;
+                            }
+
+                            Unsafe.Add(ref spanRef, write++) = id;
+                        }
+
+                        continue;
+                    }
+
+                    var xs = Avx2.GatherVector256(xBase, ids, 8);
+                    var ys = Avx2.GatherVector256(yBase, ids, 8);
+                    var dxv = Avx2.Subtract(xs, sxVec);
+                    var dyv = Avx2.Subtract(ys, syVec);
+                    var d2 = Avx2.Add(Avx2.Multiply(dxv, dxv), Avx2.Multiply(dyv, dyv));
+                    var outside = (uint)Avx2.MoveMask(Avx2.CompareGreaterThan(d2, keepVec));
+                    if (outside == 0)
+                    {
+                        if (Unsafe.AreSame(ref sourceRef, ref spanRef))
+                        {
+                            if (write != i)
+                            {
+                                var kept = Vector128.LoadUnsafe(ref sourceRef, (nuint)i);
+                                Vector128.StoreUnsafe(kept, ref spanRef, (nuint)write);
+                            }
+                        }
+                        else
+                        {
+                            var kept = Vector128.LoadUnsafe(ref sourceRef, (nuint)i);
+                            Vector128.StoreUnsafe(kept, ref spanRef, (nuint)write);
+                        }
+
+                        write += width;
+                        continue;
+                    }
+
+                    for (var lane = 0; lane < width; lane++)
+                    {
+                        var id = Unsafe.Add(ref sourceRef, i + lane);
+                        if (((outside >> lane) & 1) != 0)
+                        {
+                            session.PendingLeaveIds.Add(id);
+                            continue;
+                        }
+
+                        Unsafe.Add(ref spanRef, write++) = id;
+                    }
+                }
+            }
+        }
+
+        for (; i < source.Length; i++)
+        {
+            var id = Unsafe.Add(ref sourceRef, i);
+            if ((uint)id >= (uint)idLimit)
+            {
+                session.PendingLeaveIds.Add(id);
+                continue;
+            }
+
+            var p = pos[id];
+            var dx = p.X - sx;
+            var dy = p.Y - sy;
+            if (dx * dx + dy * dy > KeepR2)
+            {
+                session.PendingLeaveIds.Add(id);
+                continue;
+            }
+
+            Unsafe.Add(ref spanRef, write++) = id;
+        }
+
+        return write;
     }
 
     private void BuildNearBanded(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen)
@@ -544,11 +653,18 @@ internal sealed class InterestView
             scan.EnsureCapacity(room);
         CollectionsMarshal.SetCount(scan, room);
         var dest = CollectionsMarshal.AsSpan(scan).Slice(start);
+        var owed = session.FarOwed;
+        if (!owed)
+        {
+            var written = KeepEdgeByPos(world, session, edge, dest, sx, sy);
+            CollectionsMarshal.SetCount(scan, start + written);
+            return;
+        }
+
         var pos = world.PosById;
         var idLimit = pos.Length;
         var stamp = scratch.Stamp;
         var seen = gen + 1;
-        var owed = session.FarOwed;
         var n = 0;
         for (var i = 0; i < edge.Length; i++)
         {

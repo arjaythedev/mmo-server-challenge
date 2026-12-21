@@ -1835,3 +1835,175 @@ Do NOT in this session:
   Update PerformancePlan.md with numbers and the next prompt; update Plan.md in the same
   change if a decision moves.
 ```
+
+## 2026-12-21 morning — near-tick fast path: disc cull, bulk near scans, AVX2 edge, GridPosById, localized join steady
+
+One lever on the non-stripe near tick (the dense-burst `BuildNearBanded`/`BuildNearSteady`
+cost from the 300 s hold telemetry), plus a small far-kernel trim. Semantics unchanged:
+150/155 hysteresis, same-tick LEAVE, near-prefix 255-cap, `FarOwed`, INFO/LEAVE/STATE order,
+and the wire are untouched. `dotnet test` **181/181** green; `StripeDifferentialTests` green.
+
+- **Near disc cull + bulk near scans (`DistanceScanner.ScanNearSteady`, new `ScanNearBanded`)**:
+  rows/columns are culled to the 50-unit disc before walking cells (same 0.05 slack as the
+  stripe walk), and near hits append grid positions in bulk against a local state count with
+  per-cell capacity reserve instead of the per-hit `AppendStateGrid` bounds/field chain. The
+  banded (`copyIds: false`) path keeps the generation-tag INFO check and stamp write, and the
+  full (`copyIds: true`) path keeps the existing `NearHit` loop. Steady/banded scans pass the
+  observer's `Spatial.GridPos[selfSlot]` instead of loading `Items[index] == selfSlot`.
+- **AVX2 edge pass (`InterestView.KeepEdgeByPos`)**: the steady edge pass and the drop-free
+  banded `KeepEdge` share one AVX2 gather distance kernel over `PosById` that copies the
+  kept block and skips writeback when a block has no leaves, with scalar fallbacks for
+  tails, out-of-range ids, leaves, and non-AVX2 hosts. Banded edge ids were never near hits
+  (geometry: core band 123.5 + 3 ticks x 10 u/tick still > 50), so the old stamp skip cannot
+  fire there. The `DropGeneration != 0` and `FarOwed` edges keep the ordered scalar loop.
+- **`World.GridPosById` (`ushort[]`, sentinel `NoGridPos`)**: written beside `PosById` in
+  `SpatialIndex.RebuildGrid` (non-welcomed rows and removed ids get the sentinel), so
+  `InterestView.AppendStateForId` resolves owed near repayments with one id-indexed load
+  instead of `SlotOf[id] -> Spatial.GridPos[slot]`.
+- **Localized recent-join steady fallback (`World._recentJoins`, `HasRecentJoinNear`)**:
+  the steady near tick no longer turns off globally for four ticks after any join. Only an
+  observer whose near disc currently contains a player welcomed in the last four ticks
+  takes `BuildNearBanded`; joins elsewhere leave the observer steady, and a join wave (>16
+  recent joins) falls back to banded for everyone as before. Bot reconnects (~2-3/s in a
+  hold) were keeping ~45-50% of all near calls banded before this.
+- **Far kernel trim (`KeepMasks` enter mask)**: `KeepMasks` drops the 150-radius compare;
+  the rare unseen-id enter check is scalar on `GridX/GridY` (same multiply/add, NaN enters).
+  Probe far CPU is unchanged within noise; the kernel is one compare lighter.
+
+**Near probe (`taskset -c 0-7`, settled disc, 5 rounds, median; before = `cfab6de`, after = this change):**
+
+| Bots | Path | near CPU ms before → after | near cell ms before → after | near held ms before → after |
+|---:|---|---:|---:|---:|
+| 12 000 | steady | 10.33 → 8.17 | 6.00 → 5.04 | 2.91 → 1.92 |
+| 16 000 | steady | 17.55 → 13.16 | 10.70 → 8.36 | 5.04 → 3.08 |
+| 20 000 | steady | 23.06 → 19.30 | 13.67 → 12.19 | 6.92 → 4.53 |
+| 16 000 | banded | 22.22 → 16.78 | 11.20 → 9.10 | 9.11 → 5.88 |
+| 20 000 | banded | 30.51 → 24.31 | 15.81 → 13.07 | 11.91 → 8.69 |
+
+The 12k banded row is too noisy to read (it has flipped 18-33 ms held across runs).
+`--stripe-probe 16000 20000` classified: 20k step 15.57 → 15.67 ms, pack 4.51 → 4.74,
+far CPU 38.51 → 39.65 (noise), near CPU 22.82 → 19.00; 16k far 25.73 → 26.23, near
+15.89 → 13.37. Pairs/state match legacy exactly.
+
+**Telemetry-on diagnostic holds (not scores; `run-hold-debug.sh`, seed 572516169, bot-seed
+1038763201, COUNT=17500, START=17000, WARMUP=ramp, SECS=300):**
+
+| Run | Tick jitter p50/p95/p99 | Input p95 | Burst notes |
+|---|---:|---:|---|
+| `hold-diag` (steady prune/bulk + AVX2 steady edge only, before localized joins) | FAIL 11/29/116 | 91 | pairs 17-18.7M: step p50 22, late max 135 ms; near CPU p50 28-35 (cell 14-16, held 8-16), far 45-48; `diag_steady` mean 118k/s, `diag_banded` mean 130k/s, `diag_owed` mean 600/s; host t5 65-69C, f0 ~4.0GHz |
+| `hold-diag2` (this full near-tick change) | FAIL 11/28/275 | 89 | pairs 17-18.7M: dense near CPU p50 med 19 max 20 (cell 10, held 5), far med 45 max 47, pack p99 max 19, mailbox 47, send 48, late max 600 ms; `diag_steady` mean 216k/s, `diag_banded` mean 32k/s (was 130k), `diag_owed` mean 323/s (max 21k, owed_vis 23.2M in a burst second); host hotter t5 91-98C, f0 2.4-4.2GHz |
+
+The diagnostic counters were temporary and are removed. Both diagnostic runs report
+missed 0, drops 0, visibility 100%; diag2's run-wide p99 is host-heat noise (its dense
+`step_ms_p50` is 21-22 ms and the near CPU counters fell ~45% vs diag1), and global join
+disablement is gone: reconnects no longer flip half the near calls to banded. `FarOwed`
+repayments still appear in hot seconds (egress claim latency), and `diag_banded` still has
+a ~17% tail from `DropGeneration != 0` closing ticks.
+
+**Official-shape 17 500 hold (`run-hold.sh`, fresh server via `run.sh`, Production, telemetry
+off, 8-core pin, seed 572516169, bot-seed 1038763201, 300 s judged):**
+
+| Run | Result | Tick p50/p95/p99 | Input p95/p99 | Notes |
+|---|---|---:|---:|---|
+| prior `hold17500-nearpos2` | FAIL | 20/2001/2001 | 170/206 | missed 9.41%, `udp_dup_rel` 7.48M, bps 64 838 |
+| prior `hold17500-on300` (telemetry on) | FAIL | 18/2001/2001 | 125/151 | `udp_dup_rel` 6.63M, bps 67 666 |
+| **`hold17500-nearscan` (this change)** | **PASS** | **10/24/34** | **87/97** | vis 100%, missed 0, drops 0, `udp_dup_rel` 101 459, bps 63 206, tie-break **55 228** |
+
+Score **17 500** (step score 17 500; highest passing step). Host thermal caveat: `run-hold.sh`
+does not log temps/freqs, and the prior 17 500 fails were on a hot host (on300 hit 100C);
+this run followed ~4 minutes after `hold-diag2`, so treat it as a local pass, not a
+thermal-controlled lock. It is the first local 17 500 hold pass in this plan.
+
+**Keep the lever.** Near-tick CPU is down ~17-20% in the probe and the banded share in a
+hold dropped ~4x from localized join steady; 17 500 now passes locally. The 19 000
+14k-start telemetry-off ramp and an 18 000 official-shape hold are the next walls. Far
+stripe CPU (~39 ms at 20k, ~45 ms dense p50) is now the largest interest component, and
+`FarOwed` claim-latency repayments still add 1-1.5M STATE records in burst seconds.
+
+## Next-chat prompt — near-tick fast path landed; next gate 18k hold / 19k ramp
+
+> **For the next session:** keep the near-tick fast path from this change (disc cull + bulk steady/banded scans, AVX2 `KeepEdgeByPos`, `GridPosById`, localized recent-join steady), far enter-mask trim, `147e845` `PosById` near edge, `MSG_WAITFORONE` recvmmsg, classified/staged stripe walk, bitmap stamp, grid STATE, chunk 16, steady near tick, and `recvmmsg` ingress. 17 500 official-shape hold now passes locally (10/24/34, vis 100%, missed 0); 14k-start telemetry-off transit (19k) and 18 000 hold remain the gates. Next lever: far stripe keep walk per-hit bookkeeping (`CollectKeep` seen/stage loops) or egress claim latency / `FarOwed` burst repayments; one lever at a time, no terrain/spawn/wire/rules changes.
+
+```text
+Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it (2026-12-21
+morning sections first). v1 history is docs/PerformancePlan-v1.md.
+Plan.md wins on architecture and the wire format.
+Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only, gitignored).
+Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
+Do not write a new regex for those lines.
+
+State: branch perf/runs with this change on top of cfab6de (147e845 nearpos in history;
+publish/FantasyPilotMike built from this change; dotnet test 181/181). Levers in the tree:
+1. Steady-state near-tick fast path (unchanged condition, localized recent-join steady).
+2. InterestChunk 64 -> 16.
+3. Grid-ordered STATE records (only interest/STATE path).
+4. Linux recvmmsg(64) ingress batching with MSG_WAITFORONE.
+5. Stripe bitmap stamp (PortScratch.SeenBits) and classified/staged stripe walk.
+6. Near-tick id-indexed position: World.PosById (Pos[] { float X, Y }) and new
+   World.GridPosById (ushort[] with NoGridPos sentinel), both written in
+   SpatialIndex.RebuildGrid; near-held/edge passes use PosById; owed repayments use
+   GridPosById; PortScratch.Stamp byte[] with 126-generation tag cycle.
+7. Near-tick scan/held: DistanceScanner.ScanNearSteady and ScanNearBanded cull rows/cols
+   to the 50-unit disc and append state grid positions in bulk (capacity reserved per
+   cell); InterestView.KeepEdgeByPos AVX2 gather distance for steady and drop-free banded
+   edges; World._recentJoins + HasRecentJoinNear keeps the steady near tick per observer
+   unless a join in the last four ticks is inside its near disc (>16 recent joins falls
+   back to banded); KeepMasks no longer computes the enter mask (scalar enter check for
+   unseen ids). Conformance was CONFORMANT at 7a00cb7; not rerun after 6/7 (semantics
+   unchanged; StripeDifferentialTests green; both diagnostic holds vis 100%).
+
+Evidence:
+- Near probe (taskset -c 0-7, settled disc, 5 rounds, median; cfab6de -> this change):
+  20k steady near CPU 23.06 -> 19.30 (cell 13.67 -> 12.19, held 6.92 -> 4.53), banded
+  30.51 -> 24.31 (cell 15.81 -> 13.07, held 11.91 -> 8.69); 16k steady 17.55 -> 13.16,
+  banded 22.22 -> 16.78; 12k steady 10.33 -> 8.17 (12k banded too noisy to read).
+  Stripe probe 20k: far 38.5 -> 39.6 (noise), near 22.8 -> 19.0, pack 4.5 -> 4.7,
+  step 15.6 -> 15.7; pairs/state identical to legacy.
+- Telemetry-on 300s diagnostics (hold-diag FAIL 11/29/116 input91; hold-diag2 FAIL
+  11/28/275 input89; both missed 0/drops 0/vis 100%). diag2 is a hot-host run (t5 91-98C,
+  f0 2.4-4.2GHz vs diag1 65-69C/~4.0GHz) but shows the mechanism: `diag_banded` mean
+  130k -> 32k near calls/sec, `diag_steady` mean 118k -> 216k, dense near CPU p50 med
+  35 -> 19 (cell 15 -> 10, held 16 -> 5), far unchanged ~45, pack p99 max 19, mailbox 47,
+  send 48, dense `diag_owed` max 21k (owed_vis 23.2M in one burst second).
+- Official-shape 17 500 hold hold17500-nearscan (run-hold.sh, fresh server, Production,
+  telemetry off, seed 572516169, bot-seed 1038763201, 300s): PASS tick 10/24/34 input
+  87/97, vis 100%, missed 0, drops 0, udp_dup_rel 101 459, bps 63 206, tie-break 55 228,
+  score 17 500. Prior holds: hold17500-nearpos2 FAIL 20/2001/2001 missed 9.41%, dup7.48M,
+  bps64 838; hold17500-on300 FAIL 18/2001/2001 dup6.63M. Host thermal caveat: run-hold.sh
+  has no freq log and earlier fails were on a 100C host; repeat if a thermal-controlled
+  number is needed.
+- Still open walls: 14k-start telemetry-off ramp (ramp14-nearpos-clean 18 000; 19k/18.5k
+  collapsed 2001/2001, missed 8.96%/14.18%) and an 18 000 official-shape hold (not yet run
+  with this build).
+Helper scripts tmp/perf/run-ramp-off.sh (telemetry off), run-hold.sh / run-hold-debug.sh
+(single official-shape hold; debug adds telemetry + freq log) are gitignored. One run at a
+time; before starting check `ss -lunp | grep ':70'` is free and `pgrep -af FantasyPilotMike`
+shows no stray `./FantasyPilotMike` (pattern with `publish/` misses it). AC online must be
+1.
+
+Goal A (one lever, in order):
+- Far stripe keep walk per-hit bookkeeping: `CollectKeep` seen-bit clear + four band-stage
+  loops + `FillBandsHits` copy are ~70% of far CPU (probe 20k far 39 ms sum for 5.0M hits,
+  816k vector blocks, 6.8M lanes). Try one measured tightening (e.g. full-keep block fast
+  path, staging/fill fusion, or skipping the per-hit bit write with a post-pass) with
+  `--stripe-probe`, then `--near-probe`, a telemetry-on 300s hold, and only then a ramp/hold.
+- Or, only if far is measured flat: burst `FarOwed` repayments. Dense diagnostic seconds
+  show `diag_owed` 12-21k near calls/sec and 12-23M owed visible records when egress claim
+  latency crosses a tick (mailbox up to 49, send up to 52). Do not change the FarOwed rule
+  or Pool slot semantics; measure whether an earlier/extra claim check or owed-path bulk
+  append moves burst state/pack. Keep 17 500 passing.
+- Verify with one 18 000 official-shape hold (`COUNT=18000 START=17000 NAME=hold18000-...`
+  tmp/perf/run-hold.sh) and one 14k-start telemetry-off ramp.
+
+Goal B (only after A is measured):
+- If a profiled/unprofiled 19k transit fail persists, capture Timeline through the full
+  19.5k/20k fail minute; spawn/hotspot/terrain stay frozen.
+
+Do NOT in this session:
+- Do not edit terrain.txt, TerrainMap.cs, DrawUniformSpawn, HotspotPath, the wire,
+  boss anchors, presents, web/, or game rules.
+- Do not run two ramps at once. Leave no burn loops or background dotnet/test processes
+  running on CPUs 0-7. Kill stray FantasyPilotMike processes. Do not commit tmp/perf logs
+  or tools/__pycache__. Update PerformancePlan.md with numbers and the next prompt; update
+  Plan.md in the same change if a decision moves.
+```
