@@ -1237,3 +1237,102 @@ Do NOT in this session:
 - Do not commit tmp/perf logs. Update PerformancePlan.md with numbers and the next
   prompt; update Plan.md in the same change if a decision moves.
 ```
+
+## 2026-12-21 early-morning — official-shape simulation (ops/bench/drive.sh) and conformance fix
+
+Ran the official benchmark flow locally on the published ReadyToRun binary (fresh `./build.sh`):
+conformance check (200 bots, 120 s) -> ramp `--start 1000 --step 1000 --step-secs 60 --window 45
+--half 500` -> 5-minute holds stepping down 1,000, each stage a fresh server via `run.sh`
+with a new `HOTSPOT_SEED` (572516169) and bot seed (1038763201), Production (tick telemetry off),
+committed open-pads `terrain.txt`, 8-core pin (server `taskset -c 0-7`, `tide-bot` `taskset -c 8-15
+--threads 8`), on AC. Logs in gitignored `tmp/perf/official-sim/`, driver
+`tmp/perf/run-official-sim.sh`. This is the laptop substitute for the two c6in boxes: server and
+load generator share one host and the laptop does not have `ops/tune-linux.sh` applied (no root;
+`rmem_max`/`wmem_max` 4 MB, not 16 MB); `ulimit -n 1000000` was applied.
+
+### Conformance bug found and fixed (`7a00cb7`)
+
+The first check with the batched ingress was **NOT CONFORMANT**: 200 bots failed input latency
+p95 1095 ms / p99 1530 ms, move acks 1813 wrong, USE answered in 2 ticks 2675 wrong, too-early
+USE accepted 176, illegal LAYER accepted 3; 100% of sessions also saw a login timeout. Cause:
+Linux `recvmmsg` was called with `flags = 0`. A blocking `recvmmsg` without `MSG_WAITFORONE`
+waits until **all 64** datagrams arrive (or the socket timeout), so at 200 bots the inputs sat in
+the kernel for ~1 s. Fixed by passing `MSG_WAITFORONE` (0x10000): block for the first datagram,
+then return everything already queued. `PortIo_RecvMmsg_PartialBatchReturnsPromptly` fails in 3 s
+without the flag and passes in milliseconds with it. With the fix the check is **CONFORMANT**,
+input p95 45 ms / p99 46 ms, 0 wrong on every row. `dotnet test` 181/181. Note this bug was in
+the tree since `4ac6bce` (batching ingress) and would have failed the official CI check; the
+ramp cliffs never ran `--mode check`.
+
+### Official-shape result (after the fix)
+
+- **Check:** CONFORMANT (200 bots, 120 s; input p95 45 ms, vis 100%, chase hold 44% in radius /
+  99% within 1.5 radii).
+- **Ramp:** 1 000–18 000 PASS (18k tick p50/p95/p99 10/36/66 ms, input p95 92 ms, vis 100%);
+  19 000 FAIL tick p50/p95/p99 10/200/250 ms, input p95 101 ms; half 18 500 PASS 7/18/24 ms,
+  input p95 85 ms. Ramp score **18 500**, tie-break 45 089 B/player/s, odds PASS.
+- **Holds (300 s, warm-up ramp from 1 000):**
+  - 18 500 FAIL: tick p50/p95/p99 9/275/596 ms, input p95 103 ms (tick p95, tick p99, input p95).
+    Failed from the first few transit pulses and never recovered.
+  - 17 500 FAIL: tick p50/p95/p99 10/33/154 ms, input p95 92 ms (only tick p99 154 vs 100).
+  - 16 500 PASS: tick p50/p95/p99 10/24/33 ms, input p95 85 ms, vis 100%, odds PASS,
+    tie-break 44 436 B/player/s.
+- **Official-style score: 16 500.** Every run valid, odds PASS, visibility 100% on every step;
+  no missed ticks or drops. The gap between the ramp (18 500) and the 5-minute hold (16 500) is
+  the 60 s hotspot transit recurring for 5 minutes: 17.5k only misses tick p99 by 54 ms, 18.5k
+  misses by ~250 ms; 16.5k holds comfortably (p99 33 ms).
+
+For future local checks the sim script defaults to `RAMP_START=17000` (ramp from 17k, holds warm
+up from there) so a check does not spend 17 minutes climbing from 1 000; pass `RAMP_START=1000`
+for the exact drive.sh shape. The official `drive.sh` always ramps from 1 000.
+
+## Next-chat prompt — 16.5k official hold wall (2026-12-21 early morning)
+
+> **For the next session:** the conformance check is fixed and green. The official-shape 5-minute hold now scores **16 500** (ramp 18 500; holds 18 500 and 17 500 fail on the recurring 60 s transit, 16 500 passes). Keep the classified/staged stripe walk, `MSG_WAITFORONE` recvmmsg, and earlier levers. Attack the recurring transit during the 300 s hold; one lever at a time, no terrain/spawn/wire/rules changes. Local sim runs can start at 17k (`RAMP_START=17000`).
+
+```text
+Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it (2026-12-21
+early-morning and 2026-12-20 late-night sections first). v1 history is
+docs/PerformancePlan-v1.md. Plan.md wins on architecture and the wire format.
+Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only, gitignored).
+Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
+Do not write a new regex for those lines.
+
+State: branch perf/runs after 7a00cb7. Seven levers in the tree, dotnet test 181/181:
+1. Steady-state near-tick fast path.
+2. InterestChunk 64 -> 16.
+3. Grid-ordered STATE records (only interest/STATE path).
+4. Linux recvmmsg(64) ingress batching, with MSG_WAITFORONE (fixed 7a00cb7: without
+   it the 200-bot conformance check failed input p95 ~1 s).
+5. Stripe bitmap stamp (PortScratch.SeenBits).
+6. Stripe keep-walk classification/band staging (KeepMasks, tight cell pruning,
+   PortScratch.BandStage, FillBandsHits, leftover-skip LEAVE walk; World.LegacyStripe
+   seam + StripeDifferentialTests + FantasyPilotMikeBenchmarks --stripe-probe).
+7. (n/a) no new perf lever beyond 6.
+Conformance: `tide-bot --mode check` CONFORMANT (input p95 45 ms, vis 100%, odds PASS).
+Official-shape local sim (tmp/perf/run-official-sim.sh, drive.sh flow, fresh server
+per stage, seed 572516169, Production, 8-core pin, on AC): ramp score 18 500 (19k
+FAIL 10/200/250 ms, 18.5k PASS 7/18/24); holds: 18 500 FAIL 9/275/596 (input p95
+103), 17 500 FAIL 10/33/154 (tick p99 only), 16 500 PASS 10/24/33 (input 85, vis 100,
+tie-break 44 436). **Official-style score 16 500.** Ramp and hold difference is the
+recurring 60 s hotspot transit over 300 s. CLI cliffs still pass 21k telemetry-on;
+telemetry-off 14k-start ramp still scores 18 000 (19k FAIL). Scoring terrain.txt is
+open-pads (ADR-017).
+
+Goal A (one lever): reduce the recurring transit cost enough that a 17 500 hold passes.
+Candidates, in order: transport during transit (setup.sh sysctl set that does NOT
+replace ENA/root mq with single-queue fq; GSO/UDP_SEGMENT only after a fixture shows
+loopback cost drops without wire/255-datagram changes), or AOI near-tick held/edge
+cost (near held p99 ~100 ms and far p99 ~140 ms in transit) keeping hysteresis,
+same-tick LEAVE, 255-cap near prefix, F-SnapshotOmit/F-FarSkip/F-Leave/F-Info/
+F-Window semantics and wire unchanged. Differential fixture first.
+Quick local check: run a hold/short ramp starting near 17k (RAMP_START=17000 in
+tmp/perf/run-official-sim.sh, or tmp/perf/run-cliff-openpads.sh START=18000
+MAX=21000 for telemetry-on transit); full hold verification only for a candidate that
+moves the transit numbers. Revert nothing that makes 16 500 or the 18k ramp fail.
+
+Do NOT: edit terrain.txt, TerrainMap.cs, DrawUniformSpawn, HotspotPath, the wire,
+boss anchors, presents, web/, or game rules; run two ramps at once; commit tmp/perf
+logs; leave burn loops or background dotnet/test on CPUs 0-7. Update PerformancePlan.md
+with numbers and the next prompt; update Plan.md if a decision moves.
+```
