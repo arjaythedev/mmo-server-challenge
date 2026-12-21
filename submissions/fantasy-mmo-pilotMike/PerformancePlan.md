@@ -1933,7 +1933,8 @@ Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
 Do not write a new regex for those lines.
 
 State: branch perf/runs with this change on top of cfab6de (147e845 nearpos in history;
-publish/FantasyPilotMike built from this change; dotnet test 181/181). Levers in the tree:
+publish/FantasyPilotMike built from this change; dotnet test 192/192 after the
+fantasy-pilotMike merge and legacy-walk removal). Levers in the tree:
 1. Steady-state near-tick fast path (unchanged condition, localized recent-join steady).
 2. InterestChunk 64 -> 16.
 3. Grid-ordered STATE records (only interest/STATE path).
@@ -1949,8 +1950,10 @@ publish/FantasyPilotMike built from this change; dotnet test 181/181). Levers in
    edges; World._recentJoins + HasRecentJoinNear keeps the steady near tick per observer
    unless a join in the last four ticks is inside its near disc (>16 recent joins falls
    back to banded); KeepMasks no longer computes the enter mask (scalar enter check for
-   unseen ids). Conformance was CONFORMANT at 7a00cb7; not rerun after 6/7 (semantics
-   unchanged; StripeDifferentialTests green; both diagnostic holds vis 100%).
+   unseen ids). The legacy stripe seam (`LegacyStripe`, `CollectKeepLegacy`,
+   `FillBandsLegacy`, legacy band-list arrays) is removed; one classified/staged walk
+   remains. Conformance was CONFORMANT at 7a00cb7; not rerun after 6/7 (semantics
+   unchanged; StripeInterestTests golden traces green; both diagnostic holds vis 100%).
 
 Evidence:
 - Near probe (taskset -c 0-7, settled disc, 5 rounds, median; cfab6de -> this change):
@@ -1983,10 +1986,11 @@ shows no stray `./FantasyPilotMike` (pattern with `publish/` misses it). AC onli
 
 Goal A (one lever, in order):
 - Far stripe keep walk per-hit bookkeeping: `CollectKeep` seen-bit clear + four band-stage
-  loops + `FillBandsHits` copy are ~70% of far CPU (probe 20k far 39 ms sum for 5.0M hits,
+  loops + `FillBands` copy are ~70% of far CPU (probe 20k far 39 ms sum for 5.0M hits,
   816k vector blocks, 6.8M lanes). Try one measured tightening (e.g. full-keep block fast
   path, staging/fill fusion, or skipping the per-hit bit write with a post-pass) with
-  `--stripe-probe`, then `--near-probe`, a telemetry-on 300s hold, and only then a ramp/hold.
+  `--stripe-probe` (single classified-path timing), then `--near-probe`, a telemetry-on
+  300s hold, and only then a ramp/hold.
 - Or, only if far is measured flat: burst `FarOwed` repayments. Dense diagnostic seconds
   show `diag_owed` 12-21k near calls/sec and 12-23M owed visible records when egress claim
   latency crosses a tick (mailbox up to 49, send up to 52). Do not change the FarOwed rule
