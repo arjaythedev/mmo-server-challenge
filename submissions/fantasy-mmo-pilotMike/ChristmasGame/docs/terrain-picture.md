@@ -4,15 +4,15 @@ Client drawing of the Christmas valley. [`terrain-plan.md`](terrain-plan.md) win
 
 The server never reads this picture. `terrain.txt` is now the ADR-017 open-pads walk mask (`free 3` / `hotspot 2`: layer 0 on every cell, nine 7x7 layer-1 pads at world 2000/5000/8000, 3x3 mask-9 locked-layer patch); the valley fills are client tint only and the old basin/crag masks remain fixture history. Props are drawings, not entities.
 
-**2026-12-18 plan deltas; 2026-12-20 client slice landed (ADR-014, ADR-015).** `web/` now paints the period floor/boss disk at the fixed boss anchor (`BOSS_ANCHORS`: `(5000,4350)` open snow south of center pad, `(5000,5650)` open snow north of center pad, `(5400,4600)` mere, `(4600,5400)` square/market) and draws the hotspot ring as the present-shower ring (ADR-014), which no longer takes the period floor. The static valley picture remains over the ADR-017 open-pads map (layer 0 everywhere, nine 7x7 layer-1 pads at 2000/5000/8000 for hotspot/present landing, mask-9 locked patch), so the valley fills/props are visual dressing over open floor, not a fenced basin. The dress fixtures set the matching period: `?dress=1` period 0 at `(4400,5000)` hotspot (anchor off-frame), `?dress=square` period 4 at `(4600,5400)`, `?dress=market` period 4 at `(4510,5435)` near the Hot Chocolate vendor, `?dress=mere` period 2 at `(5400,4600)`, `?dress=path` period 0 near `(5000,5000)` path camera (anchor off-frame at `(5000,4350)`).
+**2026-12-18 plan deltas; 2026-12-20 client slices landed (ADR-014, ADR-015, ADR-018).** `web/` now paints the period floor/boss disk at the fixed boss anchor (`BOSS_ANCHORS`: `(5000,4350)` open snow south of center pad, `(5000,5650)` open snow north of center pad, `(5400,4600)` mere, `(4600,5400)` square/market) using the reliable `STORY` identity (defeat-driven: 3-piece Santa at the market, Krampus on Santa's defeat, Grubnas reset on Krampus's defeat) and draws the hotspot ring as the present-shower ring (ADR-014), which no longer takes the period floor. The `?dress=` fixtures seed the matching story period and `B` steps through defeat/wizard/spawn states. The static valley picture remains over the ADR-017 open-pads map (layer 0 everywhere, nine 7x7 layer-1 pads at 2000/5000/8000 for hotspot/present landing, mask-9 locked patch), so the valley fills/props are visual dressing over open floor, not a fenced basin. The dress fixtures set the matching period: `?dress=1` period 0 at `(4400,5000)` hotspot (anchor off-frame), `?dress=square` period 4 at `(4600,5400)`, `?dress=market` period 4 at `(4510,5435)` near the Hot Chocolate vendor, `?dress=mere` period 2 at `(5400,4600)`, `?dress=path` period 0 near `(5000,5000)` path camera (anchor off-frame at `(5000,4350)`).
 
 ## What was decided
 
-The boss disk is 400 units across. The square is 360 wide and the mere is 400 wide, so a landing on either landmark covers its fill. Under ADR-015 the boss anchors are fixed: Medusa's disk sits on the mere, Tannenbaum/Santa/Krampus on the square/market, Goblin King on open snow, and Arakokra on the north approach. The fill is allowed to disappear under the disk. The kerb, the shore, and the silhouettes are drawn after the disk, so the place survives.
+The boss disk is 400 units across. The square is 360 wide and the mere is 400 wide, so a landing on either landmark covers its fill. Under ADR-015 the boss anchors are fixed: Medusa's disk sits on the mere, The Tannenbaum/Santa/Krampus on the square/market, Grubnas the Goblin King on open snow, and Arakokra on the north approach; ADR-018 advances the identity on defeat, not on the clock. The fill is allowed to disappear under the disk. The kerb, the shore, and the silhouettes are drawn after the disk, so the place survives.
 
 The disk stays the period floor at full strength inside 200, fading to the permanent ground by 300. Those hexes and radii are the ring skin already in `web/app.js`. A translucent multiply was considered and rejected: it would wash out a floor that slice already paints opaque.
 
-Ground colors stay the terrain-plan fills. A replacement palette and a white veil over pine and cobble were considered and rejected. The Goblin King floor is the same cobble as the square, so a landing on the town does not change the fill. The roofs, the kerb, and the tree are that picture.
+Ground colors stay the terrain-plan fills. A replacement palette and a white veil over pine and cobble were considered and rejected. Grubnas the Goblin King's floor is the same cobble as the square, so a landing on the town does not change the fill. The roofs, the kerb, and the tree are that picture.
 
 Bare trees on the mere's east shore are deferred. The four pines are enough for this slice.
 
@@ -172,7 +172,7 @@ In `frame()`, after this slice:
 1. Region fills.
 2. Chamfer lip and seam.
 3. Path ribbon.
-4. Ring skin: side effect of the landed ADR-015/ADR-014 slice: full period floor inside 200, blend to 300, track at 300 at the boss anchor; the hotspot ring draws the present shower (presents render after the boss/telegraph and before actors).
+4. Ring skin: side effect of the landed ADR-015/ADR-014/ADR-018 slice: full period floor inside 200, blend to 300, track at 300 at the current STORY boss anchor; the hotspot ring draws the present shower (presents render after the boss/telegraph and before actors).
 5. Kerb, shore, inner rim.
 6. Prop shadows.
 7. Far snow, then the hotspot glow. Counts and colors unchanged (`SNOW_FAR_N` 40).

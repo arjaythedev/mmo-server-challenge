@@ -35,6 +35,9 @@ public static class Opcodes
     /// <summary>Server to client. Reliable, attacker only. Not sent until the aimed-cast loop. ADR-013.</summary>
     public const byte Personal = 0xA2;
 
+    /// <summary>Server to client. Reliable. Boss story state (identity, pieces, defeated). ADR-018.</summary>
+    public const byte Story = 0xA3;
+
     public const int HelloMinBytes = 32;
     public const int ChallengeBytes = 17;
     public const int ConnectBytes = 17;

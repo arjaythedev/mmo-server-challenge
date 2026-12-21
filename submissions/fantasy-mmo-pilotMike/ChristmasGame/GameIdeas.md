@@ -7,27 +7,26 @@ stages and will turn into Krampus for his final stage, marking the end of the ga
 As for the project, there will be two planning components: the ideas for the gameplay itself and how to structure the
 code within the Actor pattern.
 
-**This file is fiction, not Phase 2 law.** Server rules win: [`../Plan.md`](../Plan.md) ADR-011–017, [`content.md`](content.md), [`../docs/client.md`](../docs/client.md). Camps, shops, cheats, and a second live wizard NPC are not spawned in this phase.
+**This file is fiction, not Phase 2 law.** Server rules win: [`../Plan.md`](../Plan.md) ADR-011–018, [`content.md`](content.md), [`../docs/client.md`](../docs/client.md). Camps, shops, cheats, and a second live wizard NPC are not spawned in this phase.
 
-## Accepted directions (2026-12-18 paper; see `Plan.md`)
+## Accepted directions (2026-12-18 paper; ADR-018 landed 2026-12-20; see `Plan.md`)
 
 - **Presents at the hotspot (ADR-014):** the core hotspot is drawn in the browser as falling presents. Contact adds to a tab-local count, and the client sends `USE` or `CAST` (`F`) only while it holds presents (one per send; "No presents" at 0). The server `USE`/`CAST` paths and balance are unchanged; no server-side present entity or inventory.
-- **Boss locations (ADR-015):** the boss is anchored by period at `(5000,4350)` Goblin King on open snow south of the center pad, `(5000,5650)` Arakokra on open snow north of the center pad, `(5400,4600)` Medusa over the frozen mere, and `(4600,5400)` Tannenbaum / Santa / Krampus at the square/market. The hotspot remains the present shower. Landed 2026-12-20: the boss, period floor, cast range, `Engaged`, and boss frame use the period anchors; the hotspot stays server-seeded for presents.
+- **Boss locations (ADR-015):** the boss is anchored by period at `(5000,4350)` Grubnas the Goblin King on open snow south of the center pad, `(5000,5650)` Arakokra on open snow north of the center pad, `(5400,4600)` Medusa over the frozen mere, and `(4600,5400)` The Tannenbaum / Santa / Krampus at the square/market. The hotspot remains the present shower. Landed 2026-12-20: the boss, period floor, cast range, `Engaged`, and boss frame use the period anchors; the hotspot stays server-seeded for presents.
 - **Layered valley (ADR-016):** a town spawn floor on layer 0, layer-1 buffer, layer-2 hotspot/present field >525 units away, and locked layer-3 crag with a layer-1 trailhead. This gives new players a spawn away from the hotspot. Landed as a fixture; the 525-unit legal-spawn reject remains active.
 - **Open-pads scoring map (ADR-017):** scoring `terrain.txt` is now an open walkable world (`free 3` / `hotspot 2`, layer 0 on every cell, 0 blocked), with nine 7x7 layer-1 hotspot/present pads at world 2000/5000/8000 (3,000u spacing), a 3x3 mask-9 locked-layer patch for `REJECT 17`, and the 525-unit spawn reject active over the open floor. Local published-binary ramps scored 15,000 (10k start, cap) and 18,000 (14k start; 19,000 FAIL). The layered valley remains a fixture.
-- **Wizard piece grab (client-side, 2026-12-20):** on the four trophy period-change beats (Goblin King, Arakokra, Medusa, Tannenbaum), the client draws a flat-path wizard beside the boss in purple smoke, takes the outgoing trophy, speaks one seeded line in a readable bubble, and vanishes. No server NPC, no wire change, no inventory or balance change.
+- **Defeat-driven final battle (ADR-018, 2026-12-20):** bosses fall at HP 0 and hold defeated for 30 ticks (`hpBand 0`, no damage or piece credit during the hold). Trophy bosses (periods 0–3) each credit one distinct piece; 3 distinct pieces summon Santa (period 4 phase 0) at the market anchor `(4600,5400)`. A straight run is Grubnas the Goblin King → Arakokra → Medusa → Santa; The Tannenbaum is the fourth trophy boss and is skipped once the 3-piece gate is met. Defeating Santa spawns Krampus (period 4 phase 1) at the same anchor; defeating Krampus resets the pieces and spawns Grubnas the Goblin King. Reliable `0xA3` STORY carries period, phase, cast id, pieces, and defeated; the hotspot 1,200-tick clock no longer selects boss identity and remains the core hotspot/present clock. No inventory, second balance, or wizard server entity.
+- **Wizard piece grab (client-side, 2026-12-20):** on the four trophy boss defeat beats (Grubnas the Goblin King, Arakokra, Medusa, The Tannenbaum), the client draws a flat-path wizard beside the fallen boss in purple smoke, takes the outgoing trophy, speaks one seeded line in a readable bubble, and vanishes. No wizard on Santa or Krampus. No server NPC or balance change; the server credits the piece count only.
 - **Christmas market vendors (client-side, 2026-12-20):** three static vendor stalls and proximity speech bubbles at the square: Hot Chocolate ("Here's your overpriced hot chocolate!"), Candy Cane ("Here's a candy cane!"), and Gingerbread ("Here's a gingerbread man!"). This is market dressing only: no live NPC, shop UI, purchase, inventory, chat, or balance change.
 
-The Deferred fiction below (HP death, piece-gated Santa, Krampus on defeat) stays deferred until after 2026-12-26. The wizard grab itself is now the client-side drawing above.
+The Deferred fiction below is now largely implemented by ADR-018 (HP death, distinct trophy pieces gating Santa at 3, Krampus on Santa's defeat, cycle reset on Krampus's defeat). The client wizard drawing remains cosmetic; there is still no inventory, second balance, or spawned wizard NPC.
 
-## Deferred fiction (after 2026-12-26)
+## Deferred fiction (recorded history; implemented by ADR-018 on 2026-12-20)
 
-Accepted as the desired fun arc; **not** implemented before feature freeze. Clock periods and mid-window Krampus stay law until a new ADR.
-
-1. **HP death.** Bosses fall when HP reaches 0 (not only when the 1,200-tick clock rolls). Clock-only “death” is too short and thin for a demo; a real HP system is the later feature.
-2. **Wizard pieces (client beat now; gating deferred).** On a fall, the wizard grabs a piece (bell-crown / wing-cloak / snake-hat / Tannenbaum star). The client-side wizard drawing, purple smoke, seeded speech line, and extended readable bubble now ship on the four trophy period-change beats. Still deferred: gating Santa or an inventory on the pieces; no second entity.
-3. **Santa unlock.** Santa appears only after at least **3 distinct** pieces have been taken. Until then Phase 2 still shows Santa as roster period 4 on the clock.
-4. **Krampus on defeat.** Santa turns into Krampus when Santa is defeated, not only when `tick % 1200 >= 600`. The clock phase flip remains current law.
+1. **HP death.** Implemented: bosses fall when HP reaches 0 and hold defeated for 30 ticks before the next identity spawns (ADR-018). The core hotspot clock still advances independently for bots and presents.
+2. **Wizard pieces.** Implemented as a server piece count per defeat cycle plus the client-side wizard drawing. There is still no inventory or second entity; pieces are a bitmask on `BossSim` and a count on the reliable STORY frame.
+3. **Santa unlock.** Implemented: Santa spawns when at least **3 distinct** trophy pieces have been collected.
+4. **Krampus on defeat.** Implemented: defeating Santa spawns Krampus at the same anchor; defeating Krampus resets the cycle to Grubnas.
 
 ## Game components or areas
 ## World

@@ -58,11 +58,10 @@ public sealed class BossFrameTests
     }
 
     [Test]
-    public void StepAcrossPeriodBoundary_ReplacesTheLiveIdentity()
+    public void StepAfterDefeatHold_ReplacesTheLiveIdentity()
     {
         var ctx = new WorldTestContext(seed: 1);
-        for (uint t = 0; t < ProtocolConstants.HotspotPeriodTicks; t++)
-            ctx.Step(t);
+        ctx.Step(0);
 
         using (Assert.EnterMultipleScope())
         {
@@ -70,10 +69,23 @@ public sealed class BossFrameTests
             Assert.That(ctx.World.Boss.CastId, Is.EqualTo(BossRoster.CastGoblinKing));
         }
 
-        ctx.Step(ProtocolConstants.HotspotPeriodTicks);
+        // ADR-018: identity advances on defeat, not on the hotspot clock.
+        ctx.World.Boss.ApplyHit(BossRoster.MaxHp);
+        ctx.Step(1);
+        Assert.That(ctx.World.Boss.Defeated, Is.True);
+        Assert.That(ctx.World.Boss.CastId, Is.EqualTo(BossRoster.CastGoblinKing));
+
+        for (uint t = 2; t <= BossRoster.DefeatHoldTicks; t++)
+            ctx.Step(t);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(ctx.World.Hotspot.Period, Is.EqualTo(1ul));
+            Assert.That(ctx.World.Boss.Defeated, Is.True);
+            Assert.That(ctx.World.Boss.PeriodIndex, Is.EqualTo(0));
+        }
+
+        ctx.Step(BossRoster.DefeatHoldTicks + 1);
+        using (Assert.EnterMultipleScope())
+        {
             Assert.That(ctx.World.Boss.PeriodIndex, Is.EqualTo(1));
             Assert.That(ctx.World.Boss.Phase, Is.EqualTo(0));
             Assert.That(ctx.World.Boss.CastId, Is.EqualTo(BossRoster.CastArakokra));

@@ -15,8 +15,9 @@ The browser client is the committed canvas in `web/`. ADR-002 stands: no WebGL, 
 The boss frame is on the wire (ADR-013, opcode `0xA0` in `web/protocol.js`). The Dec 19–23 canvas task in [phase-2.md](phase-2.md) draws it. Path lists and locked HUD sizes below are the silhouette pass (dressing slice 6 / D1–D4).
 
 - Local player, already on the canvas
-- The one boss at its period anchor from the shared constants (`web/protocol.js` `BOSS_ANCHORS`, ADR-015)
-- An HP band and a cast bar from the same frame
+- The one boss at its period anchor from the shared constants (`web/protocol.js` `BOSS_ANCHORS`, ADR-015); live identity, pieces, and defeated state come from the reliable `0xA3` `STORY` frame (ADR-018)
+- An HP band and a cast bar from the `0xA0` frame
+- Pieces HUD (`pieces X/3`) driven by `STORY`
 - `F` sends `0xA1` aimed with the facing direction (client-gated on the local present count, ADR-014)
 - Shapes are enough. No icon atlas and no asset pipeline in this phase
 
@@ -36,9 +37,10 @@ Icons, character art, and a second client stack. Do not add an npm build. `build
 - Keep the existing `RESULT` toast gift names and the 350 ms USE box flourish; the present count is an additional local HUD element. No new opcode, flag bit, inventory, or balance.
 - `docs/client.md` and `ChristmasGame/content.md` own the names; `Plan.md` ADR-014 is the rule. Present drawing is client-side and ignored by bots.
 
-### Boss anchors and floor (ADR-015)
-- `tools/GenProtocolJs` emits the fixed period-anchor table as `BOSS_ANCHORS` in `web/protocol.js`. Period index is `tick / 1200 % 5`; period 4 phase 1 (Krampus) shares Santa's anchor. See `Plan.md` ADR-015 for the exact `(x, y)` table.
-- The boss silhouette, HP band, cast bar, telegraph, and period floor draw at that anchor instead of the hotspot. The `0xA0` frame stays 11 bytes; it carries no x/y and the client derives the anchor from the period index. The period floor opens at the anchor even when no boss frame is in range.
+### Boss anchors and floor (ADR-015; identity from ADR-018 STORY)
+- `tools/GenProtocolJs` emits the fixed period-anchor table as `BOSS_ANCHORS` in `web/protocol.js`. Boss identity is defeat-driven (ADR-018): the reliable `0xA3` `STORY` frame carries `period`, `phase`, `castId`, `pieces`, and `defeated`; the hotspot's 1,200-tick clock no longer selects the boss. Period 4 phase 1 (Krampus) shares Santa's anchor. See `Plan.md` ADR-015 for the exact `(x, y)` table.
+- The boss silhouette, HP band, cast bar, telegraph, period floor, floor color, HUD name, and pieces HUD use `STORY` as authoritative identity; the `0xA0` frame stays 11 bytes and supplies local aim, ticks left, and HP band (`hpBand 0` while defeated). It carries no x/y; the client derives the anchor from the story period. The period floor opens at the anchor even when no boss frame is in range.
+- Defeat flow (ADR-018): when `STORY` flips `defeated` to true at HP 0, the outgoing silhouette separates/fades for ~800 ms; trophy bosses (periods 0–3) shrink their trophy and trigger the wizard grab at that anchor. During the 30-tick (1.5 s) hold no silhouette is drawn after the defeat beat; telegraph and cast bar are suppressed. When the next identity spawns, `STORY` carries `defeated=false` and a new period/phase/castId: a fresh boss grows in over ~500 ms (`kind: 'spawn'`), except Santa→Krampus which uses the existing `santaKrampus` path-swap beat. Krampus→Grubnas uses the normal spawn beat. No wizard on Santa or Krampus defeat. The wizard's anchor is captured at defeat time so its bubble stays at the fallen boss location after the next spawn.
 - The core hotspot frame/ring is the present-drop visual around the ring. Keep the ring-skin radii and fade timings in `ChristmasGame/docs/terrain-plan.md`; the period floor color follows the boss anchor, not the hotspot. `?dress=1` remains the open-snow present ring at `(4400, 5000)` with period 0 (period 0 anchor at `(5000, 4350)` is off-frame); `?dress=square` uses period 4 at `(4600, 5400)`, `?dress=market` uses period 4 at player/camera `(4510, 5435)` within the Hot Chocolate vendor's talk radius, `?dress=mere` period 2 at `(5400, 4600)`, and `?dress=path` keeps the path camera near `(5000, 5000)` with period 0 (anchor off-frame at `(5000, 4350)`).
 - Scoring `terrain.txt` is the ADR-017 open-pads map (`free 3` / `hotspot 2`): layer 0 on every cell, nine 7x7 layer-1 pads at world 2000/5000/8000 (the only hotspot/present landing pads), and a 3x3 mask-9 locked-layer patch. The client valley fill/biome is still a static picture of the valley (snow/pine/cobble/ice) over the open floor; it must not treat the old basin/crag as unwalkable or paint only the basin. The layered valley (`free 7` / `hotspot 4`) is a fixture. The walk mask is not a visibility split.
 
@@ -48,7 +50,7 @@ One boss at its fixed period anchor (`BOSS_ANCHORS`; ADR-015 landed 2026-12-20).
 
 | Row | Silhouette | Telegraph |
 |---|---|---|
-| 0 Grubnash | `moveTo` a wide trapezoid body, `lineTo` a circle head, `arc` a bell with a short clapper line, three small triangles for a crown. Fill `#6b4f2a`. Bell `#d4a017`. | Wedge: `moveTo` the boss, `arc` ±30° out to radius 150, `closePath`. Three radial strips inside that arc, fills `#c9a227`, `#8c2f2f`, `#6b7c3a`. |
+| 0 Grubnas | `moveTo` a wide trapezoid body, `lineTo` a circle head, `arc` a bell with a short clapper line, three small triangles for a crown. Fill `#6b4f2a`. Bell `#d4a017`. | Wedge: `moveTo` the boss, `arc` ±30° out to radius 150, `closePath`. Three radial strips inside that arc, fills `#c9a227`, `#8c2f2f`, `#6b7c3a`. |
 | 1 Skree | Two wing triangles and a small diamond body. Fill `#4a5560`. | Lane: a rectangle on the aim, width 40, length 150. Fill `#8a8f86`. |
 | 2 Nerissa | Circle head. Six `quadraticCurveTo` snakes for hair. Fill `#1f6b4a`. Hair `#7dffb3`. | Disk to radius 150, stroke `#7dffb3`, three gap sectors left unfilled. Short hail-white strokes on the outer arc, `#f7fbff`. |
 | 3 The Tannenbaum | Three stacked triangles, a short trunk rectangle, a five-point star on top. Fill `#0d5c2e`. Star `#f0c84b`. | Circle radius 45, center on the aim at distance 105. Fill `#f0c84b`. |
@@ -57,7 +59,7 @@ One boss at its fixed period anchor (`BOSS_ANCHORS`; ADR-015 landed 2026-12-20).
 
 Cosmetic substitutes (allowed with the silhouette pass):
 
-- Banner strips are the three wedge fills on Grubnash. They stand in for an army.
+- Banner strips are the three wedge fills on Grubnas. They stand in for an army.
 - The grey lane (`#8a8f86`) stands in for a boulder. It is the floor of the lane, not a projectile.
 - Hail-white flecks (`#f7fbff`) on the Undertow arc stand in for weather. They are strokes, not a storm.
 - A small triangle in `#8e1b1b` may sit on any silhouette. It stands in for elves. It is not a second figure.
@@ -71,7 +73,7 @@ Cosmetic substitutes (allowed with the silhouette pass):
 |---|---|---|---|---|
 | A three-part `Path2D` map in `bosses.js`, a local box, height 7–9× a player | Reshape | This file | A new module that replaces the rows above | One screen-space figure at the hotspot, taller than the local dot (radius 7), with a ground ellipse and a 2px near-black stroke. The paths above may bob a few pixels |
 | A 300ms cross-fade on every identity change | Reshape | This file | A second transition beside the one-second beat | A period change uses the beat below. Santa to Krampus swaps paths on the same anchor |
-| Grubnash as a green body whose trophy is the arms, with no bell | Reshape | This file | Drops the bell the row is built around | Trapezoid, bell, and crown stay. Fill `#6b4f2a`. The trophy is the bell |
+| Grubnas as a green body whose trophy is the arms, with no bell | Reshape | This file | Drops the bell the row is built around | Trapezoid, bell, and crown stay. Fill `#6b4f2a`. The trophy is the bell |
 | Skree as wing fans, a beak, and talons | Reshape | This file | Replaces the two triangles and the diamond | Those shapes stay. Fill `#4a5560`. The wings may bob |
 | Skree's telegraph as a ring of radius 46, centered up to 220 away | Reject | Nowhere | A hit past 150, and a different cast than the lane | The grey lane stays, width 40, length 150 |
 | Nerissa as a snake column with seven hair curves, wedge out to 260 | Reject | Nowhere | A second body, and a range past 150 | Circle head, six snakes, disk to 150, three gaps |
@@ -94,15 +96,15 @@ USE toast names (gift label + balance) and the silhouette pass below ship in `we
 
 The boss is one screen-space figure whose feet sit on its period anchor (`BOSS_ANCHORS`; ADR-015). Height is a multiple of the local player radius (7): periods 0–3 are **3×**, Saint Nick is **4×**, Krampus is **5×** (taller than 5× is still open). Ground ellipse: about **1.4×** figure width by **10 px** high, fill `rgba(0,0,0,0.18)`. Stroke is **2 px** `#1a1a1a`. Paths bob **±3 px** on a **~0.8 s** period. They are not a part list and not another file.
 
-A telegraph is the shape in the table, drawn under the dots. Its fill alpha rises while the cast bar runs. The cast bar spans the **telegraph only** (18 ticks). Resolve flash is **1 tick**, white. Grubnash's wedge may carry a few specks in the three strip colors. The arc stays ±30° and the length stays 150.
+A telegraph is the shape in the table, drawn under the dots. Its fill alpha rises while the cast bar runs. The cast bar spans the **telegraph only** (18 ticks). Resolve flash is **1 tick**, white. Grubnas's wedge may carry a few specks in the three strip colors. The arc stays ±30° and the length stays 150.
 
-The HP band is a strip with no number. The frame may carry a spent `hpBand` (ADR-013); this phase still does **not** treat HP 0 as death or a period advance.
+The HP band is a strip with no number. The frame carries `hpBand` (ADR-013); `hpBand 0` is the defeated state under ADR-018 (the server holds the fallen boss for 30 ticks before the next spawn). The HUD shows the empty strip during the hold and suppresses the cast bar.
 
-On a period change, the current paths separate for one second and one of them shrinks to the trophy label: the bell (bell-crown), one wing (wing-cloak), the hair (snake-hat), or the star (The Tannenbaum). That hand-off is the wizard “grab” on the canvas: a client-drawn wizard figure appears in purple smoke beside the boss, reaches the trophy hand point, speaks one readable line in a speech bubble, and then vanishes in purple smoke after the bubble has had time to be read. The wizard is a drawing only — no server entity, no wire bytes, and no second live figure in world state. Santa to Krampus is the path swap on the same anchor, with no label and no wizard. The beat waits on the boss frame’s period index. It is not a death opcode.
+On a trophy boss defeat (ADR-018), the current paths separate for less than a second and one of them shrinks to the trophy label: the bell (bell-crown), one wing (wing-cloak), the hair (snake-hat), or the star (The Tannenbaum). That hand-off is the wizard “grab” on the canvas: a client-drawn wizard figure appears in purple smoke beside the fallen boss, reaches the trophy hand point, speaks one readable line in a speech bubble, and then vanishes in purple smoke after the bubble has had time to be read. The wizard is a drawing only; the server credits the piece count in `STORY` and has no wizard entity. Santa to Krampus is the path swap on the same anchor when Santa falls, with no label and no wizard. No wizard on Santa's or Krampus's defeat.
 
-### Wizard trophy drawing (client-side only, 2026-12-20)
+### Wizard trophy drawing (client-side only, 2026-12-20; defeat-triggered)
 
-Trigger: only when the outgoing boss has a piece — Goblin King, Arakokra, Medusa, or The Tannenbaum. No wizard on Santa → Krampus, no wizard when Krampus leaves (no outgoing piece), and no trigger on initial join. It rides the existing `noteBossFrame` / `periodFx` transition; there is no new opcode, server entity, inventory, or balance.
+Trigger: only when a trophy boss falls (periods 0–3: Grubnas the Goblin King, Arakokra, Medusa, The Tannenbaum — `STORY` transitions `defeated false → true` while `period <= 3`). No wizard on Santa's defeat (period 4), no wizard on Krampus's defeat, and no trigger on initial join. The wizard's anchor is captured at defeat time from `BOSS_ANCHORS[period]`. It rides the reliable `STORY` transition (`applyStory`); the server owns piece credit and the defeat hold, and there is no server wizard entity, inventory, or balance change.
 
 Placement and shape: beside the boss at the same period anchor as the boss figure, in screen space. Flat canvas paths and colors only, matching the boss style: 100-tall local box, feet at `(0, 0)`, `k ≈ 0.24`, 2 px `#1a1a1a` stroke, ground ellipse `~0.7·width × 5 px` `rgba(0,0,0,0.18)`. Robe `#5b3a9a`, darker pointed hat `#3d2570`, pale trim `#d9c8f0`, white beard `#f4f4f4`, skin `#e8d7c0`, staff `#7a5a3a` with a gold/purple orb `#c9a227` / `#b48cff`. One arm reaches toward the trophy hand point during the grab.
 
@@ -110,9 +112,9 @@ Placement and shape: beside the boss at the same period anchor as the boss figur
 |---|---|
 | 0–450 | 8–12 purple smoke puffs (`#8e5bd6`, `#ba84ff`, darker `#5834a0`) rise and expand beside the anchor; wizard fades/rises in behind them (`alpha 0 → 1`, `scale 0.65 → 1`) |
 | 300–650 | Wizard extends its arm to the trophy hand point (`(0, -0.55·H_new)` of the incoming boss); a small purple/gold grab burst marks the hand-off around 600–650 |
-| 500–text end | Speech bubble shows one line from the pools in `ChristmasGame/content.md`; minimum read time 3.5 s, length-aware (up to about 4.2 s for longer lines). The transition is seeded from the period change so nearby tabs show the same line |
-| 620–1000 | Incoming boss grow and HP wipe are unchanged; the wizard remains beside the incoming boss with a ±3 px bob on the ~0.8 s clock |
-| text end − 100 to text end + 500 | Purple smoke puff-out in front of the wizard; wizard fades/shrinks away. No cast or HUD suppression extends past the original 1000 ms beat |
+| 500–text end | Speech bubble shows one line from the pools in `ChristmasGame/content.md`; minimum read time 3.5 s, length-aware (up to about 4.2 s for longer lines). The defeat state seeds the line so nearby tabs show the same text |
+| 620–1000 | Outgoing body/head fade is done; the fallen boss is gone until the next spawn (hold lasts 30 ticks / 1.5 s), while the wizard remains beside the fallen anchor with a ±3 px bob on the ~0.8 s clock |
+| text end − 100 to text end + 500 | Purple smoke puff-out in front of the wizard; wizard fades/shrinks away. The next identity spawns after the defeat hold and grows in over ~500 ms |
 
 Speech bubble: dark purple panel `rgba(30,20,50,0.88)`, border `rgba(186,132,255,0.55)`, text `#f4efff` 11 px `IBM Plex Sans`, 1–2 wrapped lines (max width ~220 px), small tail to the wizard, centered above the wizard and clamped to the viewport. Draw it after near snow so it stays readable.
 
@@ -140,7 +142,9 @@ The USE toast shows the **gift name and the balance** (no tier word). The USE fl
 
 Later, and still not in `web/`: snow as two screen-space particle layers plus a small white cap on the boss and on player dots; the red triangle on a player dot; one warm glow at the hotspot. No hat module, no lantern posts, and no cobble town.
 
-## Review — Santa unlock, pieces, clock vs HP (2026-12-14)
+## Review — Santa unlock, pieces, clock vs HP (2026-12-14; superseded by ADR-018 on 2026-12-20)
+
+**Update 2026-12-20:** ADR-018 implemented the defeat-driven arc below on `ui/final-battle`. HP 0 now holds the boss defeated for 30 ticks and advances the identity; three distinct trophy pieces summon Santa at the market anchor; defeating Santa spawns Krampus at the same anchor; defeating Krampus resets the cycle to Grubnas the Goblin King. The new `0xA3` `STORY` reliable frame carries period, phase, cast id, pieces, and defeated; `0xA0` is unchanged. The table below is the historical 2026-12-14 review, kept for context.
 
 Fiction under review: the wizard collects pieces from fallen bosses to summon Santa; Santa turns into Krampus on defeat. Clock-only “death” at 1,200 ticks is weak for a fun demo, but a full HP death / unlock gate is too much before feature freeze.
 
@@ -154,9 +158,9 @@ Fiction under review: the wizard collects pieces from fallen bosses to summon Sa
 | Santa → Krampus on defeat | Reject now; defer | GameIdeas Deferred | Replaces ADR-012 mid-window phase (`tick % 1200 >= 600`) | Clock phase flip stays. Later: defeat of Santa enters Krampus |
 | Cosmetic trophies + clock Santa through freeze | Accept | This file | — | Period-change beat already ships (dressing D3). No server gate |
 
-**Wire:** none for Phase 2 unlock. Post-2026-12-26 needs a new ADR if death, piece count, or defeat-driven Krampus become law.
+**Wire:** none in the 2026-12-14 review. ADR-018 (2026-12-20) later defined the reliable `0xA3` `STORY` frame and the defeat-driven server rules; `0xA0` remains 11 bytes and `STATE`/`TICK_END` flag bits stay unchanged.
 
-**FE now vs later:** drawings/toasts (trophy beat, optional glyph, optional local “trophies seen”) need no server. Anything that gates `periodIndex`, despawns on HP 0, or flips Krampus on defeat waits on that later ADR.
+**FE now vs later:** drawings/toasts (trophy beat, optional glyph, optional local “trophies seen”) need no server. Anything that gates `periodIndex`, despawns on HP 0, or flips Krampus on defeat was deferred here and is now governed by ADR-018.
 
 ## Paper decisions (2026-12-13)
 
@@ -185,7 +189,7 @@ Paper path lists, bar placement, period-change timeline, and USE box size are ju
 |---|---|---|---|---|
 | One 100-tall local box and per-row `k` (0.21 / 0.28 / 0.35) | Accept | This file | A second module or atlas | `translate(hotspot)` → `scale(k,k)` → stroke `#1a1a1a` at `2/k`. Paths stay in this file |
 | Path lists for rows 0–3 and both period-4 phases | Accept | This file | Drawing them in `web/` now | The lists under Kept path geometry. Trophy parts are bell, wings, snakes, star |
-| Grubnash boots, belt, ears as extra subpaths | Accept | This file | A part map in another file | Same row. Bell remains the trophy |
+| Grubnas boots, belt, ears as extra subpaths | Accept | This file | A part map in another file | Same row. Bell remains the trophy |
 | Skree wing flap ±6 local, opposite phase | Reshape | This file | A second motion system beside bob | Whole figure bob ±3 px stays. Wings may use that bob; no separate flap system required |
 | Nerissa snakes as stroke only; no viper heads at k 0.21 | Accept | This file | Detail that fails at 21 px | Six `quadraticCurveTo` strokes. Trophy is the hair |
 | Saint Nick sack labelled as the trophy | Reshape | This file | A fifth trophy label; Santa was not a trophy source | Sack is a silhouette part. Trophy labels stay the four. Santa→Krampus has no trophy beat |
@@ -205,7 +209,7 @@ Full path text lives in [`../ChristmasGame/docs/KagiPathLists.md`](../ChristmasG
 
 Draw order at the boss anchor: ground ellipse → silhouette (`scale(k,k)`, feet on anchor) → telegraph under dots → presents at the hotspot ring → actors → HP strip / cast bar (telegraph ticks only). Bob ±3 px on the figure after scale. Skree does not need a separate wing-flap clock.
 
-Period change (1000 ms) when the outgoing row has a trophy (Grubnash, Skree, Nerissa, The Tannenbaum). Leaving Krampus into Grubnash uses the same separation without an outgoing trophy part.
+Under ADR-018 the defeat beat and spawn beat replace the period-change timeline: a trophy defeat (Grubnas the Goblin King, Arakokra, Medusa, The Tannenbaum) separates the outgoing figure, shrinks the trophy toward the wizard's hand over ~620 ms, and holds with no figure until the next spawn (about 1.5 s). A defeated Santa or Krampus fades without a trophy part. The incoming boss grows in over ~500 ms on spawn; Santa→Krampus uses the existing path-swap beat; Krampus→Grubnas uses the normal spawn grow-in.
 
 | ms | Draw |
 |---|---|

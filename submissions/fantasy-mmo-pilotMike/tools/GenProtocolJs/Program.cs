@@ -35,6 +35,7 @@ AppendHex(sb, "TICK_END", Opcodes.TickEnd);
 AppendHex(sb, "REJECT", Opcodes.Reject);
 AppendHex(sb, "BOSS", Opcodes.Boss);
 AppendHex(sb, "PERSONAL", Opcodes.Personal);
+AppendHex(sb, "STORY", Opcodes.Story);
 FinishObject(sb);
 
 sb.AppendLine("/** @type {Readonly<Record<string, number>>} */");
@@ -62,6 +63,8 @@ AppendHex(sb, "EXT_FIRST", Opcodes.ExtFirst);
 AppendInt(sb, "FLAG_ENGAGED", 1);
 AppendInt(sb, "BOSS_FRAME_BYTES", Wire.BossFrameBytes);
 AppendInt(sb, "PERSONAL_FRAME_BYTES", Wire.PersonalFrameBytes);
+AppendInt(sb, "STORY_FRAME_BYTES", Wire.StoryFrameBytes);
+AppendInt(sb, "PIECES_TO_SANTA", BossRoster.PiecesToSummonSanta);
 AppendInt(sb, "AIM_CIRCLE", 65536);
 FinishObject(sb);
 

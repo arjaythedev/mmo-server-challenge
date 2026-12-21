@@ -21,8 +21,7 @@ public sealed class BossAnchorTests
             Assert.That(anchors[2], Is.EqualTo(new BossAnchors.Anchor(5400f, 4600f)));
             Assert.That(anchors[3], Is.EqualTo(new BossAnchors.Anchor(4600f, 5400f)));
             Assert.That(anchors[4], Is.EqualTo(anchors[3]));
-            Assert.That(BossRoster.AnchorAtTick(4u * ProtocolConstants.HotspotPeriodTicks), Is.EqualTo(anchors[4]));
-            Assert.That(BossRoster.AnchorAtTick(4u * ProtocolConstants.HotspotPeriodTicks + 600u), Is.EqualTo(anchors[4]));
+            Assert.That(BossAnchors.ForPeriod(BossRoster.SantaPeriod), Is.EqualTo(anchors[4]));
         }
     }
 
@@ -86,7 +85,7 @@ public sealed class BossAnchorTests
         var aim = CastGeometry.AimOf(80f, 0f);
 
         ctx.Cast(sessionId: 1, reliableSeq: 2, aim: aim);
-        var batches = ctx.Step(1202);
+        var batches = ctx.Step(PhaseOneNextTick);
 
         using (Assert.EnterMultipleScope())
         {
@@ -112,7 +111,7 @@ public sealed class BossAnchorTests
         var hpBefore = ctx.World.Boss.Hp;
 
         ctx.Cast(sessionId: 1, reliableSeq: 2, aim: 0);
-        var batches = ctx.Step(1202);
+        var batches = ctx.Step(PhaseOneNextTick);
 
         using (Assert.EnterMultipleScope())
         {
@@ -136,7 +135,7 @@ public sealed class BossAnchorTests
         Assert.That(ctx.World.TrySetPosition(1, anchor.X + 10f, anchor.Y), Is.True);
         Assert.That(ctx.World.TrySetPosition(2, hx, hy), Is.True);
 
-        var batches = ctx.Step(1202);
+        var batches = ctx.Step(PhaseOneNextTick);
         var nearAnchor = Extract(batches[0]);
         var nearHotspot = Extract(batches[1]);
 
@@ -150,18 +149,25 @@ public sealed class BossAnchorTests
         }
     }
 
+    private const uint PhaseOneNextTick = 33;
+
     private static WorldTestContext PhaseOneContext()
     {
         var ctx = new WorldTestContext(seed: 1);
-        for (uint t = 0; t < ProtocolConstants.HotspotPeriodTicks; t++)
-            ctx.Step(t);
         ctx.Connect(1, portIndex: 0);
         ctx.Connect(2, portIndex: 1);
-        ctx.Step(ProtocolConstants.HotspotPeriodTicks);
+        ctx.Step(0);
         ctx.GameHello(1, "Ada", portIndex: 0);
         ctx.GameHello(2, "Bea", portIndex: 1);
-        ctx.Step(ProtocolConstants.HotspotPeriodTicks + 1);
+        ctx.Step(1);
+
+        // ADR-018: defeat Grubnas and wait out the hold to spawn Arakokra (period 1).
+        ctx.World.Boss.ApplyHit(BossRoster.MaxHp);
+        var tick = 2u;
+        for (var i = 0; i <= BossRoster.DefeatHoldTicks; i++)
+            ctx.Step(tick++);
         Assert.That(ctx.World.Boss.PeriodIndex, Is.EqualTo(1));
+        Assert.That(tick, Is.EqualTo(PhaseOneNextTick));
         return ctx;
     }
 

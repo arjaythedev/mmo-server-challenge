@@ -8,17 +8,17 @@ Plot notes stay in [GameIdeas.md](GameIdeas.md). If this file and the plan disag
 
 One row per period. Only the current row exists at runtime. Santa/Krampus is a phase of period 4, not a second entity.
 
-Period still advances on the **clock** (every 1,200 ticks). HP 0 does not despawn the boss or unlock Santa in this phase. Desired HP death, piece-gated Santa, and Santa→Krampus on defeat stay in [GameIdeas.md](GameIdeas.md) Deferred fiction until after 2026-12-26.
+Bosses are **defeat-driven** under ADR-018 (2026-12-20): a boss at HP 0 holds defeated for 30 ticks (1.5 s), then the next identity spawns at full HP. Trophy bosses (periods 0–3) each credit one distinct piece; once 3 distinct pieces are collected, the next spawn is Santa at the market anchor `(4600, 5400)`. A straight run is Grubnas the Goblin King → Arakokra → Medusa → Santa (The Tannenbaum is the fourth trophy boss and is skipped once the 3-piece gate is met). Defeating Santa spawns Krampus at the same anchor; defeating Krampus resets the pieces and spawns Grubnas the Goblin King. The hotspot still moves on its 1,200-tick core clock (for bots and the present shower), but it no longer selects boss identity. The reliable `0xA3` STORY frame carries the live period, phase, cast id, pieces count, and defeated flag.
 
 | Period | Name | Anchor `(x, y)` (ADR-015) | Place | Phases | Cast id | Notes |
 |---|---|---|---|---|---|---|
-| 0 | Goblin King | `(5000, 4350)` | Open snow just south of the center hotspot pad on scoring open-pads map; layer 0 walkable | 1 | 0 | ADR-013 |
+| 0 | Grubnas the Goblin King | `(5000, 4350)` | Open snow just south of the center hotspot pad on scoring open-pads map; layer 0 walkable | 1 | 0 | ADR-018 |
 | 1 | Arakokra | `(5000, 5650)` | North valley floor open snow, north of the center pad; layer 0 walkable | 1 | 1 | |
 | 2 | Medusa | `(5400, 4600)` | Frozen mere center (client tint; ice stays layer-0 walkable) | 1 | 2 | Range 150 reaches the mere's long axis and most of the short axis; do not make the mere unwalkable water |
-| 3 | Interim | `(4600, 5400)` | Tree sprite at the square center (client tint); layer 0 walkable | 1 | 3 | Name still open. See GameIdeas.md |
-| 4 | Santa | `(4600, 5400)` | Christmas market / square (client tint); layer 0 walkable | 2 | 4 | Second phase is Krampus, cast id 5. Same entity and anchor. Phase 1 today when `tick % 1200 >= 600` |
+| 3 | The Tannenbaum | `(4600, 5400)` | Tree sprite at the square center (client tint); layer 0 walkable | 1 | 3 | Fourth trophy boss; skipped once 3 distinct pieces summon Santa |
+| 4 | Santa | `(4600, 5400)` | Christmas market / square (client tint); layer 0 walkable | 2 | 4 | Second phase is Krampus, cast id 5. Same entity and anchor. Santa spawns when 3 distinct pieces are held; defeating Santa spawns Krampus |
 
-Next step when these rows are implemented: the server reads the period index and copies that row, including its anchor, onto the one boss. Do not add a row that is not a period. The hotspot no longer fixes the boss position; the client still receives one `0xA0` frame with no x/y and derives the anchor from the period index and generated constants.
+The server reads the live period index from `BossSim` and copies that row, including its anchor, onto the one boss. Do not add a row that is not a period. The hotspot does not fix the boss position; the client receives the reliable `0xA3` STORY identity and the 11-byte `0xA0` frame with no x/y, and derives the anchor from the period index and generated constants.
 
 ## Cast
 
@@ -36,11 +36,11 @@ The client names the USE result in the toast and plays the existing gift flouris
 
 ## Wizard lines (client-side only, 2026-12-20)
 
-On the four trophy period-change beats (Goblin King, Arakokra, Medusa, The Tannenbaum) the client draws a wizard figure beside the boss in purple smoke, takes the outgoing trophy, and speaks one line in a readable speech bubble. The line is chosen deterministically from the period transition so nearby tabs show the same text; it is a client drawing only, not a second NPC, inventory, or server entity.
+On the four trophy boss defeat beats (Grubnas the Goblin King, Arakokra, Medusa, The Tannenbaum) the client draws a wizard figure beside the fallen boss in purple smoke, takes the outgoing trophy, and speaks one line in a readable speech bubble. The line is chosen deterministically from the defeat state so nearby tabs show the same text; it is a client drawing only, not a second NPC, inventory, or server entity. The server credits the distinct piece, but there is no inventory or balance change. No wizard on Santa's or Krampus's defeat.
 
 | Outgoing boss | Trophy label | Line pool |
 |---|---|---|
-| Goblin King | bell-crown | "The Goblin King's bell-crown, for strength!", "A bell-crown from the Goblin King!", "That's one piece closer to the summoning!" |
+| Grubnas the Goblin King | bell-crown | "Grubnas the Goblin King's bell-crown, for strength!", "A bell-crown from Grubnas the Goblin King!", "That's one piece closer to the summoning!" |
 | Arakokra | wing-cloak | "A wing-cloak from the Arakokra, for strength!", "The Arakokra's wing-cloak, for the summoning!", "One wing-cloak, and the summoning draws near!" |
 | Medusa | snake-hat | "Medusa's snake-hat, for the summoning!", "A snake-hat from Medusa, for strength!", "That's another piece for the summoning!" |
 | The Tannenbaum | Tannenbaum star | "The Tannenbaum's star, for the summoning!", "A star from the Tannenbaum, for strength!", "Another piece for the summoning!" |
@@ -69,8 +69,8 @@ Paste the block below into a new Kagi Search AI session. Attach [GameIdeas.md](G
 You are helping fill a paper game catalog. The attached GameIdeas.md is the fiction reference. Do not treat it as the architecture.
 
 Hard limits:
-- Exactly one live boss. It sits at its fixed period anchor from ADR-015 (Goblin King `(5000,4350)`, Arakokra `(5000,5650)`, Medusa `(5400,4600)` over the frozen mere, Tannenbaum/Santa/Krampus `(4600,5400)` at the square/market). Every 60 seconds (1,200 ticks) that identity is replaced; Krampus is phase 1 of Santa at the same anchor. The core hotspot is the separate seeded present-shower point (ADR-014).
-- Five periods, in order: Goblin King, Arakokra, Medusa, one interim still unnamed, Santa. Santa's second phase is Krampus on the same entity. A wizard who "collects a trophy" is a client moment, not a second NPC.
+- Exactly one live boss. It sits at its fixed period anchor from ADR-015 (Grubnas the Goblin King `(5000,4350)`, Arakokra `(5000,5650)`, Medusa `(5400,4600)` over the frozen mere, The Tannenbaum/Santa/Krampus `(4600,5400)` at the square/market). Bosses fall at HP 0 (ADR-018, defeat hold 30 ticks); each trophy boss credits a distinct piece, 3 distinct pieces summon Santa at the market anchor, defeating Santa spawns Krampus at the same anchor, and defeating Krampus resets the cycle to Grubnas. The core hotspot is the separate seeded present-shower point (ADR-014).
+- Five periods, in order: Grubnas the Goblin King, Arakokra, Medusa, The Tannenbaum, Santa. Santa's second phase is Krampus on the same entity. A wizard who "collects a trophy" is a client moment (trophy bosses only), not a second NPC.
 - Players hit the boss from 150 units away with a direction-only cast, at most once per 0.5 seconds. No melee ring, no aim point, no extra monsters in the fight.
 - Loot is the existing USE roll (once per second). Name the rewards. Presents at the hotspot are a client-side count/input gate for client `USE` and `CAST` only (ADR-014), not a new inventory or reward. Do not invent a second inventory or a balance besides that roll.
 - Fun that needs another spawned character, a shopkeeper, or a camp is out of scope. Say so and offer a cosmetic or a name instead.

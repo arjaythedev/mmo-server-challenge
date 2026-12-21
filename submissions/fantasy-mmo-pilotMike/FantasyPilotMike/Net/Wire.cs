@@ -179,6 +179,29 @@ public static class Wire
     }
 
     /// <summary>
+    /// Boss story frame, 8 bytes on the wire: length, opcode, then period, phase,
+    /// cast id, distinct pieces collected (0–4), and defeated (0/1). Reliable. ADR-018.
+    /// </summary>
+    public const int StoryFrameBytes = 8;
+
+    public static void AppendStory(
+        List<byte> buf,
+        byte periodIndex,
+        byte phase,
+        byte castId,
+        byte pieces,
+        byte defeated)
+    {
+        var at = BeginFrame(buf, Opcodes.Story);
+        buf.Add(periodIndex);
+        buf.Add(phase);
+        buf.Add(castId);
+        buf.Add(pieces);
+        buf.Add(defeated);
+        EndFrame(buf, at);
+    }
+
+    /// <summary>
     /// Boss frame, 11 bytes on the wire: length, opcode, then period, phase, cast id,
     /// aim (i16), ticks left (u16), and HP band. ADR-013.
     /// </summary>
