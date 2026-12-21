@@ -9,6 +9,8 @@ namespace FantasyPilotMike.Simulation;
 /// Per-observer interest: visible set, INFO/LEAVE intent, and STATE row buffers.
 /// Reads SoA + spatial index; does not pack datagrams.
 /// The 3×3 and 9×9 distance tests run on <see cref="DistanceScanner"/>, chosen once.
+/// STATE records are stored in grid order; a session keeps grid positions for the
+/// records it emits, so pack copies the encoded bytes straight out of grid storage.
 /// </summary>
 internal sealed class InterestView
 {
@@ -18,12 +20,6 @@ internal sealed class InterestView
     {
         _distance = DistanceScanner.Create();
     }
-
-    /// <summary>
-    /// Test seam: emit STATE from the id-indexed table and rebuild the visible list on
-    /// near ticks (the pre-grid-state path). The differential fixture runs both paths.
-    /// </summary>
-    internal bool UseLegacy;
 
     internal const float EnterR2 = ProtocolConstants.EnterRadius * ProtocolConstants.EnterRadius;
     internal const float KeepR2 = ProtocolConstants.KeepRadius * ProtocolConstants.KeepRadius;
@@ -39,16 +35,6 @@ internal sealed class InterestView
     internal static readonly float BandSep = (ProtocolConstants.StepUnits + StepSlack) * 2f * BandHops;
     internal static readonly float StampR2 = (ProtocolConstants.NearRadius + BandSep) * (ProtocolConstants.NearRadius + BandSep);
     internal static readonly float CoreR2 = (ProtocolConstants.KeepRadius - BandSep) * (ProtocolConstants.KeepRadius - BandSep);
-
-    internal static void EnsureStateCapacity(SessionRow row, int needed)
-    {
-        if (needed <= row.StateIds.Length)
-            return;
-        var cap = Math.Max(needed, row.StateIds.Length == 0 ? 16 : row.StateIds.Length * 2);
-        while (cap < needed)
-            cap *= 2;
-        Array.Resize(ref row.StateIds, cap);
-    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void EnsureStateGridCapacity(SessionRow row, int needed)
@@ -67,18 +53,15 @@ internal sealed class InterestView
         Array.Resize(ref row.StateGrid, cap);
     }
 
-    /// <summary>
-    /// Record an id whose bytes were encoded once for this tick. Pack copies them.
-    /// </summary>
-    internal void AppendState(SessionRow session, ushort id)
-    {
-        EnsureStateCapacity(session, session.StateCount + 1);
-        session.StateIds[session.StateCount++] = id;
-    }
-
     /// <summary>Record a grid position whose 13-byte record was encoded once this tick.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void AppendStateGrid(SessionRow session, ushort gridPos)
+    {
+        AppendGrid(session, gridPos);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AppendGrid(SessionRow session, ushort gridPos)
     {
         var n = session.StateCount;
         var grid = session.StateGrid;
@@ -89,30 +72,24 @@ internal sealed class InterestView
             return;
         }
 
-        AppendStateGridGrow(session, gridPos);
+        AppendGridGrow(session, gridPos);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void AppendStateGridGrow(SessionRow session, ushort gridPos)
+    private static void AppendGridGrow(SessionRow session, ushort gridPos)
     {
         EnsureStateGridCapacity(session, session.StateCount + 1);
         session.StateGrid[session.StateCount++] = gridPos;
     }
 
-    private static void AppendStateGridForId(World world, SessionRow session, ushort id)
+    private static void AppendStateForId(World world, SessionRow session, ushort id)
     {
         if (id >= world.SlotOf.Length)
             return;
         var slot = world.SlotOf[id];
         if ((uint)slot >= (uint)world.Sessions.Count)
             return;
-        AppendStateGridStatic(session, (ushort)world.Spatial.GridPos[slot]);
-    }
-
-    private static void AppendStateGridStatic(SessionRow session, ushort gridPos)
-    {
-        EnsureStateGridCapacity(session, session.StateCount + 1);
-        session.StateGrid[session.StateCount++] = gridPos;
+        AppendGrid(session, (ushort)world.Spatial.GridPos[slot]);
     }
 
     /// <summary>A held id the near walk did not see. Closing and missing rows leave even inside 155.</summary>
@@ -145,18 +122,6 @@ internal sealed class InterestView
     /// </summary>
     internal void BuildNearInterest(World world, int selfSlot, SessionRow session, PortScratch scratch, bool steadyWorld)
     {
-        if (UseLegacy)
-            BuildNearInterestLegacy(world, selfSlot, session, scratch, steadyWorld);
-        else
-            BuildNearInterestGrid(world, selfSlot, session, scratch, steadyWorld);
-    }
-
-    // -------------------------------------------------------------------------
-    // Grid-ordered STATE path (default)
-    // -------------------------------------------------------------------------
-
-    private void BuildNearInterestGrid(World world, int selfSlot, SessionRow session, PortScratch scratch, bool steadyWorld)
-    {
         session.PendingInfoIds.Clear();
         session.PendingLeaveIds.Clear();
         session.StateCount = 0;
@@ -168,13 +133,13 @@ internal sealed class InterestView
         if (banded)
         {
             if (steadyWorld && !session.FarOwed)
-                BuildNearSteadyGrid(world, selfSlot, session, scratch, gen);
+                BuildNearSteady(world, selfSlot, session, scratch, gen);
             else
-                BuildNearBandedGrid(world, selfSlot, session, scratch, gen);
+                BuildNearBanded(world, selfSlot, session, scratch, gen);
         }
         else
         {
-            BuildNearFullGrid(world, selfSlot, session, scratch, gen);
+            BuildNearFull(world, selfSlot, session, scratch, gen);
         }
     }
 
@@ -183,7 +148,7 @@ internal sealed class InterestView
     /// are already in the stamp band. State is the near hits alone and the visible list
     /// stays put except for ids that walked out of the keep edge.
     /// </summary>
-    private void BuildNearSteadyGrid(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen)
+    private void BuildNearSteady(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen)
     {
         var cellStart = Stopwatch.GetTimestamp();
         ScanNear(world, selfSlot, session, scratch, gen, copyIds: false, steady: true);
@@ -237,7 +202,7 @@ internal sealed class InterestView
         scratch.Pairs += list.Count;
     }
 
-    private void BuildNearBandedGrid(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen)
+    private void BuildNearBanded(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen)
     {
         var old = session.Visible;
         var oldStamp = session.HeldStampCount;
@@ -260,7 +225,7 @@ internal sealed class InterestView
         var oldSpan = CollectionsMarshal.AsSpan(old);
         // Stamp-band ids the near scan did not see are still outside 50. Repay those
         // only. A dropped id leaves here; the middle is not distance-tested.
-        KeepBandGrid(world, session, scratch, gen, oldSpan.Slice(0, oldStamp), scan, onlyUnseen: true);
+        KeepBand(world, session, scratch, gen, oldSpan.Slice(0, oldStamp), scan, onlyUnseen: true);
 
         if (session.PendingInfoIds.Count > 0)
             scan.AddRange(CollectionsMarshal.AsSpan(session.PendingInfoIds));
@@ -268,14 +233,14 @@ internal sealed class InterestView
 
         var middle = oldCore - oldStamp;
         if (middle > 0)
-            KeepBandGrid(world, session, scratch, gen, oldSpan.Slice(oldStamp, middle), scan, onlyUnseen: false);
+            KeepBand(world, session, scratch, gen, oldSpan.Slice(oldStamp, middle), scan, onlyUnseen: false);
 
         var newCore = scan.Count;
         // The edge is the only held span a legal move can walk out of before the next stripe.
         // With nobody closing, that test is positions only: the session row is the same check
         // DropStamp already covers, and it does not change who leaves.
         if (world.DropGeneration == 0)
-            KeepEdgeGrid(world, session, scratch, gen, oldSpan.Slice(oldCore), scan, sx, sy);
+            KeepEdge(world, session, scratch, gen, oldSpan.Slice(oldCore), scan, sx, sy);
         else
         {
             for (var i = oldCore; i < oldSpan.Length; i++)
@@ -289,7 +254,7 @@ internal sealed class InterestView
                 {
                     scan.Add(id);
                     if (session.FarOwed)
-                        AppendStateGridForId(world, session, id);
+                        AppendStateForId(world, session, id);
                 }
             }
         }
@@ -301,7 +266,7 @@ internal sealed class InterestView
         (session.Visible, session.VisibleScratch) = (scan, session.Visible);
     }
 
-    private void BuildNearFullGrid(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen)
+    private void BuildNearFull(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen)
     {
         Interlocked.Increment(ref world.NearFullWalks);
         var heldStart = Stopwatch.GetTimestamp();
@@ -332,7 +297,7 @@ internal sealed class InterestView
                 scan.Add(id);
                 scratch.Dist2.Add(d2);
                 if (session.FarOwed)
-                    AppendStateGridForId(world, session, id);
+                    AppendStateForId(world, session, id);
             }
         }
 
@@ -353,7 +318,7 @@ internal sealed class InterestView
         bool copyIds,
         bool steady)
     {
-        _distance.ScanNear(this, world, selfSlot, session, scratch, gen, copyIds, steady, legacy: false);
+        _distance.ScanNear(this, world, selfSlot, session, scratch, gen, copyIds, steady);
     }
 
     /// <summary>
@@ -362,14 +327,6 @@ internal sealed class InterestView
     /// Each hit is stored once, already in near / stamp / middle / edge order.
     /// </summary>
     internal void BuildInterest(World world, int selfSlot, SessionRow session, PortScratch scratch)
-    {
-        if (UseLegacy)
-            BuildInterestLegacy(world, selfSlot, session, scratch);
-        else
-            BuildInterestGrid(world, selfSlot, session, scratch);
-    }
-
-    private void BuildInterestGrid(World world, int selfSlot, SessionRow session, PortScratch scratch)
     {
         session.PendingInfoIds.Clear();
         session.PendingLeaveIds.Clear();
@@ -392,7 +349,7 @@ internal sealed class InterestView
 
         var sx = world.Soa.X[selfSlot];
         var sy = world.Soa.Y[selfSlot];
-        _distance.CollectKeep(world, selfSlot, sx, sy, scratch, gen, session, legacy: false);
+        _distance.CollectKeep(world, selfSlot, sx, sy, scratch, gen, session);
 
         for (var index = 0; index < old.Count; index++)
         {
@@ -406,7 +363,7 @@ internal sealed class InterestView
         var stampCount = near + scratch.BandStampCount;
         var coreCount = stampCount + scratch.BandMiddleCount;
         var total = coreCount + scratch.BandEdgeCount;
-        FillBandsGrid(world, session, scan, scratch, total);
+        FillBands(world, session, scan, scratch, total);
 
         session.StateCount = total;
         session.StateNearCount = near;
@@ -424,7 +381,7 @@ internal sealed class InterestView
     /// Materialize the visible id list and the grid-position STATE list in the same
     /// near / stamp band / middle / edge order.
     /// </summary>
-    private static void FillBandsGrid(World world, SessionRow session, List<ushort> dest, PortScratch scratch, int total)
+    private static void FillBands(World world, SessionRow session, List<ushort> dest, PortScratch scratch, int total)
     {
         if (dest.Capacity < total)
         {
@@ -469,7 +426,7 @@ internal sealed class InterestView
         at = atLocal;
     }
 
-    private void KeepEdgeGrid(
+    private void KeepEdge(
         World world,
         SessionRow session,
         PortScratch scratch,
@@ -523,316 +480,7 @@ internal sealed class InterestView
 
             dest[n++] = id;
             if (owed)
-                AppendStateGridForId(world, session, id);
-        }
-
-        CollectionsMarshal.SetCount(scan, start + n);
-    }
-
-    private void KeepBandGrid(
-        World world,
-        SessionRow session,
-        PortScratch scratch,
-        int gen,
-        ReadOnlySpan<ushort> ids,
-        List<ushort> scan,
-        bool onlyUnseen)
-    {
-        if (world.DropGeneration == 0 && !session.FarOwed)
-        {
-            scan.AddRange(ids);
-            return;
-        }
-
-        var dropGen = world.DropGeneration;
-        var drop = world.DropStamp;
-        for (var i = 0; i < ids.Length; i++)
-        {
-            var id = ids[i];
-            if (dropGen != 0 && (uint)id < (uint)drop.Length && drop[id] == dropGen)
-            {
-                session.PendingLeaveIds.Add(id);
-                continue;
-            }
-
-            scan.Add(id);
-            if (session.FarOwed && (!onlyUnseen || scratch.Stamp[id] == gen))
-                AppendStateGridForId(world, session, id);
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Legacy id-indexed STATE path (differential fixture only)
-    // -------------------------------------------------------------------------
-
-    private void BuildNearInterestLegacy(World world, int selfSlot, SessionRow session, PortScratch scratch, bool steadyWorld)
-    {
-        session.PendingInfoIds.Clear();
-        session.PendingLeaveIds.Clear();
-        session.StateCount = 0;
-        var gen = BeginGen(scratch);
-        var banded = session.HeldStampCount >= 0
-            && session.HeldCoreCount >= session.HeldStampCount
-            && session.HeldCoreCount <= session.Visible.Count
-            && !world.ForceFullHeldWalk;
-        if (banded)
-            BuildNearBanded(world, selfSlot, session, scratch, gen, steadyWorld && !session.FarOwed);
-        else
-            BuildNearFull(world, selfSlot, session, scratch, gen);
-    }
-
-    private void BuildNearBanded(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen, bool steady)
-    {
-        var old = session.Visible;
-        var oldStamp = session.HeldStampCount;
-        var oldCore = session.HeldCoreCount;
-        var heldStart = Stopwatch.GetTimestamp();
-        if (!steady)
-        {
-            for (var i = 0; i < oldStamp; i++)
-                scratch.Stamp[old[i]] = gen;
-        }
-        scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
-
-        var cellStart = Stopwatch.GetTimestamp();
-        ScanNearLegacy(world, selfSlot, session, scratch, gen, copyIds: false, steady);
-        scratch.NearCellTicks += Stopwatch.GetTimestamp() - cellStart;
-        session.StateNearCount = session.StateCount;
-
-        heldStart = Stopwatch.GetTimestamp();
-        var scan = session.VisibleScratch;
-        scan.Clear();
-        var sx = world.Soa.X[selfSlot];
-        var sy = world.Soa.Y[selfSlot];
-        var oldSpan = CollectionsMarshal.AsSpan(old);
-        KeepBand(world, session, scratch, gen, oldSpan.Slice(0, oldStamp), scan, onlyUnseen: true);
-
-        if (session.PendingInfoIds.Count > 0)
-            scan.AddRange(CollectionsMarshal.AsSpan(session.PendingInfoIds));
-        var newStamp = scan.Count;
-
-        var middle = oldCore - oldStamp;
-        if (middle > 0)
-            KeepBand(world, session, scratch, gen, oldSpan.Slice(oldStamp, middle), scan, onlyUnseen: false);
-
-        var newCore = scan.Count;
-        if (world.DropGeneration == 0)
-            KeepEdge(world, session, scratch, gen, oldSpan.Slice(oldCore), scan, sx, sy, steady);
-        else
-        {
-            for (var i = oldCore; i < oldSpan.Length; i++)
-            {
-                var id = oldSpan[i];
-                if (scratch.Stamp[id] == gen + 1)
-                    continue;
-                if (LeavesView(world, id, sx, sy))
-                    session.PendingLeaveIds.Add(id);
-                else
-                {
-                    scan.Add(id);
-                    if (session.FarOwed)
-                        AppendState(session, id);
-                }
-            }
-        }
-
-        session.HeldStampCount = newStamp;
-        session.HeldCoreCount = newCore;
-        scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
-        scratch.Pairs += scan.Count;
-        (session.Visible, session.VisibleScratch) = (scan, session.Visible);
-    }
-
-    private void BuildNearFull(World world, int selfSlot, SessionRow session, PortScratch scratch, int gen)
-    {
-        Interlocked.Increment(ref world.NearFullWalks);
-        var heldStart = Stopwatch.GetTimestamp();
-        for (var index = 0; index < session.Visible.Count; index++)
-            scratch.Stamp[session.Visible[index]] = gen;
-        scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
-
-        var scan = session.VisibleScratch;
-        scan.Clear();
-        scratch.Dist2.Clear();
-        var cellStart = Stopwatch.GetTimestamp();
-        ScanNearLegacy(world, selfSlot, session, scratch, gen, copyIds: true, steady: false);
-        scratch.NearCellTicks += Stopwatch.GetTimestamp() - cellStart;
-
-        session.StateNearCount = session.StateCount;
-        var sx = world.Soa.X[selfSlot];
-        var sy = world.Soa.Y[selfSlot];
-        heldStart = Stopwatch.GetTimestamp();
-        for (var index = 0; index < session.Visible.Count; index++)
-        {
-            var id = session.Visible[index];
-            if (scratch.Stamp[id] != gen)
-                continue;
-            if (LeavesView(world, id, sx, sy, out var d2))
-                session.PendingLeaveIds.Add(id);
-            else
-            {
-                scan.Add(id);
-                scratch.Dist2.Add(d2);
-                if (session.FarOwed)
-                    AppendState(session, id);
-            }
-        }
-
-        PartitionBands(scan, scratch.Dist2, out var stampCount, out var coreCount);
-        session.HeldStampCount = stampCount;
-        session.HeldCoreCount = coreCount;
-        scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
-        scratch.Pairs += scan.Count;
-        (session.Visible, session.VisibleScratch) = (scan, session.Visible);
-    }
-
-    private void ScanNearLegacy(
-        World world,
-        int selfSlot,
-        SessionRow session,
-        PortScratch scratch,
-        int gen,
-        bool copyIds,
-        bool steady)
-    {
-        _distance.ScanNear(this, world, selfSlot, session, scratch, gen, copyIds, steady, legacy: true);
-    }
-
-    private void BuildInterestLegacy(World world, int selfSlot, SessionRow session, PortScratch scratch)
-    {
-        session.PendingInfoIds.Clear();
-        session.PendingLeaveIds.Clear();
-        session.StateCount = 0;
-
-        if (scratch.Gen > int.MaxValue - 2)
-        {
-            Array.Clear(scratch.Stamp);
-            scratch.Gen = 2;
-        }
-
-        var gen = scratch.Gen += 2;
-        var old = session.Visible;
-        for (var index = 0; index < old.Count; index++)
-        {
-            var id = old[index];
-            scratch.Stamp[id] = gen;
-        }
-
-        var sx = world.Soa.X[selfSlot];
-        var sy = world.Soa.Y[selfSlot];
-        _distance.CollectKeep(world, selfSlot, sx, sy, scratch, gen, session, legacy: true);
-
-        for (var index = 0; index < old.Count; index++)
-        {
-            var id = old[index];
-            if (scratch.Stamp[id] == gen)
-                session.PendingLeaveIds.Add(id);
-        }
-
-        var scan = session.VisibleScratch;
-        var near = scratch.BandNearCount;
-        var stampCount = near + scratch.BandStampCount;
-        var coreCount = stampCount + scratch.BandMiddleCount;
-        var total = coreCount + scratch.BandEdgeCount;
-        FillBands(scan, scratch);
-
-        EnsureStateCapacity(session, total);
-        CollectionsMarshal.AsSpan(scan).CopyTo(session.StateIds);
-        session.StateCount = total;
-        session.StateNearCount = near;
-        if (session.StateCount > session.StateNearCount)
-            session.FarOwed = true;
-
-        session.HeldStampCount = stampCount;
-        session.HeldCoreCount = coreCount;
-        scratch.Pairs += total;
-
-        (session.Visible, session.VisibleScratch) = (scan, old);
-    }
-
-    private static void FillBands(List<ushort> dest, PortScratch scratch)
-    {
-        var total = scratch.BandNearCount + scratch.BandStampCount
-            + scratch.BandMiddleCount + scratch.BandEdgeCount;
-        if (dest.Capacity < total)
-        {
-            var cap = dest.Capacity == 0 ? 16 : dest.Capacity;
-            while (cap < total)
-                cap *= 2;
-            dest.Capacity = cap;
-        }
-
-        CollectionsMarshal.SetCount(dest, total);
-        var span = CollectionsMarshal.AsSpan(dest);
-        var at = 0;
-        CopyBand(scratch.BandNear.AsSpan(0, scratch.BandNearCount), span, ref at);
-        CopyBand(scratch.BandStamp.AsSpan(0, scratch.BandStampCount), span, ref at);
-        CopyBand(scratch.BandMiddle.AsSpan(0, scratch.BandMiddleCount), span, ref at);
-        CopyBand(scratch.BandEdge.AsSpan(0, scratch.BandEdgeCount), span, ref at);
-    }
-
-    private static void CopyBand(ReadOnlySpan<ushort> src, Span<ushort> dest, ref int at)
-    {
-        src.CopyTo(dest[at..]);
-        at += src.Length;
-    }
-
-    private void KeepEdge(
-        World world,
-        SessionRow session,
-        PortScratch scratch,
-        int gen,
-        ReadOnlySpan<ushort> edge,
-        List<ushort> scan,
-        float sx,
-        float sy,
-        bool steady)
-    {
-        if (edge.Length == 0)
-            return;
-
-        var start = scan.Count;
-        var room = start + edge.Length;
-        if (scan.Capacity < room)
-            scan.EnsureCapacity(room);
-        CollectionsMarshal.SetCount(scan, room);
-        var dest = CollectionsMarshal.AsSpan(scan).Slice(start);
-        var slots = world.SlotOf;
-        var xs = world.Soa.X;
-        var ys = world.Soa.Y;
-        var stamp = scratch.Stamp;
-        var seen = gen + 1;
-        var owed = session.FarOwed;
-        var n = 0;
-        for (var i = 0; i < edge.Length; i++)
-        {
-            var id = edge[i];
-            if (!steady && (uint)id < (uint)stamp.Length && stamp[id] == seen)
-                continue;
-            if ((uint)id >= (uint)slots.Length)
-            {
-                session.PendingLeaveIds.Add(id);
-                continue;
-            }
-
-            var slot = slots[id];
-            if ((uint)slot >= (uint)xs.Length)
-            {
-                session.PendingLeaveIds.Add(id);
-                continue;
-            }
-
-            var dx = xs[slot] - sx;
-            var dy = ys[slot] - sy;
-            if (dx * dx + dy * dy > KeepR2)
-            {
-                session.PendingLeaveIds.Add(id);
-                continue;
-            }
-
-            dest[n++] = id;
-            if (owed)
-                AppendState(session, id);
+                AppendStateForId(world, session, id);
         }
 
         CollectionsMarshal.SetCount(scan, start + n);
@@ -866,7 +514,7 @@ internal sealed class InterestView
 
             scan.Add(id);
             if (session.FarOwed && (!onlyUnseen || scratch.Stamp[id] == gen))
-                AppendState(session, id);
+                AppendStateForId(world, session, id);
         }
     }
 

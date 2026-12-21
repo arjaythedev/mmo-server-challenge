@@ -52,10 +52,8 @@ internal sealed class SessionRow
     public int OutboundHead;
     public List<ushort> PendingInfoIds { get; } = new(8);
     public List<ushort> PendingLeaveIds { get; } = new(8);
-    /// <summary>Legacy path: player ids for this tick's STATE, in emitted order.</summary>
-    public ushort[] StateIds = Array.Empty<ushort>();
     /// <summary>
-    /// Grid-ordered path: grid positions of this tick's STATE records, in emitted order.
+    /// Grid positions of this tick's STATE records, in emitted order.
     /// Pack copies the 13-byte record at <c>gridPos * StateRecordBytes</c> directly.
     /// </summary>
     public ushort[] StateGrid = Array.Empty<ushort>();

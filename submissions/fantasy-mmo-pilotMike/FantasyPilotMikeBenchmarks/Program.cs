@@ -22,32 +22,6 @@ if (args is ["--phase-probe", ..])
     return;
 }
 
-if (args is ["--grid-ab", ..])
-{
-    var counts = new[] { 500, 2_000, 5_000 };
-    if (args.Length > 1)
-    {
-        counts = args.Skip(1).Select(int.Parse).ToArray();
-    }
-
-    GridStateAbProbe.Check(2_000, 8);
-    GridStateAbProbe.Run(counts);
-    return;
-}
-
-if (args is ["--grid-ab-pack", ..])
-{
-    GridStateAbProbe.BenchPack(2_000);
-    GridStateAbProbe.BenchPack(5_000);
-    return;
-}
-
-if (args is ["--grid-ab-check", ..])
-{
-    GridStateAbProbe.Check(2_000, 8);
-    return;
-}
-
 if (args is ["--counters-probe", ..])
 {
     var seconds = 30;

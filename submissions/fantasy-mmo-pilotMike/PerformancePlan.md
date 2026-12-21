@@ -705,24 +705,37 @@ diagnostic only; the telemetry-off **18 000** lock did not move.
   ids (for the 150/155 hysteresis, INFO and LEAVE) and add `StateGrid` (grid positions in the
   same near / stamp-band / middle / edge order). `SnapshotPacker` writes each STATE frame
   straight from grid storage into the retained datagram slot (`Wire.WriteDataHeader` +
-  `Wire.WriteStateFrame`); the default path no longer builds or gathers from the id-indexed
-  `_stateRecords` table and no longer stages STATE through `scratch.Unreliable`. `LegacyInterest`
-  is a test seam that keeps the old id-indexed path.
+  `Wire.WriteStateFrame`); pack no longer builds or gathers from an id-indexed
+  `_stateRecords` table and no longer stages STATE through `scratch.Unreliable`. After the
+  high-bot-count A/B below, the old id-indexed path was removed, so the grid path is the
+  only interest/STATE implementation.
 - Wire is unchanged: `STATE` records stay `u32 id, f32 x, f32 y, u8 flags`; near-then-far
   order; 150 enter / 155 keep hysteresis; same-tick `LEAVE`; near-prefix 255-cap; `FarOwed`
   repay; F-SnapshotOmit / F-FarSkip / F-Leave / F-Info / F-Window semantics. `Plan.md` §7.2
   was updated to describe grid-ordered records.
-- Differential fixture `GridInterestDifferentialTests.RandomizedCrowd_GridStateMatchesLegacyInterestEveryTick`:
-  36+ randomized sessions clustered around five centers, random MOVE directions, joins, BYEs,
-  `TrySetPosition` teleports, and publish/handoff cycles for 90 ticks. Each tick compares the
-  new and legacy paths on the same seed: `Visible` list, `HeldStampCount`/`HeldCoreCount`,
-  `StateCount`/`StateNearCount`, `FarOwed`, STATE id order and 13-byte payload bytes, and
-  wire INFO/LEAVE id order. Existing fixtures stay green; `dotnet test` is 178/178.
-- A/B probe (`FantasyPilotMikeBenchmarks --grid-ab`, `--grid-ab-pack`): both paths emit the
-  same wire; on the settled disc grid interest was flat vs legacy at 10k/15k (within noise)
-  and the direct grid-record STATE frame write beats the id-indexed gather in the microbench
-  (0.0001 vs ~0.0004–0.0007 ms per 107-record frame), but the absolute saving is tiny. The
-  structural win is removing the id-table gather/scatter pass under the 2x pair phase.
+- While both paths existed, `GridInterestDifferentialTests.RandomizedCrowd_GridStateMatchesLegacyInterestEveryTick`
+  compared them for 90 ticks on a 36+ randomized moving crowd (joins, BYEs, teleports,
+  publish/handoff cycles): same `Visible`, band counts, `StateCount`/`StateNearCount`,
+  `FarOwed`, STATE id order and 13-byte payload bytes, and wire INFO/LEAVE id order.
+  After consolidation the test was replaced by
+  `GridInterestStateTests.RandomizedCrowd_StateGridMatchesVisibleOrderAndWireRecords`,
+  which checks the same randomized crowd against the grid path's own invariants: STATE ids
+  are the grid positions' ids in order, wire record bytes match current x/y/flags, the
+  near prefix is the ≤50 ids, stripe STATE equals `Visible` order, and INFO/LEAVE match the
+  visible set. Existing fixtures stay green; `dotnet test` is 178/178.
+- **High-bot-count A/B (2026-12-20 evening, `FantasyPilotMikeBenchmarks --grid-ab 8000
+  12000 16000`, 5 alternating-order rounds × 20 steps, settled disc, `taskset -c 0-7`):**
+  both paths emitted the same wire. Two runs:
+  - 8 000 bots (pairs 3.19e6, state 1.21e6): step 7.19→6.92 ms (96.3%) and 6.18→5.37
+    (86.8%); pack 1.57→1.41 / 1.32→1.04 ms.
+  - 12 000 bots (pairs 7.03e6, state 2.62e6): step 11.58→10.50 (90.7%) and 9.93→9.10
+    (91.7%); pack 2.88→2.44 / 2.43→2.05 ms.
+  - 16 000 bots (pairs 1.26e7, state 4.80e6): step 15.89→14.78 (93.0%) and 15.94→15.06
+    (94.5%); interest 9.05→8.88 / 9.23→8.93 ms; pack 3.94→3.35 / 3.98→3.40 ms (~85%);
+    near CPU 22.5→19.2 / 22.1→19.9 ms; far CPU roughly equal.
+  Grid is faster at high counts (pack ~15% faster, near CPU ~10–15% lower, overall step
+  ~5–9% lower at 12k–16k), so the legacy id-indexed path and its `LegacyInterest` seam
+  were removed and the one-off A/B probe was deleted with it.
 - First rows were discarded: `cliff-gridstate` (15:04, warmup 244 ms) and `cliff-gridstate2`
   (18:30, warmup 144 ms) ran while the laptop was still power-throttled; `cliff-gridstate2`
   showed an 18k failure that did not reproduce. The clean run is `cliff-gridstate3`
@@ -799,16 +812,17 @@ Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only, gitignored)
 Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
 Do not write a new regex for those lines.
 
-State: branch perf/runs at the commit after 44e01f6. Four levers are in the tree and
-tested (dotnet test 178/178 green):
+State: branch perf/runs at the commit after 4ac6bce (grid STATE consolidated; legacy
+removed). Four levers are in the tree and tested (dotnet test 178/178 green):
 1. Steady-state near-tick fast path (World._lastJoinTick/_lastJumpTick, InterestView.
    BuildNearInterest(..., steadyWorld), DistanceScanner.ScanNear(..., steady),
    KeepEdge(..., steady)).
 2. InterestChunk 64 -> 16 (SnapshotPacker.InterestChunk).
 3. Grid-ordered STATE records / no per-id gather (SpatialIndex.Records + GridPos,
-   HotSoA.GridNarrow, SessionRow.StateGrid, InterestView grid path, Wire.WriteStateFrame
-   and WriteDataHeader, SnapshotPacker direct record copy, LegacyInterest test seam,
-   GridInterestDifferentialTests). Wire unchanged.
+   HotSoA.GridNarrow, SessionRow.StateGrid, InterestView, Wire.WriteStateFrame
+   and WriteDataHeader, SnapshotPacker direct record copy, GridInterestStateTests).
+   Wire unchanged; this is now the only interest/STATE path (legacy removed after a
+   high-bot A/B showed grid faster at 12k-16k).
 4. Linux recvmmsg(64) ingress batching (IngressActor.ReceiveLoopBatch, PortIo.RecvMmsg,
    RecvVectors; PortIo P/Invokes are [LibraryImport]; test
    PortIo_RecvMmsg_ReceivesBatchWithLengthsAndIds).

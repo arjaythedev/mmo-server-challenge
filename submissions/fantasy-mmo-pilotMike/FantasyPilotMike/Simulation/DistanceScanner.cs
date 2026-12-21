@@ -38,8 +38,7 @@ internal abstract class DistanceScanner
         PortScratch scratch,
         int gen,
         bool copyIds,
-        bool steady,
-        bool legacy);
+        bool steady);
 
     internal abstract void CollectKeep(
         World world,
@@ -48,8 +47,7 @@ internal abstract class DistanceScanner
         float sy,
         PortScratch scratch,
         int gen,
-        SessionRow session,
-        bool legacy);
+        SessionRow session);
 
     /// <summary>Indices whose squared distance is not past <paramref name="limitR2"/>, in order.</summary>
     internal abstract void Collect(
@@ -164,34 +162,15 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         PortScratch scratch,
         int gen,
         bool copyIds,
-        bool steady,
-        bool legacy)
+        bool steady)
     {
         var sx = world.Soa.X[selfSlot];
         var sy = world.Soa.Y[selfSlot];
         var window = SpatialGrid.NearWindow(sx, sy);
         Span<float> dist = stackalloc float[MaxWidth];
-        if (legacy)
-        {
-            var hit = new NearHitLegacy
-            {
-                View = view,
-                World = world,
-                Session = session,
-                Scratch = scratch,
-                Gen = gen,
-                CopyIds = copyIds,
-                Steady = steady,
-                SelfSlot = selfSlot,
-                Scan = session.VisibleScratch,
-            };
-            ScanWindow(world, window, sx, sy, InterestView.NearR2, dist, ref hit);
-            return;
-        }
-
         if (steady)
         {
-            var hit = new NearHitGridSteady
+            var hit = new NearHitSteady
             {
                 View = view,
                 World = world,
@@ -202,7 +181,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
             return;
         }
 
-        var gridHit = new NearHitGrid
+        var gridHit = new NearHit
         {
             View = view,
             World = world,
@@ -245,26 +224,11 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         float sy,
         PortScratch scratch,
         int gen,
-        SessionRow session,
-        bool legacy)
+        SessionRow session)
     {
         scratch.ResetBands();
         Span<float> dist = stackalloc float[MaxWidth];
-        if (legacy)
-        {
-            var hit = new KeepHitLegacy
-            {
-                World = world,
-                SelfSlot = selfSlot,
-                Scratch = scratch,
-                Gen = gen,
-                Session = session,
-            };
-            CollectKeepWindow(world, sx, sy, dist, ref hit);
-            return;
-        }
-
-        var gridHit = new KeepHitGrid
+        var gridHit = new KeepHit
         {
             World = world,
             SelfSlot = selfSlot,
@@ -359,44 +323,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         void OnHit(int index, float d2);
     }
 
-    private struct NearHitLegacy : ILaneHit
-    {
-        public InterestView View;
-        public World World;
-        public SessionRow Session;
-        public PortScratch Scratch;
-        public int Gen;
-        public bool CopyIds;
-        public bool Steady;
-        public int SelfSlot;
-        public List<ushort> Scan;
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void OnHit(int index, float d2)
-        {
-            var slot = World.Soa.Items[index];
-            if (slot == SelfSlot)
-                return;
-            var id = World.Soa.GridId[index];
-            var narrow = (ushort)id;
-            if (!Steady)
-            {
-                if (Scratch.Stamp[id] != Gen)
-                    Session.PendingInfoIds.Add(narrow);
-
-                Scratch.Stamp[id] = Gen + 1;
-                if (CopyIds)
-                {
-                    Scan.Add(narrow);
-                    Scratch.Dist2.Add(d2);
-                }
-            }
-
-            View.AppendState(Session, narrow);
-        }
-    }
-
-    private struct NearHitGrid : ILaneHit
+    private struct NearHit : ILaneHit
     {
         public InterestView View;
         public World World;
@@ -428,7 +355,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         }
     }
 
-    private struct NearHitGridSteady : ILaneHit
+    private struct NearHitSteady : ILaneHit
     {
         public InterestView View;
         public World World;
@@ -444,46 +371,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         }
     }
 
-    private struct KeepHitLegacy : ILaneHit
-    {
-        public World World;
-        public int SelfSlot;
-        public PortScratch Scratch;
-        public int Gen;
-        public SessionRow Session;
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void OnHit(int index, float d2)
-        {
-            var slot = World.Soa.Items[index];
-            if (slot == SelfSlot)
-                return;
-            var id = World.Soa.GridId[index];
-            var seen = Scratch.Stamp[id];
-            // A second cell hit of the same id is already bucketed.
-            if (seen == Gen + 1)
-                return;
-            // Inside the keep radius already. The stamp decides only the 150–155 ring.
-            if (d2 > InterestView.EnterR2 && seen != Gen)
-                return;
-            var narrow = (ushort)id;
-            if (seen != Gen)
-                Session.PendingInfoIds.Add(narrow);
-            Scratch.Stamp[id] = Gen + 1;
-            // Near is a prefix of the stamp band, so this order is both the band list
-            // and the near-then-far STATE list.
-            if (d2 <= InterestView.NearR2)
-                PortScratch.Push(ref Scratch.BandNear, ref Scratch.BandNearCount, narrow);
-            else if (d2 <= InterestView.StampR2)
-                PortScratch.Push(ref Scratch.BandStamp, ref Scratch.BandStampCount, narrow);
-            else if (d2 <= InterestView.CoreR2)
-                PortScratch.Push(ref Scratch.BandMiddle, ref Scratch.BandMiddleCount, narrow);
-            else
-                PortScratch.Push(ref Scratch.BandEdge, ref Scratch.BandEdgeCount, narrow);
-        }
-    }
-
-    private struct KeepHitGrid : ILaneHit
+    private struct KeepHit : ILaneHit
     {
         public World World;
         public int SelfSlot;
