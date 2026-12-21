@@ -929,3 +929,103 @@ Do NOT in this session:
 - Do not commit tmp/perf logs. Update PerformancePlan.md with numbers and the next
   prompt; update Plan.md in the same change if a decision moves.
 ```
+
+## Next-chat prompt — push the 19k telemetry-off transit fail (2026-12-20 night)
+
+> **For the next session:** keep the stripe bitmap (`SeenBits`), grid-ordered STATE path, chunk 16, steady near tick, and `recvmmsg` ingress. Attack the remaining telemetry-off 19k failure in the 60 s hotspot transit. One lever at a time; no terrain, spawn, wire, or rules changes.
+
+```text
+Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it (2026-12-20
+night sections first). v1 history is docs/PerformancePlan-v1.md. Plan.md wins on
+architecture and the wire format.
+Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only, gitignored).
+Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
+Do not write a new regex for those lines.
+
+State: branch perf/runs at the commit after f5d8c2e (stripe bitmap code at 44b7d95;
+on-AC results recorded f5d8c2e). Five levers are in the tree and tested
+(dotnet test 178/178 green):
+1. Steady-state near-tick fast path (World._lastJoinTick/_lastJumpTick, InterestView.
+   BuildNearInterest(..., steadyWorld), DistanceScanner.ScanNear(..., steady),
+   KeepEdge(..., steady)).
+2. InterestChunk 64 -> 16 (SnapshotPacker.InterestChunk).
+3. Grid-ordered STATE records / no per-id gather (SpatialIndex.Records + GridPos,
+   HotSoA.GridNarrow, SessionRow.StateGrid, InterestView, Wire.WriteStateFrame
+   and WriteDataHeader, SnapshotPacker direct record copy, GridInterestStateTests).
+   Wire unchanged; this is the only interest/STATE path (legacy removed).
+4. Linux recvmmsg(64) ingress batching (IngressActor.ReceiveLoopBatch, PortIo.RecvMmsg,
+   RecvVectors; PortIo P/Invokes are [LibraryImport]; test
+   PortIo_RecvMmsg_ReceivesBatchWithLengthsAndIds).
+5. Stripe bitmap stamp (PortScratch.SeenBits ulong[], BuildInterest marks old visible
+   ids, CollectKeep tests/clears bits, leave pass clears leftovers, no generation array
+   or wrap on stripe; near banded walk still uses scratch.Stamp). Semantics and wire
+   unchanged.
+Scoring terrain.txt is TerrainMap.CreateOpenPads() (ADR-017): free 3 / hotspot 2,
+layer 0 on all 160,000 cells, nine 7x7 layer-1 pads (441 hotspot cells) at cols/rows
+80/200/320 (3,000u spacing), 3x3 mask-9 locked patch, 0 blocked, 525-unit spawn
+reject over open floor (140,875 legal cells).
+
+Results (published R2R binary from ./build.sh, on AC, 8-core pin server taskset -c 0-7,
+bot taskset -c 8-15 --threads 8, seed 42):
+- Telemetry-on cliff cliff-seenbits2 (START=18000 MAX=21000, warmup ~202 ms):
+  18k PASS 16/29/36 (input 89), 19k PASS 15/27/36 (input 91), 20k PASS 9/20/28
+  (input 95), 21k PASS 9/20/27 (input 97, vis 100%, chasers 43%). Score 21 000,
+  tie-break 44 069, odds PASS. Transit rows: pairs 1.9e7 -> 2.2e7, step p50 24,
+  p95/p99 67/75, late up to 0.6 s, interest p99 42, pack 12, far p99 144, mailbox 30,
+  send 44. No tick collapse at 21k (previous cliff-ingressbatch2 21k was 101/152).
+- Telemetry-off ramp ramp-off-seenbits (14k -> 21k): 14k-18k PASS (18k 8/21/30,
+  input p95 93, vis 100%), 19k FAIL tick p50/p95/p99 10/138/181 ms (input p95 103),
+  half 18.5k FAIL 10/415/487 ms (input p95 114). Score 18 000, tie-break 51 328,
+  odds PASS. The 19k miss is much softer than before (was 13/750/832 on
+  ramp-off-ingressbatch) and the tick recovers between transit pulses.
+- Disc bench (settled disc, 40 steps, taskset -c 0-7): 20k step p50 19.47 ms, far CPU
+  63.0 ms, interest 11.75 ms; 16k step 14.05 ms, far CPU 42.1 ms. Instrumented probe:
+  9x9 CollectKeep is ~80% of stripe CPU (far 44 ms at 16k, 67 ms at 20k; mark/leave/fill
+  3-5 ms each).
+Discarded/invalid logs: cliff-gridstate (warmup 244 ms), cliff-gridstate2 (144 ms),
+cliff-ingressbatch (crashed), cliff-seenbits (battery, AC online=0).
+
+Helper scripts tmp/perf/run-cliff-openpads.sh (env NAME START MAX, telemetry on) and
+tmp/perf/run-ramp-off.sh (telemetry off) are gitignored; recreate from the
+PerformancePlan "How to run" shape if missing. One ramp at a time; check
+`ss -lunp | grep :70` is free and `ps` shows no FantasyPilotMike / tide-bot /
+dotnet test / burns on CPUs 0-7 before starting. Check /sys/class/power_supply/AC/online
+is 1 (battery runs are invalid) and note the warmup line. A stray load invalidates a run.
+
+The wall now: the telemetry-off 19k step (and 18.5k half) during the 60 s hotspot
+period jump while chasers cross the 3,000u gap between pads. Visible pairs go
+~1.2e7 -> ~2.2e7 for ~30 s; step p50 stays ~10 ms but p95/p99 climb to 138/181 ms,
+input p95 103, far p99 ~144-167, interest p99 ~42, pack 12, mailbox 30, send 44.
+Steady 18k-19k is comfortable (18k 8/21/30 ms p50, late tight, vis 100%).
+
+Goal A (one lever, transit evidence):
+- AOI stripe per-hit cost (primary): the 9x9 CollectKeep walk is the hotspot-far phase's
+  dominant cost (~80% of stripe CPU; far p99 ~144-167 in transit; 2x pairs in transit).
+  Candidate: reduce per-hit work in KeepHit/CollectKeep (band push branch chain and
+  bookkeeping, cell-level pruning/loop shape, bitmap test/clear hoisting, avoid per-hit
+  list checks), keeping 150/155 hysteresis, same-tick LEAVE, near-prefix 255-cap,
+  F-SnapshotOmit/F-FarSkip/F-Leave/F-Info/F-Window semantics, visible order and wire
+  unchanged. Differential fixture first if any output order could change; use
+  FantasyPilotMikeBenchmarks for a quick A/B probe before any ramp; then one 8-core
+  telemetry-on cliff (START=18000 MAX=21000) and one telemetry-off ramp from 14k.
+- Transport during transit (secondary, only after AOI is measured or if transit
+  telemetry again shows mailbox/send near the tick stall): setup.sh socket sysctl set
+  that does NOT replace ENA/root mq with single-queue fq (rmem/wmem, udp_mem, backlog),
+  or UDP_SEGMENT/GSO only if a fixture shows loopback cost drops without changing the
+  DATA/TICK_END wire or 255-seg rules.
+- Do NOT retry closed v1 levers or tune a lever that makes 18k fail. Revert nothing that
+  makes 18k fail.
+
+Goal B (only after A is measured):
+- Spawn/hotspot/terrain stay frozen. Do not open Track D or a native rewrite. Use the
+  Benchmark dotnet project (FantasyPilotMikeBenchmarks) for a quick A/B of any new
+  per-hop method before a ramp.
+
+Do NOT in this session:
+- Do not edit terrain.txt, TerrainMap.cs, DrawUniformSpawn, HotspotPath, the wire,
+  boss anchors, presents, web/, or game rules.
+- Do not run two ramps at once. Leave no burn loops or background dotnet/test
+  processes running on CPUs 0-7.
+- Do not commit tmp/perf logs. Update PerformancePlan.md with numbers and the next
+  prompt; update Plan.md in the same change if a decision moves.
+```
