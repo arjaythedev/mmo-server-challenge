@@ -35,6 +35,7 @@ internal sealed class SessionRow
     public List<byte> ParkedLayers { get; } = new(2);
     public List<uint> ParkedUses { get; } = new(2);
     public List<short> ParkedCasts { get; } = new(2);
+    public bool ParkedTeleport;
     public List<byte> PendingReply { get; } = new(32);
     public List<ushort> Visible = new(16);
     /// <summary>Previous visible-id buffer. Swapped with <see cref="Visible"/> after each scan.</summary>

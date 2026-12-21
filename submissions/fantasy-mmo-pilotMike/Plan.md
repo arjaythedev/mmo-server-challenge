@@ -190,9 +190,11 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 | `0xA1` | `CAST` | Client → server, reliable | Aimed player bolt. Payload `i16 aim`. Accepted on the reliable lane |
 | `0xA2` | `PERSONAL` | Server → client, reliable, attacker only, same class as `RESULT` | Cast outcome. Payload `u8 outcome`, `u8 hpBandAfter` |
 | `0xA3` | `STORY` | Server → client, reliable | Boss story state (ADR-018). 8 bytes on the wire: payload `u8 periodIndex`, `u8 phase`, `u8 castId`, `u8 pieces` (0–4 distinct), `u8 defeated` (0/1). Sent on join with WELCOME/HOTSPOT and to every welcomed session on each story change |
-| `0xA4–0xAF` | reserved | — | Must not be sent |
+| `0xA4` | `TELEPORT` | Client → server, reliable | Demo only. Empty payload. Moves the sender to the town square `(4600, 5400)` and clears direction. Bots ignore it |
+| `0xA5–0xAF` | reserved | — | Must not be sent |
 
 **Amended 2026-12-20 (ADR-018):** `0xA3` is defined as `STORY`; boss identity and phase advance on defeat, not on the hotspot clock. The `0xA0` layout is unchanged.
+**Amended 2026-12-21:** `0xA4` is demo `TELEPORT`. The client `T` key sends it. Position stays server-owned; `TICK_END` reports the town square.
 
 **`BOSS` layout.** 11 bytes on the wire (`u16` length, opcode, 8-byte payload), under the 25-byte target. Payload, little-endian: `u8 periodIndex` (current boss row, 0–4; defeat-driven per ADR-018, no longer `Hotspot.Period % 5`), `u8 phase` (0, or 1 for Santa's Krampus phase; Krampus spawns when Santa is defeated), `u8 castId`, `i16 aim` (0 is +x, positive is counterclockwise, a full circle is 65536; telegraph aim while the cast phase is not idle), `u16 ticksLeft` (countdown in the current cast phase), `u8 hpBand` (`floor(hp * 255 / MaxHp)`, MaxHp is 10_000). The snapshot tick is the datagram tick. The frame does not repeat x/y; the boss position is the period anchor from ADR-015 (the hotspot before that ADR landed), which the client derives from the period index and shared constants.
 **`CAST` / `PERSONAL`.** `CAST` is direction only (2-byte payload). Cooldown is 10 ticks. Range is 150 against the boss anchor (ADR-015; hotspot before). Hit test is `CastGeometry.Hits` with the player-bolt wedge (origin = player, target = boss). Outcomes: 0 hit, 1 miss, 2 out of range, 3 cooldown. A hit subtracts 100 from the scalar HP; the USE balance is unchanged. `PERSONAL` is 5 bytes on the wire and goes only to the attacker.
@@ -280,7 +282,7 @@ Layer 0 is the only spawn layer and no layer-0 cell square is within 525 units o
 | Q8 | Web rendering | **Closed at M4.** Canvas, `requestAnimationFrame`, interpolate, camera on the player. Phase 2 does not replace this with WebGL | — |
 | Q9 | Cluster.Sharding as a learning exercise? | No | after the entry is submitted |
 | Q10 | Persistence | None. The USE balance lives in the row for the run | never in v1 |
-| Q11 | `STATE` / `TICK_END` flag bits, and `0xA0–0xAF` opcodes | **Closed.** ADR-013 / ADR-018. Bit 0 is `Engaged` on `TICK_END` inside 150 of the boss anchor (ADR-015; hotspot before). `0xA0` is the boss frame. `0xA1` / `0xA2` are the aimed cast and personal result loop. `0xA3` is reliable `STORY` (identity, pieces, defeated). `0xA4–0xAF` remain reserved | — |
+| Q11 | `STATE` / `TICK_END` flag bits, and `0xA0–0xAF` opcodes | **Closed.** ADR-013 / ADR-018. Bit 0 is `Engaged` on `TICK_END` inside 150 of the boss anchor (ADR-015; hotspot before). `0xA0` is the boss frame. `0xA1` / `0xA2` are the aimed cast and personal result loop. `0xA3` is reliable `STORY` (identity, pieces, defeated). `0xA4` is demo `TELEPORT` to the town square. `0xA5–0xAF` remain reserved | — |
 
 ---
 

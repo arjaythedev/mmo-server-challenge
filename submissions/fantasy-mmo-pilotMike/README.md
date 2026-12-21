@@ -38,7 +38,7 @@ TIDE_SERVER=127.0.0.1:7000 tide-bridge --listen 127.0.0.1:8090 \
   --data submissions/fantasy-mmo-pilotMike/data
 ```
 
-Open `http://127.0.0.1:8090`. WASD moves; E or Space opens a present at the glowing hotspot ring (core `USE`); F casts at the current boss for one present. Five bosses rotate on fixed period anchors with a defeat-driven Santa/Krampus finale. The client talks WebSocket at `/ws` on that same host.
+Open `http://127.0.0.1:8090`. WASD moves; E or Space opens a present at the glowing hotspot ring (core `USE`); F casts at the current boss for one present. P is a demo grant of 100 tab-local presents. T teleports to the town square. The valley chart in the lower left shows you, the market, the present ring, and the current boss. Five bosses rotate on fixed period anchors with a defeat-driven Santa/Krampus finale. The client talks WebSocket at `/ws` on that same host.
 
 ## Scoring scripts (Ubuntu 24.04)
 

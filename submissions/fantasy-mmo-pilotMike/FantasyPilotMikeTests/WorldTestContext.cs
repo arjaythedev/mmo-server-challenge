@@ -119,6 +119,16 @@ internal sealed class WorldTestContext
             CommitReliable(sessionId, reliableSeq, portIndex);
     }
 
+    public void Teleport(uint sessionId, uint reliableSeq, int portIndex = 0, bool commit = true)
+    {
+        Assert.That(
+            ReliableLanes[portIndex].Writer.TryWrite(
+                new ReliableInput(sessionId, ReliableKind.Teleport, reliableSeq, 0, 0, null, null)),
+            Is.True);
+        if (commit)
+            CommitReliable(sessionId, reliableSeq, portIndex);
+    }
+
     public void Cast(uint sessionId, uint reliableSeq, short aim, int portIndex = 0, bool commit = true)
     {
         Assert.That(
