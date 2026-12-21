@@ -12,8 +12,11 @@ export DOTNET_NOLOGO=1
 export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 
 cd "$HERE"
+rm -rf "$HERE/publish"
 dotnet publish FantasyPilotMike/FantasyPilotMike.csproj \
   -c Release \
   -r linux-x64 \
   --self-contained true \
+  -p:PublishReadyToRun=true \
+  -p:ServerGarbageCollection=true \
   -o "$HERE/publish"

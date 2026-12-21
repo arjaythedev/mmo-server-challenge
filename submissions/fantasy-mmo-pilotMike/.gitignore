@@ -5,6 +5,7 @@ publish/
 
 # IDE
 .idea/
+.vscode/
 .vs/
 *.user
 *.suo
@@ -23,3 +24,7 @@ bench/
 
 # Local performance runs. Conclusions live in PerformancePlan.md.
 tmp/
+
+# Python bytecode
+__pycache__/
+*.pyc
