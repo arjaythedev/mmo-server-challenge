@@ -686,7 +686,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
             if (Scratch.Stamp[narrow] != Gen)
                 Session.PendingInfoIds.Add(narrow);
 
-            Scratch.Stamp[narrow] = Gen + 1;
+            Scratch.Stamp[narrow] = (byte)(Gen + 1);
             if (CopyIds)
             {
                 Scan.Add(narrow);

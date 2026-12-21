@@ -31,6 +31,15 @@ if (args is ["--stripe-probe", ..])
     return;
 }
 
+if (args is ["--near-probe", ..])
+{
+    var counts = args.Length > 1
+        ? args.Skip(1).Select(int.Parse).ToArray()
+        : [12_000, 16_000, 20_000];
+    NearWalkProbe.Run(counts);
+    return;
+}
+
 if (args is ["--counters-probe", ..])
 {
     var seconds = 30;

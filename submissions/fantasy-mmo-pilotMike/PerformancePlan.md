@@ -1525,3 +1525,146 @@ Do NOT in this session:
   running on CPUs 0-7. Do not commit tmp/perf logs. Update PerformancePlan.md with numbers
   and the next prompt; update Plan.md in the same change if a decision moves.
 ```
+
+## 2026-12-21 late night — near-tick edge pass with id-indexed position (Pos)
+
+One lever on the near (non-stripe) tick, following the Timeline profile (`BuildNearBanded`
+self time, near held p50 19–21 ms CPU/tick steady, p99 ~100 in the 20k pulse):
+
+- **`World.PosById` (`Pos[]`, `{ float X; float Y; }`, 8 bytes/id)** is written once per tick
+  in `SpatialIndex.RebuildGrid` from the same SoA position the grid records copy. The near
+  held/edge passes (`InterestView.BuildNearSteady`, `KeepEdge`, and the `DropGeneration != 0`
+  branch of `BuildNearBanded`) test held ids against `PosById[id]` directly instead of
+  `SlotOf[id]` → `Soa.X/Y[slot]`, removing the id → slot indirection and one array load.
+  The closing-tick fallback checks `world.IsDropped(id)` for the same DropStamp ids
+  `LeavesView` drops (visible rows are already checked at stripe time), then the same 155
+  distance test, so LEAVE order and output are unchanged. 150/155 hysteresis, same-tick
+  LEAVE, near-prefix 255-cap, `FarOwed`, INFO/LEAVE order, and the wire are unchanged.
+- `PortScratch.Stamp` is now `byte[]` with a 126-generation tag cycle (cleared only at wrap)
+  instead of `int[]` with an `int.MaxValue` generation. Measured alone in the near probe,
+  the byte tag did not move the numbers (20k steady held 9.61 → 9.62, banded 15.72 →
+  15.79 ms); the gain is from `PosById`. Both are in the tree.
+- New benchmark probe `FantasyPilotMikeBenchmarks --near-probe [counts]` (`NearWalkProbe`)
+  times settled steady near ticks and forced banded near ticks (teleport forces one full
+  walk, then three banded ticks). `dotnet test` **181/181** green (no test changes
+  needed; `StripeDifferentialTests` stays green and `--stripe-probe` is unchanged).
+
+**Near probe (`taskset -c 0-7`, settled disc, 5 rounds, median):**
+
+| Bots | Path | step ms | near CPU ms | near cell ms | near held ms |
+|---:|---|---:|---:|---:|---:|
+| 12 000 | steady before → after | 8.06 → 8.72 | 10.53 → 9.99 | 5.74 → 6.03 | 3.59 → 2.72 |
+| 12 000 | banded before → after | 10.66 → 11.33 | 32.26 → 33.01 | 12.20 → 12.46 | 18.82 → 19.56 |
+| 16 000 | steady before → after | 11.29 → 11.64 | 17.41 → 15.85 | 9.51 → 9.51 | 6.26 → 4.71 |
+| 16 000 | banded before → after | 12.20 → 12.04 | 23.52 → 21.01 | 11.30 → 11.05 | 10.44 → 8.08 |
+| 20 000 | steady before → after | 16.18 → 16.01 | 25.64 → 22.89 | 13.79 → 13.64 | 9.61 → 6.88 |
+| 20 000 | banded before → after | 16.80 → 16.91 | 34.16 → 30.16 | 16.06 → 15.84 | 15.72 → 11.88 |
+
+The 12k banded row is noisy (5 rounds; 12k banded flipped between 18.8 and 19.6 across
+runs). `--stripe-probe 16000 20000` is unchanged (classified far 26.34 / 39.25 ms, near CPU
+16.36 / 23.60 ms). The `Pos` struct has the same layout as an interleaved float pair.
+
+**Telemetry-on cliff `cliff-nearpos` (`START=18000 MAX=21000`, on AC, warmup 178 ms):**
+
+| Players | Result | Tick jitter p50/p95/p99 | Input p95 |
+|---:|---|---:|---:|
+| 18 000 | PASS | 16/29/36 | 73 |
+| 19 000 | PASS | 15/27/35 | 82 |
+| 20 000 | PASS | 8/17/24 | 85 |
+| 21 000 | PASS | 8/17/24 | 89 |
+
+Score **21 000**, tie-break **43 827 B/player/s**, odds PASS, vis 100%. 21k transit rows
+(`ticklog.py climb`): pairs 1.98e7–2.22e7, step 21–23/62–68, late 129–575 ms, **near held
+13–15 (p99 57–79)** vs 20–21 (p99 103) on `cliff-stripewalk`, far 37–41/118–145 (was
+41/139), interest 32–41 (was 43), pack 12–14, mailbox 28–31, send 38–44. The transit
+near-held cost is down; shutdown close storm rows again excluded by `--slot-max 0`.
+
+**Telemetry-off 18k-start ramp `ramp18-nearpos2` (clean repeat; 8-core pin, seed 42, on AC,
+warmup 93 ms):** 18k PASS 16/30/36 (input 73), 19k PASS 14/28/37 (82), 20k PASS 8/18/25
+(86), 21k PASS 9/19/26 (92), vis 100%, odds PASS. Score **21 000**, tie-break
+**44 430 B/player/s**. Matches the `7a00cb7`/`f5d8c2e` 18k-start ramps (no regression).
+The first run `ramp18-nearpos` (warmup 71 ms) passed 21k too but showed a host-noise
+jitter spike (20k 8/22/37, 21k 9/30/40, tie-break 44 078); the repeat cleared it.
+
+**Keep the lever.** The near held pass drops ~1.8–3.8 ms CPU/tick at 16–20k in the probe
+and near held p50 in the 21k pulse falls from 20–21 to 13–15 ms. Transit wall unchanged in
+tier (telemetry-off 18k-start ramps still pass to 21k; the 14k-start/300 s hold walls are
+the next gate).
+
+## Next-chat prompt — near-held lever kept; hold/transit verification (2026-12-21 late night)
+
+> **For the next session:** keep the id-indexed `Pos` near-edge pass, `byte[]` stamp tag, `MSG_WAITFORONE` recvmmsg, classified/staged stripe walk, bitmap stamp, grid STATE, chunk 16, steady near tick, and `recvmmsg` ingress. Near-held transit cost is down; the remaining gates are the 14k-start telemetry-off transit (19k) and the 5-minute official-shape hold (17.5k/16.5k). One lever at a time; no terrain/spawn/wire/rules changes.
+
+```text
+Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it (2026-12-21
+late-night and early-morning sections first). v1 history is docs/PerformancePlan-v1.md.
+Plan.md wins on architecture and the wire format.
+Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only, gitignored).
+Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
+Do not write a new regex for those lines.
+
+State: branch perf/runs with uncommitted near-tick changes on top of 190fa6a (publish/
+FantasyPilotMike built from them at 00:00; dotnet test 181/181):
+1. Steady-state near-tick fast path.
+2. InterestChunk 64 -> 16.
+3. Grid-ordered STATE records (only interest/STATE path).
+4. Linux recvmmsg(64) ingress batching with MSG_WAITFORONE.
+5. Stripe bitmap stamp (PortScratch.SeenBits).
+6. Stripe keep-walk classification/band staging.
+7. Near-tick id-indexed position: World.PosById (Pos[] { float X, Y } written in
+   SpatialIndex.RebuildGrid) used by BuildNearSteady edge pass, KeepEdge, and the
+   DropGeneration != 0 fallback; PortScratch.Stamp byte[] with 126-generation tag cycle.
+   NearWalkProbe (--near-probe) added; wire/visible order/semantics unchanged.
+Conformance `tide-bot --mode check` was CONFORMANT at 7a00cb7, not rerun after 7.
+Scoring terrain.txt is open-pads (ADR-017).
+
+Evidence:
+- Near probe (settled disc): 20k steady near held 9.61 -> 6.88 ms CPU/tick, banded
+  15.72 -> 11.88; 16k steady 6.26 -> 4.71, banded 10.44 -> 8.08. byte[] tag alone did
+  not move numbers; PosById is the gain.
+- Telemetry-on cliff cliff-nearpos (START=18000 MAX=21000, on AC, warmup 178 ms):
+  18k PASS 16/29/36 (input 73), 19k 15/27/35 (82), 20k 8/17/24 (85), 21k 8/17/24 (89),
+  score 21 000, tie-break 43 827, vis 100%, odds PASS. 21k transit rows: near held
+  13-15 (p99 57-79) vs 20-21 (p99 103) on cliff-stripewalk; far 37-41/118-145; interest
+  32-41; pack 12-14; mailbox 28-31; send 38-44.
+- Telemetry-off 18k-start ramp ramp18-nearpos2 (clean, warmup 93 ms): 18k 16/30/36 (73),
+  19k 14/28/37 (82), 20k 8/18/25 (86), 21k 9/19/26 (92), score 21 000, tie-break 44 430,
+  vis 100%, odds PASS. First ramp18-nearpos (warmup 71 ms) also passed 21k but had a
+  host-noise jitter spike (20k 8/22/37, 21k 9/30/40); the repeat cleared it.
+- Prior walls: 14k-start telemetry-off ramp ramp-off-stripewalk (19k FAIL 10/131/208,
+  half 18.5k FAIL 10/266/342; score 18 000, tier unchanged); official-shape local sim
+  (tmp/perf/run-official-sim.sh, RAMP_START=17000) holds 18 500 FAIL 9/275/596,
+  17 500 FAIL 10/33/154 (tick p99 only), 16 500 PASS 10/24/33; ramp 18 500.
+Helper scripts tmp/perf/run-cliff-openpads.sh (env NAME START MAX, telemetry on),
+tmp/perf/run-ramp-off.sh (telemetry off), tmp/perf/run-ramp-off-18k.sh (18k start) and
+tmp/perf/run-official-sim.sh are gitignored; recreate from the PerformancePlan "How to
+run" shape if missing. One ramp at a time; check `ss -lunp | grep :70` is free and `ps`
+shows no FantasyPilotMike / tide-bot / dotnet test / burns on CPUs 0-7 before starting.
+AC online must be 1; note the warmup (~71-93 ms clean; 178+ ms on a noisy run).
+
+Goal A (one lever):
+- Verify the near-held change on the scoring telemetry-off shape: one 14k-start ramp
+  (`tmp/perf/run-ramp-off.sh` NAME=... START=14000 MAX=21000) to see whether it moves
+  the 19k/18.5k transit fail, or a short official-sim hold check (RAMP_START=17000).
+  Do not retune a lever that makes 18k fail; revert nothing that makes 18k fail.
+- If those are unchanged, the next candidate is transport during transit (mailbox 28-31 /
+  send 38-44 in the 21k pulse; Timeline tip sendmmsg 220 -> 1201 ms/s): setup.sh sysctl
+  set that does NOT replace ENA/root mq with single-queue fq (rmem/wmem, udp_mem, backlog),
+  or UDP_SEGMENT/GSO only after a loopback fixture shows loopback cost drops without
+  changing the DATA/TICK_END wire or 255-datagram rules. Otherwise near cell scan
+  (`ScanNear` 13.6 ms steady, 15.8 banded at 20k) or the join/cohort transit wave
+  (near held p99 57-79, pack 12-14, send 38-44) are the remaining transit costs.
+
+Goal B (only after A is measured):
+- If a profiled 20k fail is reproduced unprofiled or a full fail-minute Timeline shows a
+  work spike, capture Timeline through the full 19.5k/20k fail minute. Spawn/hotspot/
+  terrain stay frozen; no Track D/native rewrite. Use FantasyPilotMikeBenchmarks
+  (--near-probe, --stripe-probe) for quick A/B before a ramp.
+
+Do NOT in this session:
+- Do not edit terrain.txt, TerrainMap.cs, DrawUniformSpawn, HotspotPath, the wire,
+  boss anchors, presents, web/, or game rules.
+- Do not run two ramps at once. Leave no burn loops or background dotnet/test processes
+  running on CPUs 0-7. Do not commit tmp/perf logs. Update PerformancePlan.md with numbers
+  and the next prompt; update Plan.md in the same change if a decision moves.
+```

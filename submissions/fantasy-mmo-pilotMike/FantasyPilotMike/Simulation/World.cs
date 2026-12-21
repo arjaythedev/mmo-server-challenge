@@ -63,6 +63,13 @@ public sealed class World
     /// Closing players are stamped before interest. A player removed after interest
     /// (reliable backlog) is stamped on the next tick.
     /// </summary>
+    /// <summary>
+    /// Position per player id, written once per tick by <see cref="RebuildGrid"/>.
+    /// The near-tick edge pass reads positions straight from the id it holds, one cache
+    /// line per id, with no id -> slot -> SoA indirection.
+    /// </summary>
+    internal Pos[] PosById = new Pos[InitialCapacity];
+
     internal int DropGeneration;
 
     internal int[] DropStamp = new int[InitialCapacity];
@@ -355,6 +362,9 @@ public sealed class World
             }
 
             Sessions.EnsurePlayerIdCapacity(Sessions.NextPlayerId);
+            var posNeeded = Sessions.SlotOf.Length;
+            if (PosById.Length < posNeeded)
+                Array.Resize(ref PosById, posNeeded);
             row.PlayerId = Sessions.NextPlayerId++;
             row.Name = PlayerNames.Sanitize(row.ParkedHelloName, row.PlayerId);
             DrawUniformSpawn(i);

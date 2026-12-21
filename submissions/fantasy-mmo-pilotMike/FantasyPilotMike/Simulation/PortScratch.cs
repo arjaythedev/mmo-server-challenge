@@ -36,14 +36,20 @@ internal sealed class PortScratch
     /// </summary>
     internal ushort[] BandStage = new ushort[4 * 2048];
     internal int BandStride = 2048;
-    public int[] Stamp = new int[InitialCapacity];
+    /// <summary>
+    /// Near-tick membership tag, one byte per player id: <see cref="Gen"/> marks the
+    /// held stamp band before the near scan, <c>Gen + 1</c> marks a near-scan hit.
+    /// The tag cycles through 126 even generations instead of being cleared per
+    /// observer, so it stays an L1-resident byte array rather than a 4-byte array.
+    /// </summary>
+    public byte[] Stamp = new byte[InitialCapacity];
     /// <summary>
     /// Stripe keep membership: one bit per player id, set for old visible ids and
     /// test-cleared by the scan. Bits left set after the scan are LEAVE ids, and the
     /// leave pass clears them, so the words start and end zeroed every observer.
     /// </summary>
     public ulong[] SeenBits = new ulong[(InitialCapacity + 63) >> 6];
-    public int Gen = 2;
+    public int Gen;
     public List<byte> FrameScratch { get; } = new(256);
     public List<byte> Unreliable { get; } = new(512);
     public List<byte> TickEnd { get; } = new(32);

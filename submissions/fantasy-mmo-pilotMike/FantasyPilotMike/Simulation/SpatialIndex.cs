@@ -27,6 +27,9 @@ internal sealed class SpatialIndex
     /// <summary>Plan §7.1. Internal for benchmarks.</summary>
     internal void RebuildGrid(World world)
     {
+        if (world.PosById.Length < world.Sessions.SlotOf.Length)
+            Array.Resize(ref world.PosById, world.Sessions.SlotOf.Length);
+        var posById = world.PosById;
         Array.Clear(CellCounts);
         var live = 0;
         for (var i = 0; i < world.Sessions.Count; i++)
@@ -80,6 +83,10 @@ internal sealed class SpatialIndex
             world.Soa.GridY[at] = y;
             world.Soa.GridId[at] = id;
             world.Soa.GridNarrow[at] = (ushort)id;
+            world.Soa.GridNarrow[at] = (ushort)id;
+            ref var pos = ref posById[id];
+            pos.X = x;
+            pos.Y = y;
             _gridPos[i] = at;
             Wire.WriteStateRecord(_records.AsSpan(at * width, width), id, x, y, world.Soa.Flags[i]);
         }

@@ -165,29 +165,22 @@ internal sealed class InterestView
         {
             var sx = world.Soa.X[selfSlot];
             var sy = world.Soa.Y[selfSlot];
-            var slots = world.SlotOf;
-            var xs = world.Soa.X;
-            var ys = world.Soa.Y;
+            var pos = world.PosById;
+            var idLimit = pos.Length;
             var span = CollectionsMarshal.AsSpan(list);
             var write = edgeStart;
             for (var i = edgeStart; i < span.Length; i++)
             {
                 var id = span[i];
-                if ((uint)id >= (uint)slots.Length)
+                if ((uint)id >= (uint)idLimit)
                 {
                     session.PendingLeaveIds.Add(id);
                     continue;
                 }
 
-                var slot = slots[id];
-                if ((uint)slot >= (uint)xs.Length)
-                {
-                    session.PendingLeaveIds.Add(id);
-                    continue;
-                }
-
-                var dx = xs[slot] - sx;
-                var dy = ys[slot] - sy;
+                var p = pos[id];
+                var dx = p.X - sx;
+                var dy = p.Y - sy;
                 if (dx * dx + dy * dy > KeepR2)
                 {
                     session.PendingLeaveIds.Add(id);
@@ -212,7 +205,7 @@ internal sealed class InterestView
         var oldCore = session.HeldCoreCount;
         var heldStart = Stopwatch.GetTimestamp();
         for (var i = 0; i < oldStamp; i++)
-            scratch.Stamp[old[i]] = gen;
+            scratch.Stamp[old[i]] = (byte)gen;
         scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
 
         var cellStart = Stopwatch.GetTimestamp();
@@ -241,24 +234,41 @@ internal sealed class InterestView
         var newCore = scan.Count;
         // The edge is the only held span a legal move can walk out of before the next stripe.
         // With nobody closing, that test is positions only: the session row is the same check
-        // DropStamp already covers, and it does not change who leaves.
+        // DropStamp already covers, and it does not change who leaves. On a closing tick the
+        // dropped ids are exactly the ones DropStamp marked; the row checks LeavesView also
+        // makes cannot fire for a visible id that was not dropped.
         if (world.DropGeneration == 0)
             KeepEdge(world, session, scratch, gen, oldSpan.Slice(oldCore), scan, sx, sy);
         else
         {
+            var pos = world.PosById;
+            var idLimit = pos.Length;
+            var stamp = scratch.Stamp;
+            var seen = gen + 1;
+            var owed = session.FarOwed;
             for (var i = oldCore; i < oldSpan.Length; i++)
             {
                 var id = oldSpan[i];
-                if (scratch.Stamp[id] == gen + 1)
+                if ((uint)id < (uint)stamp.Length && stamp[id] == seen)
                     continue;
-                if (LeavesView(world, id, sx, sy))
-                    session.PendingLeaveIds.Add(id);
-                else
+                if (world.IsDropped(id) || (uint)id >= (uint)idLimit)
                 {
-                    scan.Add(id);
-                    if (session.FarOwed)
-                        AppendStateForId(world, session, id);
+                    session.PendingLeaveIds.Add(id);
+                    continue;
                 }
+
+                var p = pos[id];
+                var dx = p.X - sx;
+                var dy = p.Y - sy;
+                if (dx * dx + dy * dy > KeepR2)
+                {
+                    session.PendingLeaveIds.Add(id);
+                    continue;
+                }
+
+                scan.Add(id);
+                if (owed)
+                    AppendStateForId(world, session, id);
             }
         }
 
@@ -274,7 +284,7 @@ internal sealed class InterestView
         Interlocked.Increment(ref world.NearFullWalks);
         var heldStart = Stopwatch.GetTimestamp();
         for (var index = 0; index < session.Visible.Count; index++)
-            scratch.Stamp[session.Visible[index]] = gen;
+            scratch.Stamp[session.Visible[index]] = (byte)gen;
         scratch.NearHeldTicks += Stopwatch.GetTimestamp() - heldStart;
 
         var scan = session.VisibleScratch;
@@ -534,9 +544,8 @@ internal sealed class InterestView
             scan.EnsureCapacity(room);
         CollectionsMarshal.SetCount(scan, room);
         var dest = CollectionsMarshal.AsSpan(scan).Slice(start);
-        var slots = world.SlotOf;
-        var xs = world.Soa.X;
-        var ys = world.Soa.Y;
+        var pos = world.PosById;
+        var idLimit = pos.Length;
         var stamp = scratch.Stamp;
         var seen = gen + 1;
         var owed = session.FarOwed;
@@ -546,21 +555,15 @@ internal sealed class InterestView
             var id = edge[i];
             if ((uint)id < (uint)stamp.Length && stamp[id] == seen)
                 continue;
-            if ((uint)id >= (uint)slots.Length)
+            if ((uint)id >= (uint)idLimit)
             {
                 session.PendingLeaveIds.Add(id);
                 continue;
             }
 
-            var slot = slots[id];
-            if ((uint)slot >= (uint)xs.Length)
-            {
-                session.PendingLeaveIds.Add(id);
-                continue;
-            }
-
-            var dx = xs[slot] - sx;
-            var dy = ys[slot] - sy;
+            var p = pos[id];
+            var dx = p.X - sx;
+            var dy = p.Y - sy;
             if (dx * dx + dy * dy > KeepR2)
             {
                 session.PendingLeaveIds.Add(id);
@@ -614,10 +617,12 @@ internal sealed class InterestView
     /// </summary>
     private static int BeginGen(PortScratch scratch)
     {
-        if (scratch.Gen > int.MaxValue - 2)
+        // Gen and Gen + 1 are byte tags. Clear once per 126 observers so a stale
+        // tag can never alias the current pair; zero is never a live generation.
+        if (scratch.Gen > 254 - 2)
         {
             Array.Clear(scratch.Stamp);
-            scratch.Gen = 2;
+            scratch.Gen = 0;
         }
 
         return scratch.Gen += 2;
