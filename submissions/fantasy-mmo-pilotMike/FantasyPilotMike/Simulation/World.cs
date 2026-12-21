@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using SpatialGrid = FantasyPilotMike.World.SpatialGrid;
+using System.Diagnostics;
 using System.Net;
 using System.Threading.Channels;
 using FantasyPilotMike.Contracts;
@@ -83,6 +84,32 @@ public sealed class World
     private readonly List<RecentJoin> _recentJoins = new(16);
 
     private readonly record struct RecentJoin(uint Tick, uint PlayerId);
+
+    // History AOI (docs/history-aoi-plan.md). Null means the stripe path. Enabled by AOI_MODE=history
+    // or UseHistoryAoi() before the first Step.
+    private HistoryAoi? _history = string.Equals(
+        Environment.GetEnvironmentVariable("AOI_MODE"), "history", StringComparison.OrdinalIgnoreCase)
+        ? new HistoryAoi()
+        : null;
+    private readonly List<uint> _closers = new(8);
+    private readonly List<(uint Id, float X, float Y)> _teleports = new(4);
+    private readonly List<uint>[] _nearTold = CreateNearTold();
+    private readonly byte[] _recentCell = new byte[SpatialGrid.CellCount];
+    private readonly List<int> _recentCellList = new(16);
+    private readonly List<uint> _scratchIds = new(32);
+
+    private static List<uint>[] CreateNearTold()
+    {
+        var lists = new List<uint>[HistoryAoi.RingDepth];
+        for (var i = 0; i < lists.Length; i++)
+            lists[i] = new List<uint>(16);
+        return lists;
+    }
+
+    internal bool HistoryAoiEnabled => _history is not null;
+
+    /// <summary>Switch to the history AOI. Call before the first <see cref="Step"/>.</summary>
+    internal void UseHistoryAoi() => _history ??= new HistoryAoi();
     /// <summary>Tick before the last teleport. None in the last four ticks lets a near tick skip stamps.</summary>
     private uint _lastJumpTick;
     /// <summary>Next session to offer join slack. A full pass wraps to zero.</summary>
@@ -181,6 +208,7 @@ public sealed class World
     /// </summary>
     private void PrepareDrops()
     {
+        _closers.Clear();
         var any = Sessions.LeavingPlayer || _pendingDropIds.Count > 0;
         if (!any)
         {
@@ -203,6 +231,7 @@ public sealed class World
                 if (row.Phase != SessionPhase.Closing || row.PlayerId == 0)
                     continue;
                 StampDrop(row.PlayerId, gen);
+                _closers.Add(row.PlayerId);
             }
         }
 
@@ -210,6 +239,7 @@ public sealed class World
         {
             var id = _pendingDropIds[i];
             StampDrop(id, gen);
+            _closers.Add(id);
         }
         _pendingDropIds.Clear();
         DropGeneration = gen;
@@ -237,6 +267,17 @@ public sealed class World
         if (Sessions[slot].Phase != SessionPhase.Welcomed)
             return false;
         var size = (float)ProtocolConstants.WorldSize;
+        if (_history is not null)
+        {
+            var jumper = Sessions[slot].PlayerId;
+            var known = false;
+            foreach (var t in _teleports)
+                known |= t.Id == jumper;
+            if (!known)
+                _teleports.Add((jumper, Soa.X[slot], Soa.Y[slot]));
+            _recentJoins.Add(new RecentJoin(_tick, jumper));
+        }
+
         Soa.X[slot] = Math.Clamp(x, 0f, size);
         Soa.Y[slot] = Math.Clamp(y, 0f, size);
         ForceFullHeldWalk = true;
@@ -637,6 +678,167 @@ public sealed class World
         }
     }
 
+
+    /// <summary>
+    /// Off-survey ticks check unknown near ids when the viewer has no usable last survey or a
+    /// player joined/jumped inside its 3x3 cells in the last 8 ticks.
+    /// </summary>
+    private bool NearNeedsExact(HistoryAoi history, uint id, int viewerGrid)
+    {
+        if (history.NearNeedsExact(id))
+            return true;
+        if (_recentCellList.Count == 0)
+            return false;
+        var cx = SpatialGrid.CellOf(Soa.GridX[viewerGrid]);
+        var cy = SpatialGrid.CellOf(Soa.GridY[viewerGrid]);
+        var c0 = Math.Max(cx - 1, 0);
+        var c1 = Math.Min(cx + 1, SpatialGrid.GridSize - 1);
+        var r0 = Math.Max(cy - 1, 0);
+        var r1 = Math.Min(cy + 1, SpatialGrid.GridSize - 1);
+        for (var r = r0; r <= r1; r++)
+        for (var c = c0; c <= c1; c++)
+            if (_recentCell[r * SpatialGrid.GridSize + c] != 0)
+                return true;
+        return false;
+    }
+
+    private static void CancelInfoLeave(SessionRow row)
+    {
+        // An id the client already knew that left and re-entered in the same tick needs neither frame.
+        for (var i = row.PendingLeaveIds.Count - 1; i >= 0; i--)
+        {
+            var id = row.PendingLeaveIds[i];
+            var at = row.PendingInfoIds.IndexOf(id);
+            if (at < 0)
+                continue;
+            row.PendingInfoIds.RemoveAt(at);
+            row.PendingLeaveIds.RemoveAt(i);
+        }
+    }
+
+    /// <summary>
+    /// History AOI serial pre-pass: this tick's grid, jumpers (test seam), closers, and the cells
+    /// that hold recent joins. Everything per-viewer happens later in the parallel pass.
+    /// </summary>
+    private void PrepareHistory(HistoryAoi history, uint tick)
+    {
+        history.BeginTick(
+            tick, Spatial.CellStart, Spatial.CellCounts, Soa.GridX, Soa.GridY, Soa.GridId, Spatial.Records, Spatial.Live);
+        _nearTold[(int)(tick % HistoryAoi.RingDepth)].Clear();
+
+        // Jumpers first: their observers' windows and their own known set come from the histories before any wipe.
+        foreach (var (id, oldX, oldY) in _teleports)
+        {
+            if (!TryWelcomedRow(id, out var row))
+                continue;
+            _scratchIds.Clear();
+            history.ObserversKnowing(id, oldX, oldY, _scratchIds);
+            AddToldObservers(id, _scratchIds);
+            foreach (var viewer in _scratchIds)
+            {
+                if (viewer == id || IsJumper(viewer) || !TryWelcomedRow(viewer, out var observer))
+                    continue;
+                QueueLeave(observer, id);
+            }
+
+            _scratchIds.Clear();
+            history.KnownSet(id, _scratchIds);
+            foreach (var nj in row.NearJoined)
+                _scratchIds.Add(nj);
+            foreach (var closer in _closers)
+                if (history.Knows(id, closer))
+                    _scratchIds.Add(closer);
+            foreach (var (other, _, _) in _teleports)
+                if (other != id && history.Knows(id, other))
+                    _scratchIds.Add(other);
+            foreach (var known in _scratchIds)
+                QueueLeave(row, known);
+            row.NearJoined.Clear();
+        }
+
+        foreach (var (id, _, _) in _teleports)
+            history.Invalidate(id, keepCurrent: true);
+        _teleports.Clear();
+
+        foreach (var closer in _closers)
+        {
+            ref var last = ref (closer < (uint)PosById.Length ? ref PosById[closer] : ref PosById[0]);
+            _scratchIds.Clear();
+            history.ObserversKnowing(closer, last.X, last.Y, _scratchIds);
+            AddToldObservers(closer, _scratchIds);
+            foreach (var viewer in _scratchIds)
+            {
+                if (viewer == closer || !TryWelcomedRow(viewer, out var observer))
+                    continue;
+                QueueLeave(observer, closer);
+                observer.NearJoined.Remove((ushort)closer);
+            }
+
+            history.Invalidate(closer);
+        }
+
+        foreach (var cell in _recentCellList)
+            _recentCell[cell] = 0;
+        _recentCellList.Clear();
+        foreach (var join in _recentJoins)
+        {
+            if (join.PlayerId >= (uint)PosById.Length || GridPosById.Length <= join.PlayerId
+                || GridPosById[join.PlayerId] == NoGridPos)
+                continue;
+            var p = PosById[join.PlayerId];
+            var cell = SpatialGrid.CellOf(p.Y) * SpatialGrid.GridSize + SpatialGrid.CellOf(p.X);
+            if (_recentCell[cell] == 0)
+            {
+                _recentCell[cell] = 1;
+                _recentCellList.Add(cell);
+            }
+        }
+    }
+
+    private bool IsJumper(uint id)
+    {
+        foreach (var t in _teleports)
+            if (t.Id == id)
+                return true;
+        return false;
+    }
+
+    private bool TryWelcomedRow(uint id, out SessionRow row)
+    {
+        row = null!;
+        if (id >= (uint)SlotOf.Length)
+            return false;
+        var slot = SlotOf[id];
+        if (slot < 0 || slot >= Sessions.Count)
+            return false;
+        row = Sessions[slot];
+        return row.Phase == SessionPhase.Welcomed && row.PlayerId == id;
+    }
+
+    private static void QueueLeave(SessionRow observer, uint subject)
+    {
+        var id = (ushort)subject;
+        observer.NearJoined.Remove(id);
+        if (!observer.PendingLeaveIds.Contains(id))
+            observer.PendingLeaveIds.Add(id);
+    }
+
+    /// <summary>Viewers told about <paramref name="subject"/> off-survey in the last 8 ticks and still holding it.</summary>
+    private void AddToldObservers(uint subject, List<uint> into)
+    {
+        foreach (var list in _nearTold)
+        {
+            for (var i = 0; i + 1 < list.Count; i += 2)
+            {
+                if (list[i] != subject)
+                    continue;
+                var viewer = list[i + 1];
+                if (TryWelcomedRow(viewer, out var row) && row.NearJoined.Contains((ushort)subject))
+                    into.Add(viewer);
+            }
+        }
+    }
+
     private void PruneRecentJoins(uint tick)
     {
         var joins = _recentJoins;
@@ -646,7 +848,7 @@ public sealed class World
         for (var i = 0; i < joins.Count; i++)
         {
             var join = joins[i];
-            if ((uint)(tick - join.Tick) < 4)
+            if ((uint)(tick - join.Tick) < (_history is null ? 4u : (uint)HistoryAoi.RingDepth))
                 joins[write++] = join;
         }
 
@@ -720,6 +922,9 @@ public sealed class World
         var nearSteady = DropGeneration == 0
             && (uint)(tick - _lastJumpTick) >= 4;
         PruneRecentJoins(tick);
+        var history = _history;
+        if (history is not null)
+            PrepareHistory(history, tick);
         // ADR-015: engagement telemetry splits on the fixed boss anchor, not the hotspot.
         var bossAnchor = BossAnchors.ForPeriod(Boss.PeriodIndex);
         var bossX = bossAnchor.X;
@@ -743,7 +948,28 @@ public sealed class World
                     var slot = slots[i];
                     var session = Sessions[slot];
                     var callStart = Stopwatch.GetTimestamp();
-                    if ((tick & 3) == (session.PlayerId & 3))
+                    if (history is not null)
+                    {
+                        var viewer = Spatial.GridPos[slot];
+                        var id = session.PlayerId;
+                        if ((tick & 3) == (id & 3) || session.FarOwed || history.SurveyOverdue(id, tick))
+                        {
+                            history.BuildSurvey(viewer, session, scratch.Hist);
+                            if (session.StateCount > session.StateNearCount)
+                                session.FarOwed = true;
+                            scratch.FarTicks += Stopwatch.GetTimestamp() - callStart;
+                        }
+                        else
+                        {
+                            history.BuildNear(viewer, session, scratch.Hist, NearNeedsExact(history, id, viewer));
+                            scratch.NearTicks += Stopwatch.GetTimestamp() - callStart;
+                        }
+
+                        if (session.PendingInfoIds.Count > 0 && session.PendingLeaveIds.Count > 0)
+                            CancelInfoLeave(session);
+                        scratch.Pairs += session.StateCount;
+                    }
+                    else if ((tick & 3) == (session.PlayerId & 3))
                     {
                         _interest.BuildInterest(this, slot, session, scratch);
                         scratch.FarTicks += Stopwatch.GetTimestamp() - callStart;
@@ -761,7 +987,7 @@ public sealed class World
                     scratch.NoteVisible(
                         dx * dx + dy * dy <= hotR2,
                         engaged,
-                        session.Visible.Count,
+                        history is null ? session.Visible.Count : session.StateCount,
                         session.StateNearCount,
                         tick,
                         stripe);
@@ -773,6 +999,17 @@ public sealed class World
         });
 
         ForceFullHeldWalk = false;
+        if (history is not null)
+        {
+            // Off-survey INFOs: remember (subject, viewer) so a later close can reach them.
+            var told = _nearTold[(int)(tick % HistoryAoi.RingDepth)];
+            for (var worker = 0; worker < workers.Length; worker++)
+            {
+                var list = workers[worker].Hist.NearTold;
+                told.AddRange(list);
+                list.Clear();
+            }
+        }
 
         var pairs = 0;
         var records = 0;

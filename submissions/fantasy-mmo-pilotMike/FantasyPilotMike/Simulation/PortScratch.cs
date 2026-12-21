@@ -15,6 +15,9 @@ internal sealed class PortScratch
 
     public List<float> Dist2 { get; } = new(64);
 
+    /// <summary>History AOI builder buffers for this worker.</summary>
+    internal HistoryAoi.Work Hist { get; } = new();
+
     /// <summary>
     /// Stripe keep hits staged in four band blocks (near, stamp, middle, edge) in
     /// encounter order. A block is <see cref="BandStride"/> entries wide; the walk

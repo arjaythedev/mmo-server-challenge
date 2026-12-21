@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.World;
 
@@ -498,6 +499,8 @@ internal sealed class HistoryAoi
     /// </summary>
     public void Invalidate(uint id, bool keepCurrent = false)
     {
+        if (id < (uint)_lastSurvey.Length)
+            _lastSurvey[id] = 0;
         // If the id is in this tick's grid, its cell's cached old box no longer bounds it: force per-player tests.
         if (id < (uint)_histX[_cur].Length && _histX[_cur][id] < Unseen / 2)
         {
@@ -542,6 +545,290 @@ internal sealed class HistoryAoi
         var dx = xs[subject] - xs[viewer];
         var dy = ys[subject] - ys[viewer];
         return dx * dx + dy * dy <= SurveyRadius * SurveyRadius;
+    }
+
+    /// <summary>Per-worker buffers for the in-server builders. Not shared between threads.</summary>
+    internal sealed class Work
+    {
+        public ushort[] Near = new ushort[256];
+        public int NearN;
+        public ushort[] Far3 = new ushort[256];
+        public int FarN;
+        public readonly List<uint> NearTold = new(16); // pairs: subject, viewer, subject, viewer ...
+
+        public void AddNear(int pos)
+        {
+            if (NearN == Near.Length)
+                Array.Resize(ref Near, Near.Length * 2);
+            Near[NearN++] = (ushort)pos;
+        }
+
+        public void AddFar3(int pos)
+        {
+            if (FarN == Far3.Length)
+                Array.Resize(ref Far3, Far3.Length * 2);
+            Far3[FarN++] = (ushort)pos;
+        }
+    }
+
+    /// <summary>A survey is overdue when the last one is 6 or more ticks old (the ring holds 8).</summary>
+    public bool SurveyOverdue(uint id, uint tick)
+    {
+        var raw = id < (uint)_lastSurvey.Length ? _lastSurvey[id] : 0;
+        return raw != 0 && tick - (raw - 1) >= 6;
+    }
+
+    /// <summary>True when an off-survey near hit may be unknown: no usable last survey for this viewer.</summary>
+    public bool NearNeedsExact(uint id)
+    {
+        var raw = id < (uint)_lastSurvey.Length ? _lastSurvey[id] : 0;
+        return raw == 0 || _tick - (raw - 1) >= RingDepth;
+    }
+
+    /// <summary>
+    /// Survey for a live viewer: writes this tick's STATE grid positions into <paramref name="row"/>
+    /// (near first, then the rest of 150), queues INFO/LEAVE ids on the row, and consumes
+    /// <see cref="SessionRow.NearJoined"/>. The viewer's own record is never written.
+    /// </summary>
+    internal void BuildSurvey(int g, SessionRow row, Work w)
+    {
+        var id = _gid[g];
+        var vx = _gx[g];
+        var vy = _gy[g];
+        var last = _lastSurvey[id];
+        var gap = last == 0 ? 0 : (int)(_tick - (last - 1));
+        var hasRef = gap is >= 1 and < RingDepth;
+        var oldSlot = hasRef ? (int)((_tick + RingDepth - (uint)gap) % RingDepth) : _old;
+        var oldX = _histX[oldSlot];
+        var oldY = _histY[oldSlot];
+        var ox = oldX[id];
+        var oy = oldY[id];
+        var hasOld = hasRef && ox < Unseen / 2;
+        var cached = gap == 4;
+        _lastSurvey[id] = _tick + 1;
+
+        var nearJoined = CollectionsMarshal.AsSpan(row.NearJoined);
+        const float r2 = SurveyRadius * SurveyRadius;
+        const float n2 = NearRadius * NearRadius;
+        w.NearN = 0;
+        w.FarN = 0;
+
+        var cx = SpatialGrid.CellOf(vx);
+        var cy = SpatialGrid.CellOf(vy);
+        var a0 = Math.Max(cx - 1, 0);
+        var a1 = Math.Min(cx + 1, SpatialGrid.GridSize - 1);
+        var b0 = Math.Max(cy - 1, 0);
+        var b1 = Math.Min(cy + 1, SpatialGrid.GridSize - 1);
+
+        // Pass A: the 3x3 cells hold everything within 50 and are all within 150 of the viewer.
+        for (var rowIdx = b0; rowIdx <= b1; rowIdx++)
+        for (var col = a0; col <= a1; col++)
+        {
+            var cell = rowIdx * SpatialGrid.GridSize + col;
+            var start = _cellStart[cell];
+            var end = start + _cellCount[cell];
+            for (var i = start; i < end; i++)
+            {
+                var pid = _gid[i];
+                if (pid == id)
+                    continue;
+                var dx = _gx[i] - vx;
+                var dy = _gy[i] - vy;
+                var d2 = dx * dx + dy * dy;
+                var odx = oldX[pid] - ox;
+                var ody = oldY[pid] - oy;
+                var inOld = hasOld && odx * odx + ody * ody <= r2;
+                if (d2 <= r2)
+                {
+                    if (d2 <= n2)
+                        w.AddNear(i);
+                    else
+                        w.AddFar3(i);
+                    if (!inOld && !Contains(nearJoined, (ushort)pid))
+                        row.PendingInfoIds.Add((ushort)pid);
+                }
+                else if (inOld)
+                {
+                    row.PendingLeaveIds.Add((ushort)pid);
+                }
+            }
+        }
+
+        var k = w.NearN + w.FarN;
+        InterestView.EnsureStateGridCapacity(row, k);
+
+        // Pass B: the rest of the 11x11 window. Cells wholly inside both circles are block copies.
+        var c0 = Math.Max(cx - SurveyRing, 0);
+        var c1 = Math.Min(cx + SurveyRing, SpatialGrid.GridSize - 1);
+        var r0 = Math.Max(cy - SurveyRing, 0);
+        var r1 = Math.Min(cy + SurveyRing, SpatialGrid.GridSize - 1);
+        var allowBlock = nearJoined.IsEmpty;
+        for (var rowIdx = r0; rowIdx <= r1; rowIdx++)
+        {
+            var inBand = rowIdx >= b0 && rowIdx <= b1;
+            for (var col = c0; col <= c1; col++)
+            {
+                if (inBand && col >= a0 && col <= a1)
+                    continue;
+                var cell = rowIdx * SpatialGrid.GridSize + col;
+                var n = _cellCount[cell];
+                if (n == 0)
+                    continue;
+                var newState = Classify(cell, vx, vy, r2, false);
+                var oldState = !hasOld ? CellState.Outside : cached ? Classify(cell, ox, oy, r2, true) : CellState.Edge;
+                if (newState == CellState.Outside && oldState == CellState.Outside)
+                    continue;
+
+                var start = _cellStart[cell];
+                InterestView.EnsureStateGridCapacity(row, k + n);
+                var sg = row.StateGrid;
+                if (newState == CellState.Inside && oldState == CellState.Inside && allowBlock)
+                {
+                    for (var p = start; p < start + n; p++)
+                        sg[k++] = (ushort)p;
+                    continue;
+                }
+
+                for (var i = start; i < start + n; i++)
+                {
+                    var pid = _gid[i];
+                    var dx = _gx[i] - vx;
+                    var dy = _gy[i] - vy;
+                    var inNow = dx * dx + dy * dy <= r2;
+                    var odx = oldX[pid] - ox;
+                    var ody = oldY[pid] - oy;
+                    var inOld = hasOld && odx * odx + ody * ody <= r2;
+                    if (inNow)
+                    {
+                        sg[k++] = (ushort)i;
+                        if (!inOld && !Contains(nearJoined, (ushort)pid))
+                            row.PendingInfoIds.Add((ushort)pid);
+                    }
+                    else if (inOld)
+                    {
+                        row.PendingLeaveIds.Add((ushort)pid);
+                    }
+                }
+            }
+        }
+
+        var curX = _histX[_cur];
+        var curY = _histY[_cur];
+        foreach (var nj in nearJoined)
+        {
+            var dx = curX[nj] - vx;
+            var dy = curY[nj] - vy;
+            if (dx * dx + dy * dy > r2)
+                row.PendingLeaveIds.Add(nj);
+        }
+
+        row.NearJoined.Clear();
+
+        var grid = row.StateGrid;
+        Array.Copy(w.Near, 0, grid, 0, w.NearN);
+        Array.Copy(w.Far3, 0, grid, w.NearN, w.FarN);
+        row.StateCount = k;
+        row.StateNearCount = w.NearN;
+    }
+
+    /// <summary>
+    /// Off-survey tick: STATE grid positions within 50. In exact mode each hit is checked against the
+    /// viewer's last survey and unknown ones get INFO now (newborns and jumpers); otherwise whole cells
+    /// inside the disc are block copies.
+    /// </summary>
+    internal void BuildNear(int g, SessionRow row, Work w, bool exact)
+    {
+        var id = _gid[g];
+        var vx = _gx[g];
+        var vy = _gy[g];
+        const float n2 = NearRadius * NearRadius;
+        var cx = SpatialGrid.CellOf(vx);
+        var cy = SpatialGrid.CellOf(vy);
+        var c0 = Math.Max(cx - SpatialGrid.NearCellRing, 0);
+        var c1 = Math.Min(cx + SpatialGrid.NearCellRing, SpatialGrid.GridSize - 1);
+        var r0 = Math.Max(cy - SpatialGrid.NearCellRing, 0);
+        var r1 = Math.Min(cy + SpatialGrid.NearCellRing, SpatialGrid.GridSize - 1);
+
+        float[] lsx = [], lsy = [];
+        float vlx = 0f, vly = 0f;
+        var vValid = false;
+        var nearJoined = CollectionsMarshal.AsSpan(row.NearJoined);
+        if (exact)
+        {
+            var raw = _lastSurvey[id];
+            if (raw != 0 && _tick - (raw - 1) < RingDepth)
+            {
+                var ls = (int)((raw - 1) % RingDepth);
+                lsx = _histX[ls];
+                lsy = _histY[ls];
+                vlx = lsx[id];
+                vly = lsy[id];
+                vValid = vlx < Unseen / 2;
+            }
+        }
+
+        var k = 0;
+        for (var rowIdx = r0; rowIdx <= r1; rowIdx++)
+        for (var col = c0; col <= c1; col++)
+        {
+            var cell = rowIdx * SpatialGrid.GridSize + col;
+            var n = _cellCount[cell];
+            if (n == 0)
+                continue;
+            var state = Classify(cell, vx, vy, n2, false);
+            if (state == CellState.Outside)
+                continue;
+            var start = _cellStart[cell];
+            InterestView.EnsureStateGridCapacity(row, k + n);
+            var sg = row.StateGrid;
+            if (state == CellState.Inside && !exact)
+            {
+                for (var p = start; p < start + n; p++)
+                    if (p != g)
+                        sg[k++] = (ushort)p;
+                continue;
+            }
+
+            for (var i = start; i < start + n; i++)
+            {
+                if (i == g)
+                    continue;
+                var dx = _gx[i] - vx;
+                var dy = _gy[i] - vy;
+                if (dx * dx + dy * dy > n2)
+                    continue;
+                sg[k++] = (ushort)i;
+                if (!exact)
+                    continue;
+                var pid = _gid[i];
+                if (vValid && lsx[pid] < Unseen / 2)
+                {
+                    var kx = lsx[pid] - vlx;
+                    var ky = lsy[pid] - vly;
+                    if (kx * kx + ky * ky <= SurveyRadius * SurveyRadius)
+                        continue;
+                }
+
+                if (Contains(nearJoined, (ushort)pid))
+                    continue;
+                row.PendingInfoIds.Add((ushort)pid);
+                row.NearJoined.Add((ushort)pid);
+                nearJoined = CollectionsMarshal.AsSpan(row.NearJoined);
+                w.NearTold.Add(pid);
+                w.NearTold.Add(id);
+            }
+        }
+
+        row.StateCount = k;
+        row.StateNearCount = k;
+    }
+
+    private static bool Contains(ReadOnlySpan<ushort> ids, ushort id)
+    {
+        foreach (var x in ids)
+            if (x == id)
+                return true;
+        return false;
     }
 
     private enum CellState : byte

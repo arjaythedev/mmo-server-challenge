@@ -23,6 +23,8 @@ internal sealed class SpatialIndex
     internal int[] GridPos => _gridPos;
     /// <summary>Encoded STATE records in grid order: <c>GridPos * StateRecordBytes</c>.</summary>
     internal byte[] Records => _records;
+    /// <summary>Welcomed sessions in this tick's grid.</summary>
+    internal int Live { get; private set; }
 
     /// <summary>Plan §7.1. Internal for benchmarks.</summary>
     internal void RebuildGrid(World world)
@@ -66,6 +68,7 @@ internal sealed class SpatialIndex
             Cursor[c] = 0;
         }
 
+        Live = live;
         world.Soa.EnsureGridCapacity(live);
         if (_gridPos.Length < world.Sessions.Count)
         {

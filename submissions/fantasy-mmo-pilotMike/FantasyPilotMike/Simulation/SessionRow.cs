@@ -52,6 +52,8 @@ internal sealed class SessionRow
     public int HeldCoreCount = -1;
     /// <summary>Index of the first unacked outbound slot. Ack advances this; it does not shift the tail.</summary>
     public int OutboundHead;
+    /// <summary>History AOI: ids told on off-survey ticks since this viewer's last survey. Usually empty.</summary>
+    public List<ushort> NearJoined { get; } = new(0);
     public List<ushort> PendingInfoIds { get; } = new(8);
     public List<ushort> PendingLeaveIds { get; } = new(8);
     /// <summary>
