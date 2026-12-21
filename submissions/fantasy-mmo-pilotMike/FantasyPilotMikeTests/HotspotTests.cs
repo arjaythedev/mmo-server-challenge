@@ -58,7 +58,7 @@ public sealed class HotspotTests
         Assert.That(datagrams, Has.Count.EqualTo(1));
         var frames = FrameInspector.ExtractGameFrames(datagrams[0].Span);
         Assert.That(
-            FrameInspector.HasOpcodeInOrder(frames, Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd),
+            FrameInspector.HasOpcodeInOrder(frames, Opcodes.Welcome, Opcodes.Hotspot, Opcodes.Story, Opcodes.TickEnd),
             Is.True);
 
         var hotspot = frames.First(f => f.Opcode == Opcodes.Hotspot);

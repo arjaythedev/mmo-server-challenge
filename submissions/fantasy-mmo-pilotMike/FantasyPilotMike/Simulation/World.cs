@@ -31,6 +31,8 @@ public sealed class World
     private readonly TerrainMap? _terrain;
     internal HotspotPath Hotspot { get; }
     internal BossSim Boss;
+    /// <summary>Last <see cref="BossSim.StateVersion"/> broadcast to welcomed sessions (ADR-018).</summary>
+    private uint _lastStoryVersion;
     private SplitMix64 _spawnRng;
     private SplitMix64 _useRng;
     internal SessionTable Sessions { get; } = new();
@@ -271,7 +273,12 @@ public sealed class World
             var gridStart = Stopwatch.GetTimestamp();
             RebuildGrid();
             AdvanceHotspot(tick);
-            Boss.Sync(tick, Hotspot.Period);
+            Boss.Sync(tick);
+            if (Boss.StateVersion != _lastStoryVersion)
+            {
+                _lastStoryVersion = Boss.StateVersion;
+                BroadcastStory();
+            }
             var gridEnd = Stopwatch.GetTimestamp();
             return SnapshotAndPack(tick, gridStart - drainStart, gridEnd - gridStart);
         }
@@ -354,6 +361,7 @@ public sealed class World
             row.Phase = SessionPhase.Welcomed;
             row.NeedsWelcome = true;
             row.NeedsHotspot = true;
+            row.NeedsStory = true;
             row.WelcomeTick = tick;
         }
 
@@ -478,9 +486,9 @@ public sealed class World
 
     private void ApplyParkedCasts(SessionRow row, int slot, uint tick)
     {
-        // ADR-015: boss range and hit target use the fixed period anchor for this tick.
-        // Boss.Sync runs later in Step, so resolve the period index from the tick.
-        var anchor = BossRoster.AnchorAtTick(tick);
+        // ADR-015/ADR-018: range and hit target use the current boss period anchor.
+        // Boss.Sync runs later in Step, so Boss.PeriodIndex is the identity applied last tick.
+        var anchor = BossAnchors.ForPeriod(Boss.PeriodIndex);
         foreach (var aim in row.ParkedCasts)
         {
             if (row.NextCastTick != 0 && tick < row.NextCastTick)
@@ -495,6 +503,13 @@ public sealed class World
             if (!CastGeometry.InRange(x, y, anchor.X, anchor.Y))
             {
                 Wire.AppendPersonal(row.PendingReply, PersonalOutcome.OutOfRange, Boss.HpBand);
+                continue;
+            }
+
+            // While the defeated boss holds (HP 0) casts do not damage or credit pieces.
+            if (Boss.Defeated || Boss.Hp == 0)
+            {
+                Wire.AppendPersonal(row.PendingReply, PersonalOutcome.Miss, Boss.HpBand);
                 continue;
             }
 
@@ -556,6 +571,17 @@ public sealed class World
     internal void RebuildGrid()
     {
         Spatial.RebuildGrid(this);
+    }
+
+    /// <summary>ADR-018: every welcomed session gets a reliable STORY frame on any story change.</summary>
+    private void BroadcastStory()
+    {
+        for (var i = 0; i < Sessions.Count; i++)
+        {
+            var row = Sessions[i];
+            if (row.Phase == SessionPhase.Welcomed)
+                row.NeedsStory = true;
+        }
     }
 
     private void AdvanceHotspot(uint tick)

@@ -90,6 +90,16 @@ body {
   color: var(--hot);
 }
 
+#pieces-wrap b {
+  color: var(--ink);
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+#pieces-wrap.full b {
+  color: var(--hot);
+}
+
 #combat {
   position: absolute;
   left: 50%;

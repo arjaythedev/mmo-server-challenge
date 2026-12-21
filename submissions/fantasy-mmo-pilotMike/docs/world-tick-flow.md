@@ -24,7 +24,8 @@ flowchart LR
   subgraph space["4–5 Space"]
     G["Rebuild 50-unit grid"]
     HS["Hotspot period / HOTSPOT frames"]
-    BS["BossSim.Sync + period anchor (ADR-015)"]
+    BS["BossSim.Sync: defeat hold, pieces, spawn + live anchor (ADR-018)"]
+    ST["Broadcast reliable STORY on state version change"]
   end
 
   subgraph view["6–7 Interest and pack"]
@@ -38,7 +39,7 @@ flowchart LR
     E["Egress send when previous send returns"]
   end
 
-  D --> A --> S --> H --> L --> G --> HS --> BS --> N --> F --> P --> B --> E
+  D --> A --> S --> H --> L --> G --> HS --> BS --> ST --> N --> F --> P --> B --> E
 ```
 
 Order inside `Step` is fixed (`Plan.md` §7):
@@ -47,9 +48,9 @@ Order inside `Step` is fixed (`Plan.md` §7):
 2. Session signals. `CONNECT` allocates a row **not** yet in the world. Closing rows are **out of the grid** this tick.
 3. Live-row game inputs. Ignore frames for a row that does not exist yet. `LAYER` before movement. Rejects go in the reliable prefix. At most one `HOTSPOT` per player per tick.
 4. Rebuild the grid from live, **welcomed** slots only.
-5. Hotspot. Advance exactly one period when `tick / 1200` increases. Queue `HOTSPOT` on jump and on welcome. Then `BossSim.Sync` (ADR-013) and resolve the fixed period anchor (ADR-015; before that ADR the boss position was `Hotspot.X/Y`).
+5. Hotspot. Advance exactly one period when `tick / 1200` increases. Queue `HOTSPOT` on jump and on welcome. Then `BossSim.Sync(tick)` (ADR-013/ADR-018): first sync spawns Grubnas the Goblin King; at HP 0 the boss holds defeated for 30 ticks then the next identity spawns (3 distinct pieces summon Santa, Santa's defeat spawns Krampus, Krampus's defeat resets to Grubnas). If `Boss.StateVersion` changed, every welcomed session is marked `NeedsStory`. The boss anchor is `BossAnchors.ForPeriod(Boss.PeriodIndex)` (ADR-015); the hotspot clock no longer selects identity.
 6. Snapshot. Hysteresis: enter 150², keep 155². `INFO` / `LEAVE` are reliable and precede `STATE`.
-7. Pack per welcomed session, return 16 port batches.
+7. Pack per welcomed session, return 16 port batches. Reliable `STORY` (`0xA3`) rides on join (after HOTSPOT, before TICK_END) and whenever `NeedsStory` is set by a story change (ADR-018).
 
 A player is excluded from the snapshot until game `HELLO` has been applied **and** `WELCOME` is in that same snapshot.
 
@@ -105,7 +106,7 @@ Rules that game code must not violate:
 
 ```mermaid
 flowchart TB
-  rel["Reliable frames in order<br/>WELCOME, HOTSPOT, INFO, LEAVE,<br/>RESULT, REJECT, aged resends"]
+  rel["Reliable frames in order<br/>WELCOME, HOTSPOT, STORY, INFO, LEAVE,<br/>RESULT, REJECT, aged resends"]
   st["STATE if any records this tick"]
   boss["BOSS 0xA0 when within 150 of boss anchor"]
   te["TICK_END always<br/>tick, lastMoveSeq, x, y, flags, layer"]
@@ -146,7 +147,7 @@ A batch has one owner. Two writers on one MTU array is a use-after-return. Newer
 |---|---|---|
 | Drain | Parse a cast into a parked struct | Allocating per datagram, blocking |
 | Inputs | One aimed cast and its cooldown, as methods. Range is 150 to the single boss anchor (ADR-015; hotspot before) | `Ask` another actor for hit detection; a melee ring |
-| After hotspot, before pack | Boss identity follows the period clock and its fixed anchor (ADR-015); hotspot is the present-shower point (ADR-014, client only) | A second NPC, or O(N²) combat |
+| After hotspot, before pack | Boss identity advances on defeat from the fixed anchor table (`BossSim.Sync`, ADR-015/ADR-018) and broadcasts reliable `STORY` on change; hotspot is the present-shower point (ADR-014, client only) | A second NPC, or O(N²) combat; a reliable boss frame every tick |
 | Snapshot | `flags` bits; the boss frame only for observers within 150 of the boss anchor | A boss frame for the whole map, or a reliable boss frame every tick |
 | Pack | The boss frame on the unreliable tail. A rare personal result on the reliable prefix, attacker only | Growing unacked beyond 512 KB |
 | Egress | Nothing gameplay-related | Building frames on the send thread |

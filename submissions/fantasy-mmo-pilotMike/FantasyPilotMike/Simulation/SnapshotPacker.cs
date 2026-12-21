@@ -723,6 +723,19 @@ internal sealed class SnapshotPacker
             }
         }
 
+        // ADR-018: reliable boss story state on join and on every defeat/spawn change.
+        if (row.NeedsStory)
+        {
+            Wire.AppendStory(
+                scratch.FrameScratch,
+                world.Boss.PeriodIndex,
+                world.Boss.Phase,
+                world.Boss.CastId,
+                world.Boss.Pieces,
+                world.Boss.Defeated ? (byte)1 : (byte)0);
+            row.NeedsStory = false;
+        }
+
         // Same order as Tidepool send_tick: events (REJECT/RESULT), then interest.
         if (row.PendingReply.Count > 0)
         {

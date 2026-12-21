@@ -8,10 +8,10 @@ Plot stays in [GameIdeas.md](../GameIdeas.md). The roster stays in [content.md](
 
 One snow valley, about the size of today's density square. The mountain is the locked ground outside it.
 
-**Current scoring map (as committed, updated 2026-12-18, ADR-017).** `terrain.txt` is the experimental open-pads map `free 3` / `hotspot 2`: every cell allows layer 0 (default mask `1`; 160,000 layer-0 cells, 0 blocked, no crag rim). Nine 7x7 pads of mask `3` (layers 0 and 1) are centered at cell columns/rows 80, 200, 320 (cols/rows 77..83, 197..203, 317..323; world centers 2000, 5000, 8000; 3000-unit spacing); those 441 cells are the only layer-1 and hotspot-legal cells. A 3x3 mask-`9` patch at columns 198..200, rows 140..142 is open layer-0 floor outside every pad; layer 3 is not in `free 3`, so it is the locked-layer demo for `REJECT 17`. The 525-unit spawn reject is active over the open floor (140,875 legal spawn cells, legal-spawn mask precomputed at load). No ramp or check has been run on this map yet. The boss is at the fixed period anchor from ADR-015 (landed 2026-12-20); identity follows the period clock, not the cell.
+**Current scoring map (as committed, updated 2026-12-18, ADR-017).** `terrain.txt` is the experimental open-pads map `free 3` / `hotspot 2`: every cell allows layer 0 (default mask `1`; 160,000 layer-0 cells, 0 blocked, no crag rim). Nine 7x7 pads of mask `3` (layers 0 and 1) are centered at cell columns/rows 80, 200, 320 (cols/rows 77..83, 197..203, 317..323; world centers 2000, 5000, 8000; 3000-unit spacing); those 441 cells are the only layer-1 and hotspot-legal cells. A 3x3 mask-`9` patch at columns 198..200, rows 140..142 is open layer-0 floor outside every pad; layer 3 is not in `free 3`, so it is the locked-layer demo for `REJECT 17`. The 525-unit spawn reject is active over the open floor (140,875 legal spawn cells, legal-spawn mask precomputed at load). No ramp or check has been run on this map yet. The boss is at the fixed period anchor from ADR-015 (landed 2026-12-20); identity is defeat-driven under ADR-018 (HP-0 hold, distinct pieces, 3-piece Santa summon at the market anchor, Santa→Krampus on defeat, Krampus-defeat reset to Grubnas the Goblin King, reliable `STORY` `0xA3`). The hotspot's 1,200-tick clock no longer selects the boss row.
 
-**Implemented 2026-12-20 (ADR-014, ADR-015; ADR-016 landed as fixture/scoring history).**
-- **Boss anchors (ADR-015):** the boss sits at its fixed period anchor, not the hotspot; the client draws the boss, period floor, telegraph, and HUD there. Period 4 phase 1 (Krampus) shares Santa's anchor.
+**Implemented 2026-12-20 (ADR-014, ADR-015, ADR-018; ADR-016 landed as fixture/scoring history).**
+- **Boss anchors (ADR-015) and final battle (ADR-018):** the boss sits at its fixed period anchor, not the hotspot; the client draws the boss, period floor, telegraph, and HUD there from reliable `STORY` identity. Defeating a boss advances the row after a 30-tick hold: 3 distinct trophy pieces summon Santa at `(4600,5400)`, defeating Santa spawns Krampus (period 4 phase 1) at the same anchor, and defeating Krampus resets to Grubnas the Goblin King. Period 0 is Grubnas the Goblin King; period 3 is The Tannenbaum (the fourth trophy boss, skipped once the 3-piece gate is met).
 - **Presents at the hotspot (ADR-014):** the core hotspot stays server-seeded. The client draws a deterministic present shower inside its ring, keeps a tab-local collected count, and gates its `USE` and `CAST` (`F`) inputs on that count (one present per send; "No presents" at 0). Server `USE`/`CAST` remain the unchanged core paths. The period floor moves with the boss anchor.
 - **Layered valley (ADR-016, landed; fixture after ADR-017):** the layered map used `free 7` / `hotspot 4` so layer 0 is a town spawn floor, layer 1 is walkable buffer, layer 2 is the hotspot/present field (>525 units from layer 0), and layer 3 is the locked crag. Phase 1 landed `CreateLayeredValley()` plus `TerrainLayeredValleyTests` (F-SpawnFloor): validator empty, 1,468 spawn cells, 2,315 hotspot cells, minimum cell-square gap 525.5949, trailhead `(183, 239)`. Phase 2 landed the precomputed legal-spawn mask and 525-unit reject in `DrawUniformSpawn` (`TerrainSpawnRejectTests`, F-SpawnReject), with a layer-0 fallback when the mask is empty. The candidate artifacts were regenerated, the candidate passed conformance/chase/ramp on 2026-12-18 (score 11,500), and scoring `terrain.txt` was swapped to the verified layered candidate. Scoring `terrain.txt` was then swapped the same day to the experimental open-pads map (ADR-017); the layered valley remains a fixture generator (`CreateLayeredValley()`), with its geometry and counts kept for `TerrainLayeredValleyTests` and layered `TerrainSpawnRejectTests`. The old valley (`CreateValley()`, `free 1` / `hotspot 1`) is a fixture/history only: `free 1` / `hotspot 1`, layer 0 in the basin, north trailhead cells `3`, crag outside locked layer 1 (`2`), town/frozen mere/pine band as tints on walkable snow.
 
@@ -19,13 +19,13 @@ The fight floor matches the boss because the client repaints the period floor at
 
 | Period | Boss anchor (ADR-015) | Place | Period floor |
 |---|---|---|---|
-| Goblin King | `(5000, 4350)` | Open snow just south of the center pad/hotspot bubble; layer 0 walkable | Warm cobble |
+| Grubnas the Goblin King | `(5000, 4350)` | Open snow just south of the center pad/hotspot bubble; layer 0 walkable | Warm cobble |
 | Arakokra | `(5000, 5650)` | Open layer-0 snow north of the center pad | Wind-scoured rock |
 | Medusa | `(5400, 4600)` | Frozen mere center; ice stays walkable, open layer 0 on scoring map | Cracked black ice |
-| Tannenbaum | `(4600, 5400)` | Tree at the square center, open layer-0 floor on scoring map | Lit snow, ornament green |
+| The Tannenbaum | `(4600, 5400)` | Tree at the square center, open layer-0 floor on scoring map | Lit snow, ornament green |
 | Santa, then Krampus | `(4600, 5400)` | Christmas market / square, open layer-0 floor on scoring map | Market gold, then soot and pine |
 
-Krampus is the second half of the Santa period (tick 600 of that 1,200), not a sixth place. The wizard is a client moment on the period boundary, not a cell. The hotspots remain uniform in the hotspot-legal cells (the 441 layer-1 pad cells on scoring open-pads; the layer-2 field on the layered fixture) and are the present-shower locations.
+Krampus spawns at the same anchor when Santa is defeated (ADR-018), not on a mid-period clock tick, and is not a sixth place. The wizard is a client moment on trophy boss defeats, not a cell. The hotspots remain uniform in the hotspot-legal cells (the 441 layer-1 pad cells on scoring open-pads; the layer-2 field on the layered fixture) and are the present-shower locations; the hotspot clock is independent of boss identity.
 
 ## Where the files are
 
@@ -107,7 +107,7 @@ s = min(max(qx, qy), 0) + sqrt(max(qx, 0)² + max(qy, 0)²) - r
 | Tree | Sprite at `(4600, 5400)` | Square center | none | none |
 | Boss anchors | Points from ADR-015 | `(5000,4350)`, `(5000,5650)`, `(5400,4600)`, `(4600,5400)` | n/a | All inside walkable open snow; periods 0/1 are outside the 525-unit hotspot bubble, all anchors are outside the radius-200 hotspot ring |
 
-On the scoring open-pads map the walk mask ignores these shapes (layer 0 everywhere, mask `3` pads, mask `9` patch); the biome stamps still use them. All ADR-015 anchors are walkable on the open-pads map (Goblin King at the center pad, the others on open layer-0 floor).
+On the scoring open-pads map the walk mask ignores these shapes (layer 0 everywhere, mask `3` pads, mask `9` patch); the biome stamps still use them. All ADR-015 anchors are walkable on the open-pads map (Grubnas the Goblin King at the center pad, the others on open layer-0 floor).
 
 The basin is convex, so a straight chord between two basin points stays on snow. Landmarks do not change the walk mask. v1 has no blocked cells and no random outcrops. A later outcrop has to stay under about 176 units of radius or an aligned 250×250 window of `0` fails validation, and it has to be re-checked against the chase.
 
@@ -119,7 +119,7 @@ On open snow the bots look up to 64 cells ahead and walk the straight line at 10
 
 ## Ring skin
 
-Client only. **Current code (ADR-015 landed 2026-12-20):** draws the period floor at the boss anchor from `BOSS_ANCHORS` (`web/protocol.js`) plus the period index (`tick / 1200 % 5`, and Santa's second half at tick 600 of that period); the boss silhouette, telegraph, and HUD also sit at that anchor. The hotspot ring is the deterministic falling-present shower (ADR-014). The biome file supplies the ground outside the blend. The ring does not read the walk mask to decide the boss's color. The floors, radii, and fade stay as listed.
+Client only. **Current code (ADR-015 landed 2026-12-20; ADR-018 defeat-driven identity landed 2026-12-20):** draws the period floor at the boss anchor from `BOSS_ANCHORS` (`web/protocol.js`) using the reliable `0xA3` `STORY` period/phase (defeat-driven; Krampus is period 4 phase 1); the boss silhouette, telegraph, and HUD also sit at that anchor. The hotspot ring is the deterministic falling-present shower (ADR-014) and keeps its core 1,200-tick hotspot clock. The biome file supplies the ground outside the blend. The ring does not read the walk mask to decide the boss's color. The floors, radii, and fade stay as listed.
 
 | Band | Draw |
 |---|---|
@@ -129,10 +129,10 @@ Client only. **Current code (ADR-015 landed 2026-12-20):** draws the period floo
 
 | Period | Floor |
 |---|---|
-| Goblin King | `#c4a574` |
+| Grubnas the Goblin King | `#c4a574` |
 | Arakokra | `#8a8078` |
 | Medusa | `#2a3e4e` |
-| Tannenbaum | `#2f6b45` |
+| The Tannenbaum | `#2f6b45` |
 | Santa | `#e0b050` |
 | Krampus | `#2a2420` |
 
