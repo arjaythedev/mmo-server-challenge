@@ -33,6 +33,16 @@ const readBatchMax = 64
 // 2 KiB matches the previous single-datagram buffer.
 const readBufSize = 2048
 
+// Per-socket kernel UDP buffers. The base benchmark host tuning caps socket
+// buffers at 16 MiB; setup.sh raises the ceiling to 64 MiB, so these 32 MiB
+// requests become the kernel's doubled 64 MiB buffers. They absorb dense
+// post-jump send bursts without stalling or dropping datagrams. The kernel
+// clamps them to lower ceilings on other hosts.
+const (
+	socketReadBuffer  = 32 << 20
+	socketWriteBuffer = 32 << 20
+)
+
 // gaugeSweepInterval is how often the scheduler rescans sessions to refresh
 // the reliable backlog and oldest-inflight gauges. They are observability
 // only, so a coarse cadence avoids turning every 50 ms scheduler pass into a
@@ -283,11 +293,10 @@ func New(cfg Config) (*Server, error) {
 			s.closeSockets()
 			return nil, fmt.Errorf("net: bind %s: %w", addr, err)
 		}
-		// The benchmark box allows 16 MB per direction. Ask for 4 MB read so a
-		// whole tick burst fits without dropping, and keep the write buffer at
-		// 1 MB so kernel queueing stays bounded; ignore a lower local limit.
-		_ = conn.SetReadBuffer(4 << 20)
-		_ = conn.SetWriteBuffer(1 << 20)
+		// Ask for large per-socket buffers so dense tick bursts queue in the
+		// kernel instead of hitting EAGAIN; ignore a lower local limit.
+		_ = conn.SetReadBuffer(socketReadBuffer)
+		_ = conn.SetWriteBuffer(socketWriteBuffer)
 		tuneSocket(conn)
 		sock := &socket{
 			server:   s,
