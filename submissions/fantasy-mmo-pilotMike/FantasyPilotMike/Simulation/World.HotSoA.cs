@@ -23,6 +23,7 @@ public struct HotSoA
     public float[] GridX;
     public float[] GridY;
     public uint[] GridId;
+    public ushort[] GridNarrow;
 
     public static HotSoA Create(int capacity) => new()
     {
@@ -43,6 +44,7 @@ public struct HotSoA
         GridX = new float[capacity],
         GridY = new float[capacity],
         GridId = new uint[capacity],
+        GridNarrow = new ushort[capacity],
     };
 
     public void EnsureCapacity(int needed)
@@ -71,6 +73,7 @@ public struct HotSoA
         Array.Resize(ref GridX, cap);
         Array.Resize(ref GridY, cap);
         Array.Resize(ref GridId, cap);
+        Array.Resize(ref GridNarrow, cap);
     }
 
     public void EnsureGridCapacity(int needed)
@@ -83,6 +86,7 @@ public struct HotSoA
         Array.Resize(ref GridX, cap);
         Array.Resize(ref GridY, cap);
         Array.Resize(ref GridId, cap);
+        Array.Resize(ref GridNarrow, cap);
     }
 
     public void Clear(int slot)

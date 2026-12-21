@@ -17,7 +17,7 @@ internal sealed class SnapshotPacker
     /// Sessions a worker takes before asking for another range. Matches the reference
     /// fan-out minimum so a crowded observer does not pin one core for the rest of a port.
     /// </summary>
-    internal const int InterestChunk = 64;
+    internal const int InterestChunk = 16;
 
     private readonly PortBatchPool _pool = new();
     private readonly PortBatch[] _packed = new PortBatch[ProtocolConstants.PortCount];
@@ -25,8 +25,6 @@ internal sealed class SnapshotPacker
     private readonly PortScratch[] _interestWorkers;
     private readonly List<int>[] _portSlots;
     private readonly List<int> _interestSlots = new(256);
-    /// <summary>One 13-byte STATE record per player id, written once per tick.</summary>
-    private byte[] _stateRecords = Array.Empty<byte>();
 
     public SnapshotPacker()
     {
@@ -478,6 +476,7 @@ internal sealed class SnapshotPacker
     }
 
     internal void EmitSnapshotDatagrams(
+        World world,
         PortBatch batch,
         SessionRow row,
         uint tick,
@@ -561,67 +560,57 @@ internal sealed class SnapshotPacker
             seg++;
         }
 
+        // Copy 13-byte records from grid-ordered storage straight into the retained
+        // datagram slot. No per-id table gather and no scratch frame copy.
+        var records = world.Spatial.Records;
+        var gridIds = row.StateGrid;
         while (seg < nseg)
         {
             var take = stateSegIndex < packedStateSegs ? statePerSeg[stateSegIndex++] : 0;
             var isLast = seg == nseg - 1;
             scratch.Unreliable.Clear();
-            if (take > 0)
-            {
-                Wire.AppendEncodedState(
-                    scratch.Unreliable,
-                    tick,
-                    row.StateIds.AsSpan(0, stateCount),
-                    _stateRecords,
-                    recordOffset,
-                    take);
-                recordOffset += take;
-            }
-
             if (isLast)
             {
                 AppendBossTail(scratch, tailExtra, boss);
                 AppendTickEndScratch(scratch);
             }
 
-            AddPackedDatagram(
-                batch, row, tick, relNext, (byte)seg, (byte)nseg,
-                reliableSeq: null, reliableBody: ReadOnlySpan<byte>.Empty,
-                layerRejectFrames: 0,
-                stateBearing: take > 0,
-                scratch: scratch);
+            var tail = isLast ? CollectionsMarshal.AsSpan(scratch.Unreliable) : ReadOnlySpan<byte>.Empty;
+            var (slot, pinned) = batch.TakeSlot();
+            var dest = slot.AsSpan(0, ProtocolConstants.DatagramMaxBytes);
+            var o = Wire.WriteDataHeader(
+                dest, row.SessionId, row.RecvNext, tick, relNext, (byte)seg, (byte)nseg, nrel: 0);
+            if (take > 0)
+            {
+                o += Wire.WriteStateFrame(
+                    dest[o..],
+                    tick,
+                    gridIds.AsSpan(0, stateCount),
+                    records,
+                    recordOffset,
+                    take);
+                recordOffset += take;
+            }
+
+            if (tail.Length > 0)
+            {
+                tail.CopyTo(dest[o..]);
+                o += tail.Length;
+            }
+
+            batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, slot, o, pinned));
+            if (take > 0)
+            {
+                scratch.Counts.StateDatagrams++;
+                scratch.Counts.StateBytes += o;
+            }
+            else
+            {
+                scratch.Counts.TickEndDatagrams++;
+                scratch.Counts.TickEndBytes += o;
+            }
+
             seg++;
-        }
-    }
-
-    /// <summary>
-    /// Write each welcomed player's STATE record once. Interest stores ids; pack copies these bytes.
-    /// </summary>
-    internal void EncodeStateRecords(World world)
-    {
-        var bytes = world.SlotOf.Length * ProtocolConstants.StateRecordBytes;
-        if (_stateRecords.Length < bytes)
-        {
-            var cap = _stateRecords.Length == 0 ? 16 * ProtocolConstants.StateRecordBytes : _stateRecords.Length;
-            while (cap < bytes)
-                cap *= 2;
-            Array.Resize(ref _stateRecords, cap);
-        }
-
-        var width = ProtocolConstants.StateRecordBytes;
-        var sessions = world.Sessions;
-        var soa = world.Soa;
-        for (var i = 0; i < sessions.Count; i++)
-        {
-            if (sessions[i].Phase != SessionPhase.Welcomed)
-                continue;
-            var id = soa.PlayerId[i];
-            Wire.WriteStateRecord(
-                _stateRecords.AsSpan((int)id * width, width),
-                id,
-                soa.X[i],
-                soa.Y[i],
-                soa.Flags[i]);
         }
     }
 
@@ -634,16 +623,28 @@ internal sealed class SnapshotPacker
 
     private static void GrowStamps(PortScratch[] scratches, int needed)
     {
+        var wordsNeeded = (needed + 63) >> 6;
         for (var i = 0; i < scratches.Length; i++)
         {
             var stamp = scratches[i].Stamp;
-            if (stamp.Length >= needed)
-                continue;
-            var cap = stamp.Length;
-            while (cap < needed)
-                cap *= 2;
-            Array.Resize(ref stamp, cap);
-            scratches[i].Stamp = stamp;
+            if (stamp.Length < needed)
+            {
+                var cap = stamp.Length;
+                while (cap < needed)
+                    cap *= 2;
+                Array.Resize(ref stamp, cap);
+                scratches[i].Stamp = stamp;
+            }
+
+            var bits = scratches[i].SeenBits;
+            if (bits.Length < wordsNeeded)
+            {
+                var cap = bits.Length;
+                while (cap < wordsNeeded)
+                    cap *= 2;
+                Array.Resize(ref bits, cap);
+                scratches[i].SeenBits = bits;
+            }
         }
     }
 
@@ -795,6 +796,7 @@ internal sealed class SnapshotPacker
         }
 
         EmitSnapshotDatagrams(
+            world,
             batch,
             row,
             tick,

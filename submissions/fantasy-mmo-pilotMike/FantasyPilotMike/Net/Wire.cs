@@ -269,41 +269,48 @@ public static class Wire
     }
 
     /// <summary>
-    /// Append one STATE frame by copying records already encoded this tick.
-    /// <paramref name="records"/> is indexed by player id, <see cref="ProtocolConstants.StateRecordBytes"/> each.
+    /// Write one STATE frame from grid-ordered records. <paramref name="gridPos"/> holds
+    /// grid positions; each 13-byte record is copied straight from grid storage.
+    /// Returns the number of bytes written (9 + count * 13).
     /// </summary>
-    public static void AppendEncodedState(
-        List<byte> buf,
+    public static int WriteStateFrame(
+        Span<byte> dest,
         uint tick,
-        ReadOnlySpan<ushort> ids,
+        ReadOnlySpan<ushort> gridPos,
         ReadOnlySpan<byte> records,
         int offset,
         int count)
     {
-        var at = BeginFrame(buf, Opcodes.State);
-        AppendU32(buf, tick);
-        AppendU16(buf, (ushort)count);
-        var width = ProtocolConstants.StateRecordBytes;
-        var dest = Extend(buf, count * width);
-        ref var dest0 = ref MemoryMarshal.GetReference(dest);
-        ref var src0 = ref MemoryMarshal.GetReference(records);
+        if (offset < 0 || count < 0 || offset + count > gridPos.Length)
+            throw new ArgumentOutOfRangeException(nameof(count));
+        const int width = ProtocolConstants.StateRecordBytes;
+        var framePayload = 7 + count * width;
+        var length = 2 + framePayload;
+        if (dest.Length < length)
+            throw new ArgumentException($"dest length {dest.Length} < {length}", nameof(dest));
+        WriteU16(dest, (ushort)framePayload);
+        dest[2] = Opcodes.State;
+        WriteU32(dest.Slice(3), tick);
+        WriteU16(dest.Slice(7), (ushort)count);
+        ref byte dest0 = ref MemoryMarshal.GetReference(dest);
+        ref byte src0 = ref MemoryMarshal.GetReference(records);
+        ref ushort pos0 = ref MemoryMarshal.GetReference(gridPos);
+        var recordLimit = (uint)records.Length;
+        var o = 9;
         for (var i = 0; i < count; i++)
         {
-            var src = (int)ids[offset + i] * width;
-            if ((uint)src + (uint)width > (uint)records.Length)
+            var src = (uint)(int)Unsafe.Add(ref pos0, offset + i) * width;
+            if (src + width > recordLimit)
                 throw new InvalidOperationException("STATE record was not encoded.");
-            CopyStateRecord(ref Unsafe.Add(ref src0, src), ref Unsafe.Add(ref dest0, i * width));
+            ref byte s = ref Unsafe.Add(ref src0, (int)src);
+            ref byte d = ref Unsafe.Add(ref dest0, o);
+            Unsafe.WriteUnaligned(ref d, Unsafe.ReadUnaligned<ulong>(ref s));
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, 8), Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref s, 8)));
+            Unsafe.Add(ref d, 12) = Unsafe.Add(ref s, 12);
+            o += width;
         }
 
-        EndFrame(buf, at);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void CopyStateRecord(ref byte source, ref byte dest)
-    {
-        Unsafe.WriteUnaligned(ref dest, Unsafe.ReadUnaligned<ulong>(ref source));
-        Unsafe.WriteUnaligned(ref Unsafe.Add(ref dest, 8), Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, 8)));
-        Unsafe.Add(ref dest, 12) = Unsafe.Add(ref source, 12);
+        return o;
     }
 
     private static Span<byte> Extend(List<byte> buf, int count)
@@ -351,6 +358,28 @@ public static class Wire
         buf.Add(tmp[3]);
     }
 
+    /// <summary>Write the 21-byte DATA header. Returns the body offset.</summary>
+    public static int WriteDataHeader(
+        Span<byte> dest,
+        uint session,
+        uint ack,
+        uint tick,
+        uint relNext,
+        byte seg,
+        byte nseg,
+        ushort nrel)
+    {
+        dest[0] = Opcodes.UdpData;
+        WriteU32(dest.Slice(1), session);
+        WriteU32(dest.Slice(5), ack);
+        WriteU32(dest.Slice(9), tick);
+        WriteU32(dest.Slice(13), relNext);
+        dest[17] = seg;
+        dest[18] = nseg;
+        WriteU16(dest.Slice(19), nrel);
+        return ProtocolConstants.DataHeaderBytes;
+    }
+
     /// <summary>
     /// Pack one DATA datagram into <paramref name="dest"/>. Returns the byte count written.
     /// Prefer a retained MTU buffer (see <c>PortBatch</c>); <see cref="ArrayPool{T}.Shared"/>
@@ -376,16 +405,8 @@ public static class Wire
         if (dest.Length < length)
             throw new ArgumentException($"dest length {dest.Length} < {length}", nameof(dest));
 
-        dest[0] = Opcodes.UdpData;
-        WriteU32(dest.Slice(1), session);
-        WriteU32(dest.Slice(5), ack);
-        WriteU32(dest.Slice(9), tick);
-        WriteU32(dest.Slice(13), relNext);
-        dest[17] = seg;
-        dest[18] = nseg;
         var nrel = (ushort)(reliableSeq is null ? 0 : 1);
-        WriteU16(dest.Slice(19), nrel);
-        var o = ProtocolConstants.DataHeaderBytes;
+        var o = WriteDataHeader(dest, session, ack, tick, relNext, seg, nseg, nrel);
         if (reliableSeq is { } seq)
         {
             WriteU32(dest.Slice(o), seq);

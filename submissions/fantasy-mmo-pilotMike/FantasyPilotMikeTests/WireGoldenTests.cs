@@ -69,31 +69,37 @@ public sealed class WireGoldenTests
     }
 
     [Test]
-    public void AppendEncodedState_MatchesFieldAppend_ForALaterSegment()
+    public void WriteStateFrame_MatchesFieldAppend_ForALaterSegment()
     {
         var ids = new ushort[] { 4, 1, 40, 7 };
         var xs = new float[] { 1.5f, -0f, 10000f, 3.25f };
         var ys = new float[] { 2.5f, 8f, 0.5f, -1f };
         var flags = new byte[] { 0, 1, 255, 4 };
 
+        // The frame's second and third records, written field by field.
         var field = new List<byte>();
         Wire.AppendState(field, tick: 9, ids, xs, ys, flags, offset: 1, count: 2);
 
-        var table = new byte[41 * ProtocolConstants.StateRecordBytes];
+        // Grid-ordered records: positions 1 and 2 hold those same two records in
+        // non-adjacent table slots 1 and 2 of a larger grid table.
+        var table = new byte[6 * ProtocolConstants.StateRecordBytes];
         for (var i = 0; i < ids.Length; i++)
         {
+            var pos = i;
             Wire.WriteStateRecord(
-                table.AsSpan((int)ids[i] * ProtocolConstants.StateRecordBytes),
+                table.AsSpan(pos * ProtocolConstants.StateRecordBytes),
                 ids[i],
                 xs[i],
                 ys[i],
                 flags[i]);
         }
 
-        var copied = new List<byte>();
-        Wire.AppendEncodedState(copied, tick: 9, ids, table, offset: 1, count: 2);
+        var gridPos = new ushort[] { 1, 2 };
+        var copied = new byte[field.Count + 16];
+        var written = Wire.WriteStateFrame(copied, tick: 9, gridPos, table, offset: 0, count: 2);
 
-        Assert.That(copied, Is.EqualTo(field));
+        Assert.That(written, Is.EqualTo(field.Count));
+        Assert.That(copied.AsSpan(0, written).ToArray(), Is.EqualTo(field));
     }
 
     [Test]

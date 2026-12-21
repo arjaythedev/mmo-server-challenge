@@ -29,18 +29,128 @@ internal sealed class SendVectors
     }
 }
 
+/// <summary>Retained native vectors for <c>recvmmsg</c>. One per ingress port, reused every loop.</summary>
+internal sealed class RecvVectors
+{
+    public const int Batch = 64;
+    public const int DatagramBytes = 2048;
+    public const int AddrBytes = 128;
+
+    public readonly byte[] Buffers = new byte[Batch * DatagramBytes];
+    public readonly byte[] Addrs = new byte[Batch * AddrBytes];
+    public readonly Iovec[] Iovs = new Iovec[Batch];
+    public readonly Mmsghdr[] Msgs = new Mmsghdr[Batch];
+    public readonly int[] Lengths = new int[Batch];
+    public readonly int[] AddrLengths = new int[Batch];
+    public readonly EndpointId[] Ids = new EndpointId[Batch];
+
+    public ReadOnlySpan<byte> Buffer(int index, int length) =>
+        Buffers.AsSpan(index * DatagramBytes, length);
+
+    public ReadOnlySpan<byte> Addr(int index, int length) =>
+        Addrs.AsSpan(index * AddrBytes, length);
+}
+
 /// <summary>
 /// Blocking UDP syscalls for one bound socket.
-/// Linux egress uses <c>sendmmsg</c>. macOS egress uses one <c>sendto</c> per datagram.
+/// Linux egress uses <c>sendmmsg</c>, Linux ingress uses <c>recvmmsg</c> (up to 64 datagrams
+/// per syscall). macOS egress uses one <c>sendto</c> per datagram and one <c>recvfrom</c>.
 /// Both write straight from the retained batch slots.
 /// </summary>
-internal static class PortIo
+internal static partial class PortIo
 {
     public const int RecvClosed = int.MinValue;
 
     private const int Eintr = 4;
     private const int Ebadf = 9;
     private const int MaxMmsg = 1024;
+    /// <summary>
+    /// <c>MSG_WAITFORONE</c> (Linux): a blocking <c>recvmmsg</c> without it waits until
+    /// all <see cref="RecvVectors.Batch"/> datagrams arrive, so a quiet port's inputs sit
+    /// in the kernel until enough traffic accumulates. With it, the call blocks for the
+    /// first datagram and then returns everything already queued (up to the batch).
+    /// </summary>
+    private const int MsgWaitForOne = 0x10000;
+
+    /// <summary>
+    /// Linux: receive up to <see cref="RecvVectors.Batch"/> datagrams in one <c>recvmmsg</c>.
+    /// Blocks until at least one datagram arrives (never until the batch is full).
+    /// Returns the message count (&gt;= 1), <see cref="RecvClosed"/>, or -1 on error.
+    /// Each message's length, sockaddr length, and <see cref="EndpointId"/> are stored in
+    /// <paramref name="vectors"/>.
+    /// </summary>
+    public static unsafe int RecvMmsg(Socket socket, RecvVectors vectors)
+    {
+        int fd;
+        try
+        {
+            fd = (int)socket.Handle;
+        }
+        catch (ObjectDisposedException)
+        {
+            return RecvClosed;
+        }
+
+        const int batch = RecvVectors.Batch;
+        fixed (byte* bufBase = vectors.Buffers)
+        fixed (byte* addrBase = vectors.Addrs)
+        fixed (Iovec* iovBase = vectors.Iovs)
+        fixed (Mmsghdr* msgBase = vectors.Msgs)
+        {
+            while (true)
+            {
+                for (var i = 0; i < batch; i++)
+                {
+                    iovBase[i] = new Iovec
+                    {
+                        Base = (nint)(bufBase + i * RecvVectors.DatagramBytes),
+                        Len = RecvVectors.DatagramBytes,
+                    };
+                    msgBase[i] = new Mmsghdr
+                    {
+                        Header = new Msghdr
+                        {
+                            Name = (nint)(addrBase + i * RecvVectors.AddrBytes),
+                            NameLen = RecvVectors.AddrBytes,
+                            Iov = (nint)(iovBase + i),
+                            IovLen = 1,
+                        },
+                        Len = 0,
+                    };
+                }
+
+                var rc = recvmmsg(fd, msgBase, (uint)batch, MsgWaitForOne, null);
+                if (rc >= 0)
+                {
+                    for (var i = 0; i < rc; i++)
+                    {
+                        var msg = msgBase[i];
+                        vectors.Lengths[i] = msg.Len == 0 ? 0 : (int)msg.Len;
+                        var addrLen = (int)msg.Header.NameLen;
+                        if (addrLen > RecvVectors.AddrBytes)
+                            addrLen = RecvVectors.AddrBytes;
+                        vectors.AddrLengths[i] = addrLen;
+                        vectors.Ids[i] = default;
+                        if (msg.Len > 0 && addrLen >= 8)
+                        {
+                            var addr = new ReadOnlySpan<byte>(addrBase + i * RecvVectors.AddrBytes, addrLen);
+                            if (EndpointId.TryFromSockaddr(addr, out var id))
+                                vectors.Ids[i] = id;
+                        }
+                    }
+
+                    return rc;
+                }
+
+                var err = Marshal.GetLastPInvokeError();
+                if (err == Eintr)
+                    continue;
+                if (err == Ebadf)
+                    return RecvClosed;
+                return -1;
+            }
+        }
+    }
 
     public static unsafe int RecvFrom(Socket socket, Span<byte> buffer, Span<byte> addrBuf, out EndpointId id)
     {
@@ -291,14 +401,17 @@ internal static class PortIo
         return true;
     }
 
-    [DllImport("libc", SetLastError = true)]
-    private static extern unsafe nint recvfrom(int fd, byte* buf, nuint len, int flags, byte* src, int* addrLen);
+    [LibraryImport("libc", SetLastError = true, EntryPoint = "recvfrom")]
+    private static unsafe partial nint recvfrom(int fd, byte* buf, nuint len, int flags, byte* src, int* addrLen);
 
-    [DllImport("libc", SetLastError = true)]
-    private static extern unsafe nint sendto(int fd, byte* buf, nuint len, int flags, byte* dest, int addrLen);
+    [LibraryImport("libc", SetLastError = true, EntryPoint = "recvmmsg")]
+    private static unsafe partial int recvmmsg(int fd, Mmsghdr* msgvec, uint vlen, int flags, void* timeout);
 
-    [DllImport("libc", SetLastError = true)]
-    private static extern unsafe int sendmmsg(int fd, Mmsghdr* msgvec, uint vlen, int flags);
+    [LibraryImport("libc", SetLastError = true, EntryPoint = "sendto")]
+    private static unsafe partial nint sendto(int fd, byte* buf, nuint len, int flags, byte* dest, int addrLen);
+
+    [LibraryImport("libc", SetLastError = true, EntryPoint = "sendmmsg")]
+    private static unsafe partial int sendmmsg(int fd, Mmsghdr* msgvec, uint vlen, int flags);
 }
 
 [StructLayout(LayoutKind.Explicit, Size = 16)]

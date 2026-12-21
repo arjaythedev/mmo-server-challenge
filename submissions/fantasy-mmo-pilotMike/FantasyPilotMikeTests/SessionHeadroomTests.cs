@@ -117,7 +117,7 @@ public sealed class SessionHeadroomTests
                 var need = row.Visible.Count + SessionRow.JoinSlack;
                 if (row.Visible.Capacity < need
                     || row.VisibleScratch.Capacity < need
-                    || row.StateIds.Length < need)
+                    || row.StateGrid.Length < need)
                     reserved = false;
             }
         }
@@ -150,6 +150,6 @@ public sealed class SessionHeadroomTests
         var row = ctx.World.Sessions[0];
         Assert.That(row.Visible.Count, Is.LessThan(SessionRow.JoinSlackMinCount));
         Assert.That(row.Visible.Capacity, Is.LessThan(SessionRow.JoinSlack));
-        Assert.That(row.StateIds.Length, Is.LessThan(SessionRow.JoinSlack));
+        Assert.That(row.StateGrid.Length, Is.LessThan(SessionRow.JoinSlack));
     }
 }

@@ -22,6 +22,24 @@ if (args is ["--phase-probe", ..])
     return;
 }
 
+if (args is ["--stripe-probe", ..])
+{
+    var counts = args.Length > 1
+        ? args.Skip(1).Select(int.Parse).ToArray()
+        : [8_000, 12_000, 16_000, 20_000];
+    StripeWalkAbProbe.Run(counts);
+    return;
+}
+
+if (args is ["--near-probe", ..])
+{
+    var counts = args.Length > 1
+        ? args.Skip(1).Select(int.Parse).ToArray()
+        : [12_000, 16_000, 20_000];
+    NearWalkProbe.Run(counts);
+    return;
+}
+
 if (args is ["--counters-probe", ..])
 {
     var seconds = 30;

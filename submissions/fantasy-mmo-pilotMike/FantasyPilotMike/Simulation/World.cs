@@ -40,6 +40,13 @@ public sealed class World
     private readonly ReliablePipe _reliable = new();
     internal SpatialIndex Spatial { get; } = new();
     private readonly InterestView _interest = new();
+    /// <summary>Benchmark and differential test seam: use the former stripe keep walk.</summary>
+    internal bool LegacyStripe
+    {
+        get => _interest.LegacyStripe;
+        set => _interest.LegacyStripe = value;
+    }
+
     internal PortBatchPool Pool => Packer.Pool;
     internal StepStats Stats { get; } = new();
 
@@ -58,11 +65,33 @@ public sealed class World
     /// Closing players are stamped before interest. A player removed after interest
     /// (reliable backlog) is stamped on the next tick.
     /// </summary>
+    /// <summary>
+    /// Position per player id, written once per tick by <see cref="RebuildGrid"/>.
+    /// The near-tick edge pass reads positions straight from the id it holds, one cache
+    /// line per id, with no id -> slot -> SoA indirection.
+    /// </summary>
+    internal Pos[] PosById = new Pos[InitialCapacity];
+    /// <summary>
+    /// This tick's grid position per player id, written once per tick by
+    /// <see cref="RebuildGrid"/> alongside <see cref="PosById"/>. Sentinel
+    /// <see cref="NoGridPos"/> for ids that are not welcomed this tick.
+    /// </summary>
+    internal ushort[] GridPosById = new ushort[InitialCapacity];
+    internal const ushort NoGridPos = ushort.MaxValue;
+
     internal int DropGeneration;
 
     internal int[] DropStamp = new int[InitialCapacity];
     private readonly List<uint> _pendingDropIds = new(4);
     private readonly List<uint> _removedIds = new(4);
+    /// <summary>Tick being stepped.</summary>
+    private uint _tick;
+    /// <summary>Players welcomed in the last four ticks, used to keep the steady near tick per observer.</summary>
+    private readonly List<RecentJoin> _recentJoins = new(16);
+
+    private readonly record struct RecentJoin(uint Tick, uint PlayerId);
+    /// <summary>Tick before the last teleport. None in the last four ticks lets a near tick skip stamps.</summary>
+    private uint _lastJumpTick;
     /// <summary>Next session to offer join slack. A full pass wraps to zero.</summary>
     private int _headroomCursor;
 
@@ -218,6 +247,7 @@ public sealed class World
         Soa.X[slot] = Math.Clamp(x, 0f, size);
         Soa.Y[slot] = Math.Clamp(y, 0f, size);
         ForceFullHeldWalk = true;
+        _lastJumpTick = _tick;
         return true;
     }
 
@@ -263,6 +293,7 @@ public sealed class World
     public PortBatch[] Step(uint tick)
     {
         Stats.Reset();
+        _tick = tick;
         var drainStart = Stopwatch.GetTimestamp();
         try
         {
@@ -347,6 +378,18 @@ public sealed class World
             }
 
             Sessions.EnsurePlayerIdCapacity(Sessions.NextPlayerId);
+            var posNeeded = Sessions.SlotOf.Length;
+            if (PosById.Length < posNeeded)
+                Array.Resize(ref PosById, posNeeded);
+            if (GridPosById.Length < posNeeded)
+            {
+                var oldLen = GridPosById.Length;
+                var cap = oldLen;
+                while (cap < posNeeded)
+                    cap *= 2;
+                Array.Resize(ref GridPosById, cap);
+                Array.Fill(GridPosById, NoGridPos, oldLen, cap - oldLen);
+            }
             row.PlayerId = Sessions.NextPlayerId++;
             row.Name = PlayerNames.Sanitize(row.ParkedHelloName, row.PlayerId);
             DrawUniformSpawn(i);
@@ -363,6 +406,7 @@ public sealed class World
             row.NeedsHotspot = true;
             row.NeedsStory = true;
             row.WelcomeTick = tick;
+            _recentJoins.Add(new RecentJoin(tick, row.PlayerId));
         }
 
         // 2. LAYER, then USE, then CAST (ADR-010 / Plan §7 / ADR-012 player attack).
@@ -600,6 +644,52 @@ public sealed class World
         }
     }
 
+    private void PruneRecentJoins(uint tick)
+    {
+        var joins = _recentJoins;
+        if (joins.Count == 0)
+            return;
+        var write = 0;
+        for (var i = 0; i < joins.Count; i++)
+        {
+            var join = joins[i];
+            if ((uint)(tick - join.Tick) < 4)
+                joins[write++] = join;
+        }
+
+        if (write < joins.Count)
+            joins.RemoveRange(write, joins.Count - write);
+    }
+
+    /// <summary>
+    /// True when a player welcomed within the last four ticks is inside the observer's
+    /// near disc, so that observer must take the banded near tick. Joins elsewhere do not
+    /// affect the observer; a join wave falls back to banded for everyone like before.
+    /// </summary>
+    internal bool HasRecentJoinNear(float sx, float sy)
+    {
+        var joins = _recentJoins;
+        var count = joins.Count;
+        if (count == 0)
+            return false;
+        if (count > 16)
+            return true;
+        var pos = PosById;
+        for (var i = 0; i < count; i++)
+        {
+            var id = joins[i].PlayerId;
+            if (id >= (uint)pos.Length)
+                return true;
+            ref var p = ref pos[id];
+            var dx = p.X - sx;
+            var dy = p.Y - sy;
+            if (dx * dx + dy * dy <= InterestView.NearR2)
+                return true;
+        }
+
+        return false;
+    }
+
     private PortBatch[] SnapshotAndPack(uint tick, long drainTicks, long gridTicks)
     {
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
@@ -609,7 +699,6 @@ public sealed class World
             Packer.Packed[port] = batch;
         }
 
-        Packer.EncodeStateRecords(this);
         Packer.ApplyClaims(this);
 
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
@@ -631,6 +720,13 @@ public sealed class World
         var hotR2 = ProtocolConstants.HotspotRadius * ProtocolConstants.HotspotRadius;
         var hotX = (float)Hotspot.X;
         var hotY = (float)Hotspot.Y;
+        // With no teleport in the last four ticks and no drops, every non-joined player
+        // a near scan can find within 50 was inside 150 at the viewer's last stripe and
+        // is already in the visible set. A join only taints observers whose near disc
+        // currently contains that player, so reconnects do not force banded near ticks.
+        var nearSteady = DropGeneration == 0
+            && (uint)(tick - _lastJumpTick) >= 4;
+        PruneRecentJoins(tick);
         // ADR-015: engagement telemetry splits on the fixed boss anchor, not the hotspot.
         var bossAnchor = BossAnchors.ForPeriod(Boss.PeriodIndex);
         var bossX = bossAnchor.X;
@@ -661,7 +757,7 @@ public sealed class World
                     }
                     else
                     {
-                        _interest.BuildNearInterest(this, slot, session, scratch);
+                        _interest.BuildNearInterest(this, slot, session, scratch, nearSteady);
                         scratch.NearTicks += Stopwatch.GetTimestamp() - callStart;
                     }
 
@@ -753,6 +849,8 @@ public sealed class World
         for (var i = 0; i < _removedIds.Count; i++)
         {
             var id = _removedIds[i];
+            if (id < (uint)GridPosById.Length)
+                GridPosById[id] = NoGridPos;
             if (!IsDropped(id))
                 _pendingDropIds.Add(id);
         }
@@ -807,7 +905,7 @@ public sealed class World
             var count = Math.Max(row.Visible.Count, row.VisibleScratch.Count);
             if (!SessionRow.TryReserve(row.Visible, count, ref budget)
                 || !SessionRow.TryReserve(row.VisibleScratch, count, ref budget)
-                || !SessionRow.TryReserveState(ref row.StateIds, count, ref budget))
+                || !SessionRow.TryReserveState(ref row.StateGrid, count, ref budget))
             {
                 _headroomCursor = index;
                 ReserveBurstCapacity(budget);
