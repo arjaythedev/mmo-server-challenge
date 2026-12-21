@@ -623,16 +623,28 @@ internal sealed class SnapshotPacker
 
     private static void GrowStamps(PortScratch[] scratches, int needed)
     {
+        var wordsNeeded = (needed + 63) >> 6;
         for (var i = 0; i < scratches.Length; i++)
         {
             var stamp = scratches[i].Stamp;
-            if (stamp.Length >= needed)
-                continue;
-            var cap = stamp.Length;
-            while (cap < needed)
-                cap *= 2;
-            Array.Resize(ref stamp, cap);
-            scratches[i].Stamp = stamp;
+            if (stamp.Length < needed)
+            {
+                var cap = stamp.Length;
+                while (cap < needed)
+                    cap *= 2;
+                Array.Resize(ref stamp, cap);
+                scratches[i].Stamp = stamp;
+            }
+
+            var bits = scratches[i].SeenBits;
+            if (bits.Length < wordsNeeded)
+            {
+                var cap = bits.Length;
+                while (cap < wordsNeeded)
+                    cap *= 2;
+                Array.Resize(ref bits, cap);
+                scratches[i].SeenBits = bits;
+            }
         }
     }
 

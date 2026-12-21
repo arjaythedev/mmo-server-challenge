@@ -332,30 +332,27 @@ internal sealed class InterestView
         session.PendingLeaveIds.Clear();
         session.StateCount = 0;
 
-        // Same isolation as BeginGen: a stale mark cannot match this gen or gen + 1.
-        if (scratch.Gen > int.MaxValue - 2)
-        {
-            Array.Clear(scratch.Stamp);
-            scratch.Gen = 2;
-        }
-
-        var gen = scratch.Gen += 2;
+        var bits = scratch.SeenBits;
         var old = session.Visible;
         for (var index = 0; index < old.Count; index++)
         {
             var id = old[index];
-            scratch.Stamp[id] = gen;
+            bits[id >> 6] |= 1UL << (id & 63);
         }
 
         var sx = world.Soa.X[selfSlot];
         var sy = world.Soa.Y[selfSlot];
-        _distance.CollectKeep(world, selfSlot, sx, sy, scratch, gen, session);
+        _distance.CollectKeep(world, selfSlot, sx, sy, scratch, session);
 
         for (var index = 0; index < old.Count; index++)
         {
             var id = old[index];
-            if (scratch.Stamp[id] == gen)
-                session.PendingLeaveIds.Add(id);
+            var word = id >> 6;
+            var mask = 1UL << (id & 63);
+            if ((bits[word] & mask) == 0)
+                continue;
+            bits[word] &= ~mask;
+            session.PendingLeaveIds.Add(id);
         }
 
         var scan = session.VisibleScratch;

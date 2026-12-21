@@ -29,6 +29,12 @@ internal sealed class PortScratch
     internal int BandMiddleCount;
     internal int BandEdgeCount;
     public int[] Stamp = new int[InitialCapacity];
+    /// <summary>
+    /// Stripe keep membership: one bit per player id, set for old visible ids and
+    /// test-cleared by the scan. Bits left set after the scan are LEAVE ids, and the
+    /// leave pass clears them, so the words start and end zeroed every observer.
+    /// </summary>
+    public ulong[] SeenBits = new ulong[(InitialCapacity + 63) >> 6];
     public int Gen = 2;
     public List<byte> FrameScratch { get; } = new(256);
     public List<byte> Unreliable { get; } = new(512);

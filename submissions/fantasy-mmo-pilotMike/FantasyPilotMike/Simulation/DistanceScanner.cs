@@ -46,7 +46,6 @@ internal abstract class DistanceScanner
         float sx,
         float sy,
         PortScratch scratch,
-        int gen,
         SessionRow session);
 
     /// <summary>Indices whose squared distance is not past <paramref name="limitR2"/>, in order.</summary>
@@ -223,7 +222,6 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         float sx,
         float sy,
         PortScratch scratch,
-        int gen,
         SessionRow session)
     {
         scratch.ResetBands();
@@ -233,7 +231,6 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
             World = world,
             SelfSlot = selfSlot,
             Scratch = scratch,
-            Gen = gen,
             Session = session,
         };
         CollectKeepWindow(world, sx, sy, dist, ref gridHit);
@@ -376,7 +373,6 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
         public World World;
         public int SelfSlot;
         public PortScratch Scratch;
-        public int Gen;
         public SessionRow Session;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -386,16 +382,23 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
             if (slot == SelfSlot)
                 return;
             var narrow = World.Soa.GridNarrow[index];
-            var seen = Scratch.Stamp[narrow];
-            // A second cell hit of the same id is already bucketed.
-            if (seen == Gen + 1)
-                return;
-            // Inside the keep radius already. The stamp decides only the 150–155 ring.
-            if (d2 > InterestView.EnterR2 && seen != Gen)
-                return;
-            if (seen != Gen)
+            var bits = Scratch.SeenBits;
+            var word = narrow >> 6;
+            var mask = 1UL << (narrow & 63);
+            var wasVisible = bits[word] & mask;
+            if (wasVisible == 0)
+            {
+                // Inside the keep radius already; an id not in the previous visible
+                // set enters only inside the 150 ring.
+                if (d2 > InterestView.EnterR2)
+                    return;
                 Session.PendingInfoIds.Add(narrow);
-            Scratch.Stamp[narrow] = Gen + 1;
+            }
+            else
+            {
+                // Old visible id: clear its mark so the leave pass skips it.
+                bits[word] &= ~mask;
+            }
             // Bands hold grid positions: STATE copies the encoded record at that position.
             // Near is a prefix of the stamp band, so this order is both the band list
             // and the near-then-far STATE list.
