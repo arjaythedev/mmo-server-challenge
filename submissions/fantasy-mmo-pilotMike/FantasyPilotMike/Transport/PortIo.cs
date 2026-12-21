@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using FantasyPilotMike.Hosting;
@@ -63,6 +63,8 @@ internal static partial class PortIo
 
     private const int Eintr = 4;
     private const int Ebadf = 9;
+    private const int Eagain = 11;
+    private const int MsgDontWait = 0x40;
     private const int MaxMmsg = 1024;
     /// <summary>
     /// <c>MSG_WAITFORONE</c> (Linux): a blocking <c>recvmmsg</c> without it waits until
@@ -75,11 +77,11 @@ internal static partial class PortIo
     /// <summary>
     /// Linux: receive up to <see cref="RecvVectors.Batch"/> datagrams in one <c>recvmmsg</c>.
     /// Blocks until at least one datagram arrives (never until the batch is full).
-    /// Returns the message count (&gt;= 1), <see cref="RecvClosed"/>, or -1 on error.
+    /// Returns the message count (&gt;= 1; 0 only when <c>nonBlocking</c> and the queue is empty), <see cref="RecvClosed"/>, or -1 on error.
     /// Each message's length, sockaddr length, and <see cref="EndpointId"/> are stored in
     /// <paramref name="vectors"/>.
     /// </summary>
-    public static unsafe int RecvMmsg(Socket socket, RecvVectors vectors)
+    public static unsafe int RecvMmsg(Socket socket, RecvVectors vectors, bool nonBlocking = false)
     {
         int fd;
         try
@@ -119,7 +121,7 @@ internal static partial class PortIo
                     };
                 }
 
-                var rc = recvmmsg(fd, msgBase, (uint)batch, MsgWaitForOne, null);
+                var rc = recvmmsg(fd, msgBase, (uint)batch, nonBlocking ? MsgDontWait : MsgWaitForOne, null);
                 if (rc >= 0)
                 {
                     for (var i = 0; i < rc; i++)
@@ -147,6 +149,8 @@ internal static partial class PortIo
                     continue;
                 if (err == Ebadf)
                     return RecvClosed;
+                if (nonBlocking && err == Eagain)
+                    return 0;
                 return -1;
             }
         }

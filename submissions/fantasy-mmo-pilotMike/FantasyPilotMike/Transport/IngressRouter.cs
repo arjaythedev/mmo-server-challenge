@@ -35,9 +35,11 @@ internal sealed class IngressRouter
         _stats = stats;
     }
 
-    public bool Paused { get; private set; }
+    private volatile bool _paused;
 
-    public void Resume() => Paused = false;
+    public bool Paused => _paused;
+
+    public void Resume() => _paused = false;
 
     /// <summary>Returns false when the reliable lane is full and the socket should stop reading.</summary>
     public bool Handle(ReadOnlySpan<byte> bytes, in EndpointId id, IPEndPoint? endpoint, Socket socket)
@@ -289,7 +291,7 @@ internal sealed class IngressRouter
     {
         if (_reliable.TryWrite(input))
             return true;
-        Paused = true;
+        _paused = true;
         _stats.NoteReliablePause();
         GameMetrics.NoteReliablePause();
         return false;

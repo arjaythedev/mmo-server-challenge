@@ -18,6 +18,9 @@ public sealed class IngressActor : UntypedActor
     private readonly object _pauseLock = new();
     private Socket? _socket;
     private Thread? _recvThread;
+    private readonly int _portIndex;
+    private IngressSweeper? _sweeper;
+    private PortReceiver? _receiver;
     private int _running;
 
     public IngressActor(
@@ -29,6 +32,7 @@ public sealed class IngressActor : UntypedActor
         LaneStats stats,
         IActorRef egress)
     {
+        _portIndex = portIndex;
         _port = port;
         _egress = egress;
         _router = new IngressRouter(portIndex, cookies, moves, reliable, stats);
@@ -51,7 +55,7 @@ public sealed class IngressActor : UntypedActor
         socket.Blocking = true;
         try
         {
-            socket.SendBufferSize = 1 << 20;
+            socket.SendBufferSize = 8 << 20;
         }
         catch (SocketException)
         {
@@ -59,7 +63,7 @@ public sealed class IngressActor : UntypedActor
 
         try
         {
-            socket.ReceiveBufferSize = 1 << 20;
+            socket.ReceiveBufferSize = 4 << 20;
         }
         catch (SocketException)
         {
@@ -69,6 +73,14 @@ public sealed class IngressActor : UntypedActor
         _socket = socket;
         _egress.Tell(new SocketReady(socket), Self);
         Volatile.Write(ref _running, 1);
+        if (OperatingSystem.IsLinux() && IngressSweeper.ConfiguredThreads > 0)
+        {
+            _receiver = new PortReceiver(socket, _router);
+            _sweeper = IngressSweeper.For(_portIndex);
+            _sweeper.Add(_receiver);
+            return;
+        }
+
         _recvThread = new Thread(ReceiveLoop)
         {
             IsBackground = true,
@@ -80,6 +92,8 @@ public sealed class IngressActor : UntypedActor
     protected override void PostStop()
     {
         Volatile.Write(ref _running, 0);
+        if (_receiver is not null)
+            _sweeper?.Remove(_receiver);
         lock (_pauseLock)
         {
             _router.Resume();
