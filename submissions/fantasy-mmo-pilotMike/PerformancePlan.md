@@ -1336,3 +1336,32 @@ boss anchors, presents, web/, or game rules; run two ramps at once; commit tmp/p
 logs; leave burn loops or background dotnet/test on CPUs 0-7. Update PerformancePlan.md
 with numbers and the next prompt; update Plan.md if a decision moves.
 ```
+
+
+## 2026-12-21 — 18k-start regression check across commits (no regression)
+
+Checked whether the recent commits after the 21k telemetry-on cliff are a regression.
+Telemetry-off scoring-shaped ramp from 18k (`--mode ramp --start 18000 --step 1000
+--step-secs 60 --window 45 --half 500 --max 21000`, seed 42, published R2R binary from
+`./build.sh`, server `taskset -c 0-7`, bot `taskset -c 8-15 --threads 8`, on AC, quiet
+host, open-pads `terrain.txt`). Logs in gitignored `tmp/perf/ramp18-*`; helper
+`tmp/perf/run-ramp-off-18k.sh`.
+
+| Commit | What changed | 18k | 19k | 20k | 21k | Score / tie-break |
+|---|---|---:|---:|---:|---:|---|
+| `f5d8c2e` | 21k-recorded baseline (stripe bitmap; only docs changed from `44b7d95`) | PASS 16/30/36 (input 89) | PASS 15/28/37 (92) | PASS 9/19/25 (94) | PASS 9/18/24 (96) | **21 000** / 43 592 |
+| `3b6d65d` | stripe keep-walk classification + band staging | PASS 16/30/37 (89) | PASS 15/27/35 (92) | PASS 8/18/24 (94) | PASS 9/19/26 (96) | **21 000** / 45 368 |
+| `7a00cb7` (= current code at `3800c91`) | + `MSG_WAITFORONE` on `recvmmsg` | PASS 16/29/36 (73) | PASS 15/27/36 (82) | PASS 9/18/24 (87) | PASS 9/19/25 (92) | **21 000** / 45 580 |
+
+All three: visibility 100% every step, odds PASS, no missed ticks/drops; 21k step's 60 s
+window never failed. Warmups: 79 / 69 / 213 ms (the current-code run started throttled
+and still passed 21k with p99 25 ms). No regression from the stripe keep-walk or the
+`MSG_WAITFORONE` fix; do not revert either. `MSG_WAITFORONE` is also required for
+`tide-bot --mode check` conformance at 200 bots (see the official-shape section above).
+
+Why the official-shape numbers differ: the 21k marks above and in `cliff-stripewalk` /
+`cliff-seenbits2` are unprofiled ramps/cliffs starting at 18k (and the cliffs with tick
+telemetry on). The 14k-start and 1k-start ramps walk through different 60 s hotspot
+periods and fail 19k; the 300 s official-shape hold then passes 16 500, 17 500 fails on
+tick p99 154 ms, 18 500 fails on tick p95/p99. That is the recurring transit wall, not
+these commits. `dotnet test` 181/181 after restoring `perf/runs` (`3800c91`).
