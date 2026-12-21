@@ -800,6 +800,32 @@ telemetry-off 19k miss, but the 20.5k half step still collapses during the far-p
 target: near/far CPU ~2x, interest p99 20 → 60, pack 6 → 12, drain 8 → 29, and during the
 collapse mailbox/send p99 reach 30–56 ms (the transit evidence Track C asked for).
 
+### Stripe bitmap stamp (2026-12-20 night, `44b7d95`)
+
+Replaced the stripe `int[] Stamp` generation array with a per-worker `ulong[] SeenBits`
+bitmap in `BuildInterest` / `CollectKeep`: old visible ids are OR-marked, hits test and
+clear their bit, and the leave pass clears leftovers, so every bit is zeroed per observer
+with no generation wrap. Near-tick banded walks still use `scratch.Stamp`. 150/155
+hysteresis, same-tick `LEAVE`, near prefix, `FarOwed`, INFO/LEAVE order, and wire bytes
+are unchanged; `dotnet test` 178/178.
+
+Disc bench (settled disc, 40 steps, `taskset -c 0-7`): 20k bots step p50 20.62 → 19.47 ms,
+far CPU 69.7 → 63.0 ms, interest 12.68 → 11.75 ms; 16k 14.58 → 14.05 ms. Instrumented
+probe showed the 9×9 `CollectKeep` walk is ~80% of stripe CPU (far 44 ms at 16k, 67 ms at
+20k; mark/leave/fill 3–5 ms each).
+
+Telemetry-on cliff `cliff-seenbits` (`START=18000 MAX=21000`, published R2R binary from
+`./build.sh`, seed 42, 8-core pin): 18k PASS 17/32/40 (input 91), 19k PASS 17/31/39
+(input 94), 20k PASS 10/24/34 (input 97), **21k FAIL only input p95 101 ms** (tick p50/p95/p99
+10/25/51, input p99 101+, vis 100%, chasers 42%), half 20.5k FAIL input p95 101 ms
+(tick 9/24/54, chasers 44%). Score **20 000**, tie-break 49 708 B/player/s, odds PASS.
+The 21k transit no longer collapses the tick (previous `cliff-ingressbatch2` 21k: tick
+p95/p99 101/152, input 111; `cliff-gridstate3` 21k: 2001 capped). **Caveat:** the laptop
+was on battery (`AC online=0`, discharging) and warmup was 218 ms (~140–250 ms band the
+plan says is power-throttled), so this cliff is not trusted until rerun on AC with ~80 ms
+warmup. Re-run `NAME=cliff-seenbits2 START=18000 MAX=21000` on AC before a telemetry-off
+ramp from 14k.
+
 ## Next-chat prompt — close the far-pad transit phase (2026-12-20 evening)
 
 > **For the next session:** keep the grid-ordered STATE path, chunk 16, steady near tick, and `recvmmsg` ingress. Attack the far-pad transit phase, which still fails 21k (telemetry on) and 19k (telemetry off). One lever at a time; no terrain, spawn, wire, or rules changes.
