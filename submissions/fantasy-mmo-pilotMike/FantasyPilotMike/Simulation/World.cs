@@ -38,6 +38,13 @@ public sealed class World
     private readonly ReliablePipe _reliable = new();
     internal SpatialIndex Spatial { get; } = new();
     private readonly InterestView _interest = new();
+    /// <summary>Benchmark and differential test seam: use the former stripe keep walk.</summary>
+    internal bool LegacyStripe
+    {
+        get => _interest.LegacyStripe;
+        set => _interest.LegacyStripe = value;
+    }
+
     internal PortBatchPool Pool => Packer.Pool;
     internal StepStats Stats { get; } = new();
 

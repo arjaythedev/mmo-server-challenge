@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using FantasyPilotMike.Contracts;
@@ -48,6 +49,14 @@ internal abstract class DistanceScanner
         PortScratch scratch,
         SessionRow session);
 
+    internal abstract void CollectKeepLegacy(
+        World world,
+        int selfSlot,
+        float sx,
+        float sy,
+        PortScratch scratch,
+        SessionRow session);
+
     /// <summary>Indices whose squared distance is not past <paramref name="limitR2"/>, in order.</summary>
     internal abstract void Collect(
         float[] xs,
@@ -72,6 +81,27 @@ internal interface IDistanceKernel
     /// (the same lanes scalar <c>d2 &gt; limitR2</c> would keep).
     /// </summary>
     static abstract ulong InsideMask(ref float x, ref float y, float sx, float sy, float limitR2, ref float d2);
+
+    /// <summary>
+    /// One stripe keep block: the same squared distances classified into the keep,
+    /// enter, near, stamp-band, and core masks. Keep and enter keep NaN lanes (scalar
+    /// <c>d2 &gt; limit</c> is false for NaN); the ordered band masks reject NaN.
+    /// </summary>
+    static abstract void KeepMasks(
+        ref float x,
+        ref float y,
+        float sx,
+        float sy,
+        float keepR2,
+        float enterR2,
+        float nearR2,
+        float stampR2,
+        float coreR2,
+        out ulong keep,
+        out ulong enter,
+        out ulong near,
+        out ulong stamp,
+        out ulong core);
 }
 
 internal readonly struct ScalarDistance : IDistanceKernel
@@ -87,6 +117,33 @@ internal readonly struct ScalarDistance : IDistanceKernel
         var dist = dx * dx + dy * dy;
         d2 = dist;
         return dist > limitR2 ? 0ul : 1ul;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void KeepMasks(
+        ref float x,
+        ref float y,
+        float sx,
+        float sy,
+        float keepR2,
+        float enterR2,
+        float nearR2,
+        float stampR2,
+        float coreR2,
+        out ulong keep,
+        out ulong enter,
+        out ulong near,
+        out ulong stamp,
+        out ulong core)
+    {
+        var dx = x - sx;
+        var dy = y - sy;
+        var d2 = dx * dx + dy * dy;
+        keep = d2 > keepR2 ? 0ul : 1ul;
+        enter = d2 > enterR2 ? 0ul : 1ul;
+        near = d2 <= nearR2 ? 1ul : 0ul;
+        stamp = d2 <= stampR2 ? 1ul : 0ul;
+        core = d2 <= coreR2 ? 1ul : 0ul;
     }
 }
 
@@ -106,6 +163,34 @@ internal readonly struct SseDistance : IDistanceKernel
         var outsideBits = (ulong)Vector128.ExtractMostSignificantBits(outside);
         return (~outsideBits) & ((1ul << Vector128<float>.Count) - 1);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void KeepMasks(
+        ref float x,
+        ref float y,
+        float sx,
+        float sy,
+        float keepR2,
+        float enterR2,
+        float nearR2,
+        float stampR2,
+        float coreR2,
+        out ulong keep,
+        out ulong enter,
+        out ulong near,
+        out ulong stamp,
+        out ulong core)
+    {
+        var dx = Sse.Subtract(Vector128.LoadUnsafe(ref x), Vector128.Create(sx));
+        var dy = Sse.Subtract(Vector128.LoadUnsafe(ref y), Vector128.Create(sy));
+        var dist = Sse.Add(Sse.Multiply(dx, dx), Sse.Multiply(dy, dy));
+        var all = (1ul << Vector128<float>.Count) - 1;
+        keep = (~(ulong)Vector128.ExtractMostSignificantBits(Sse.CompareGreaterThan(dist, Vector128.Create(keepR2)))) & all;
+        enter = (~(ulong)Vector128.ExtractMostSignificantBits(Sse.CompareGreaterThan(dist, Vector128.Create(enterR2)))) & all;
+        near = (ulong)Vector128.ExtractMostSignificantBits(Sse.CompareLessThanOrEqual(dist, Vector128.Create(nearR2)));
+        stamp = (ulong)Vector128.ExtractMostSignificantBits(Sse.CompareLessThanOrEqual(dist, Vector128.Create(stampR2)));
+        core = (ulong)Vector128.ExtractMostSignificantBits(Sse.CompareLessThanOrEqual(dist, Vector128.Create(coreR2)));
+    }
 }
 
 internal readonly struct Avx2Distance : IDistanceKernel
@@ -124,6 +209,34 @@ internal readonly struct Avx2Distance : IDistanceKernel
         var outsideBits = (ulong)Vector256.ExtractMostSignificantBits(outside);
         return (~outsideBits) & ((1ul << Vector256<float>.Count) - 1);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void KeepMasks(
+        ref float x,
+        ref float y,
+        float sx,
+        float sy,
+        float keepR2,
+        float enterR2,
+        float nearR2,
+        float stampR2,
+        float coreR2,
+        out ulong keep,
+        out ulong enter,
+        out ulong near,
+        out ulong stamp,
+        out ulong core)
+    {
+        var dx = Avx.Subtract(Vector256.LoadUnsafe(ref x), Vector256.Create(sx));
+        var dy = Avx.Subtract(Vector256.LoadUnsafe(ref y), Vector256.Create(sy));
+        var dist = Avx.Add(Avx.Multiply(dx, dx), Avx.Multiply(dy, dy));
+        var all = (1ul << Vector256<float>.Count) - 1;
+        keep = (~(ulong)Vector256.ExtractMostSignificantBits(Avx.CompareGreaterThan(dist, Vector256.Create(keepR2)))) & all;
+        enter = (~(ulong)Vector256.ExtractMostSignificantBits(Avx.CompareGreaterThan(dist, Vector256.Create(enterR2)))) & all;
+        near = (ulong)Vector256.ExtractMostSignificantBits(Avx.CompareLessThanOrEqual(dist, Vector256.Create(nearR2)));
+        stamp = (ulong)Vector256.ExtractMostSignificantBits(Avx.CompareLessThanOrEqual(dist, Vector256.Create(stampR2)));
+        core = (ulong)Vector256.ExtractMostSignificantBits(Avx.CompareLessThanOrEqual(dist, Vector256.Create(coreR2)));
+    }
 }
 
 internal readonly struct Avx512Distance : IDistanceKernel
@@ -141,6 +254,34 @@ internal readonly struct Avx512Distance : IDistanceKernel
         var outside = Avx512F.CompareGreaterThan(dist, Vector512.Create(limitR2));
         var outsideBits = Vector512.ExtractMostSignificantBits(outside);
         return (~outsideBits) & ((1ul << Vector512<float>.Count) - 1);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void KeepMasks(
+        ref float x,
+        ref float y,
+        float sx,
+        float sy,
+        float keepR2,
+        float enterR2,
+        float nearR2,
+        float stampR2,
+        float coreR2,
+        out ulong keep,
+        out ulong enter,
+        out ulong near,
+        out ulong stamp,
+        out ulong core)
+    {
+        var dx = Avx512F.Subtract(Vector512.LoadUnsafe(ref x), Vector512.Create(sx));
+        var dy = Avx512F.Subtract(Vector512.LoadUnsafe(ref y), Vector512.Create(sy));
+        var dist = Avx512F.Add(Avx512F.Multiply(dx, dx), Avx512F.Multiply(dy, dy));
+        var all = (1ul << Vector512<float>.Count) - 1;
+        keep = (~Vector512.ExtractMostSignificantBits(Avx512F.CompareGreaterThan(dist, Vector512.Create(keepR2)))) & all;
+        enter = (~Vector512.ExtractMostSignificantBits(Avx512F.CompareGreaterThan(dist, Vector512.Create(enterR2)))) & all;
+        near = Vector512.ExtractMostSignificantBits(Avx512F.CompareLessThanOrEqual(dist, Vector512.Create(nearR2)));
+        stamp = Vector512.ExtractMostSignificantBits(Avx512F.CompareLessThanOrEqual(dist, Vector512.Create(stampR2)));
+        core = Vector512.ExtractMostSignificantBits(Avx512F.CompareLessThanOrEqual(dist, Vector512.Create(coreR2)));
     }
 }
 
@@ -217,6 +358,210 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
     }
 
     internal override void CollectKeep(
+        World world,
+        int selfSlot,
+        float sx,
+        float sy,
+        PortScratch scratch,
+        SessionRow session)
+    {
+        EnsureBandStage(scratch, world.Sessions.Count);
+        var stride = scratch.BandStride;
+        var stage = scratch.BandStage;
+        ref var stage0 = ref MemoryMarshal.GetArrayDataReference(stage);
+        var stampBase = stride;
+        var middleBase = stride * 2;
+        var edgeBase = stride * 3;
+        var cNear = 0;
+        var cStamp = 0;
+        var cMiddle = 0;
+        var cEdge = 0;
+        var seen = scratch.SeenBits;
+        ref var seen0 = ref MemoryMarshal.GetArrayDataReference(seen);
+        ref var narrow0 = ref MemoryMarshal.GetArrayDataReference(world.Soa.GridNarrow);
+        ref var xs0 = ref MemoryMarshal.GetArrayDataReference(world.Soa.GridX);
+        ref var ys0 = ref MemoryMarshal.GetArrayDataReference(world.Soa.GridY);
+        var cellStart = world.Spatial.CellStart;
+        var cellCounts = world.Spatial.CellCounts;
+        ref var start0 = ref MemoryMarshal.GetArrayDataReference(cellStart);
+        ref var count0 = ref MemoryMarshal.GetArrayDataReference(cellCounts);
+        var selfIndex = world.Spatial.GridPos[selfSlot];
+        var info = session.PendingInfoIds;
+        var window = SpatialGrid.Window(sx, sy);
+        const float pruneSlack = 0.05f;
+        var keepR2 = InterestView.KeepR2;
+        var enterR2 = InterestView.EnterR2;
+        var nearR2 = InterestView.NearR2;
+        var stampR2 = InterestView.StampR2;
+        var coreR2 = InterestView.CoreR2;
+        var width = TKernel.Width;
+        for (var r = window.R0; r <= window.R1; r++)
+        {
+            var top = r * SpatialGrid.CellSize;
+            var bot = top + SpatialGrid.CellSize;
+            var rowDy = sy < top ? top - sy : sy > bot ? sy - bot : 0f;
+            if (rowDy > ProtocolConstants.KeepRadius + pruneSlack)
+                continue;
+            var rem = keepR2 - rowDy * rowDy;
+            var half = MathF.Sqrt(MathF.Max(0f, rem)) + pruneSlack;
+            var c0 = Math.Max(window.C0, SpatialGrid.CellOf(sx - half));
+            var c1 = Math.Min(window.C1, SpatialGrid.CellOf(sx + half));
+            var rowBase = r * SpatialGrid.GridSize;
+            for (var c = c0; c <= c1; c++)
+            {
+                var cell = rowBase + c;
+                var count = Unsafe.Add(ref count0, cell);
+                if (count == 0)
+                    continue;
+                var start = Unsafe.Add(ref start0, cell);
+                var end = start + count;
+                var k = start;
+                var last = end - width;
+                for (; k <= last; k += width)
+                {
+                    TKernel.KeepMasks(
+                        ref Unsafe.Add(ref xs0, k),
+                        ref Unsafe.Add(ref ys0, k),
+                        sx,
+                        sy,
+                        keepR2,
+                        enterR2,
+                        nearR2,
+                        stampR2,
+                        coreR2,
+                        out var keepMask,
+                        out var enterMask,
+                        out var nearMask,
+                        out var stampMask,
+                        out var coreMask);
+                    if (keepMask == 0)
+                        continue;
+                    var selfRel = selfIndex - k;
+                    if ((uint)selfRel < (uint)width)
+                        keepMask &= ~(1UL << selfRel);
+                    var accepted = keepMask;
+                    var bits = keepMask;
+                    while (bits != 0)
+                    {
+                        var lane = BitOperations.TrailingZeroCount(bits);
+                        bits &= bits - 1;
+                        var index = k + lane;
+                        var narrow = Unsafe.Add(ref narrow0, index);
+                        var word = narrow >> 6;
+                        var bit = 1UL << (narrow & 63);
+                        ref var wordRef = ref Unsafe.Add(ref seen0, word);
+                        var seenWord = wordRef;
+                        if ((seenWord & bit) == 0)
+                        {
+                            // New id: only inside the 150 enter radius (NaN enters, as scalar).
+                            if ((enterMask & (1UL << lane)) == 0)
+                            {
+                                accepted &= ~(1UL << lane);
+                                continue;
+                            }
+                            info.Add(narrow);
+                        }
+                        else
+                        {
+                            wordRef = seenWord & ~bit;
+                        }
+                    }
+
+                    if (accepted == 0)
+                        continue;
+                    var bandBits = accepted & nearMask;
+                    while (bandBits != 0)
+                    {
+                        var lane = BitOperations.TrailingZeroCount(bandBits);
+                        bandBits &= bandBits - 1;
+                        Unsafe.Add(ref stage0, cNear++) = (ushort)(k + lane);
+                    }
+
+                    bandBits = accepted & (stampMask & ~nearMask);
+                    while (bandBits != 0)
+                    {
+                        var lane = BitOperations.TrailingZeroCount(bandBits);
+                        bandBits &= bandBits - 1;
+                        Unsafe.Add(ref stage0, stampBase + cStamp++) = (ushort)(k + lane);
+                    }
+
+                    bandBits = accepted & (coreMask & ~stampMask);
+                    while (bandBits != 0)
+                    {
+                        var lane = BitOperations.TrailingZeroCount(bandBits);
+                        bandBits &= bandBits - 1;
+                        Unsafe.Add(ref stage0, middleBase + cMiddle++) = (ushort)(k + lane);
+                    }
+
+                    bandBits = accepted & ~coreMask;
+                    while (bandBits != 0)
+                    {
+                        var lane = BitOperations.TrailingZeroCount(bandBits);
+                        bandBits &= bandBits - 1;
+                        Unsafe.Add(ref stage0, edgeBase + cEdge++) = (ushort)(k + lane);
+                    }
+                }
+
+                for (; k < end; k++)
+                {
+                    var dx = Unsafe.Add(ref xs0, k) - sx;
+                    var dy = Unsafe.Add(ref ys0, k) - sy;
+                    var d2 = dx * dx + dy * dy;
+                    if (d2 > keepR2 || k == selfIndex)
+                        continue;
+                    var narrow = Unsafe.Add(ref narrow0, k);
+                    var word = narrow >> 6;
+                    var bit = 1UL << (narrow & 63);
+                    ref var wordRef = ref Unsafe.Add(ref seen0, word);
+                    var seenWord = wordRef;
+                    if ((seenWord & bit) == 0)
+                    {
+                        if (d2 > enterR2)
+                            continue;
+                        info.Add(narrow);
+                    }
+                    else
+                    {
+                        wordRef = seenWord & ~bit;
+                    }
+
+                    if (d2 <= nearR2)
+                        Unsafe.Add(ref stage0, cNear++) = (ushort)k;
+                    else if (d2 <= stampR2)
+                        Unsafe.Add(ref stage0, stampBase + cStamp++) = (ushort)k;
+                    else if (d2 <= coreR2)
+                        Unsafe.Add(ref stage0, middleBase + cMiddle++) = (ushort)k;
+                    else
+                        Unsafe.Add(ref stage0, edgeBase + cEdge++) = (ushort)k;
+                }
+            }
+        }
+
+        scratch.BandNearCount = cNear;
+        scratch.BandStampCount = cStamp;
+        scratch.BandMiddleCount = cMiddle;
+        scratch.BandEdgeCount = cEdge;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void EnsureBandStage(PortScratch scratch, int live)
+    {
+        if (live <= scratch.BandStride)
+            return;
+        GrowBandStage(scratch, live);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void GrowBandStage(PortScratch scratch, int live)
+    {
+        var stride = scratch.BandStride;
+        while (stride < live)
+            stride *= 2;
+        scratch.BandStride = stride;
+        scratch.BandStage = new ushort[4 * stride];
+    }
+
+    internal override void CollectKeepLegacy(
         World world,
         int selfSlot,
         float sx,

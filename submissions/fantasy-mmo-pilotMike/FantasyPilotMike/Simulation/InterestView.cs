@@ -32,9 +32,12 @@ internal sealed class InterestView
     /// </summary>
     private const float StepSlack = 0.25f;
     private const int BandHops = 3;
-    internal static readonly float BandSep = (ProtocolConstants.StepUnits + StepSlack) * 2f * BandHops;
-    internal static readonly float StampR2 = (ProtocolConstants.NearRadius + BandSep) * (ProtocolConstants.NearRadius + BandSep);
-    internal static readonly float CoreR2 = (ProtocolConstants.KeepRadius - BandSep) * (ProtocolConstants.KeepRadius - BandSep);
+    internal const float BandSep = (ProtocolConstants.StepUnits + StepSlack) * 2f * BandHops;
+    internal const float StampR2 = (ProtocolConstants.NearRadius + BandSep) * (ProtocolConstants.NearRadius + BandSep);
+    internal const float CoreR2 = (ProtocolConstants.KeepRadius - BandSep) * (ProtocolConstants.KeepRadius - BandSep);
+
+    /// <summary>Benchmark and differential test seam: use the former stripe keep walk.</summary>
+    internal bool LegacyStripe;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void EnsureStateGridCapacity(SessionRow row, int needed)
@@ -333,34 +336,58 @@ internal sealed class InterestView
         session.StateCount = 0;
 
         var bits = scratch.SeenBits;
+        ref var bits0 = ref MemoryMarshal.GetArrayDataReference(bits);
         var old = session.Visible;
-        for (var index = 0; index < old.Count; index++)
+        var oldSpan = CollectionsMarshal.AsSpan(old);
+        for (var index = 0; index < oldSpan.Length; index++)
         {
-            var id = old[index];
-            bits[id >> 6] |= 1UL << (id & 63);
+            var id = oldSpan[index];
+            Unsafe.Add(ref bits0, id >> 6) |= 1UL << (id & 63);
         }
 
         var sx = world.Soa.X[selfSlot];
         var sy = world.Soa.Y[selfSlot];
-        _distance.CollectKeep(world, selfSlot, sx, sy, scratch, session);
-
-        for (var index = 0; index < old.Count; index++)
+        int near;
+        int stampCount;
+        int coreCount;
+        int total;
+        var scan = session.VisibleScratch;
+        if (LegacyStripe)
         {
-            var id = old[index];
-            var word = id >> 6;
-            var mask = 1UL << (id & 63);
-            if ((bits[word] & mask) == 0)
-                continue;
-            bits[word] &= ~mask;
-            session.PendingLeaveIds.Add(id);
+            _distance.CollectKeepLegacy(world, selfSlot, sx, sy, scratch, session);
+            near = scratch.BandNearCount;
+            stampCount = near + scratch.BandStampCount;
+            coreCount = stampCount + scratch.BandMiddleCount;
+            total = coreCount + scratch.BandEdgeCount;
+            FillBandsLegacy(world, session, scan, scratch, total);
+        }
+        else
+        {
+            _distance.CollectKeep(world, selfSlot, sx, sy, scratch, session);
+            FillBandsHits(world, session, scan, scratch, out near, out stampCount, out coreCount, out total);
         }
 
-        var scan = session.VisibleScratch;
-        var near = scratch.BandNearCount;
-        var stampCount = near + scratch.BandStampCount;
-        var coreCount = stampCount + scratch.BandMiddleCount;
-        var total = coreCount + scratch.BandEdgeCount;
-        FillBands(world, session, scan, scratch, total);
+        // Bits still set are LEAVE candidates. Skip the ordered leave walk when every
+        // old visible id was hit and cleared by the keep scan.
+        var seenWords = (world.SlotOf.Length + 63) >> 6;
+        if (seenWords > bits.Length)
+            seenWords = bits.Length;
+        var leftover = 0UL;
+        for (var i = 0; i < seenWords; i++)
+            leftover |= Unsafe.Add(ref bits0, i);
+        if (leftover != 0)
+        {
+            for (var index = 0; index < oldSpan.Length; index++)
+            {
+                var id = oldSpan[index];
+                ref var wordRef = ref Unsafe.Add(ref bits0, id >> 6);
+                var mask = 1UL << (id & 63);
+                if ((wordRef & mask) == 0)
+                    continue;
+                wordRef &= ~mask;
+                session.PendingLeaveIds.Add(id);
+            }
+        }
 
         session.StateCount = total;
         session.StateNearCount = near;
@@ -375,10 +402,75 @@ internal sealed class InterestView
     }
 
     /// <summary>
-    /// Materialize the visible id list and the grid-position STATE list in the same
-    /// near / stamp band / middle / edge order.
+    /// Stable-partition the encounter-ordered keep hits into near / stamp / middle / edge
+    /// order and materialize the visible id list and the grid-position STATE list.
     /// </summary>
-    private static void FillBands(World world, SessionRow session, List<ushort> dest, PortScratch scratch, int total)
+    private static void FillBandsHits(
+        World world,
+        SessionRow session,
+        List<ushort> dest,
+        PortScratch scratch,
+        out int near,
+        out int stampCount,
+        out int coreCount,
+        out int total)
+    {
+        near = scratch.BandNearCount;
+        stampCount = near + scratch.BandStampCount;
+        coreCount = stampCount + scratch.BandMiddleCount;
+        total = coreCount + scratch.BandEdgeCount;
+
+        if (dest.Capacity < total)
+        {
+            var cap = dest.Capacity == 0 ? 16 : dest.Capacity;
+            while (cap < total)
+                cap *= 2;
+            dest.Capacity = cap;
+        }
+
+        CollectionsMarshal.SetCount(dest, total);
+        var ids = CollectionsMarshal.AsSpan(dest);
+        EnsureStateGridCapacity(session, total);
+        var grid = session.StateGrid.AsSpan(0, total);
+        ref var ids0 = ref MemoryMarshal.GetReference(ids);
+        ref var grid0 = ref MemoryMarshal.GetReference(grid);
+        ref var narrow0 = ref MemoryMarshal.GetArrayDataReference(world.Soa.GridNarrow);
+        var stage = scratch.BandStage;
+        ref var stage0 = ref MemoryMarshal.GetArrayDataReference(stage);
+        var stride = scratch.BandStride;
+        var src = 0;
+        var at = 0;
+        CopyStagedBand(ref stage0, ref narrow0, ref ids0, ref grid0, src, at, scratch.BandNearCount);
+        src += stride;
+        at += scratch.BandNearCount;
+        CopyStagedBand(ref stage0, ref narrow0, ref ids0, ref grid0, src, at, scratch.BandStampCount);
+        src += stride;
+        at += scratch.BandStampCount;
+        CopyStagedBand(ref stage0, ref narrow0, ref ids0, ref grid0, src, at, scratch.BandMiddleCount);
+        src += stride;
+        at += scratch.BandMiddleCount;
+        CopyStagedBand(ref stage0, ref narrow0, ref ids0, ref grid0, src, at, scratch.BandEdgeCount);
+    }
+
+    private static void CopyStagedBand(
+        ref ushort stage,
+        ref ushort narrow,
+        ref ushort destIds,
+        ref ushort destGrid,
+        int src,
+        int at,
+        int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            var pos = Unsafe.Add(ref stage, src + i);
+            Unsafe.Add(ref destIds, at + i) = Unsafe.Add(ref narrow, pos);
+            Unsafe.Add(ref destGrid, at + i) = pos;
+        }
+    }
+
+    /// <summary>Former band-list materialization, used by the LegacyStripe differential seam.</summary>
+    private static void FillBandsLegacy(World world, SessionRow session, List<ushort> dest, PortScratch scratch, int total)
     {
         if (dest.Capacity < total)
         {

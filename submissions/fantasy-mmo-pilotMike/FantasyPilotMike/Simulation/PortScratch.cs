@@ -28,6 +28,14 @@ internal sealed class PortScratch
     internal int BandStampCount;
     internal int BandMiddleCount;
     internal int BandEdgeCount;
+    /// <summary>
+    /// Stripe keep hits staged in four band blocks (near, stamp, middle, edge) in
+    /// encounter order. A block is <see cref="BandStride"/> entries wide; the walk
+    /// appends to each block's count, so FillBands copies the blocks out in order
+    /// without a partition pass.
+    /// </summary>
+    internal ushort[] BandStage = new ushort[4 * 2048];
+    internal int BandStride = 2048;
     public int[] Stamp = new int[InitialCapacity];
     /// <summary>
     /// Stripe keep membership: one bit per player id, set for old visible ids and

@@ -1029,3 +1029,211 @@ Do NOT in this session:
 - Do not commit tmp/perf logs. Update PerformancePlan.md with numbers and the next
   prompt; update Plan.md in the same change if a decision moves.
 ```
+
+## 2026-12-20 late-night results — stripe keep-walk classification and band staging
+
+All runs below used the published ReadyToRun binary from `./build.sh`, 8-core pin (server
+`taskset -c 0-7`, bot `taskset -c 8-15 --threads 8`), seed 42, open-pads `terrain.txt`,
+one ramp at a time, quiet host, AC online. Logs are gitignored in `tmp/perf/`. Telemetry-on
+runs are diagnostic only; the telemetry-off **18 000** lock did not move.
+
+### One lever — stripe keep-walk per-hit cost (classified masks + band staging)
+
+- `IDistanceKernel.KeepMasks` classifies a whole SIMD lane block in one pass: keep, enter,
+  near, stamp, and core masks. The walk no longer stores `dist` to a stack slot and reloads it
+  per hit or runs the three-comparison band branch chain per hit. Keep/enter keep NaN lanes as
+  the scalar `d2 > limit` test did; the ordered band masks reject NaN, so a NaN stays stamp
+  edge exactly as before.
+- `CollectKeep` uses tight row/chord cell pruning (`CellOf(sx ± half)`, with 0.05-unit
+  slack instead of the old extra ±1 cell margin), skips empty cells, hoists grid/seen/stage
+  array refs, masks out the observer's own lane once per block, and keeps membership/INFO
+  work in ascending encounter order (same `SeenBits` test/clear and `PendingInfoIds` order).
+  Accepted hits are appended in a second lane pass into four band blocks on
+  `PortScratch.BandStage` (`BandStride` is a power of two >= `Sessions.Count`, resized before
+  the scan, so the hot loop has no per-hit capacity branch). The four blocks keep encounter
+  order inside each band, so near / stamp / middle / edge order is identical to the old
+  band-list path. `FillBandsHits` copies the staged blocks straight into `Visible` and
+  `StateGrid` in one pass, with no count or stable-partition pass.
+- `BuildInterest` marks and clears `SeenBits` through span/ref locals, and skips the ordered
+  LEAVE walk when an OR over the seen words shows no leftover bit after the keep scan. When
+  any bit remains, the LEAVE order and output are unchanged.
+- Seam kept for tests and A/B: `World.LegacyStripe` / `InterestView.LegacyStripe` runs the
+  former band-list `CollectKeepLegacy`; `FantasyPilotMikeBenchmarks --stripe-probe` times both
+  paths on the settled disc. New tests `StripeDifferentialTests`:
+  - `RandomizedCrowd_StripeMatchesLegacyInterestEveryTick` compares both paths for 90 ticks on
+    a moving 36+ crowd (joins, BYEs, teleports, publish/take) on `Visible`, `HeldStampCount`,
+    `HeldCoreCount`, `StateCount`, `StateNearCount`, `FarOwed`, `StateGrid` order, and wire
+    STATE id order/payloads, INFO ids, and LEAVE ids.
+  - `BoundaryDistancesAndCellEdges_StripeMatchesLegacy` places 119 targets on radii
+    49.9/50/50.1/81.45/81.5/81.55/123.45/123.5/123.55/149.9/150/150.1/154.9/155/155.1/155.2
+    around observers on five cell offsets and compares the same outputs.
+  `dotnet test` is **180/180** green.
+
+**Disc A/B (`--stripe-probe 8000 12000 16000 20000`, 5 alternating-order rounds × 20 steps,
+settled disc, `taskset -c 0-7`).** 8 000 is excluded from the comparison: its first-count
+legacy block was a warmup/turbo outlier. Pack time was unchanged (~1.9 / 3.2 / 4.5 ms); near
+CPU was unchanged (~10.5 / 17.5 / 25.4 ms).
+
+| Bots | Path | step ms | interest ms | far CPU ms | near CPU ms |
+|---:|---|---:|---:|---:|---:|
+| 12 000 | legacy | 8.27 | 4.35 | 21.51 | 10.66 |
+| 12 000 | classified | **7.43** | **3.62** | **15.37** | 10.45 |
+| 16 000 | legacy | 12.62 | 7.18 | 36.20 | 17.74 |
+| 16 000 | classified | **11.30** | **5.80** | **25.62** | 17.51 |
+| 20 000 | legacy | 18.35 | 10.50 | 54.71 | 25.82 |
+| 20 000 | classified | **15.95** | **8.41** | **38.63** | 25.36 |
+
+Far CPU −28.5% / −29.2% / −29.4%, interest −17% / −19% / −20%, overall step −10% / −10.5%
+/ −13% at 12k / 16k / 20k. An instrumented packed-hit variant was tried first and rejected:
+its single-loop collect was 26.9 ms at 20k but the two-pass FillBands (count + stable
+partition) cost 14.1 ms (far 51.0 ms total), while band staging cut FillBands to 3.6 ms with
+collect 31.4 ms (far 41.1 ms in that same instrumented build). A single-loop branch-to-band
+variant was also tried and rejected: band mispredicts raised collect to 42.9 ms at 20k.
+
+### Telemetry-on cliff `cliff-stripewalk` (`START=18000 MAX=21000`, on AC, warmup 83 ms)
+
+| Players | Result | Tick jitter p50/p95/p99 | Input p95 | Visibility | Chasers |
+|---:|---|---:|---:|---:|---:|
+| 18 000 | PASS | 16/30/36 | 89 | 100% | 17% |
+| 19 000 | PASS | 15/27/33 | 91 | 100% | 43% |
+| 20 000 | PASS | 8/18/24 | 93 | 100% | 42% |
+| 21 000 | PASS | 9/20/27 | 96 | 100% | 43% |
+
+Score **21 000**, tie-break **44 538 B/player/s**, odds PASS. The 21k step is no longer a
+collapse (same as `cliff-seenbits2`). Transit rows: 20k rows 120–149 pulse to pairs 2.01e7,
+step p50 21 / p99 61 ms, late max 317 ms, interest p99 34, pack 13, far p99 121, mailbox 28,
+send 37, recovered by row 149. 21k rows 180–211 pulse to pairs 2.23e7, step p50 22 / p99
+68 ms, late max 627 ms, interest p99 43, pack 13, far p50/p99 41/139, near cell 13–14,
+held 20–21 (p99 103), mailbox 30, send 48, recovered by row 211 (was far p99 144, send 44
+on `cliff-seenbits2`). The 21k step's own 60 s window recovers before its end. Shutdown tail
+rows 241–244 (`pairs` 0 then a close storm with `slot_replace` 9/80/112 and state/pairs 1.0)
+happens after the bot recorded PASS; exclude with `--slot-max 0` as `ticklog.py` documents.
+
+### Telemetry-off ramp `ramp-off-stripewalk` (start 14 000, max 21 000)
+
+| Players | Result | Tick jitter p50/p95/p99 | Input p95 | Visibility | Chasers |
+|---:|---|---:|---:|---:|---:|
+| 14 000 | PASS | 16/27/31 | 91 | 100% | 17% |
+| 15 000 | PASS | 15/30/37 | 91 | 100% | 44% |
+| 16 000 | PASS | 11/26/34 | 95 | 100% | 44% |
+| 17 000 | PASS | 9/24/32 | 94 | 100% | 44% |
+| 18 000 | PASS | 8/20/27 | 93 | 100% | 45% |
+| 19 000 | FAIL | 10/131/208 | 105 | 100% | 43% |
+| half 18 500 | FAIL | 10/266/342 | 109 | 100% | 44% |
+
+Score **18 000**, tie-break **50 624 B/player/s**, odds PASS. Every passing step is vis 100%
+and PASS; the 19k failure gate is tick p95/p99 and input p95. Compared with
+`ramp-off-seenbits` (19k 10/138/181, input p95 103; half 10/415/487, input 114), the 19k
+p95 and the 18.5k half are softer (half p95/p99 415/487 → 266/342), while 19k p99 and input
+are within run noise; the score tier is unchanged. 18k stays green with similar margin
+(8/20/27 vs 8/21/30). Keep the lever.
+
+The wall is still the telemetry-off 19k / 18.5k transit: pairs ~2.2e7 for ~30 s while chasers
+cross the pads, tick p50 stays ~10 ms but p95/p99 climb to 131/208 ms and input p95 to 105.
+The telemetry-on transit at 21k recovers, but mailbox/send again sit at 30/48 ms against
+tick p99 68 ms, near held p99 103 ms, and far p99 139 ms.
+
+## Next-chat prompt — transport / near-tick transit after stripe keep-walk (2026-12-20 late night)
+
+> **For the next session:** keep the classified band-staged stripe walk, stripe bitmap, grid-ordered STATE, chunk 16, steady near tick, and `recvmmsg` ingress. Attack the remaining telemetry-off 19k transit fail; one lever at a time, no terrain, spawn, wire, or rules changes.
+
+```text
+Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it (2026-12-20
+late-night sections first). v1 history is docs/PerformancePlan-v1.md. Plan.md wins on
+architecture and the wire format.
+Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only, gitignored).
+Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
+Do not write a new regex for those lines.
+
+State: branch perf/runs at the commit after e8e7b3f (stripe keep-walk classification
+and band staging in this commit). Six levers are in the tree and tested
+(dotnet test 180/180 green):
+1. Steady-state near-tick fast path (World._lastJoinTick/_lastJumpTick, InterestView.
+   BuildNearInterest(..., steadyWorld), DistanceScanner.ScanNear(..., steady),
+   KeepEdge(..., steady)).
+2. InterestChunk 64 -> 16 (SnapshotPacker.InterestChunk).
+3. Grid-ordered STATE records / no per-id gather (SpatialIndex.Records + GridPos,
+   HotSoA.GridNarrow, SessionRow.StateGrid, InterestView, Wire.WriteStateFrame
+   and WriteDataHeader, SnapshotPacker direct record copy, GridInterestStateTests).
+   Wire unchanged; this is the only interest/STATE path.
+4. Linux recvmmsg(64) ingress batching (IngressActor.ReceiveLoopBatch, PortIo.RecvMmsg,
+   RecvVectors; PortIo P/Invokes are [LibraryImport]).
+5. Stripe bitmap stamp (PortScratch.SeenBits ulong[], BuildInterest marks old visible
+   ids, CollectKeep tests/clears bits, leave pass clears leftovers; near banded walk
+   still uses scratch.Stamp).
+6. Stripe keep-walk classification/band staging: IDistanceKernel.KeepMasks
+   (keep/enter/near/stamp/core masks), tight cell pruning, observer self-lane mask,
+   PortScratch.BandStage four band blocks (stride >= Sessions.Count, power of two),
+   FillBandsHits one-pass copy, span/ref SeenBits mark + leftover skip for the LEAVE
+   walk. World.LegacyStripe retains the former band-list walk for
+   StripeDifferentialTests and FantasyPilotMikeBenchmarks --stripe-probe; 180/180.
+Scoring terrain.txt is TerrainMap.CreateOpenPads() (ADR-017): free 3 / hotspot 2,
+layer 0 on all 160,000 cells, nine 7x7 layer-1 pads (441 hotspot cells) at cols/rows
+80/200/320 (3,000u spacing), 3x3 mask-9 locked patch, 0 blocked, 525-unit spawn
+reject over open floor (140,875 legal cells).
+
+Results (published R2R binary from ./build.sh, 8-core pin server taskset -c 0-7,
+bot taskset -c 8-15 --threads 8, seed 42):
+- Disc A/B (--stripe-probe 12000 16000 20000, 5 alternating rounds x 20 steps):
+  far CPU 21.5->15.4 / 36.2->25.6 / 54.7->38.6 ms (-29%), interest -17%/-19%/-20%,
+  step 8.27->7.43 / 12.62->11.30 / 18.35->15.95 ms (-10/-10.5/-13%), pack and
+  near CPU unchanged.
+- Telemetry-on cliff cliff-stripewalk (START=18000 MAX=21000, warmup 83 ms, on AC):
+  18k PASS 16/30/36 (input 89), 19k PASS 15/27/33 (91), 20k PASS 8/18/24 (93),
+  21k PASS 9/20/27 (96, vis 100%, chasers 43%). Score 21 000, tie-break 44 538,
+  odds PASS. 21k transit rows 180-211: pairs 2.0e7 -> 2.23e7, step p50 22 / p99 68,
+  late max 627 ms, interest p99 43, pack 13, far p50/p99 41/139, near cell 13-14,
+  held 20-21 (p99 103), mailbox 30, send 48, recovers by row 211. Shutdown close
+  storm rows 241-244 (slot_replace 9/80/112, state/pairs 1.0) is after bot PASS;
+  exclude with --slot-max 0.
+- Telemetry-off ramp ramp-off-stripewalk (14k -> 21k): 14k-18k PASS (18k 8/20/27,
+  input p95 93, vis 100%), 19k FAIL tick p50/p95/p99 10/131/208 ms (input p95 105),
+  half 18.5k FAIL 10/266/342 ms (input p95 109). Score 18 000, tie-break 50 624,
+  odds PASS. Same tier as ramp-off-seenbits (19k 10/138/181, half 10/415/487);
+  half input/p95 p99 softer, 19k p99 noisier.
+Helper scripts tmp/perf/run-cliff-openpads.sh (env NAME START MAX, telemetry on) and
+tmp/perf/run-ramp-off.sh (telemetry off) are gitignored; recreate from the
+PerformancePlan "How to run" shape if missing. One ramp at a time; check
+`ss -lunp | grep :70` is free and `ps` shows no FantasyPilotMike / tide-bot /
+dotnet test / burns on CPUs 0-7 before starting. Check /sys/class/power_supply/AC/online
+is 1 (battery runs are invalid) and note the warmup line (~83 ms clean); a stray
+load or throttled host invalidates a run.
+
+The wall now: the telemetry-off 19k step (and 18.5k half) during the 60 s hotspot
+period jump while chasers cross the 3,000u gap. Visible pairs go ~1.3e7 -> ~2.2e7
+for ~30 s; 19k step p50 10 ms but p95/p99 131/208, input p95 105; half 10/266/342,
+input 109. Telemetry-on 21k transit recovers (late max 0.63 s, step p99 68) with
+mailbox 30, send 48, near held p99 103, far p99 139, interest p99 43, pack 13;
+steady 18k-19k remains comfortable (18k 8/20/27 ms, vis 100%).
+
+Goal A (one lever, transit evidence):
+- Transport during transit is the primary candidate now that AOI stripe per-hit is
+  measured (far CPU -29% on the disc bench, transit far p99 139 vs 144 before).
+  Transit telemetry shows mailbox 30 ms / send 48 ms against tick p99 68 ms and
+  near held p99 103 ms. Try one transport lever: a setup.sh sysctl set that does
+  NOT replace ENA/root mq with single-queue fq (rmem/wmem, udp_mem, backlog), or
+  UDP_SEGMENT/GSO only after a loopback fixture shows the send/recv CPU or syscall
+  cost drops without changing the DATA/TICK_END wire or 255-datagram rules. One
+  8-core telemetry-on cliff (17k->21k) and, if it moves the 21k fail or 20.5k half,
+  one telemetry-off ramp from 14k.
+- Alternative if transport is ruled out by the fixture/measurement: AOI near-tick
+  held/edge pass (near held p50 20 / p99 103, cell p50 13-14 in the transit;
+  untouched by the stripe walk), keeping 150/155 hysteresis, same-tick LEAVE,
+  near-prefix 255-cap, F-SnapshotOmit/F-FarSkip/F-Leave/F-Info/F-Window semantics,
+  and wire unchanged. Differential fixture first; stripe differential set stays
+  green; one telemetry-on cliff (17k->21k) then one telemetry-off ramp from 14k.
+- Do NOT retry closed v1 levers or tune a lever that makes 18k fail. Revert nothing
+  that makes 18k fail.
+
+Goal B (only after A is measured):
+- Spawn/hotspot/terrain stay frozen. Do not open Track D or a native rewrite. Use
+  FantasyPilotMikeBenchmarks (including --stripe-probe) for a quick A/B before a ramp.
+
+Do NOT in this session:
+- Do not edit terrain.txt, TerrainMap.cs, DrawUniformSpawn, HotspotPath, the wire,
+  boss anchors, presents, web/, or game rules.
+- Do not run two ramps at once. Leave no burn loops or background dotnet/test
+  processes running on CPUs 0-7.
+- Do not commit tmp/perf logs. Update PerformancePlan.md with numbers and the next
+  prompt; update Plan.md in the same change if a decision moves.
+```
