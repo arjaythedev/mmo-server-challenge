@@ -38,9 +38,6 @@ internal sealed class InterestView
     internal const float StampR2 = (ProtocolConstants.NearRadius + BandSep) * (ProtocolConstants.NearRadius + BandSep);
     internal const float CoreR2 = (ProtocolConstants.KeepRadius - BandSep) * (ProtocolConstants.KeepRadius - BandSep);
 
-    /// <summary>Benchmark and differential test seam: use the former stripe keep walk.</summary>
-    internal bool LegacyStripe;
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void EnsureStateGridCapacity(SessionRow row, int needed)
     {
@@ -466,25 +463,9 @@ internal sealed class InterestView
 
         var sx = world.Soa.X[selfSlot];
         var sy = world.Soa.Y[selfSlot];
-        int near;
-        int stampCount;
-        int coreCount;
-        int total;
         var scan = session.VisibleScratch;
-        if (LegacyStripe)
-        {
-            _distance.CollectKeepLegacy(world, selfSlot, sx, sy, scratch, session);
-            near = scratch.BandNearCount;
-            stampCount = near + scratch.BandStampCount;
-            coreCount = stampCount + scratch.BandMiddleCount;
-            total = coreCount + scratch.BandEdgeCount;
-            FillBandsLegacy(world, session, scan, scratch, total);
-        }
-        else
-        {
-            _distance.CollectKeep(world, selfSlot, sx, sy, scratch, session);
-            FillBandsHits(world, session, scan, scratch, out near, out stampCount, out coreCount, out total);
-        }
+        _distance.CollectKeep(world, selfSlot, sx, sy, scratch, session);
+        FillBands(world, session, scan, scratch, out var near, out var stampCount, out var coreCount, out var total);
 
         // Bits still set are LEAVE candidates. Skip the ordered leave walk when every
         // old visible id was hit and cleared by the keep scan.
@@ -521,10 +502,10 @@ internal sealed class InterestView
     }
 
     /// <summary>
-    /// Stable-partition the encounter-ordered keep hits into near / stamp / middle / edge
-    /// order and materialize the visible id list and the grid-position STATE list.
+    /// Materialize the staged near / stamp / middle / edge blocks into the visible id
+    /// list and the grid-position STATE list, in that order.
     /// </summary>
-    private static void FillBandsHits(
+    private static void FillBands(
         World world,
         SessionRow session,
         List<ushort> dest,
@@ -586,52 +567,6 @@ internal sealed class InterestView
             Unsafe.Add(ref destIds, at + i) = Unsafe.Add(ref narrow, pos);
             Unsafe.Add(ref destGrid, at + i) = pos;
         }
-    }
-
-    /// <summary>Former band-list materialization, used by the LegacyStripe differential seam.</summary>
-    private static void FillBandsLegacy(World world, SessionRow session, List<ushort> dest, PortScratch scratch, int total)
-    {
-        if (dest.Capacity < total)
-        {
-            var cap = dest.Capacity == 0 ? 16 : dest.Capacity;
-            while (cap < total)
-                cap *= 2;
-            dest.Capacity = cap;
-        }
-
-        CollectionsMarshal.SetCount(dest, total);
-        var ids = CollectionsMarshal.AsSpan(dest);
-        EnsureStateGridCapacity(session, total);
-        var grid = session.StateGrid.AsSpan(0, total);
-        ref var ids0 = ref MemoryMarshal.GetReference(ids);
-        ref var grid0 = ref MemoryMarshal.GetReference(grid);
-        ref var narrow0 = ref MemoryMarshal.GetArrayDataReference(world.Soa.GridNarrow);
-        var at = 0;
-        CopyBandIds(scratch.BandNear.AsSpan(0, scratch.BandNearCount), ref narrow0, ref ids0, ref grid0, ref at);
-        CopyBandIds(scratch.BandStamp.AsSpan(0, scratch.BandStampCount), ref narrow0, ref ids0, ref grid0, ref at);
-        CopyBandIds(scratch.BandMiddle.AsSpan(0, scratch.BandMiddleCount), ref narrow0, ref ids0, ref grid0, ref at);
-        CopyBandIds(scratch.BandEdge.AsSpan(0, scratch.BandEdgeCount), ref narrow0, ref ids0, ref grid0, ref at);
-    }
-
-    private static void CopyBandIds(
-        ReadOnlySpan<ushort> srcGrid,
-        ref ushort narrow,
-        ref ushort destIds,
-        ref ushort destGrid,
-        ref int at)
-    {
-        ref var src = ref MemoryMarshal.GetReference(srcGrid);
-        var n = srcGrid.Length;
-        var atLocal = at;
-        for (var i = 0; i < n; i++)
-        {
-            var pos = Unsafe.Add(ref src, i);
-            Unsafe.Add(ref destIds, atLocal) = Unsafe.Add(ref narrow, pos);
-            Unsafe.Add(ref destGrid, atLocal) = pos;
-            atLocal++;
-        }
-
-        at = atLocal;
     }
 
     private void KeepEdge(

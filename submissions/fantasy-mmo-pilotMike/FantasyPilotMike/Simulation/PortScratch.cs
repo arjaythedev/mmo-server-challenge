@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Hosting;
 
@@ -17,18 +16,6 @@ internal sealed class PortScratch
     public List<float> Dist2 { get; } = new(64);
 
     /// <summary>
-    /// Stripe keep hits, split as they are found: near, the rest of the stamp band,
-    /// the unchecked middle, then the keep edge. One id store. No parallel distance list.
-    /// </summary>
-    internal ushort[] BandNear = new ushort[64];
-    internal ushort[] BandStamp = new ushort[64];
-    internal ushort[] BandMiddle = new ushort[64];
-    internal ushort[] BandEdge = new ushort[64];
-    internal int BandNearCount;
-    internal int BandStampCount;
-    internal int BandMiddleCount;
-    internal int BandEdgeCount;
-    /// <summary>
     /// Stripe keep hits staged in four band blocks (near, stamp, middle, edge) in
     /// encounter order. A block is <see cref="BandStride"/> entries wide; the walk
     /// appends to each block's count, so FillBands copies the blocks out in order
@@ -36,6 +23,10 @@ internal sealed class PortScratch
     /// </summary>
     internal ushort[] BandStage = new ushort[4 * 2048];
     internal int BandStride = 2048;
+    internal int BandNearCount;
+    internal int BandStampCount;
+    internal int BandMiddleCount;
+    internal int BandEdgeCount;
     /// <summary>
     /// Near-tick membership tag, one byte per player id: <see cref="Gen"/> marks the
     /// held stamp band before the near scan, <c>Gen + 1</c> marks a near-scan hit.
@@ -125,36 +116,6 @@ internal sealed class PortScratch
     public readonly int[] VisUnengaged = new int[ObserverHist.VisUppers.Length];
     public readonly int[] BytesEngaged = new int[ObserverHist.ByteUppers.Length];
     public readonly int[] BytesUnengaged = new int[ObserverHist.ByteUppers.Length];
-
-    internal void ResetBands()
-    {
-        BandNearCount = 0;
-        BandStampCount = 0;
-        BandMiddleCount = 0;
-        BandEdgeCount = 0;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void Push(ref ushort[] buf, ref int count, ushort id)
-    {
-        var n = count;
-        if ((uint)n < (uint)buf.Length)
-        {
-            buf[n] = id;
-            count = n + 1;
-            return;
-        }
-
-        Grow(ref buf, ref count, id);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Grow(ref ushort[] buf, ref int count, ushort id)
-    {
-        var cap = buf.Length == 0 ? 16 : buf.Length * 2;
-        Array.Resize(ref buf, cap);
-        buf[count++] = id;
-    }
 
     internal void BeginInterestProbe()
     {
