@@ -814,17 +814,25 @@ far CPU 69.7 → 63.0 ms, interest 12.68 → 11.75 ms; 16k 14.58 → 14.05 ms. I
 probe showed the 9×9 `CollectKeep` walk is ~80% of stripe CPU (far 44 ms at 16k, 67 ms at
 20k; mark/leave/fill 3–5 ms each).
 
-Telemetry-on cliff `cliff-seenbits` (`START=18000 MAX=21000`, published R2R binary from
-`./build.sh`, seed 42, 8-core pin): 18k PASS 17/32/40 (input 91), 19k PASS 17/31/39
-(input 94), 20k PASS 10/24/34 (input 97), **21k FAIL only input p95 101 ms** (tick p50/p95/p99
-10/25/51, input p99 101+, vis 100%, chasers 42%), half 20.5k FAIL input p95 101 ms
-(tick 9/24/54, chasers 44%). Score **20 000**, tie-break 49 708 B/player/s, odds PASS.
-The 21k transit no longer collapses the tick (previous `cliff-ingressbatch2` 21k: tick
-p95/p99 101/152, input 111; `cliff-gridstate3` 21k: 2001 capped). **Caveat:** the laptop
-was on battery (`AC online=0`, discharging) and warmup was 218 ms (~140–250 ms band the
-plan says is power-throttled), so this cliff is not trusted until rerun on AC with ~80 ms
-warmup. Re-run `NAME=cliff-seenbits2 START=18000 MAX=21000` on AC before a telemetry-off
-ramp from 14k.
+Telemetry-on cliff `cliff-seenbits` (battery, `AC online=0`, warmup 218 ms; not trusted)
+and its on-AC rerun **`cliff-seenbits2`** (`START=18000 MAX=21000`, published R2R binary,
+seed 42, 8-core pin, warmup 202 ms): 18k PASS 16/29/36 (input 89), 19k PASS 15/27/36
+(input 91), 20k PASS 9/20/28 (input 95), **21k PASS 9/20/27 (input 97)** — score
+**21 000**, tie-break 44 069 B/player/s, odds PASS, vis 100%, chasers 43%. The 21k transit
+no longer collapses the tick (previous `cliff-ingressbatch2` 21k: tick p95/p99 101/152,
+input 111; `cliff-gridstate3` 21k: 2001 capped). Transit rows `ticklog.py climb`: pairs
+1.9e7→2.2e7, step p50 24, p95/p99 67/75, late up to 0.6 s (was 5–6 s), interest p99 42,
+pack 12, far p99 144, mailbox 30, send 44. The 21k step's own hotspot period landed at
+t~180 s without a collapse.
+
+**Telemetry-off ramp `ramp-off-seenbits` (start 14 000 → 21 000, on AC).** 14k–18k PASS
+(18k 8/21/30 ms, input p95 93, vis 100%); **19k FAIL** tick p50/p95/p99 10/138/181 ms,
+input p95 103 ms (was 13/750/832 on `ramp-off-ingressbatch`); half **18.5k FAIL**
+10/415/487 ms (was 14/1049/1138). Score **18 000**, tie-break **51 328** B/player/s, odds
+PASS. Same tier: the 19k fail is much softer (p50 10 ms, tick recovers between transit
+pulses) but tick p95/p99 still fail. The transit phase is still the wall on the scoring
+telemetry-off shape; the remaining failing gate is tick timing during the 60 s hotspot
+period when chasers cross the pads.
 
 ## Next-chat prompt — close the far-pad transit phase (2026-12-20 evening)
 
