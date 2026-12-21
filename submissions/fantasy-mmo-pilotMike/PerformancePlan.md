@@ -1365,3 +1365,163 @@ telemetry on). The 14k-start and 1k-start ramps walk through different 60 s hots
 periods and fail 19k; the 300 s official-shape hold then passes 16 500, 17 500 fails on
 tick p99 154 ms, 18 500 fails on tick p95/p99. That is the recurring transit wall, not
 these commits. `dotnet test` 181/181 after restoring `perf/runs` (`3800c91`).
+
+
+## 2026-12-20 23:21 — dotTrace Timeline profile (profiled ramp 19k) and same-binary telemetry cliff
+
+**Snapshot:** Timeline 235.6 s, `/home/michael-dileo/FantasyPilotMike - [2026-12-20 23-21-03].dtp`.
+Published R2R binary from `./build.sh` at 23:12 (branch `perf/runs` `190fa6a`, server in
+`publish/`, pinned `taskset -c 0-7`; bot pinned `taskset -c 8-15 --threads 8`, seed 42,
+open-pads `terrain.txt`, telemetry off, on AC), with Rider/dotTrace attached. Matching bot
+report `tmp/perf/ramp-prof.json` (ramp `--start 18000 --step 1000 --step-secs 60 --window 45
+--half 500 --max 21000`).
+
+| Players | Result | Tick p50 / p95 / p99 | Input p95 | Visibility |
+|---:|---|---:|---:|---:|
+| 18 000 | PASS | 11 / 19 / 23 | 65 | 100% |
+| 19 000 | PASS | 16 / 28 / 69 | 85 | 100% |
+| 20 000 | **FAIL** | 13 / 1 011 / 1 078 | 125 | 100% |
+| 19 500 half | **FAIL** | 13 / 1 330 / 1 400 | 134 | 100% |
+
+Profiled score **19 000**, tie-break 45 266 B/player/s, odds PASS. The capture ends ~14 s into
+the half-step, so the 19.5k window is the join/tip, not a full fail minute. Timeline is pipe
+shape, not the score; the same published binary unprofiled passes 18k–21k from an 18k start
+(`ramp18-7a00cb7`/`ramp18-3b6d65d` and `ramp18-f5d8c2e` in the regression section above).
+
+**Profile summary (Running ms per wall second; ignore `RecvMmsg` at ~47–49% of Running):**
+
+| Stage | 19k 110–140 s | 20k late 200–221 s | 19.5k tip 221–236 s |
+|---|---:|---:|---:|
+| `ClockLoop` (tick thread) | 566 | 624 | **927** |
+| Interest `SnapshotAndPack` b__0 | 1 148 | 1 523 | **2 649** |
+| `BuildNearBanded` own | 338 | 460 | **832** |
+| Pack `PackSession` | 270 | 268 | **555** |
+| Egress `sendmmsg` | 159 | 220 | **1 201** |
+
+- Heatmap (~40–100 s 18k, ~100–160 s 19k, ~160–174 s 20k join spike, ~175–221 s 20k,
+  ~221–236 s 19.5k tip): GC ≈ 0; no exception/contention intervals in the fail region;
+  ingress parse `Handle` ~0%; `RecvMmsg` ~47–49% of Running is mostly receive-loop time.
+- `BuildNearBanded` is almost all self time (~12.2 s of 13.0 s at the tip); `ScanNear`,
+  `KeepBand` small; far walk `BuildInterest` → `CollectKeep` secondary; `BuildNearSteady` is
+  the other near path. On the plateau Waiting still shows `ClockLoop` → `Sleep` (~340 ms/s);
+  at the tip that sleep drops out (tick thread no longer idle between ticks).
+- Settled 19k and late 20k look similar on pack and egress; the judged 20k cliff is not a
+  steady pack/`sendmmsg` explosion. The profiled 20k fail has healthy-looking settled work
+  while the bot reports ~1 s tick p95 (schedule slip/contention on 8 pinned cores, not GC and
+  not steady egress saturation). The half-step tip does surge interest + pack + egress
+  together (near-held ~1.8×, pack ~2×, `sendmmsg` ~5× vs late 20k), the same join/transit
+  shape as the 20k join spike.
+
+**Same-binary unprofiled telemetry-on cliff (`cliff-prof-align`, `START=18000 MAX=20000`,
+warmup 89 ms, on AC).** 18k PASS 16/31/38 (input 73), 19k PASS 15/27/35 (82), 20k PASS
+9/24/35 (87), score **20 000**, tie-break 36 923 B/player/s, odds PASS, visibility 100%.
+So the profiled 20k 1 s tick p95 is not a steady 20k wall on this binary; it needs the
+profiler overhead/scheduling to tip. Steady medians (late ≤2, slot 0): 18k rows 0–59 pairs
+3.53e5 (join ramp), step 9/18/21, interest p99 5, pack 3, cell 2/7, held 1/6, far 4/17,
+mailbox 13, send 15; 19k rows 60–119 pairs 6.57e6, step 18/26/29, interest 15, pack 5,
+cell 8/21, held 9/35, far 24/63, mailbox 17, send 22; 20k steady rows 151–179 + row 120
+(n=30) pairs 1.25e7, step 22/28/34, interest 19, pack 6, cell 13/22, held 19/66, far 41/65,
+mailbox 18, send 24, state 4.31e6. 20k pulse rows 121–150 (30 s join + hotspot transit,
+pairs max 2.04e7): step p50 23 / p95 57 / p99 66, late p99 max 425 ms, interest p99 39,
+pack 14, near cell 13/42, near held 19/100, far 41/135, mailbox 30, send 44; recovers by
+row 150 (late 77, then 2). Shutdown close storm rows 182–185 (pairs 2.36e7, slot_replace
+15–160, pack 58, late 2.7 s) runs after the bot recorded PASS and is excluded as usual.
+
+**Reading.** The profile matches the plan's two-phase picture: steady 19–20k is near/interest
+bound (`BuildNearBanded` self time, near-held ~19–21 ms p50 summed CPU/tick; far secondary),
+and the 60 s hotspot/join transit doubles near/far and raises pack and sendmmsg; the
+profiled 20k minute fails as schedule slip under profiler overhead, while the same binary
+unprofiled passes 20k with only the 425 ms pulse. Do not treat this profile as a new lock.
+Next useful capture: Timeline through a **full** 19.5k/20k fail minute (to distinguish
+schedule slip from a work spike across the whole window); the telemetry-on alignment above is
+already recorded for the 18k/19k/20k windows.
+
+## Next-chat prompt — near-held/interest and transit after the Timeline profile (2026-12-21)
+
+> **For the next session:** keep the `MSG_WAITFORONE` recvmmsg fix, classified/staged stripe walk, bitmap stamp, grid STATE, chunk 16, steady near tick, and `recvmmsg` ingress. The Timeline profile puts settled 19–20k on near/interest (`BuildNearBanded` self time; near-held ~19–21 ms p50 CPU/tick, near cell ~13) with pack and `sendmmsg` quiet; the 60 s join/transit pulse spikes near-held, pack, and `sendmmsg`. One lever at a time; no terrain/spawn/wire/rules changes.
+
+```text
+Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it (2026-12-21
+sections first, including the dotTrace Timeline profile and the 18k/19k/20k alignment
+cliff). v1 history is docs/PerformancePlan-v1.md. Plan.md wins on architecture and
+the wire format.
+Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only, gitignored).
+Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
+Do not write a new regex for those lines.
+
+State: branch perf/runs after 190fa6a (publish/FantasyPilotMike built from it at 23:12).
+Seven items in the tree, dotnet test 181/181:
+1. Steady-state near-tick fast path.
+2. InterestChunk 64 -> 16.
+3. Grid-ordered STATE records (only interest/STATE path).
+4. Linux recvmmsg(64) ingress batching with MSG_WAITFORONE (fix 7a00cb7; without it
+   the 200-bot conformance check failed input p95 ~1s).
+5. Stripe bitmap stamp (PortScratch.SeenBits).
+6. Stripe keep-walk classification/band staging (KeepMasks, tight cell pruning,
+   PortScratch.BandStage, FillBandsHits, leftover-skip LEAVE walk; World.LegacyStripe
+   seam + StripeDifferentialTests + FantasyPilotMikeBenchmarks --stripe-probe).
+7. No new perf lever beyond 6.
+Conformance `tide-bot --mode check` is CONFORMANT (input p95 45 ms, vis 100%, odds PASS).
+Scoring terrain.txt is open-pads (ADR-017).
+
+Evidence:
+- 18k-start telemetry-off ramps (seed 42, 8-core pin, on AC): f5d8c2e, 3b6d65d and
+  7a00cb7/190fa6a all pass 18k-21k (21k 9/19/25, input p95 92, tie-break 45 580;
+  no regression from the stripe walk or MSG_WAITFORONE).
+- Official-shape local sim (tmp/perf/run-official-sim.sh, drive.sh flow, seed 572516169):
+  check CONFORMANT, ramp 18 500 (19k FAIL 10/200/250; 18.5k PASS 7/18/24), holds 18 500
+  FAIL 9/275/596, 17 500 FAIL 10/33/154 (tick p99 only), 16 500 PASS 10/24/33 (input 85,
+  tie-break 44 436). Official-style score 16 500; recurring 60 s transit is the wall.
+- dotTrace Timeline (profiled ramp 19k, publish 190fa6a, 235.6 s, /home/michael-dileo/
+  FantasyPilotMike - [2026-12-20 23-21-03].dtp): 18k PASS 11/19/23 (input 65), 19k PASS
+  16/28/69 (85), 20k FAIL 13/1011/1078 (125), 19.5k half FAIL 13/1330/1400 (134), vis 100%.
+  Running ms/wall-s: ClockLoop 566/624/927, SnapshotAndPack 1148/1523/2649, BuildNearBanded
+  own 338/460/832, PackSession 270/268/555, sendmmsg 159/220/1201 (19k/20k late/19.5k tip).
+  GC ~0; no exception/contention intervals; RecvMmsg ~47-49% of Running; BuildNearBanded
+  almost all self time (~12.2 of 13.0 s at tip); ScanNear/KeepBand small; far secondary;
+  BuildNearSteady other path. Settled 20k fail is schedule slip/contention on 8 pinned
+  cores under profiler overhead, not pack/egress/GC.
+- Same-binary telemetry-on cliff cliff-prof-align (START=18000 MAX=20000, warmup 89 ms):
+  18k PASS 16/31/38 (input 73), 19k PASS 15/27/35 (82), 20k PASS 9/24/35 (87), score 20 000,
+  odds PASS, vis 100%. 20k pulse rows 121-150: pairs max 2.04e7, step 23/57/66 p50/95/99,
+  late max 425 ms, interest 39, pack 14, near cell 13/42, near held 19/100, far 41/135,
+  mailbox 30, send 44; recovers row 150. Steady 20k rows 151-179: pairs 1.25e7, step
+  22/28/34, interest 19, pack 6, near held 19/66, far 41/65, mailbox 18, send 24.
+Helper scripts tmp/perf/run-cliff-openpads.sh (env NAME START MAX, telemetry on),
+tmp/perf/run-ramp-off.sh (telemetry off) and tmp/perf/run-ramp-off-18k.sh (START/MAX,
+telemetry off, on AC check) are gitignored; recreate from the PerformancePlan "How to
+run" shape if missing. One ramp at a time; check `ss -lunp | grep :70` is free and `ps`
+shows no FantasyPilotMike / tide-bot / dotnet test / burns on CPUs 0-7 before starting.
+AC online must be 1; note warmup (~80-90 ms clean).
+
+Goal A (one lever):
+- Primary candidate now: AOI near-tick held/edge pass (`BuildNearBanded` self time; near
+  held p50 19-21 ms CPU/tick steady, p99 100 in the 20k pulse; near cell p50 13, p99 42).
+  Options: near-tick membership bitmap (SeenBits-style) instead of int[] Stamp for the
+  banded mark/scan/edge test, or a lower-cost encounter/edge pass, keeping 150/155
+  hysteresis, same-tick LEAVE, near-prefix 255-cap, F-SnapshotOmit/F-FarSkip/F-Leave/
+  F-Info/F-Window semantics, visible order and wire unchanged. Differential fixture first
+  (StripeDifferentialTests style), A/B in FantasyPilotMikeBenchmarks before a ramp.
+- Alternative: transport during transit (sendmmsg 220 -> 1201 ms/s at the 19.5k tip;
+  mailbox 30 / send 44 in the 20k pulse): setup.sh sysctl set that does NOT replace
+  ENA/root mq with single-queue fq, or UDP_SEGMENT/GSO only after a loopback fixture
+  shows the cost drops without wire/255-datagram changes.
+- Check with one 8-core telemetry-on cliff (START=18000 MAX=21000 via
+  tmp/perf/run-cliff-openpads.sh) and, if it moves the transit, one 18k-start telemetry-off
+  ramp or a short official-sim hold check (RAMP_START=17000 in tmp/perf/run-official-sim.sh;
+  full hold only for a candidate that moves numbers). Do not retry closed v1 levers or
+  tune a lever that makes 18k fail; revert nothing that makes 18k fail.
+
+Goal B (only after A is measured):
+- If the profiled 20k fail is reproduced in an unprofiled run or a full fail-minute
+  Timeline shows a work spike, capture Timeline through the full 19.5k/20k fail minute and
+  read `near_held`/mailbox/`late_ms` from the aligned telemetry windows. Spawn/hotspot/
+  terrain stay frozen; no Track D/native rewrite.
+
+Do NOT in this session:
+- Do not edit terrain.txt, TerrainMap.cs, DrawUniformSpawn, HotspotPath, the wire,
+  boss anchors, presents, web/, or game rules.
+- Do not run two ramps at once. Leave no burn loops or background dotnet/test processes
+  running on CPUs 0-7. Do not commit tmp/perf logs. Update PerformancePlan.md with numbers
+  and the next prompt; update Plan.md in the same change if a decision moves.
+```
