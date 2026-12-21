@@ -40,6 +40,13 @@ if (args is ["--history-probe", ..])
     return;
 }
 
+if (args is ["--history-transit", ..])
+{
+    foreach (var n in args.Length > 1 ? args.Skip(1).Select(int.Parse) : [16_000])
+        HistoryTransitProbe.Run(n);
+    return;
+}
+
 if (args is ["--near-probe", ..])
 {
     var counts = args.Length > 1

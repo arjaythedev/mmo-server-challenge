@@ -60,3 +60,28 @@ Each gate can stop the work. Default stays the current path until M5.
 ## Not in scope
 
 Wire format, terrain, spawn, boss and game rules, egress/GSO (separate lane), and the ADR-009 hysteresis if M1 shows the churn is too costly (in that case this design is dropped, not patched).
+
+## M1 result (2026-12-21): gate passed
+
+`dotnet run -c Release --project FantasyPilotMikeBenchmarks -- --history-transit 16000 20000`, pinned to 8 cores, 720 ticks per size in 60-tick windows. Scenario (`HistoryTransitProbe`): 40% chasers start after a 0-100 tick stagger and walk 3,000 units to a pad, then stop; of the rest, half wander and half stand. Both paths see the same moving world: `World.Step` runs the real interest path, then `HistoryAoi` runs on the same grid.
+
+| n | window (ticks) | pairs | current far+near CPU (ms) | history CPU (ms) | ratio |
+|---:|---|---:|---:|---:|---:|
+| 20,000 | 0-59 (peak) | 17.5M | 66.8 | 40.2 | 0.60 |
+| 20,000 | 300-359 (mid transit) | 6.0M | 30.8 | 15.9 | 0.52 |
+| 20,000 | 600-659 (arrival) | 7.0M | 35.5 | 18.7 | 0.53 |
+| 16,000 | 0-59 (peak) | 11.1M | 50.1 | 29.7 | 0.59 |
+| 16,000 | 300-359 (mid transit) | 3.8M | 21.6 | 11.0 | 0.51 |
+| 16,000 | 540-599 (arrival) | 3.7M | 28.2 | 11.9 | 0.42 |
+
+Gate: ratio under 0.65 in every window (worst 0.60), and INFO+LEAVE volume within 2x. History enters+leaves per tick vs the current path's INFO+LEAVE (sampled viewers, scaled): 370k vs 347k, 296k vs 288k, 56k vs 51k at 20k; the ratio stays 0.95-1.10 throughout. Leaving at 150 instead of 155 did not add churn in this scenario.
+
+What this does and does not show:
+
+- Absolute saving at the 20k peak is about 27 ms of CPU per tick, roughly 3 ms of wall time on 8 cores. It narrows the interest phase, it does not remove the wall by itself.
+- The history number is one thread timed uncontended. The current number is summed across 8 workers inside `Parallel.For`, which carries some contention and cache-sharing cost. That favours history; the true ratio is probably a bit higher than 0.5.
+- Walkers move in straight lines and wanderers turn every 10-40 ticks. A player oscillating exactly at the 150 boundary is not modelled, so the churn risk is not closed. Add a boundary-jitter case in M2.
+- History here omits closes, teleports, the held-batch re-survey, INFO/LEAVE framing and the cap path. Those add cost.
+- The probe's absolute pairs differ from live ramps (no bots' pathing, no churn).
+
+Next: M2 shadow mode, with a boundary-oscillation case added to the differential fixture.
