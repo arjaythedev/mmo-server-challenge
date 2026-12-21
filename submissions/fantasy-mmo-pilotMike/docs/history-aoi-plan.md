@@ -85,3 +85,19 @@ What this does and does not show:
 - The probe's absolute pairs differ from live ramps (no bots' pathing, no churn).
 
 Next: M2 shadow mode, with a boundary-oscillation case added to the differential fixture.
+
+## M2 result (2026-12-21): protocol proven in a client-model shadow test
+
+M2 became a protocol proof instead of an in-server flag. The `AOI_MODE` switch moves to M3, where there is something to switch. `HistoryAoi` now produces real INFO/LEAVE id lists, and `HistoryAoiTests` (12 seeds, 1,100-1,400 players, 80 ticks) runs every viewer against a client-side known set built only from those ids. Asserted every tick: at each survey the client set equals the brute-force set within 150; INFO only for ids the client did not know; LEAVE only for ids it knew; every id within 50 is known every tick; no closed id is ever known after its close tick; record counts match. The world includes random walkers, 40 boundary oscillator pairs (separation 149-151, crossing 150 every 2 ticks), late joiners, 12 closes, 13 teleports and held surveys (gap 5). `dotnet test` is 204/204.
+
+Prototype changes that this needed (and that M3 must carry into `World`):
+
+- **Ring depth 8, last survey stored per viewer.** The reference for enters/leaves is the viewer's actual last survey tick, not "t-4". A held batch then gives a gap of 5-7 and everything stays exact. A gap of 8 or more, or no earlier survey, reads as a newborn viewer and re-tells everything, so a survey must never be delayed past 7 ticks. Only gap 4 uses the cached per-cell old boxes; other gaps test every player in the window.
+- **Off-survey enters need a per-viewer `nearJoined` list.** An id inside 50 that the viewer cannot know (newborn, jumper) gets INFO on that tick. Without remembering it, the next survey would INFO it again; with it, the survey treats the id as known, and sends a LEAVE if it ever passes 150. The list is empty for almost every viewer.
+- **A close needs a second source of observers.** The window walk finds viewers whose last survey included the closer. Viewers told off-survey are not in any ring, so the server needs a small registry `subject -> viewers told off-survey` (`nearTold` in the test), removed when the viewer's next survey consumes its `nearJoined`. Both sources are required; either alone misses observers (the test found this).
+- **Teleports (test seam only; the live game has none).** LEAVE to everyone who knew the subject at its old position (window walk), LEAVE for the jumper's own whole known set (`KnownSet`), then `Invalidate` its history. Simultaneous jumpers and closers have to be derived from histories before any of them is wiped, and a viewer that closes or jumps in the same tick as its subject is outside the other's window. The test encodes the order: derive all, then invalidate.
+- **Invalidate** must also force the id's cell to per-player tests, because the cached old box still bounds the old position.
+
+Not yet shown: cost of the exact near-tick known check (it is a ring lookup per near hit; M3 can replace it with the recent-joins list), the 255-record cap path, and wiring into `SessionRow`/`SnapshotPacker`. The transit probe, re-run with the final algorithm (ring 8, last-survey per viewer, surveys during warm-up) at 20k, gives history/current CPU ratios of 0.52-0.59 in every window (peak window 39.6 vs 67.3 ms), and enters+leaves track the current path's INFO+LEAVE (370k vs 347k at the peak, 99k vs 99k at the end).
+
+Next: M3, wiring `HistoryAoi` into `SnapshotAndPack` behind `AOI_MODE`, filling `SessionRow` fields, with per-session `lastSurveyTick`, `nearJoined`, and the `nearTold` registry on `World`.

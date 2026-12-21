@@ -101,9 +101,6 @@ internal static class HistoryTransitProbe
             aoi.BeginTick(tick, world.Spatial.CellStart, world.Spatial.CellCounts, soa.GridX, soa.GridY,
                 soa.GridId, world.Spatial.Records, live);
             var begin = Stopwatch.GetTimestamp() - h0;
-            if (t < 0)
-                continue;
-
             long hist = begin;
             long hEnter = 0, hLeave = 0;
             for (var g = 0; g < live; g++)
@@ -151,6 +148,9 @@ internal static class HistoryTransitProbe
 
                 prev[i] = now;
             }
+
+            if (t < 0)
+                continue;
 
             samples.Add(new Row(t, world.Stats.VisiblePairs, ToMs(cur), ToMs(hist), cInfo * Sample, cLeave * Sample, hEnter, hLeave));
             if (samples.Count == Window)

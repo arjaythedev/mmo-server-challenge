@@ -30,7 +30,7 @@ namespace FantasyPilotMike.Simulation;
 /// </summary>
 internal sealed class HistoryAoi
 {
-    public const int RingDepth = 5;
+    public const int RingDepth = 8;
     public const int SurveyRing = 5;
     public const float SurveyRadius = 150f;
     public const float NearRadius = 50f;
@@ -48,6 +48,8 @@ internal sealed class HistoryAoi
     private readonly float[] _oldMinY = new float[SpatialGrid.CellCount];
     private readonly float[] _oldMaxY = new float[SpatialGrid.CellCount];
 
+    private uint _tick;
+    private uint[] _lastSurvey = [];
     private int _idCap;
     private int _cur;
     private int _old;
@@ -90,7 +92,8 @@ internal sealed class HistoryAoi
         _gid = gid;
         _records = records;
         _cur = (int)(tick % RingDepth);
-        _old = (int)((tick + 1) % RingDepth); // t - 4 in a ring of 5
+        _old = (int)((tick + RingDepth - 4) % RingDepth); // t - 4
+        _tick = tick;
 
         uint maxId = 0;
         for (var i = 0; i < live; i++)
@@ -162,6 +165,7 @@ internal sealed class HistoryAoi
             _histY[r] = ny;
         }
 
+        Array.Resize(ref _lastSurvey, cap);
         _idCap = cap;
     }
 
@@ -173,13 +177,34 @@ internal sealed class HistoryAoi
     /// while it fits), plus who entered and who left since four ticks ago.
     /// </summary>
     public Result Survey(int viewerGrid, Span<byte> scratch)
+        => Survey(viewerGrid, scratch, null, null, default);
+
+    /// <summary>
+    /// Survey with explicit INFO/LEAVE id lists. <paramref name="nearJoined"/> are ids this viewer was
+    /// already told about on off-survey ticks (they count as known). <paramref name="gap"/> is ticks since
+    /// The reference is this viewer's actual last survey tick (stored here): 4 ticks normally, up to 7 after a
+    /// held batch. Any gap other than 4 walks every cell in the window per player because the cached old boxes
+    /// are for gap 4 only. A gap over 7 (or no earlier survey) reads as a newborn viewer: it is told everything.
+    /// </summary>
+    public Result Survey(
+        int viewerGrid,
+        Span<byte> scratch,
+        List<uint>? enters,
+        List<uint>? leaves,
+        ReadOnlySpan<uint> nearJoined)
     {
         var id = _gid[viewerGrid];
         var vx = _gx[viewerGrid];
         var vy = _gy[viewerGrid];
-        var ox = _histX[_old][id];
-        var oy = _histY[_old][id];
-        var hasOld = ox < Unseen / 2;
+        var last = _lastSurvey[id];
+        var gap = last == 0 ? 0 : (int)(_tick - (last - 1));
+        var hasRef = gap is >= 1 and < RingDepth;
+        var oldSlot = hasRef ? (int)((_tick + RingDepth - (uint)gap) % RingDepth) : _old;
+        var ox = _histX[oldSlot][id];
+        var oy = _histY[oldSlot][id];
+        var hasOld = hasRef && ox < Unseen / 2;
+        var cached = gap == 4;
+        _lastSurvey[id] = _tick + 1;
 
         var cx = SpatialGrid.CellOf(vx);
         var cy = SpatialGrid.CellOf(vy);
@@ -193,8 +218,8 @@ internal sealed class HistoryAoi
         var enter = 0;
         var leave = 0;
         var outPos = 0;
-        var oldX = _histX[_old];
-        var oldY = _histY[_old];
+        var oldX = _histX[oldSlot];
+        var oldY = _histY[oldSlot];
 
         for (var row = r0; row <= r1; row++)
         {
@@ -209,14 +234,14 @@ internal sealed class HistoryAoi
                     continue;
 
                 var newState = Classify(cell, vx, vy, r2, false);
-                var oldState = hasOld ? Classify(cell, ox, oy, r2, true) : CellState.Outside;
+                var oldState = !hasOld ? CellState.Outside : cached ? Classify(cell, ox, oy, r2, true) : CellState.Edge;
                 if (newState == CellState.Outside && oldState == CellState.Outside)
                 {
                     continue;
                 }
 
                 var start = _cellStart[cell];
-                if (newState == CellState.Inside && oldState == CellState.Inside)
+                if (newState == CellState.Inside && oldState == CellState.Inside && nearJoined.IsEmpty)
                 {
                     records += n;
                     if (runStart >= 0 && runEnd == start)
@@ -246,12 +271,16 @@ internal sealed class HistoryAoi
                     {
                         records++;
                         outPos = CopyOne(scratch, outPos, i);
-                        if (!inOld)
+                        if (!inOld && pid != id && !Contains(nearJoined, pid))
+                        {
                             enter++;
+                            enters?.Add(pid);
+                        }
                     }
                     else if (inOld)
                     {
                         leave++;
+                        leaves?.Add(pid);
                     }
                 }
             }
@@ -259,11 +288,57 @@ internal sealed class HistoryAoi
             outPos = Flush(scratch, outPos, runStart, runEnd);
         }
 
+        // Ids told on off-survey ticks that are now past 150: leave. (Within 150 they are in the walk above.)
+        var curX = _histX[_cur];
+        var curY = _histY[_cur];
+        foreach (var nj in nearJoined)
+        {
+            var dx = curX[nj] - vx;
+            var dy = curY[nj] - vy;
+            if (dx * dx + dy * dy > r2)
+            {
+                leave++;
+                leaves?.Add(nj);
+            }
+        }
+
         return new Result(records, enter, leave);
     }
 
-    /// <summary>Non-survey tick: everyone within 50 now, every tick.</summary>
-    public int Near(int viewerGrid, Span<byte> scratch)
+    /// <summary>
+    /// Non-survey tick: everyone within 50 now. <paramref name="nearEnters"/> receives ids the viewer
+    /// cannot know yet (not within 150 of it at its last survey, and not already in
+    /// <paramref name="nearJoined"/>): newborns and long jumps, never ordinary walkers.
+    /// </summary>
+    public int Near(int viewerGrid, Span<byte> scratch, List<uint>? nearEnters, ReadOnlySpan<uint> nearJoined)
+    {
+        var vid = _gid[viewerGrid];
+        var lsRaw = _lastSurvey[vid];
+        var ls = lsRaw == 0 || _tick - (lsRaw - 1) >= RingDepth ? _cur : (int)((lsRaw - 1) % RingDepth);
+        var lsx = _histX[ls];
+        var lsy = _histY[ls];
+        var vlx = lsx[vid];
+        var vly = lsy[vid];
+        var vValid = lsRaw != 0 && _tick - (lsRaw - 1) < RingDepth && vlx < Unseen / 2;
+        var result = NearWalk(viewerGrid, scratch, nearEnters, nearJoined, vid, lsx, lsy, vlx, vly, vValid);
+        return result;
+    }
+
+    /// <summary>Non-survey tick without id output (probe).</summary>
+    public int Near(int viewerGrid, Span<byte> scratch) =>
+        NearWalk(viewerGrid, scratch, null, default, 0, [], [], 0f, 0f, false);
+
+    private int NearWalk(
+        int viewerGrid,
+        Span<byte> scratch,
+        List<uint>? nearEnters,
+        ReadOnlySpan<uint> nearJoined,
+        uint vid,
+        float[] lsx,
+        float[] lsy,
+        float vlx,
+        float vly,
+        bool vValid)
     {
         var vx = _gx[viewerGrid];
         var vy = _gy[viewerGrid];
@@ -291,7 +366,7 @@ internal sealed class HistoryAoi
                 if (state == CellState.Outside)
                     continue;
                 var start = _cellStart[cell];
-                if (state == CellState.Inside)
+                if (state == CellState.Inside && nearEnters is null)
                 {
                     records += n;
                     if (runStart >= 0 && runEnd == start)
@@ -316,6 +391,8 @@ internal sealed class HistoryAoi
                         continue;
                     records++;
                     outPos = CopyOne(scratch, outPos, i);
+                    if (nearEnters is not null)
+                        NoteNear(_gid[i], vid, lsx, lsy, vlx, vly, vValid, nearJoined, nearEnters);
                 }
             }
 
@@ -323,6 +400,148 @@ internal sealed class HistoryAoi
         }
 
         return records;
+    }
+
+    private static bool Contains(ReadOnlySpan<uint> ids, uint id)
+    {
+        foreach (var x in ids)
+            if (x == id)
+                return true;
+        return false;
+    }
+
+    private void NoteNear(
+        uint pid, uint vid, float[] lsx, float[] lsy, float vlx, float vly, bool vValid,
+        ReadOnlySpan<uint> nearJoined, List<uint> nearEnters)
+    {
+        if (pid == vid)
+            return;
+        if (vValid && lsx[pid] < Unseen / 2)
+        {
+            var dx = lsx[pid] - vlx;
+            var dy = lsy[pid] - vly;
+            if (dx * dx + dy * dy <= SurveyRadius * SurveyRadius)
+                return;
+        }
+
+        if (Contains(nearJoined, pid))
+            return;
+        nearEnters.Add(pid);
+    }
+
+    /// <summary>
+    /// Who knew <paramref name="subject"/> at its last survey? Walks the 11x11 window around
+    /// (<paramref name="x"/>, <paramref name="y"/>), the subject's last position, and keeps viewers
+    /// whose last-survey position was within 150 of the subject's position at that tick.
+    /// For a closing or teleporting subject: these viewers get a LEAVE now.
+    /// Call with the grid of the tick the subject left (the subject itself may already be gone from it).
+    /// </summary>
+    public void ObserversKnowing(uint subject, float x, float y, List<uint> viewers)
+    {
+        var cx = SpatialGrid.CellOf(x);
+        var cy = SpatialGrid.CellOf(y);
+        var c0 = Math.Max(cx - SurveyRing, 0);
+        var c1 = Math.Min(cx + SurveyRing, SpatialGrid.GridSize - 1);
+        var r0 = Math.Max(cy - SurveyRing, 0);
+        var r1 = Math.Min(cy + SurveyRing, SpatialGrid.GridSize - 1);
+        for (var row = r0; row <= r1; row++)
+        for (var col = c0; col <= c1; col++)
+        {
+            var cell = row * SpatialGrid.GridSize + col;
+            var start = _cellStart[cell];
+            for (var i = start; i < start + _cellCount[cell]; i++)
+            {
+                var v = _gid[i];
+                if (v != subject && Knew(v, subject))
+                    viewers.Add(v);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The viewer's known set at its last survey: everyone within 150 of its last-survey position then.
+    /// Used when the viewer itself teleports or leaves the derived protocol (LEAVE them all).
+    /// </summary>
+    public void KnownSet(uint viewer, List<uint> ids)
+    {
+        var ls = LastSurveySlot(viewer);
+        if (ls < 0)
+            return;
+        var vx = _histX[ls][viewer];
+        var vy = _histY[ls][viewer];
+        if (vx >= Unseen / 2)
+            return;
+        var cx = SpatialGrid.CellOf(vx);
+        var cy = SpatialGrid.CellOf(vy);
+        var c0 = Math.Max(cx - SurveyRing, 0);
+        var c1 = Math.Min(cx + SurveyRing, SpatialGrid.GridSize - 1);
+        var r0 = Math.Max(cy - SurveyRing, 0);
+        var r1 = Math.Min(cy + SurveyRing, SpatialGrid.GridSize - 1);
+        for (var row = r0; row <= r1; row++)
+        for (var col = c0; col <= c1; col++)
+        {
+            var cell = row * SpatialGrid.GridSize + col;
+            var start = _cellStart[cell];
+            for (var i = start; i < start + _cellCount[cell]; i++)
+            {
+                var u = _gid[i];
+                if (u != viewer && Knew(viewer, u))
+                    ids.Add(u);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Forget an id's history (after its LEAVEs are queued): it reads as newborn afterwards.
+    /// <paramref name="keepCurrent"/> keeps this tick's slot (a teleporter already written by
+    /// <see cref="BeginTick"/>); a closed id has no current position, so it clears all of them.
+    /// </summary>
+    public void Invalidate(uint id, bool keepCurrent = false)
+    {
+        // If the id is in this tick's grid, its cell's cached old box no longer bounds it: force per-player tests.
+        if (id < (uint)_histX[_cur].Length && _histX[_cur][id] < Unseen / 2)
+        {
+            var cell = SpatialGrid.CellOf(_histY[_cur][id]) * SpatialGrid.GridSize + SpatialGrid.CellOf(_histX[_cur][id]);
+            _oldMaxX[cell] = Unseen;
+            _oldMaxY[cell] = Unseen;
+        }
+
+        for (var r = 0; r < RingDepth; r++)
+        {
+            if (id >= _histX[r].Length || (keepCurrent && r == _cur))
+                continue;
+            _histX[r][id] = Unseen;
+            _histY[r][id] = Unseen;
+        }
+    }
+
+    internal long LastSurveyTick(uint viewer) => viewer < (uint)_lastSurvey.Length ? (long)_lastSurvey[viewer] - 1 : -1;
+
+    private int LastSurveySlot(uint viewer)
+    {
+        var raw = viewer < (uint)_lastSurvey.Length ? _lastSurvey[viewer] : 0;
+        if (raw == 0 || _tick - (raw - 1) >= RingDepth)
+            return -1;
+        return (int)((raw - 1) % RingDepth);
+    }
+
+    /// <summary>True when the viewer's last survey included the subject. For ids already gone from the grid.</summary>
+    internal bool Knows(uint viewer, uint subject) => Knew(viewer, subject);
+
+    private bool Knew(uint viewer, uint subject)
+    {
+        var ls = LastSurveySlot(viewer);
+        if (ls < 0)
+            return false;
+        var xs = _histX[ls];
+        var ys = _histY[ls];
+        if (viewer >= (uint)xs.Length || subject >= (uint)xs.Length)
+            return false;
+        if (xs[viewer] >= Unseen / 2 || xs[subject] >= Unseen / 2)
+            return false;
+        var dx = xs[subject] - xs[viewer];
+        var dy = ys[subject] - ys[viewer];
+        return dx * dx + dy * dy <= SurveyRadius * SurveyRadius;
     }
 
     private enum CellState : byte
