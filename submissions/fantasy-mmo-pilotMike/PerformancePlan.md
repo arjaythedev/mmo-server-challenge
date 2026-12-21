@@ -1668,3 +1668,170 @@ Do NOT in this session:
   running on CPUs 0-7. Do not commit tmp/perf logs. Update PerformancePlan.md with numbers
   and the next prompt; update Plan.md in the same change if a decision moves.
 ```
+
+## 2026-12-21 late night — near-held verification on scoring shapes and dense-crowd hold telemetry
+
+Goal A verified the committed near-held lever (`147e845`: id-indexed `World.PosById` edge pass,
+`byte[]` stamp tag, `--near-probe`) on the scoring telemetry-off 14k-start ramp and on the
+official-shape 17 500 hold, and a telemetry-on 300 s hold showed what the failing minutes are
+made of. **No new lever landed this session; the near-held lever stays.**
+
+Semantics/perf sanity (`cliff-stripewalk` vs `cliff-nearpos`, same seed 42, START=18000): visible
+work is unchanged (pairs/state medians 18k 0.34/0.12 vs 0.33/0.12M, 19k 6.58/2.28 vs 6.46/2.25,
+20k 12.18/4.20 vs 12.03/4.16, 21k 13.51/4.67 vs 13.33/4.60), and near held CPU is lower (19k
+9 -> 7, 20k 19 -> 14, 21k 21 -> 16 ms p50; near total 22 -> 20, 36 -> 31, 40 -> 34).
+
+**Telemetry-off 14k-start ramp (seed 42, 8-core pin, on AC, published R2R 147e845):**
+
+| Run | 18k | 19k | 20k | half | Score / tie-break |
+|---|---:|---:|---:|---:|---|
+| `ramp-off-stripewalk` (prior baseline, 7a00cb7) | PASS 8/20/27 (93) | FAIL 10/131/208 (105) | — | 18.5k FAIL 10/266/342 (109) | **18 000** / 50 624 |
+| `ramp14-nearpos` (00:19; leaked sandbox server on CPUs 0-7) | PASS 8/19/27 (81) | PASS 11/27/37 (91) | FAIL 10/338/428 (109) | 19.5k FAIL 9/192/256 (100) | 19 000 / 51 024 |
+| `ramp14-nearpos-clean` (01:00, clean host, hot: z5/pkg 100°C, f4/f8 ~2.6 GHz) | PASS 11/21/27 (88) | **FAIL 2001/2001/2001 (155), missed 8.96%** | — | 18.5k **FAIL 2001/2001/2001 (161), missed 14.18%** | **18 000** / 53 463 |
+
+The clean repeat does **not** move the 14k-start tier (18 000, same as stripewalk); its failure
+is the 2001 ms / missed-tick collapse below, not the old 131/208 shape. The first run scored
+19 000 while a stray sandboxed `./FantasyPilotMike` (empty world, ~4% of one core, CPUs 0-7)
+was running; it was missed because the server cmdline is `./FantasyPilotMike` (no `publish/`
+path), and was killed at 00:39. `run-ramp-off.sh` does not pass `--bot-seed`, so each ramp draws
+a random bot seed; treat the 19k PASS/20k FAIL as run variance, not a moved wall. The prior
+18k-start `ramp18-nearpos2` still passes 21k (9/19/26, input 92, tie-break 44 430). Do not
+revert the lever.
+
+**Official-shape 17 500 hold (seed 572516169, bot-seed 1038763201, fresh server via `run.sh`,
+8-core pin, Production unless noted):**
+
+| Run | Result | Tick p50/p95/p99 | Input p95/p99 | Notes |
+|---|---|---:|---:|---|
+| prior `official-sim` hold17500 (7a00cb7, earlier) | FAIL | 10/33/154 | 92/— | bps 47 811; hold16500 PASS 10/24/33 (85), bps 44 436 |
+| `hold17500-nearpos` (00:29, leaked server) | FAIL | 12/1091/1719 | 108/— | bps 56 992 |
+| `hold17500-nearpos2` (00:40, clean, telemetry off) | FAIL | 20/2001/2001 | 170/206 | missed ticks 9.41%, `udp_dup_rel` 7 479 651, connects 876, bps 64 838 |
+| `hold17500-debug` (00:47, telemetry on, **instant** warmup, 90 s judged) | **PASS** | 15/30/37 | 80/89 | vis 100%, missed 0; pairs ~10.2M, bytes/s 0.96 GB/s; step 20/25/29 |
+| `hold17500-on300` (00:50, telemetry on, ramp warmup 17k->17.5k, 300 s judged) | FAIL | 18/2001/2001 | 125/151 | `udp_dup_rel` 6 630 976; bps 67 666 |
+
+**What the telemetry-on 300 s hold shows (judged rows 74–373; percentiles over 512 ticks):**
+- Server phases under load: `step` p50 med 27 / p95 50 / max 52; step p95 med 47.5 / max 67;
+  step p99 med 53.5 / max 76; `late_ms` p99 med 824 / max 2952; `drain` p99 max 31;
+  `interest` p99 med 33 / max 50; `pack` p99 med 9 / max 16; `near_cpu` p50 med 38 / max 81
+  (cell med 18 / max 35; held med 16 / max 37); `far_cpu` p50 med 53 / max 100;
+  `egress_mb` p99 med 19 / max 47; `send` p99 med 25 / max 54; `slot_replace` max 8;
+  `snapshot_omit` 0; `gc_pause` max 21.9 ms, gen2 0; pauses/move_drop 0.
+- Workload bursts: dense-crowd runs with pairs >15M occur every ~60 s for 5–9 s (4 runs in
+  the 300 s); peaks pairs 18.09M, state 8.49M, `dgram_rel` 325k/s, dgrams/s 1.74M,
+  bytes/s 1.825 GB/s (~104 KB/player/s and ~99 dgrams/player/s at 17.5k in the peak second;
+  judge averages 67.7 KB, ~56 dgrams/player/s, under the 100 KB / 100 datagram line).
+  Near/far CPU roughly doubles during these bursts, interest wall p99 hits 50 ms, average
+  tick time exceeds 50 ms for the burst, and lateness accumulates to ~2–3 s. The 512-tick
+  (25.6 s) window keeps the peak visible after pairs drop; rows with step p50 >=45: 53/300,
+  late >100: 194/300. The bot sees tick jitter clamped at 2001 ms and missed ticks; the
+  90 s instant-warmup run never reached a pairs >10.2M burst and passed.
+- Host caveat: this laptop hits 100°C under sustained 16-core load; E-cores settle ~2.6 GHz
+  on long runs vs ~3.4 GHz on the 90 s run (freq logs in `tmp/perf/*-freq.txt`, ~20–25%
+  slower). Short cliffs and 18k-start ramps (<=4 min) run at the higher clock; 5-min holds
+  and 14k-start ramps run hot. Treat local hold/14k-ramp numbers as a hot-host floor.
+  A rough accounting: server telemetry sent ~402.5M dgrams / 364.6 GB over 374 logged s while
+  the bot reported 373.5M dgrams / 355.2 GB across the run (windows differ slightly; receiver
+  loss is consistent with the missed ticks and duplicate reliable traffic).
+
+**Reading.** The near-held lever is verified and kept (probe, cliff, 18k-start ramp all
+improved or unchanged), but it does not move the scoring tier on this host. The remaining
+hold wall is dense-crowd tick time: pairs 17–18M / state 8.5M double near+far CPU, interest
+wall p99 reaches 50 ms, and `step` averages above the 50 ms budget for 5–9 s bursts so
+lateness accumulates. Egress is not the bottleneck in these runs (slot_replace ~0,
+mailbox/send within budget). Peak output briefly crosses the 100 KB/player/s line (~104 KB
+in the burst second), close to the load-generator overload-attribution line.
+
+## Next-chat prompt — dense-crowd tick time after near-held verification (2026-12-21 late night)
+
+> **For the next session:** keep `147e845` (`Pos` near edge pass, `byte[]` stamp, `--near-probe`), `MSG_WAITFORONE` recvmmsg, classified/staged stripe walk, bitmap stamp, grid STATE, chunk 16, steady near tick, and `recvmmsg` ingress. Near-held verification on the 14k-start telemetry-off ramp is unchanged at 18 000 (clean repeat; first run's 19 000 is variance/leaked-process caveat) and the 17 500 hold fails on dense-crowd tick time (step >50 ms for 5–9 s bursts every minute; pairs 17–18M, far CPU 100 ms p50 peak, near 81 with cell 35/held 37, interest p99 50 ms; egress mailbox/send fine). Reduce the dense-crowd near/far tick cost (or trim burst bytes) so a 17 500 hold passes; one lever at a time, no terrain/spawn/wire/rules changes.
+
+```text
+Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it (2026-12-21
+late-night sections first). v1 history is docs/PerformancePlan-v1.md.
+Plan.md wins on architecture and the wire format.
+Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only, gitignored).
+Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
+Do not write a new regex for those lines.
+
+State: branch perf/runs at 147e845 (nearpos committed; publish/FantasyPilotMike built from it
+at 00:00; dotnet test 181/181 at 147e845). Levers in the tree:
+1. Steady-state near-tick fast path.
+2. InterestChunk 64 -> 16.
+3. Grid-ordered STATE records (only interest/STATE path).
+4. Linux recvmmsg(64) ingress batching with MSG_WAITFORONE.
+5. Stripe bitmap stamp (PortScratch.SeenBits).
+6. Stripe keep-walk classification/band staging.
+7. Near-tick id-indexed position: World.PosById (Pos[] { float X, Y } written in
+   SpatialIndex.RebuildGrid) used by BuildNearSteady edge pass, KeepEdge, and the
+   DropGeneration != 0 fallback; PortScratch.Stamp byte[] with 126-generation tag cycle;
+   NearWalkProbe (--near-probe). Conformance was CONFORMANT at 7a00cb7; not rerun after 7
+   (semantics unchanged; StripeDifferentialTests green). Scoring terrain.txt is open-pads.
+
+Evidence:
+- Near-held verification: cliff-stripewalk vs cliff-nearpos visible work equal
+  (pairs/state medians match), near held 9->7 (19k), 19->14 (20k), 21->16 (21k) ms p50.
+  14k-start telemetry-off ramp clean repeat ramp14-nearpos-clean: 14k-18k PASS (18k
+  11/21/27, input 88), 19k FAIL 2001/2001/2001 (input 155, missed 8.96%, chasers 0%),
+  18.5k half FAIL 2001/2001/2001 (161, missed 14.18%), score 18 000, tie-break 53 463.
+  First run ramp14-nearpos (leaked sandboxed ./FantasyPilotMike on CPUs 0-7; killed 00:39)
+  scored 19 000 (19k PASS 11/27/37 input 91; 20k FAIL 10/338/428; 19.5k half 9/192/256).
+  ramp-off-stripewalk baseline was 18 000 (19k 10/131/208; 18.5k 10/266/342).
+  ramp18-nearpos2 (18k start) still passes 21k (9/19/26, input 92, tie 44 430). run-ramp-off
+  randomizes --bot-seed, so 19k pass/fail varies run to run.
+- Official-shape hold 17 500 (seed 572516169, bot-seed 1038763201): hold17500-nearpos2
+  (clean telemetry off) FAIL 20/2001/2001, input 170/206, missed 9.41%, udp_dup_rel 7.48M,
+  bps 64 838. hold17500-debug (telemetry on, instant warmup, 90 s) PASS 15/30/37, input 80,
+  vis 100%, missed 0, pairs 10.2M, bytes/s 0.96GB/s, step 20/25/29. hold17500-on300
+  (telemetry on, ramp warmup, 300 s) FAIL 18/2001/2001, input 125/151, udp_dup_rel 6.63M.
+  on300 tail: step p50 med 27 max 52, p95 med 47.5 max 67, p99 med 53.5 max 76; late p99
+  med 824 max 2952; interest p99 med 33 max 50; pack p99 med 9 max 16; near p50 med 38 max
+  81 (cell 18/35, held 16/37); far p50 med 53 max 100; mb p99 med 19 max 47; send p99 med
+  25 max 54; slot_replace max 8; snapshot_omit 0; gc max 21.9, gen2 0; pauses/move_drop 0.
+  Dense bursts pairs>15M (max 18.09M), state max 8.49M, dgram_rel max 325k/s, dgrams/s max
+  1.74M, bytes/s max 1.825GB/s (104KB / 99 dgrams per player per second at 17.5k peak;
+  averages 67.7KB / 56). Bursts last 5-9 s every ~60 s; step p50>=45 in 53/300 s, late>100
+  in 194/300 s. Host hits 100C and E-cores settle ~2.6GHz on long runs vs ~3.4GHz short
+  (tmp/perf/*-freq.txt); 90 s instant run never hit a dense burst and passed.
+- Prior wall reference: earlier official-sim hold17500 (7a00cb7) was 10/33/154 input 92,
+  bps 47 811; hold16500 PASS 10/24/33 input 85, bps 44 436.
+Helper scripts tmp/perf/run-cliff-openpads.sh (telemetry on), run-ramp-off.sh (14k start,
+telemetry off), run-ramp-off-18k.sh, run-official-sim.sh, and new run-hold.sh /
+run-hold-debug.sh (single official-shape hold; debug adds tick telemetry + freq log) are
+gitignored. One run at a time; before starting check `ss -lunp | grep ':70'` is free and
+`pgrep -af FantasyPilotMike` shows no stray `./FantasyPilotMike` (pattern with `publish/`
+misses it). AC online must be 1; note warmup (~70-90 ms clean; 180-200 ms noisy/hot) and
+check temps/freqs (`thermal_zone5/11`, `cpufreq/scaling_cur_freq` cpu0/4/8). Long runs
+heat to 100C and throttle ~20-25%; short cliffs (~4 min) do not.
+
+Goal A (one lever, in order):
+- Dense-crowd tick cost. The 17.5k hold overload is bursts (pairs 17-18M, state 8.5M)
+  where near+far CPU doubles: far walk is now the largest (far p50 med 53, max 100 ms vs
+  near med 38, max 81; near cell 18/35, held 16/37), interest wall p99 50 ms, step avg
+  >50 ms for 5-9 s, lateness accumulates. Candidate levers: (a) far stripe keep walk
+  (BuildInterest/CollectKeep) tightening/band staging/duplicate work — differential
+  fixture first, A/B with `--stripe-probe`; (b) near cell scan (ScanNear) — cell/prune or
+  steady-path work, A/B with `--near-probe`; (c) trim the dense-burst state/reliable byte
+  count while keeping 5 Hz far, 20 Hz near, hysteresis, 255-cap, F-* semantics and wire
+  unchanged. Keep egress in mind only after CPU: mailbox 47 / send 54 p99 max, slot_replace
+  ~0, so transport is not the first bottleneck here; setup.sh sysctl/GSO remains a later
+  candidate (no single-queue fq replacement).
+- Verify with `--near-probe`/`--stripe-probe`, then a short telemetry-on hold
+  (`WARMUP=ramp SECS=300` via run-hold-debug.sh, freq log on) or a telemetry-on cliff, and
+  only then one official-shape hold/ramp. Note the peak second is ~104 KB/player/s, near
+  the 100 KB / 100-datagram overload-attribution line; keep an eye on it. Do not retune a
+  lever that makes 18k fail; revert nothing that makes 18k fail.
+
+Goal B (only after A is measured):
+- If a profiled/unprofiled 20k fail is reproduced (ramp14-nearpos had 20k FAIL 10/338/428
+  with the leaked server; clean ramp collapsed at 19k), or a full fail-minute Timeline
+  shows a work spike, capture Timeline through the full 19.5k/20k fail minute. The on300
+  telemetry already covers a full failing 300 s hold; spawn/hotspot/terrain stay frozen.
+
+Do NOT in this session:
+- Do not edit terrain.txt, TerrainMap.cs, DrawUniformSpawn, HotspotPath, the wire,
+  boss anchors, presents, web/, or game rules.
+- Do not run two ramps at once. Leave no burn loops or background dotnet/test processes
+  running on CPUs 0-7. Kill stray FantasyPilotMike processes. Do not commit tmp/perf logs.
+  Update PerformancePlan.md with numbers and the next prompt; update Plan.md in the same
+  change if a decision moves.
+```
