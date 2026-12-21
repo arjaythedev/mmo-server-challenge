@@ -275,7 +275,10 @@ public sealed class InterestTests
         {
             Assert.That(StateIds(FramesFor(repay, observer)), Does.Contain(targetId));
             Assert.That(row.StateCount, Is.GreaterThanOrEqualTo(middleLen));
-            Assert.That(row.StateIds.AsSpan(0, row.StateCount).ToArray(), Does.Contain((ushort)targetId));
+            var stateIds = new List<uint>(row.StateCount);
+            for (var i = 0; i < row.StateCount; i++)
+                stateIds.Add(ctx.World.Soa.GridId[row.StateGrid[i]]);
+            Assert.That(stateIds, Does.Contain(targetId));
             Assert.That(LeaveIds(FramesFor(repay, observer)), Does.Not.Contain(targetId));
             Assert.That(ctx.World.TryGetVisible(observer, out var visible), Is.True);
             Assert.That(CountOf(visible, targetId), Is.EqualTo(1));

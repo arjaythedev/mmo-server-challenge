@@ -38,6 +38,12 @@ public sealed class World
     private readonly ReliablePipe _reliable = new();
     internal SpatialIndex Spatial { get; } = new();
     private readonly InterestView _interest = new();
+    /// <summary>Test seam: run the legacy id-indexed interest path instead of grid STATE.</summary>
+    internal bool LegacyInterest
+    {
+        get => _interest.UseLegacy;
+        set => _interest.UseLegacy = value;
+    }
     internal PortBatchPool Pool => Packer.Pool;
     internal StepStats Stats { get; } = new();
 
@@ -589,7 +595,8 @@ public sealed class World
             Packer.Packed[port] = batch;
         }
 
-        Packer.EncodeStateRecords(this);
+        if (LegacyInterest)
+            Packer.EncodeStateRecords(this);
         Packer.ApplyClaims(this);
 
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
@@ -789,7 +796,9 @@ public sealed class World
             var count = Math.Max(row.Visible.Count, row.VisibleScratch.Count);
             if (!SessionRow.TryReserve(row.Visible, count, ref budget)
                 || !SessionRow.TryReserve(row.VisibleScratch, count, ref budget)
-                || !SessionRow.TryReserveState(ref row.StateIds, count, ref budget))
+                || !(LegacyInterest
+                    ? SessionRow.TryReserveState(ref row.StateIds, count, ref budget)
+                    : SessionRow.TryReserveState(ref row.StateGrid, count, ref budget)))
             {
                 _headroomCursor = index;
                 ReserveBurstCapacity(budget);

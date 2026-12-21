@@ -478,6 +478,7 @@ internal sealed class SnapshotPacker
     }
 
     internal void EmitSnapshotDatagrams(
+        World world,
         PortBatch batch,
         SessionRow row,
         uint tick,
@@ -561,35 +562,93 @@ internal sealed class SnapshotPacker
             seg++;
         }
 
+        if (world.LegacyInterest)
+        {
+            while (seg < nseg)
+            {
+                var take = stateSegIndex < packedStateSegs ? statePerSeg[stateSegIndex++] : 0;
+                var isLast = seg == nseg - 1;
+                scratch.Unreliable.Clear();
+                if (take > 0)
+                {
+                    Wire.AppendEncodedState(
+                        scratch.Unreliable,
+                        tick,
+                        row.StateIds.AsSpan(0, stateCount),
+                        _stateRecords,
+                        recordOffset,
+                        take);
+                    recordOffset += take;
+                }
+
+                if (isLast)
+                {
+                    AppendBossTail(scratch, tailExtra, boss);
+                    AppendTickEndScratch(scratch);
+                }
+
+                AddPackedDatagram(
+                    batch, row, tick, relNext, (byte)seg, (byte)nseg,
+                    reliableSeq: null, reliableBody: ReadOnlySpan<byte>.Empty,
+                    layerRejectFrames: 0,
+                    stateBearing: take > 0,
+                    scratch: scratch);
+                seg++;
+            }
+
+            return;
+        }
+
+        // Grid path: copy 13-byte records from grid-ordered storage straight into the
+        // retained datagram slot. No id-indexed table gather and no scratch frame copy.
+        var records = world.Spatial.Records;
+        var gridIds = row.StateGrid;
         while (seg < nseg)
         {
             var take = stateSegIndex < packedStateSegs ? statePerSeg[stateSegIndex++] : 0;
             var isLast = seg == nseg - 1;
             scratch.Unreliable.Clear();
-            if (take > 0)
-            {
-                Wire.AppendEncodedState(
-                    scratch.Unreliable,
-                    tick,
-                    row.StateIds.AsSpan(0, stateCount),
-                    _stateRecords,
-                    recordOffset,
-                    take);
-                recordOffset += take;
-            }
-
             if (isLast)
             {
                 AppendBossTail(scratch, tailExtra, boss);
                 AppendTickEndScratch(scratch);
             }
 
-            AddPackedDatagram(
-                batch, row, tick, relNext, (byte)seg, (byte)nseg,
-                reliableSeq: null, reliableBody: ReadOnlySpan<byte>.Empty,
-                layerRejectFrames: 0,
-                stateBearing: take > 0,
-                scratch: scratch);
+            var tail = isLast ? CollectionsMarshal.AsSpan(scratch.Unreliable) : ReadOnlySpan<byte>.Empty;
+            var (slot, pinned) = batch.TakeSlot();
+            var dest = slot.AsSpan(0, ProtocolConstants.DatagramMaxBytes);
+            var o = Wire.WriteDataHeader(
+                dest, row.SessionId, row.RecvNext, tick, relNext, (byte)seg, (byte)nseg, nrel: 0);
+            if (take > 0)
+            {
+                o += Wire.WriteStateFrame(
+                    dest[o..],
+                    tick,
+                    gridIds.AsSpan(0, stateCount),
+                    records,
+                    recordOffset,
+                    take);
+                recordOffset += take;
+            }
+
+            if (tail.Length > 0)
+            {
+                tail.CopyTo(dest[o..]);
+                o += tail.Length;
+            }
+
+            batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, slot, o, pinned));
+            if (take > 0)
+            {
+                scratch.Counts.StateDatagrams++;
+                scratch.Counts.StateBytes += o;
+            }
+            else
+            {
+                scratch.Counts.TickEndDatagrams++;
+                scratch.Counts.TickEndBytes += o;
+            }
+
             seg++;
         }
     }
@@ -779,6 +838,7 @@ internal sealed class SnapshotPacker
         }
 
         EmitSnapshotDatagrams(
+            world,
             batch,
             row,
             tick,

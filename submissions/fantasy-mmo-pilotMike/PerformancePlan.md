@@ -50,6 +50,8 @@ The performance history below spans several terrain files. Read the map column b
 | A/B layered valley (`ab-layered`, 2026-12-18) | layered valley (`free 7` / `hotspot 4`) | **13 000** | Published R2R binary, start 10 000. First fail 14 000 (tick p95/p99 151/163 ms, input p95 117 ms, traffic budget); half 13 500 FAIL. Tie-break 106 671 B/player/s |
 | Open-pads ramp, 10k start (`openpads`, 2026-12-18) | open-pads (`free 3` / `hotspot 2`) | **15 000** | Published R2R binary, start 10 000, max 15 000. All steps 10 000–15 000 PASS (cap hit; cliff not reached); visibility 100% every step; odds PASS. Tie-break 34 859 B/player/s |
 | Open-pads ramp, 14k start (`openpads14k`, 2026-12-18) | open-pads (`free 3` / `hotspot 2`) | **18 000** | Current local baseline. Published R2R binary, start 14 000, max 20 000. 14 000–18 000 PASS (tick p50/p95/p99 at 18k 8/19/27 ms, input p95 84 ms, vis 100%). 19 000 FAIL (tick p95/p99 543/626 ms, input p95 112 ms, vis 100%); half 18 500 FAIL (821/899 ms). Tie-break 49 808 B/player/s; odds PASS |
+| Grid-ordered STATE spans + chunk16, telemetry off, open-pads (`ramp-off-gridstate`, 2026-12-20 evening) | open-pads (`free 3` / `hotspot 2`) | **18 000** | Published R2R binary, start 14 000, max 21 000. 14 000–18 000 PASS (18k 10/21/28 ms, input p95 88 ms, vis 100%); 19 000 FAIL (1 285/2 001/2 001 ms, input p95 138 ms); half 18 500 FAIL (1 304/1 380 ms). Tie-break 51 135 B/player/s; odds PASS. No regression at 18k, no tier gain |
+| + Linux `recvmmsg(64)` ingress, telemetry off, open-pads (`ramp-off-ingressbatch`, 2026-12-20 evening) | open-pads (`free 3` / `hotspot 2`) | **18 000** | Published R2R binary, start 14 000, max 21 000. 14 000–18 000 PASS (18k 9/21/28 ms, input p95 95 ms, vis 100%); 19 000 FAIL (13/750/832 ms, input p95 122 ms); half 18 500 FAIL (14/1 049/1 138 ms). Tie-break 51 797 B/player/s; odds PASS. Same tier; the 19k miss is less severe but still fails tick p95/p99 |
 
 **Official field (AWS 5-minute holds, PR bot comments as of 2026-12-17):** Hell Casino 22 000, DOORBUSTER 20 000 (waiting 22k retest), Ghost Town 19 000, ABYSS 19 000, Snow Man's Land 22 000 (latest head f1d7b3b; earlier 20 500), Openwater 11 000. Top 5 currently starts near **18 000–19 000**, so the local 18 000 open-pads result is now in that band on this laptop (not an official hold). The 18 000 local figure is a ramp score, not a 5-minute hold.
 
@@ -683,6 +685,197 @@ Do NOT in this session:
 - Do not edit terrain.txt, TerrainMap.cs, DrawUniformSpawn, HotspotPath, the wire,
   boss anchors, presents, web/, or game rules.
 - Do not open Track D or a native rewrite.
+- Do not run two ramps at once. Leave no burn loops or background dotnet/test
+  processes running on CPUs 0-7.
+- Do not commit tmp/perf logs. Update PerformancePlan.md with numbers and the next
+  prompt; update Plan.md in the same change if a decision moves.
+```
+## 2026-12-20 evening results — grid-ordered STATE spans and recvmmsg ingress
+
+All runs below used the published ReadyToRun binary from `./build.sh`, 8-core pin (server
+`taskset -c 0-7`, bot `taskset -c 8-15 --threads 8`), seed 42, open-pads `terrain.txt`,
+one ramp at a time, quiet host. Logs are gitignored in `tmp/perf/`. Telemetry-on runs are
+diagnostic only; the telemetry-off **18 000** lock did not move.
+
+### Goal A — grid-ordered STATE records, no per-id gather
+
+- `SpatialIndex.RebuildGrid` now encodes each welcomed player's 13-byte `STATE` record once
+  per tick into `SpatialIndex.Records` in grid-cell order and records the grid position
+  (`SpatialIndex.GridPos[slot]`, `HotSoA.GridNarrow[pos]`). Sessions keep `Visible` as player
+  ids (for the 150/155 hysteresis, INFO and LEAVE) and add `StateGrid` (grid positions in the
+  same near / stamp-band / middle / edge order). `SnapshotPacker` writes each STATE frame
+  straight from grid storage into the retained datagram slot (`Wire.WriteDataHeader` +
+  `Wire.WriteStateFrame`); the default path no longer builds or gathers from the id-indexed
+  `_stateRecords` table and no longer stages STATE through `scratch.Unreliable`. `LegacyInterest`
+  is a test seam that keeps the old id-indexed path.
+- Wire is unchanged: `STATE` records stay `u32 id, f32 x, f32 y, u8 flags`; near-then-far
+  order; 150 enter / 155 keep hysteresis; same-tick `LEAVE`; near-prefix 255-cap; `FarOwed`
+  repay; F-SnapshotOmit / F-FarSkip / F-Leave / F-Info / F-Window semantics. `Plan.md` §7.2
+  was updated to describe grid-ordered records.
+- Differential fixture `GridInterestDifferentialTests.RandomizedCrowd_GridStateMatchesLegacyInterestEveryTick`:
+  36+ randomized sessions clustered around five centers, random MOVE directions, joins, BYEs,
+  `TrySetPosition` teleports, and publish/handoff cycles for 90 ticks. Each tick compares the
+  new and legacy paths on the same seed: `Visible` list, `HeldStampCount`/`HeldCoreCount`,
+  `StateCount`/`StateNearCount`, `FarOwed`, STATE id order and 13-byte payload bytes, and
+  wire INFO/LEAVE id order. Existing fixtures stay green; `dotnet test` is 178/178.
+- A/B probe (`FantasyPilotMikeBenchmarks --grid-ab`, `--grid-ab-pack`): both paths emit the
+  same wire; on the settled disc grid interest was flat vs legacy at 10k/15k (within noise)
+  and the direct grid-record STATE frame write beats the id-indexed gather in the microbench
+  (0.0001 vs ~0.0004–0.0007 ms per 107-record frame), but the absolute saving is tiny. The
+  structural win is removing the id-table gather/scatter pass under the 2x pair phase.
+- First rows were discarded: `cliff-gridstate` (15:04, warmup 244 ms) and `cliff-gridstate2`
+  (18:30, warmup 144 ms) ran while the laptop was still power-throttled; `cliff-gridstate2`
+  showed an 18k failure that did not reproduce. The clean run is `cliff-gridstate3`
+  (warmup 81 ms).
+
+**Telemetry-on cliff `cliff-gridstate3` (`START=16000 MAX=21000`).**
+
+| Players | Result | Tick jitter p50/p95/p99 | Input p95 | Visibility | Chasers |
+|---|---:|---:|---:|---:|---:|
+| 16 000 | PASS | 16/31/37 | 73 | 100% | 17% |
+| 17 000 | PASS | 16/32/40 | 83 | 100% | 43% |
+| 18 000 | PASS | 9/21/31 | 85 | 100% | 43% |
+| 19 000 | PASS | 9/22/31 | 89 | 100% | 44% |
+| 20 000 | PASS | 11/26/35 | 96 | 100% | 43% |
+| 21 000 | FAIL | 2 001/2 001/2 001 | 164 | 100% | 0% |
+| half 20 500 | FAIL | 2 001 capped | 163 | 100% | 0% |
+
+Score **20 000**, tie-break **54 111 B/player/s**, odds PASS. 21k missed 13.17%; half
+missed 14.06%. Steady medians (`ticklog.py`, late ≤2, slot 0): 19k step 23/38, drain 7,
+interest 23, pack 6, near CPU 35 (cell 13 / held 18), far 52, mailbox 17, send 20,
+pairs 1.07e7, state 3.68e6. The 21k transit still runs away (pairs 1.2e7 → 2.3e7, late
+reaches several seconds, chasers 0%).
+
+**Telemetry-off ramp `ramp-off-gridstate` (start 14 000, max 21 000).** 14k–18k PASS
+(18k 10/21/28 ms, input p95 88 ms, vis 100%); 19k FAIL (p50/p95/p99 1 285/2 001/2 001 ms,
+input p95 138 ms, vis 100%); half 18.5k FAIL (24/1 304/1 380 ms, input p95 123 ms).
+Score **18 000**, tie-break **51 135 B/player/s**, odds PASS. The 18k lock is kept; the
+19k transit fail is unchanged in tier.
+
+### Goal B — Linux `recvmmsg(64)` ingress batching
+
+- `IngressActor` on Linux now runs `ReceiveLoopBatch`: one `PortIo.RecvMmsg`
+  (`recvmmsg` up to 64 datagrams per syscall with retained per-port `RecvVectors`) on the
+  existing blocking receive thread, then routes the batch in order. A full reliable lane
+  still pauses after the current datagram and resumes the rest of the already-received
+  batch, so nothing read from the socket is discarded. macOS still uses `recvfrom`.
+- `PortIo` P/Invokes (`recvfrom`, `recvmmsg`, `sendto`, `sendmmsg`) converted to
+  source-generated `[LibraryImport]` (`partial class`, `unsafe partial` methods), which
+  clears SYSLIB1054. Test `PortIo_RecvMmsg_ReceivesBatchWithLengthsAndIds` added;
+  `dotnet test` 178/178.
+- `cliff-ingressbatch` (16k → 21k, warmup 138 ms) hard-crashed the laptop during the 20k
+  step (313 tick rows; 16k–19k PASS). Not used for a verdict.
+- `cliff-ingressbatch2` (start 17 000, max 21 000, warmup 99 ms) is the clean rerun:
+  17k–20k PASS (20k 10/21/27 ms, input p95 98 ms, vis 100%); 21k FAIL on tick p95/p99
+  only (101/152 ms, input p95 111 ms, missed 0%, chasers 43%) — it recovers instead of the
+  2 001 ms runaway; half 20.5k FAIL (2 001 capped, missed 4.86%, chasers 0%). Score
+  **20 000**, tie-break **56 668 B/player/s**, odds PASS. Steady medians: 19k step 24/33,
+  drain 7, interest 20, pack 5, near CPU 36 (cell 14 / held 19), far 58, mailbox 18,
+  send 25, pairs 1.14e7; 20k step 25/36, interest 21, pack 6, near CPU 40 (15/21), far 63,
+  mailbox 19, send 23, pairs 1.27e7.
+- **Telemetry-off ramp `ramp-off-ingressbatch` (start 14 000, max 21 000).** 14k–18k PASS
+  (18k 9/21/28 ms, input p95 95 ms, vis 100%); 19k FAIL (13/750/832 ms, input p95 122 ms,
+  vis 100%); half 18.5k FAIL (14/1 049/1 138 ms, input p95 130 ms). Score **18 000**,
+  tie-break **51 797 B/player/s**, odds PASS. Same tier as baseline; the 19k miss is less
+  severe than grid-only (`1 285/2 001`) with a clean p50 (13 ms), but tick p95/p99 still fail.
+
+**Verdict.** Neither lever moves the telemetry-off 19 000 fail, so keep both (18k stayed
+green under both). Grid-ordered STATE removed the pack gather but interest remains the wall;
+`recvmmsg` made the 21k telemetry-on transit recover instead of collapse and softened the
+telemetry-off 19k miss, but the 20.5k half step still collapses during the far-pad transit
+(pairs 1.4e7 → 2.5e7, late 5.8 s, chasers 0%, missed 4.86%). The transit phase remains the
+target: near/far CPU ~2x, interest p99 20 → 60, pack 6 → 12, drain 8 → 29, and during the
+collapse mailbox/send p99 reach 30–56 ms (the transit evidence Track C asked for).
+
+## Next-chat prompt — close the far-pad transit phase (2026-12-20 evening)
+
+> **For the next session:** keep the grid-ordered STATE path, chunk 16, steady near tick, and `recvmmsg` ingress. Attack the far-pad transit phase, which still fails 21k (telemetry on) and 19k (telemetry off). One lever at a time; no terrain, spawn, wire, or rules changes.
+
+```text
+Read submissions/fantasy-mmo-pilotMike/PerformancePlan.md and follow it (2026-12-20
+evening sections first). v1 history is docs/PerformancePlan-v1.md. Plan.md wins on
+architecture and the wire format.
+Logs are in submissions/fantasy-mmo-pilotMike/tmp/perf/ (local only, gitignored).
+Read tick stats with submissions/fantasy-mmo-pilotMike/tools/ticklog.py.
+Do not write a new regex for those lines.
+
+State: branch perf/runs at the commit after 44e01f6. Four levers are in the tree and
+tested (dotnet test 178/178 green):
+1. Steady-state near-tick fast path (World._lastJoinTick/_lastJumpTick, InterestView.
+   BuildNearInterest(..., steadyWorld), DistanceScanner.ScanNear(..., steady),
+   KeepEdge(..., steady)).
+2. InterestChunk 64 -> 16 (SnapshotPacker.InterestChunk).
+3. Grid-ordered STATE records / no per-id gather (SpatialIndex.Records + GridPos,
+   HotSoA.GridNarrow, SessionRow.StateGrid, InterestView grid path, Wire.WriteStateFrame
+   and WriteDataHeader, SnapshotPacker direct record copy, LegacyInterest test seam,
+   GridInterestDifferentialTests). Wire unchanged.
+4. Linux recvmmsg(64) ingress batching (IngressActor.ReceiveLoopBatch, PortIo.RecvMmsg,
+   RecvVectors; PortIo P/Invokes are [LibraryImport]; test
+   PortIo_RecvMmsg_ReceivesBatchWithLengthsAndIds).
+Scoring terrain.txt is TerrainMap.CreateOpenPads() (ADR-017): free 3 / hotspot 2,
+layer 0 on all 160,000 cells, nine 7x7 layer-1 pads (441 hotspot cells) at cols/rows
+80/200/320 (3,000u spacing), 3x3 mask-9 locked patch, 0 blocked, 525-unit spawn
+reject over open floor (140,875 legal cells).
+
+Results (published R2R binary from ./build.sh, 8-core pin server taskset -c 0-7,
+bot taskset -c 8-15 --threads 8, seed 42):
+- Telemetry-on cliff cliff-gridstate3 (START=16000 MAX=21000, grid STATE only):
+  16k-20k PASS (20k jitter 11/26/35, input p95 96, vis 100%), 21k FAIL 2001 capped
+  (missed 13.17%, chasers 0%), half 20.5k FAIL. Score 20 000, tie-break 54 111.
+- Telemetry-off ramp ramp-off-gridstate (14k->21k): 14-18k PASS (18k 10/21/28, input 88),
+  19k FAIL (1285/2001/2001, input p95 138), half 18.5k FAIL. Score 18 000, tie-break 51 135.
+- Telemetry-on cliff cliff-ingressbatch2 (START=17000 MAX=21000, + recvmmsg):
+  17k-20k PASS (20k 10/21/27, input 98, vis 100%), 21k FAIL tick p95/p99 101/152
+  (input p95 111, missed 0%, chasers 43% — recovers instead of 2001 runaway),
+  half 20.5k FAIL 2001 capped (missed 4.86%, chasers 0%). Score 20 000, tie-break 56 668.
+- Telemetry-off ramp ramp-off-ingressbatch (14k->21k): 14-18k PASS (18k 9/21/28, input 95),
+  19k FAIL (13/750/832, input p95 122), half 18.5k FAIL (14/1049/1138). Score 18 000,
+  tie-break 51 797.
+Logs cliff-gridstate (15:04, warmup 244 ms), cliff-gridstate2 (18:30, warmup 144 ms),
+cliff-ingressbatch (crashed mid-20k) are discarded/invalid.
+
+Helper scripts tmp/perf/run-cliff-openpads.sh (env NAME START MAX, telemetry on) and
+tmp/perf/run-ramp-off.sh (telemetry off) are gitignored; recreate from the
+PerformancePlan "How to run" shape if missing. One ramp at a time; check
+`ss -lunp | grep :70` is free and `ps` shows no FantasyPilotMike / tide-bot /
+dotnet test / burn loops on CPUs 0-7 before starting. Check the laptop is on AC and
+warmup is ~80 ms (not ~140-250 ms) before trusting a cliff. A stray load or a
+power-throttled run invalidates it.
+
+The wall now: the 60 s hotspot-period jump at t~302 s (16k-start cliff) / t~240 s
+(17k-start). While chasers cross the 3,000u gap between pads, visible pairs go
+~1.3e7 -> ~2.1-2.5e7 for ~30 s, near/far CPU roughly doubles, tick p50 climbs 26 -> 56 ms,
+late reaches 5+ s, interest p99 20 -> 60, pack 6 -> 12, drain 8 -> 29, mailbox/send p99
+30-56 ms in the collapse, chasers 0%, missed 4.86% (half 20.5k) / 13% (21k without
+recvmmsg). Steady 19k-20k is comfortable (step 23-26 ms p50, late <=2, mailbox 16-19,
+send 20-25, slot_replace 0, gc 0, worst observer ~30 KB / 23 datagrams).
+
+Goal A (one lever, transit evidence):
+- Transit telemetry now shows egress/ingress overlap: mailbox/send p99 reach 30-56 ms
+  during the collapse, so Track C's evidence bar is arguably met. Candidate: one
+  transport lever on the same binary — egress socket/block tuning, a setup.sh sysctl set
+  that does NOT replace ENA/root mq with single-queue fq (socket buffers, udp_mem, backlog),
+  or UDP_SEGMENT/GSO only if a fixture shows it reduces loopback cost without changing
+  the DATA/TICK_END wire or 255-seg rules. Measure with one telemetry-on cliff
+  (17k->21k) and, if it moves the 21k fail or the 20.5k half step, one telemetry-off
+  ramp from 14k.
+- Alternative if transport is ruled out: one AOI per-hit-cost lever for the transit
+  (near_held edge pass 22 -> 51 ms and near_cell 15 -> 37 ms under 2x pairs). Keep
+  150/155 hysteresis, same-tick LEAVE, near-prefix 255-cap, F-SnapshotOmit/F-FarSkip/
+  F-Leave/F-Info/F-Window semantics, and wire unchanged. Differential fixture first if
+  visible order can change; one 8-core telemetry-on cliff (17k->21k) then one
+  telemetry-off ramp from 14k.
+- Do NOT retry closed v1 levers or tune a lever that makes 18k fail. Revert nothing that
+  makes 18k fail.
+
+Goal B (only after A is measured):
+- Spawn/hotspot/terrain stay frozen. Do not open Track D or a native rewrite. Use the
+  Benchmark dotnet project (FantasyPilotMikeBenchmarks) for a quick A/B of any new
+  per-hop method before a ramp.
+
+Do NOT in this session:
+- Do not edit terrain.txt, TerrainMap.cs, DrawUniformSpawn, HotspotPath, the wire,
+  boss anchors, presents, web/, or game rules.
 - Do not run two ramps at once. Leave no burn loops or background dotnet/test
   processes running on CPUs 0-7.
 - Do not commit tmp/perf logs. Update PerformancePlan.md with numbers and the next

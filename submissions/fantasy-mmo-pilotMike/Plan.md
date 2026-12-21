@@ -249,7 +249,7 @@ Layer 0 is the only spawn layer and no layer-0 cell square is within 525 units o
 
 | # | Question | Default | Revisit |
 |---|---|---|---|
-| Q1 | Ingress: `Akka.IO.Udp` or a raw socket? | **Closed.** One blocking `Socket` per port. The ingress actor binds it and runs `recvfrom` on a dedicated thread. Akka.IO is off the data path | reopen if receive threads show up in the wall |
+| Q1 | Ingress: `Akka.IO.Udp` or a raw socket? | **Closed.** One blocking `Socket` per port. The ingress actor binds it and runs `recvfrom` on a dedicated thread (Linux: `recvmmsg` takes up to 64 datagrams per syscall on that same thread). Akka.IO is off the data path | reopen if receive threads show up in the wall |
 | Q2 | Egress: `Udp.Send` or `sendmmsg`? | **Closed.** Same socket. Linux `sendmmsg` from the egress actor. macOS `sendto` loop, same batch, for local runs. No per-datagram `ByteString` | M6.1+ if mailbox / `send_ms` wall at 3k (`docs/egress-timeline-findings.md`) |
 | Q3 | Visible-set structure | **Closed.** ADR-009 | — |
 | Q4 | Reliable lane: port Rust or reimplement? | Reimplement from PROTOCOL.md, golden frames beside it | M3 |
@@ -408,7 +408,7 @@ for (int n = 0; n < _current.Count; n++)
 
 `QueueInfo` / `QueueLeave` append to the reliable prefix. They do not write a socket. Every new reliable chunk enqueues the same way: `REJECT` / `RESULT` first in the tick, then `INFO` / `LEAVE` / a new `HOTSPOT` (Tidepool's `events` then `view.out`). In-place `HOTSPOT` coalesce does not add a chunk. A chunk stays due until the batch that copied it is claimed. The resend wait is 5 ticks after that claim. Due chunks then ride the snapshot in order, oldest first, up to 255 datagrams (`nseg` is a `u8`). The tail stays queued and is still due next tick. There is no REJECT priority lane. Past 512 KB unacked, the session is dropped.
 
-Each welcomed player's 13-byte record (`u32 id, f32 x, f32 y, u8 flags`) is encoded once per tick, indexed by player id. Interest records which ids the view emits, near then far. Pack copies those bytes. The layout does not change.
+Each welcomed player's 13-byte record (`u32 id, f32 x, f32 y, u8 flags`) is encoded once per tick during the grid rebuild, in grid-cell order and indexed by grid position rather than player id. A session's `Visible` list still holds player ids, near then far; the view also records the grid positions of the records it emits (near, stamp band, middle, edge) and pack copies each 13-byte record straight from grid storage into the datagram slot. The wire layout and the near-then-far order do not change.
 
 A far id's `STATE` is owed from the stripe walk until a batch that copied those records is claimed. While it is owed, a non-stripe tick packs it from the visible set. That repays a stripe snapshot the slot replaced before egress took it. Near records in that tick are still this tick's positions.
 
@@ -416,11 +416,11 @@ A far id's `STATE` is owed from the stripe walk until a batch that copied those 
 
 | Piece | Count | Owns |
 |---|---|---|
-| `IngressActor` | 16 | one socket, the stateless cookie, a receive thread that parses into the two lanes |
+| `IngressActor` | 16 | one socket, the stateless cookie, a receive thread (Linux `recvmmsg(64)`) that parses into the two lanes |
 | Tick thread + `World` | 1 | every row, the grid, visible lists, hotspot path, USE balances, snapshot bytes |
 | `EgressActor` | 16 | one socket. `sendmmsg` or `sendto` of a finished batch. Does not decide who is visible |
 
-That is 32 actors, the tick thread, and 16 receive threads blocked in `recvfrom`. Say this in the README when it exists, so the actor count reads as a choice.
+That is 32 actors, the tick thread, and 16 receive threads blocked in `recvfrom` (Linux `recvmmsg(64)`). Say this in the README when it exists, so the actor count reads as a choice.
 
 **Buffers.** A batch has one owner. The clock does not wait for egress, and the next `Step` can start before egress has sent, so `Step` must publish a buffer it will not write again. `PortBatchPool` keeps a per-port LIFO of batches (three preallocated, more if takes are not released) and one slot. `Step` acquires a free batch and clears it on the tick thread. The clock `Publish`es into the slot. A newer publish releases the previous unsent batch and does not claim it. Egress `TryTake`s the slot, claims that generation before the first syscall, sends every datagram, and `Release`s in a `finally`. A `Flush` tell is only the wake-up, and only when one is not already pending. `HandOff` is the fixture stand-in for a take: the bytes stay intact and the generation is claimed. A batch nobody publishes or hands off is claimed when the next `Acquire` reclaims it. Retained MTU slots are pinned-object-heap arrays, so the address `sendmmsg` uses is stable without a `GCHandle` or a `Free`. Two owners of one array is a use-after-return.
 

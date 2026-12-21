@@ -115,6 +115,12 @@ public sealed class IngressActor : UntypedActor
         if (socket is null)
             return;
 
+        if (OperatingSystem.IsLinux())
+        {
+            ReceiveLoopBatch(socket);
+            return;
+        }
+
         var buffer = new byte[2048];
         var addr = new byte[128];
         while (Volatile.Read(ref _running) != 0)
@@ -142,6 +148,50 @@ public sealed class IngressActor : UntypedActor
             {
                 while (_router.Paused && Volatile.Read(ref _running) != 0)
                     Monitor.Wait(_pauseLock, TimeSpan.FromMilliseconds(200));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Linux: one <c>recvmmsg</c> takes up to 64 datagrams, then each is routed in order.
+    /// A full reliable lane still pauses after the current datagram; the rest of the
+    /// already-received batch is routed once the tick thread resumes the lane, so no
+    /// datagram read from the socket is discarded.
+    /// </summary>
+    private void ReceiveLoopBatch(Socket socket)
+    {
+        var vectors = new RecvVectors();
+        while (Volatile.Read(ref _running) != 0)
+        {
+            var count = PortIo.RecvMmsg(socket, vectors);
+            if (count == PortIo.RecvClosed)
+                break;
+            if (count < 0)
+            {
+                Thread.Sleep(1);
+                continue;
+            }
+
+            for (var i = 0; i < count; i++)
+            {
+                var n = vectors.Lengths[i];
+                if (n <= 0)
+                    continue;
+
+                var bytes = vectors.Buffer(i, n);
+                var id = vectors.Ids[i];
+                IPEndPoint? endpoint = null;
+                if (bytes[0] is Opcodes.UdpHello or Opcodes.UdpConnect)
+                    endpoint = EndpointId.ToEndPoint(vectors.Addr(i, vectors.AddrLengths[i]));
+
+                if (_router.Handle(bytes, id, endpoint, socket))
+                    continue;
+
+                lock (_pauseLock)
+                {
+                    while (_router.Paused && Volatile.Read(ref _running) != 0)
+                        Monitor.Wait(_pauseLock, TimeSpan.FromMilliseconds(200));
+                }
             }
         }
     }

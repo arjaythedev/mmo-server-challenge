@@ -200,6 +200,61 @@ public class SendPathTests
     }
 
     [Test]
+    public void PortIo_RecvMmsg_ReceivesBatchWithLengthsAndIds()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        using var source = BindLoopback();
+        using var sink = BindLoopback();
+        sink.ReceiveTimeout = 1000;
+        var remote = (IPEndPoint)sink.LocalEndPoint!;
+
+        const int sent = 5;
+        var batch = new PortBatch(0);
+        for (var i = 0; i < sent; i++)
+        {
+            var (buffer, pinned) = batch.TakeSlot();
+            buffer[0] = (byte)(20 + i);
+            buffer[1] = 0x7E;
+            buffer[2] = (byte)i;
+            batch.Datagrams.Add(new OutboundDatagram(remote, buffer, 32 + i, pinned: pinned));
+        }
+
+        var send = PortIo.Send(source, batch, new SendVectors());
+        Assert.That(send.Datagrams, Is.EqualTo(sent));
+
+        var vectors = new RecvVectors();
+        var sourcePort = ((IPEndPoint)source.LocalEndPoint!).Port;
+        var seen = 0;
+        var lengths = new List<int>();
+        var firsts = new List<byte>();
+        while (seen < sent)
+        {
+            var count = PortIo.RecvMmsg(sink, vectors);
+            Assert.That(count, Is.GreaterThan(0));
+            for (var i = 0; i < count && seen < sent; i++)
+            {
+                var n = vectors.Lengths[i];
+                var bytes = vectors.Buffer(i, n);
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(bytes[1], Is.EqualTo((byte)0x7E));
+                    Assert.That(bytes[2], Is.EqualTo((byte)seen));
+                    Assert.That(vectors.Ids[i].Port, Is.EqualTo(sourcePort));
+                }
+
+                lengths.Add(n);
+                firsts.Add(bytes[0]);
+                seen++;
+            }
+        }
+
+        Assert.That(lengths, Is.EqualTo(new[] { 32, 33, 34, 35, 36 }));
+        Assert.That(firsts, Is.EqualTo(new byte[] { 20, 21, 22, 23, 24 }));
+    }
+
+    [Test]
     public void PortBatch_TakeSlot_ReturnsAddressOfItsOwnBuffer()
     {
         var batch = new PortBatch(0);

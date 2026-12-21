@@ -52,8 +52,13 @@ internal sealed class SessionRow
     public int OutboundHead;
     public List<ushort> PendingInfoIds { get; } = new(8);
     public List<ushort> PendingLeaveIds { get; } = new(8);
-    /// <summary>Player ids for this tick's STATE. The frame write zero-extends each one to <c>u32</c>.</summary>
+    /// <summary>Legacy path: player ids for this tick's STATE, in emitted order.</summary>
     public ushort[] StateIds = Array.Empty<ushort>();
+    /// <summary>
+    /// Grid-ordered path: grid positions of this tick's STATE records, in emitted order.
+    /// Pack copies the 13-byte record at <c>gridPos * StateRecordBytes</c> directly.
+    /// </summary>
+    public ushort[] StateGrid = Array.Empty<ushort>();
     public int StateCount;
     /// <summary>Leading <see cref="StateCount"/> entries that are inside 50 units. Far records follow.</summary>
     public int StateNearCount;
