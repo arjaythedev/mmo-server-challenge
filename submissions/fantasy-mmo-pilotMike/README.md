@@ -1,4 +1,26 @@
-# FantasyPilotMike
+# FantasyPilotMike - Christmas or Krampus
+(human description)
+## Storyline
+Monsters are attacking the village during the Christmas Market!  
+There's Grubnash, the Goblin King who grew tired of incessant ringing of the towns bells and now uses them as a weapon.  
+
+The Arakokra who came down from the mountains  
+
+Nerissa, the Medussa/Leviathan who was promised an ocean but given a lake and now she seeks her revenge.
+
+The Tannenbaum, the Chirstmas Tree come to life!
+
+After each is defeated, a wizard appears to collect something from them so that he can summon SANTA! Or is he? (when he's defeated he turns into Krampus)
+
+In order to defeat them, you need to collect the presents falling from the sky! (the hotspots)
+
+## Technicals
+
+I thought that this challenge would be a good opportunity to use the Actor pattern with Akka.NET. It turns out that's not so much, so the world tick is building up a state and then advancing it. Akka actors are right now just on the ingress/egress ports and the timer, so not really used much at all. It also relies on messages being passed as references when on the same node, so if I were to bring this project into multi-node clusters, I'd have to change some of the list clearing behaviors into a message, but I anticipate that if I were to bring something like this into a cluster, it wouldn't take too much to get it there, just with the caveat of having a lower score per node.
+
+(end human description)
+
+## Generated ReadMe below
 
 An Akka.NET entry for the MMO Server Challenge: one process on one 8-vCPU box, the core loop first.
 
