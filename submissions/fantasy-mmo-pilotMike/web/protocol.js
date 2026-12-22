@@ -2,7 +2,7 @@
 // Regen: dotnet run --project tools/GenProtocolJs
 
 /** @type {Readonly<Record<string, number>>} */
-export const C = Object.freeze({ HELLO: 0x01, MOVE: 0x02, USE: 0x03, LAYER: 0x04, CAST: 0xA1 });
+export const C = Object.freeze({ HELLO: 0x01, MOVE: 0x02, USE: 0x03, LAYER: 0x04, CAST: 0xA1, TELEPORT: 0xA4 });
 
 /** @type {Readonly<Record<string, number>>} */
 export const S = Object.freeze({ WELCOME: 0x81, STATE: 0x82, LEAVE: 0x83, INFO: 0x84, RESULT: 0x85, HOTSPOT: 0x86, TICK_END: 0x87, REJECT: 0x88, BOSS: 0xA0, PERSONAL: 0xA2, STORY: 0xA3 });

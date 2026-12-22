@@ -5,10 +5,14 @@ The browser client is the committed canvas in `web/`. ADR-002 stands: no WebGL, 
 | File | Role |
 |---|---|
 | `web/index.html` | Page |
-| `web/app.js` | Camera, interpolation, input |
+| `web/app.js` | Camera, interpolation, input, valley minimap |
 | `web/wire.js` | Frame splitter |
 | `web/style.css` | Layout |
 | `web/protocol.js` | Generated constants. Regen with `dotnet run --project tools/GenProtocolJs` and commit the output |
+
+The HUD valley chart is client-only. It paints the same static fills as the canvas (open snow, pine shore, ice mere, cobble market), then marks you, nearby visible players, the `HOTSPOT` present ring, and the current `STORY` boss anchor. It does not change spawn, the walk mask, or the wire.
+
+Open snow and the pine shore also carry a seeded scatter of client-only pines, bare trees, deer, foxes, and hares in `web/app.js`. They use the same billboard paths as the landmark props: drawings, not `ents` rows, not collidable, and not on the wire. Nearby tabs see the same scatter. The cobble market, mere ice, trail ribbon, and boss anchors stay clear. Only props near the camera are drawn.
 
 ## Next screen
 
@@ -34,6 +38,8 @@ Icons, character art, and a second client stack. Do not add an npm build. `build
 ### Present collection and client input gating (ADR-014)
 - Present landing/rest/fade/respawn phases are driven by the server tick (`me.tick`) in live play. Contact is tested against the local player's `TICK_END` position; a contact marks that present cycle collected in this tab, increments a tab-local `presents` count, and plays a catch/lid flourish at the local dot. Other tabs have their own counts. The count resets on reload; there is no server present entity, inventory, or counter.
 - Client `USE` (`E`/`Space`) and `CAST` (`F`) inputs are both gated on the tab-local count: when >0 the client sends the unchanged core frame and decrements the count once; at 0 it shows "No presents" and sends nothing. Server `USE`/`CAST` behavior is unchanged: `USE` rolls `UseTable`, adds to balance, and answers `RESULT` (only legal reject is cooldown `REJECT(0x03, 15)`); `CAST` stays range/cooldown-checked against the boss anchor. Never branch `RESULT`/balance on the local count; never expect a server zero-present reject. Bots are unaffected.
+- Demo only: `P` adds 100 to the tab-local present count. It does not send a frame, change balance, or create a server inventory.
+- Demo only: `T` sends reliable `0xA4` `TELEPORT`. The server moves the player to the town square `(4600, 5400)` and the next `TICK_END` reports that position. `?dress=` fixtures jump locally.
 - Keep the existing `RESULT` toast gift names and the 350 ms USE box flourish; the present count is an additional local HUD element. No new opcode, flag bit, inventory, or balance.
 - `docs/client.md` and `ChristmasGame/content.md` own the names; `Plan.md` ADR-014 is the rule. Present drawing is client-side and ignored by bots.
 

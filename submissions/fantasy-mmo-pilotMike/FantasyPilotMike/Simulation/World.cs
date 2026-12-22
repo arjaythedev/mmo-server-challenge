@@ -453,6 +453,7 @@ public sealed class World
                 row.ParkedLayers.Clear();
                 row.ParkedUses.Clear();
                 row.ParkedCasts.Clear();
+                row.ParkedTeleport = false;
                 continue;
             }
 
@@ -465,6 +466,7 @@ public sealed class World
             ApplyParkedLayers(row, i);
             ApplyParkedUses(row, tick);
             ApplyParkedCasts(row, i, tick);
+            ApplyParkedTeleport(row, i);
         }
 
         // 3. Apply parked MOVE directions (newer payload sequence only).
@@ -609,6 +611,21 @@ public sealed class World
         }
 
         row.ParkedCasts.Clear();
+    }
+
+    /// <summary>Demo town square. Matches the market / period 3–4 boss anchor.</summary>
+    public const float TownX = 4600f;
+    public const float TownY = 5400f;
+
+    private void ApplyParkedTeleport(SessionRow row, int slot)
+    {
+        if (!row.ParkedTeleport)
+            return;
+        row.ParkedTeleport = false;
+        Soa.X[slot] = TownX;
+        Soa.Y[slot] = TownY;
+        Soa.Dx[slot] = 0f;
+        Soa.Dy[slot] = 0f;
     }
 
     private void DrawUniformSpawn(int slot)

@@ -130,6 +130,8 @@ const combatEl = $('#combat');
 const bossNameEl = $('#boss-name');
 const hpFillEl = $('#hp-fill');
 const castFillEl = $('#cast-fill');
+const mini = $('#minimap');
+const mctx = mini.getContext('2d');
 
 let ws = null;
 let CW = 0;
@@ -201,6 +203,13 @@ function startUseFx(kind, outcome) {
 function updatePresentsHud() {
   if (presentsEl) presentsEl.textContent = String(presents);
   if (presentsWrapEl) presentsWrapEl.classList.toggle('empty', presents <= 0);
+}
+
+/** Demo cheat: tab-local present grant. No wire, inventory, or server count. */
+function giveDemoPresents() {
+  presents += 100;
+  updatePresentsHud();
+  toast(`Demo: +100 presents (${presents})`);
 }
 
 function updatePiecesHud() {
@@ -441,6 +450,20 @@ function sendCast() {
   send(new W(C.CAST).i16(aim));
 }
 
+function sendTownTeleport() {
+  if (!me.id) return;
+  if (dressMode) {
+    me.x = me.rx = 4600;
+    me.y = me.ry = 5400;
+    cam.x = 4600;
+    cam.y = 5400;
+    toast('Town');
+    return;
+  }
+  send(new W(C.TELEPORT));
+  toast('Town');
+}
+
 function updateCombatHud() {
   const st = currentStory();
   if (!st || !(me.flags & P.FLAG_ENGAGED)) {
@@ -474,6 +497,16 @@ window.addEventListener('keydown', (e) => {
   if (k === 'f') {
     e.preventDefault();
     if (!e.repeat) sendCast();
+    return;
+  }
+  if (k === 'p') {
+    e.preventDefault();
+    if (!e.repeat) giveDemoPresents();
+    return;
+  }
+  if (k === 't') {
+    e.preventDefault();
+    if (!e.repeat) sendTownTeleport();
     return;
   }
   if (dressMode && k === 'b') {
@@ -534,7 +567,8 @@ function lerpEntity(e, k) {
 
 // Valley picture (terrain-picture.md). Fills, chamfer, path, edge ink, props.
 // Ring floors, snow counts, token paths, and the hotspot glow stay as they are.
-// Static copy of CreateValley() — sample cell centers. Do not fetch a map file.
+// Static copy of the open-pads biome: snow default, pine shore, ice mere, cobble square.
+// Sample cell centers. Do not fetch a map file.
 const TERRAIN_CELL = 25;
 const GRID = 400;
 // ?dress=1 still stands on the old free-square west edge.
@@ -563,23 +597,14 @@ function insideEllipse(x, y, cx, cy, rx, ry) {
 
 function buildValley() {
   const cells = new Uint8Array(GRID * GRID);
-  cells.fill(REGION_CRAG);
+  cells.fill(REGION_SNOW);
   for (let r = 0; r < GRID; r++) {
     const y = (r + 0.5) * TERRAIN_CELL;
     const row = r * GRID;
     for (let c = 0; c < GRID; c++) {
       const x = (c + 0.5) * TERRAIN_CELL;
       const basin = sdRoundedBox(x, y, 5000, 5000, 1000, 1000, 200);
-      if (basin > 0) continue;
-      cells[row + c] = (basin >= -100 && basin < 0) ? REGION_PINE : REGION_SNOW;
-    }
-  }
-  for (let r = 0; r < GRID; r++) {
-    const y = (r + 0.5) * TERRAIN_CELL;
-    const row = r * GRID;
-    for (let c = 0; c < GRID; c++) {
-      if (cells[row + c] === REGION_CRAG) continue;
-      const x = (c + 0.5) * TERRAIN_CELL;
+      if (basin >= -100 && basin < 0) cells[row + c] = REGION_PINE;
       if (insideEllipse(x, y, 5400, 4600, 200, 140)) cells[row + c] = REGION_ICE;
       if (sdRoundedBox(x, y, 4600, 5400, 180, 130, 40) <= 0) cells[row + c] = REGION_COBBLE;
     }
@@ -588,6 +613,11 @@ function buildValley() {
 }
 
 const valley = buildValley();
+const REGION_RGB = REGION_FILL.map((hex) => {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+});
+let miniBase = null;
 
 function regionAt(x, y) {
   const c = Math.floor(x / TERRAIN_CELL);
@@ -825,6 +855,19 @@ function addDisc(path, cx, cy, r) {
   path.closePath();
 }
 
+function addBranch(path, x0, y0, x1, y1, thick) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = (-dy / len) * thick;
+  const ny = (dx / len) * thick;
+  path.moveTo(x0 + nx, y0 + ny);
+  path.lineTo(x1 + nx * 0.45, y1 + ny * 0.45);
+  path.lineTo(x1 - nx * 0.45, y1 - ny * 0.45);
+  path.lineTo(x0 - nx, y0 - ny);
+  path.closePath();
+}
+
 // Local +y is screen-up (decreasing world y). Anchor is the bottom center.
 function makeTree() {
   const body = new Path2D();
@@ -851,6 +894,110 @@ function makePine() {
   return [
     { color: '#1d2a2e', path: body },
     { color: '#f4f8fa', path: cap },
+  ];
+}
+
+// Trunk plus four forked branches, 40 × 76. Local +y is screen-up.
+function makeBareTree() {
+  const wood = new Path2D();
+  wood.rect(-2.6, 0, 5.2, 34);
+  addBranch(wood, 0, 28, -16, 50, 1.7);
+  addBranch(wood, 0, 31, 15, 54, 1.6);
+  addBranch(wood, 0, 36, -9, 66, 1.35);
+  addBranch(wood, 0, 38, 8, 68, 1.3);
+  addBranch(wood, -16, 50, -20, 64, 1.1);
+  addBranch(wood, -16, 50, -8, 62, 1.05);
+  addBranch(wood, 15, 54, 20, 66, 1.1);
+  addBranch(wood, 15, 54, 8, 64, 1.05);
+  addBranch(wood, -9, 66, -15, 76, 0.95);
+  addBranch(wood, 8, 68, 14, 76, 0.95);
+  return [{ color: '#3a2a22', path: wood }];
+}
+
+function makeDeer() {
+  const body = new Path2D();
+  body.rect(-7.2, 0, 1.7, 9);
+  body.rect(-2.4, 0, 1.7, 9);
+  body.rect(2.2, 0, 1.7, 9);
+  body.rect(6.4, 0, 1.7, 9);
+  body.moveTo(-9.2, 8);
+  body.quadraticCurveTo(-10.4, 16.2, -6.2, 17.2);
+  body.lineTo(7.2, 17.6);
+  body.quadraticCurveTo(10.4, 16.4, 9.2, 10.2);
+  body.lineTo(-8.2, 8.8);
+  body.closePath();
+  body.moveTo(6.2, 16.2);
+  body.lineTo(10.4, 22.4);
+  body.lineTo(13.2, 21.2);
+  body.lineTo(11.2, 16.4);
+  body.closePath();
+  addDisc(body, 13.4, 21.6, 2.5);
+  const antler = new Path2D();
+  addBranch(antler, 12.4, 23.6, 11.1, 30.2, 0.7);
+  addBranch(antler, 11.1, 30.2, 8.6, 33.6, 0.55);
+  addBranch(antler, 11.1, 30.2, 13.3, 33.2, 0.5);
+  addBranch(antler, 13.6, 23.8, 15.5, 29.6, 0.65);
+  addBranch(antler, 15.5, 29.6, 14.1, 33.1, 0.5);
+  addBranch(antler, 15.5, 29.6, 17.3, 32.6, 0.5);
+  return [
+    { color: '#6e4a32', path: body },
+    { color: '#cbb892', path: antler },
+  ];
+}
+
+function makeFox() {
+  const body = new Path2D();
+  body.rect(-5.2, 0, 1.35, 6);
+  body.rect(-1.6, 0, 1.35, 6);
+  body.rect(2.1, 0, 1.35, 6);
+  body.rect(5.1, 0, 1.35, 6);
+  body.moveTo(-6.2, 5.2);
+  body.quadraticCurveTo(-7.2, 11.2, -3.2, 12.1);
+  body.lineTo(6.1, 12.1);
+  body.quadraticCurveTo(8.2, 11.1, 7.1, 7.1);
+  body.closePath();
+  body.moveTo(5.2, 11.1);
+  body.lineTo(9.2, 13.2);
+  body.lineTo(10.6, 11.4);
+  body.lineTo(7.2, 9.4);
+  body.closePath();
+  addTri(body, 8.1, 13.1, 9.3, 16.6, 10.3, 13.1);
+  const tail = new Path2D();
+  tail.moveTo(-6.1, 8.1);
+  tail.quadraticCurveTo(-12.2, 8.2, -13.2, 12.1);
+  tail.quadraticCurveTo(-10.1, 14.2, -6.1, 11.2);
+  tail.closePath();
+  const tip = new Path2D();
+  addDisc(tip, -12.5, 12.5, 1.6);
+  return [
+    { color: '#c45a28', path: body },
+    { color: '#b44e20', path: tail },
+    { color: '#f4efe6', path: tip },
+  ];
+}
+
+function makeHare() {
+  const body = new Path2D();
+  body.rect(-3.1, 0, 1.5, 5.4);
+  body.rect(1.1, 0, 1.5, 5.4);
+  addDisc(body, 0, 8.4, 5.1);
+  addDisc(body, 4.0, 10.8, 2.9);
+  body.moveTo(3.0, 12.6);
+  body.quadraticCurveTo(2.0, 21.6, 3.9, 22.2);
+  body.quadraticCurveTo(5.4, 20.4, 4.6, 13.2);
+  body.closePath();
+  body.moveTo(4.4, 12.2);
+  body.quadraticCurveTo(5.4, 21.0, 7.0, 20.6);
+  body.quadraticCurveTo(7.5, 18.6, 5.6, 12.6);
+  body.closePath();
+  const belly = new Path2D();
+  addDisc(belly, -0.3, 7.6, 2.8);
+  const tail = new Path2D();
+  addDisc(tail, -5.0, 8.6, 1.9);
+  return [
+    { color: '#6a513c', path: body },
+    { color: '#efe4d4', path: belly },
+    { color: '#f4efe6', path: tail },
   ];
 }
 
@@ -1043,6 +1190,10 @@ function makeVendorStall(kind) {
 
 const treeParts = makeTree();
 const pineParts = makePine();
+const bareTreeParts = makeBareTree();
+const deerParts = makeDeer();
+const foxParts = makeFox();
+const hareParts = makeHare();
 const stallParts = makeStall();
 const cocoaStallParts = makeVendorStall('cocoa');
 const candyStallParts = makeVendorStall('candy');
@@ -1091,7 +1242,97 @@ const PROPS = [
   { x: 5327, y: 4783, w: 36, parts: pineParts },
   { x: 5320, y: 4442, w: 36, parts: pineParts },
   { x: 5480, y: 4442, w: 36, parts: pineParts },
+  { x: 5610, y: 4570, w: 40, parts: bareTreeParts },
+  { x: 5610, y: 4670, w: 40, parts: bareTreeParts },
 ];
+
+// Client-only woodland scatter. Same billboard convention as the landmark props:
+// drawings, not ents, not collidable, not on the wire.
+const TRAIL_P0 = [4730, 5270];
+const TRAIL_P1 = [4866, 5036];
+const TRAIL_P2 = [5150, 4950];
+const TRAIL_P3 = [5285, 4715];
+const SCATTER_LANDMARKS = [
+  [4600, 5400], [5217, 4672], [5327, 4783], [5320, 4442], [5480, 4442],
+  [5610, 4570], [5610, 4670],
+];
+const SCATTER_BOSSES = [[5000, 4350], [5000, 5650]];
+
+function distToTrail(x, y) {
+  let best = Infinity;
+  for (let i = 0; i <= 28; i++) {
+    const pt = bezierPoint(i / 28, TRAIL_P0, TRAIL_P1, TRAIL_P2, TRAIL_P3);
+    const d = Math.hypot(x - pt[0], y - pt[1]);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function scatterBlocked(x, y, tall) {
+  if (x < 80 || y < 80 || x > 9920 || y > 9920) return true;
+  const region = regionAt(x, y);
+  if (region === REGION_COBBLE || region === REGION_ICE || region === REGION_CRAG) return true;
+  if (Math.hypot(x - 4600, y - 5400) < 280) return true;
+  if (insideEllipse(x, y, 5400, 4600, 236, 176)) return true;
+  // Trees grow screen-up, so a south-side trunk can still cover the ribbon.
+  if (distToTrail(x, y) < (tall ? 176 : 88)) return true;
+  for (let i = 0; i < SCATTER_LANDMARKS.length; i++) {
+    const p = SCATTER_LANDMARKS[i];
+    if (Math.hypot(x - p[0], y - p[1]) < 56) return true;
+  }
+  for (let i = 0; i < SCATTER_BOSSES.length; i++) {
+    const p = SCATTER_BOSSES[i];
+    if (Math.hypot(x - p[0], y - p[1]) < 150) return true;
+  }
+  return false;
+}
+
+function scatterValleyDressing() {
+  const rng = mulberry32(0x51ced7);
+  const extra = [];
+  const step = 118;
+  for (let gy = 90; gy < 9910; gy += step) {
+    for (let gx = 90; gx < 9910; gx += step) {
+      const x = gx + (rng() - 0.5) * 72;
+      const y = gy + (rng() - 0.5) * 72;
+      const pine = regionAt(x, y) === REGION_PINE;
+      const treeChance = pine ? 0.82 : 0.64;
+      const animalChance = pine ? 0.08 : 0.18;
+      const roll = rng();
+      const flip = rng() < 0.5;
+      const scale = 0.86 + rng() * 0.28;
+      if (roll < treeChance) {
+        if (scatterBlocked(x, y, true)) continue;
+        const bare = rng() < (pine ? 0.12 : 0.24);
+        extra.push({
+          x,
+          y,
+          w: bare ? 40 : 36,
+          scale,
+          flip,
+          parts: bare ? bareTreeParts : pineParts,
+        });
+      } else if (roll < treeChance + animalChance) {
+        if (scatterBlocked(x, y, false)) continue;
+        const kind = rng();
+        const bob = rng() * Math.PI * 2;
+        if (kind < 0.42) extra.push({ x, y, w: 24, flip, bob, parts: deerParts });
+        else if (kind < 0.74) extra.push({ x, y, w: 20, flip, bob, parts: foxParts });
+        else extra.push({ x, y, w: 16, flip, bob, parts: hareParts });
+      }
+    }
+  }
+  return extra;
+}
+
+for (let i = 0, extra = scatterValleyDressing(); i < extra.length; i++) PROPS.push(extra[i]);
+
+function propInView(p) {
+  const pad = 130;
+  const hw = CW / (2 * zoom) + pad;
+  const hh = CH / (2 * zoom) + pad;
+  return Math.abs(p.x - cam.x) <= hw && Math.abs(p.y - cam.y) <= hh;
+}
 
 function withWorld(draw) {
   ctx.save();
@@ -1196,7 +1437,7 @@ function paintSnow(flakes, rx, ry, fill) {
 }
 
 function drawGround() {
-  ctx.fillStyle = REGION_FILL[REGION_CRAG];
+  ctx.fillStyle = REGION_FILL[REGION_SNOW];
   ctx.fillRect(0, 0, CW, CH);
   drawRegionRuns();
   withWorld(() => {
@@ -1244,17 +1485,21 @@ function drawPropShadows() {
     ctx.fillStyle = 'rgba(28, 40, 48, 0.28)';
     for (let i = 0; i < PROPS.length; i++) {
       const p = PROPS[i];
+      if (!propInView(p)) continue;
+      const s = p.scale || 1;
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y, p.w * 0.55 * 0.5, 4, 0, 0, Math.PI * 2);
+      ctx.ellipse(p.x, p.y, p.w * 0.55 * 0.5 * s, 4, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   });
 }
 
-function drawProp(p) {
+function drawProp(p, now) {
   withWorld(() => {
     ctx.translate(p.x, p.y);
-    ctx.scale(1, -1);
+    const s = p.scale || 1;
+    ctx.scale(p.flip ? -s : s, -s);
+    if (p.bob) ctx.translate(0, Math.sin((now || 0) / 460 + p.bob) * 0.9);
     for (let i = 0; i < p.parts.length; i++) {
       ctx.fillStyle = p.parts[i].color;
       ctx.fill(p.parts[i].path);
@@ -2927,11 +3172,13 @@ function frame(t) {
     list.push(e);
   }
   if (me.id) list.push(me);
-  for (let i = 0; i < PROPS.length; i++) list.push(PROPS[i]);
+  for (let i = 0; i < PROPS.length; i++) {
+    if (propInView(PROPS[i])) list.push(PROPS[i]);
+  }
   list.sort((a, b) => (a.parts ? a.y : a.ry) - (b.parts ? b.y : b.ry));
   for (let i = 0; i < list.length; i++) {
     const item = list[i];
-    if (item.parts) drawProp(item);
+    if (item.parts) drawProp(item, t);
     else drawActor(item, item === me);
   }
 
@@ -2960,7 +3207,94 @@ function frame(t) {
     }
     updateCombatHud();
   }
+  drawMinimap();
 }
+
+function buildMinimapBase() {
+  const N = mini.width;
+  miniBase = document.createElement('canvas');
+  miniBase.width = N;
+  miniBase.height = N;
+  const m = miniBase.getContext('2d');
+  const img = m.createImageData(N, N);
+  const data = img.data;
+  const world = P.WORLD_SIZE;
+  for (let py = 0; py < N; py++) {
+    const wy = ((py + 0.5) / N) * world;
+    const r = Math.min(GRID - 1, Math.max(0, Math.floor(wy / TERRAIN_CELL)));
+    for (let px = 0; px < N; px++) {
+      const wx = ((px + 0.5) / N) * world;
+      const c = Math.min(GRID - 1, Math.max(0, Math.floor(wx / TERRAIN_CELL)));
+      const rgb = REGION_RGB[valley[r * GRID + c]];
+      const i = (py * N + px) * 4;
+      data[i] = rgb[0];
+      data[i + 1] = rgb[1];
+      data[i + 2] = rgb[2];
+      data[i + 3] = 255;
+    }
+  }
+  m.putImageData(img, 0, 0);
+  const s = N / world;
+  m.font = '600 18px "IBM Plex Sans", sans-serif';
+  m.textAlign = 'center';
+  m.fillStyle = 'rgba(26, 20, 8, 0.72)';
+  m.fillText('Market', 4600 * s, 5400 * s - 10);
+  m.fillText('Mere', 5400 * s, 4600 * s - 10);
+}
+
+function drawMinimap() {
+  if (!miniBase) buildMinimapBase();
+  const N = mini.width;
+  const s = N / P.WORLD_SIZE;
+  mctx.drawImage(miniBase, 0, 0);
+
+  if (hotspot) {
+    mctx.strokeStyle = '#e85d5d';
+    mctx.lineWidth = 2;
+    mctx.beginPath();
+    mctx.arc(hotspot.x * s, hotspot.y * s, Math.max(4, hotspot.r * s), 0, Math.PI * 2);
+    mctx.stroke();
+  }
+
+  const st = currentStory();
+  if (st) {
+    const anchor = anchorForPeriod(st.period);
+    mctx.fillStyle = '#c4a35a';
+    mctx.fillRect(anchor.x * s - 3.5, anchor.y * s - 3.5, 7, 7);
+  }
+
+  for (const e of ents.values()) {
+    if (e.id === me.id) continue;
+    const x = Number.isFinite(e.rx) ? e.rx : e.x;
+    const y = Number.isFinite(e.ry) ? e.ry : e.y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    mctx.fillStyle = '#7ec8e3';
+    mctx.fillRect(x * s - 1.5, y * s - 1.5, 3, 3);
+  }
+
+  if (!me.id) return;
+  const vw = (CW / zoom) * s;
+  const vh = (CH / zoom) * s;
+  mctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+  mctx.lineWidth = 1.5;
+  mctx.strokeRect(me.rx * s - vw / 2, me.ry * s - vh / 2, vw, vh);
+  mctx.save();
+  mctx.translate(me.rx * s, me.ry * s);
+  mctx.rotate(Math.atan2(me.hy, me.hx));
+  mctx.fillStyle = '#f0a060';
+  mctx.strokeStyle = '#fff';
+  mctx.lineWidth = 2;
+  mctx.beginPath();
+  mctx.moveTo(9, 0);
+  mctx.lineTo(-6, -6);
+  mctx.lineTo(-3, 0);
+  mctx.lineTo(-6, 6);
+  mctx.closePath();
+  mctx.stroke();
+  mctx.fill();
+  mctx.restore();
+}
+
 // Screenshot fixture. Same fields the draw loop already reads; no socket.
 // Landmark flags reuse this crowd. ?dress=1 keeps the open-snow ring shot
 // plus the engaged boss / USE flourish state from the phase-2 dressing track.

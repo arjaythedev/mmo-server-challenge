@@ -86,6 +86,8 @@ public enum ReliableKind
     ChunkCommit = 8,
     /// <summary>Aimed cast. Direction in <see cref="ReliableInput.Aim"/>.</summary>
     Cast = 9,
+    /// <summary>Demo teleport to the town square. Empty payload.</summary>
+    Teleport = 10,
 }
 
 /// <summary>Shared ingress diagnostics. Move-lane drops are counted here; reliable never drops.</summary>

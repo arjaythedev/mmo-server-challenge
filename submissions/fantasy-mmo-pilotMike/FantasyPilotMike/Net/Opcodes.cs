@@ -38,6 +38,9 @@ public static class Opcodes
     /// <summary>Server to client. Reliable. Boss story state (identity, pieces, defeated). ADR-018.</summary>
     public const byte Story = 0xA3;
 
+    /// <summary>Client to server. Reliable. Demo teleport to the town square. Empty payload.</summary>
+    public const byte Teleport = 0xA4;
+
     public const int HelloMinBytes = 32;
     public const int ChallengeBytes = 17;
     public const int ConnectBytes = 17;

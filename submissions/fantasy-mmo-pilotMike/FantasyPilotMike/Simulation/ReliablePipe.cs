@@ -1,4 +1,4 @@
-﻿﻿using FantasyPilotMike.Hosting;
+﻿using FantasyPilotMike.Hosting;
 using FantasyPilotMike.Transport;
 
 namespace FantasyPilotMike.Simulation;
@@ -59,6 +59,9 @@ internal sealed class ReliablePipe
             case ReliableKind.Cast:
                 row.ParkedCasts.Add(input.Aim);
                 break;
+            case ReliableKind.Teleport:
+                row.ParkedTeleport = true;
+                break;
             case ReliableKind.Layer:
                 row.ParkedLayers.Add(input.Layer);
                 world.Stats.TickCounts.LayerParked++;
@@ -85,7 +88,7 @@ internal sealed class ReliablePipe
         }
 
         if (row.Ooo.Count >= MaxOooBuffered
-            && input.Kind is ReliableKind.Layer or ReliableKind.Use or ReliableKind.Cast)
+            && input.Kind is ReliableKind.Layer or ReliableKind.Use or ReliableKind.Cast or ReliableKind.Teleport)
         {
             // Prefer probe-sensitive messages over MOVE-only bodies when full.
             uint? evict = null;
@@ -263,6 +266,7 @@ internal sealed class ReliablePipe
             case ReliableKind.RecvAdvance:
             case ReliableKind.Use:
             case ReliableKind.Cast:
+            case ReliableKind.Teleport:
             case ReliableKind.Layer:
             case ReliableKind.ChunkCommit:
                 ApplySequencedReliable(world, tick, input);

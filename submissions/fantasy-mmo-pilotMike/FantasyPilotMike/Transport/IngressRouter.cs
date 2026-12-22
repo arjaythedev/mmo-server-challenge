@@ -163,12 +163,26 @@ internal sealed class IngressRouter
         var reader = new Wire.FrameReader(body);
         while (reader.MoveNext())
         {
-            // ADR-013: CAST is the only extension ingress accepts. Other 0xA0–0xFF stay ignored.
-            if (reader.Opcode >= Opcodes.ExtFirst && reader.Opcode != Opcodes.Cast)
+            // ADR-013: CAST and demo TELEPORT are the extensions ingress accepts. Other 0xA0–0xFF stay ignored.
+            if (reader.Opcode >= Opcodes.ExtFirst
+                && reader.Opcode != Opcodes.Cast
+                && reader.Opcode != Opcodes.Teleport)
                 continue;
 
             switch (reader.Opcode)
             {
+                case Opcodes.Teleport:
+                    if (reader.Payload.Length != 0)
+                    {
+                        malformed = true;
+                        ok = false;
+                        break;
+                    }
+
+                    ok = EnqueueOrPause(new ReliableInput(
+                        sessionId, ReliableKind.Teleport, seq, 0, 0, null, null));
+                    break;
+
                 case Opcodes.Cast:
                     if (reader.Payload.Length != 2)
                     {

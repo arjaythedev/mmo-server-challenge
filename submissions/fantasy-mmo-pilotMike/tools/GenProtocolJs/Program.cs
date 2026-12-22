@@ -21,6 +21,7 @@ AppendHex(sb, "MOVE", Opcodes.Move);
 AppendHex(sb, "USE", Opcodes.Use);
 AppendHex(sb, "LAYER", Opcodes.Layer);
 AppendHex(sb, "CAST", Opcodes.Cast);
+AppendHex(sb, "TELEPORT", Opcodes.Teleport);
 FinishObject(sb);
 
 sb.AppendLine("/** @type {Readonly<Record<string, number>>} */");

@@ -14,7 +14,7 @@ The disk stays the period floor at full strength inside 200, fading to the perma
 
 Ground colors stay the terrain-plan fills. A replacement palette and a white veil over pine and cobble were considered and rejected. Grubnas the Goblin King's floor is the same cobble as the square, so a landing on the town does not change the fill. The roofs, the kerb, and the tree are that picture.
 
-Bare trees on the mere's east shore are deferred. The four pines are enough for this slice.
+The four mere pines stay the shore landmarks. Two bare trees sit on the east shore, and a seeded client-only scatter of pines, bare trees, and winter animals fills the open snow and pine band. The scatter is not an entity, not collidable, and not on the wire.
 
 ## Axis
 
@@ -24,24 +24,23 @@ Skyline props sit on the screen-far side of a landmark. That side is compass sou
 
 ## Fills
 
-Static copy of `CreateValley()` in `web/app.js`. Sample the cell center `(25c + 12.5, 25r + 12.5)`. Do not fetch `terrain.txt` or `terrain-biome.txt`. Build the region grid once.
+Static copy of the open-pads biome in `web/app.js`. Sample the cell center `(25c + 12.5, 25r + 12.5)`. Do not fetch `terrain.txt` or `terrain-biome.txt`. Build the region grid once.
 
 Stamp order, later stamps win:
 
-1. Every cell is crag.
-2. Basin cells (`s <= 0` on the basin SDF) are snow.
-3. Basin cells with `-100 <= s < 0` are pine.
-4. Mere, then square.
+1. Every cell is snow.
+2. Basin cells with `-100 <= s < 0` are pine.
+3. Mere, then square.
 
-A trailhead cell (walk mask `3`) keeps the biome stamp. It is not crag. Crag is walk mask `2`.
+The scoring walk mask has no crag. Out-of-world samples may still use the rock fill. A trailhead cell on the valley fixtures keeps the biome stamp.
 
 | Region | Where | Fill |
 |---|---|---|
-| Crag | Outside the basin | `#6e6258` |
-| Snow | Basin interior | `#d4e0ec` |
+| Snow | Open floor, including outside the old basin | `#d4e0ec` |
 | Pine | Inner band, 100 units | `#3d5c4a` |
 | Cobble | The square | `#c4a574` |
 | Ice | The mere | `#b7c9d4` |
+| Crag | Out of world only | `#6e6258` |
 
 Rounded box, half-extents `b`, corner radius `r`. Inside means `s <= 0`.
 
@@ -104,7 +103,7 @@ A 6-unit line is about 14 pixels at zoom 2.4, one token tall.
 
 Billboards. Each prop is cached flat-filled paths. Anchor is the bottom center. The path extends screen-up. Y-sort the anchors with the player tokens. No collision, no row in `ents`.
 
-Nothing under 50 units tall except the decorative stall (38) and the three market vendor stalls (66). No garlands, lights, or wreaths.
+Landmark props stay at the sizes below. Scatter animals are smaller so they read beside the player token. No garlands, lights, or wreaths.
 
 | Prop | Size | Count | Fill |
 |---|---|---|---|
@@ -112,7 +111,11 @@ Nothing under 50 units tall except the decorative stall (38) and the three marke
 | Roof | 96 × 64 | 3 | Planes `#4a3831` and `#332725`, cap `#f4f8fa` |
 | Stall | 44 × 38 | 2 | Awning `#9c4036`, posts `#3a2a22` |
 | Vendor stall | 58 × 66 | 3 | Striped awning, `#3a2a22` posts/counter, vendor figure and goods (below) |
-| Pine | 36 × 80 | 4 | `#1d2a2e`, snow cap `#f4f8fa` |
+| Pine | 36 × 80 | 4 landmarks, plus scatter | `#1d2a2e`, snow cap `#f4f8fa` |
+| Bare tree | 40 × 76 | 2 mere-east landmarks, plus scatter | `#3a2a22` |
+| Deer | 24 × 34 | scatter | `#6e4a32`, antler `#cbb892` |
+| Fox | 20 × 17 | scatter | `#c45a28`, tail `#b44e20`, tip `#f4efe6` |
+| Hare | 16 × 22 | scatter | `#6a513c`, belly `#efe4d4`, tail `#f4efe6` |
 
 The tree is a trunk plus three stacked triangles, wider than a pine. It is the Tannenbaum landmark and it stays at the square's center. Its crown stops 14 units short of the roof anchors, so it does not cover the row.
 
@@ -161,9 +164,11 @@ Mere center `(5400, 4600)`.
 | Pine | `(5320, 4442)` | Screen-far shore |
 | Pine | `(5480, 4442)` | Screen-far shore |
 
-The ice interior has no props. A square view holds 9 props (tree, 3 roofs, 2 decorative stalls, 3 vendor stalls). A mere view holds 4. The landmarks are about 1,130 units apart, so one screen does not hold both sets.
+The ice interior has no props. A square view holds 9 landmark props (tree, 3 roofs, 2 decorative stalls, 3 vendor stalls). A mere view holds the 4 pines and the 2 east-shore bare trees. The landmarks are about 1,130 units apart, so one screen does not hold both sets.
 
-Deferred, not this slice: two bare trees, trunk plus four forked branches, 40 × 76, at `(5610, 4570)` and `(5610, 4670)`.
+Bare trees: trunk plus four forked branches, 40 × 76, at `(5610, 4570)` and `(5610, 4670)`.
+
+Woodland scatter is client-only. A seeded PRNG places pines, bare trees, deer, foxes, and hares on snow and pine. It skips cobble, ice, the trail, 280 units around the square, the mere keep-out, the two open-snow boss anchors, and the landmark anchors. Trees stay 176 units off the trail centerline so a screen-up crown does not cover the ribbon. Scatter pines and bare trees may scale between 0.86 and 1.14. Animals idle with a small bob. Only props near the camera are drawn.
 
 ## Paint order
 
