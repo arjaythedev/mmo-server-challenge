@@ -82,6 +82,7 @@ builder.Services.AddAkka("FantasyPilotMike", (akka, _) =>
         HoconAddMode.Prepend);
     akka.WithActors((system, _) =>
     {
+        EgressThreads.Start(telemetry, world.Pool, ProtocolConstants.PortCount);
         var ingress = new IActorRef[ProtocolConstants.PortCount];
         var egress = new IActorRef[ProtocolConstants.PortCount];
 

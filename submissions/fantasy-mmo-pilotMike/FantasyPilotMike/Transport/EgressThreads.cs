@@ -1,0 +1,132 @@
+using System.Diagnostics;
+using FantasyPilotMike.Hosting;
+
+namespace FantasyPilotMike.Transport;
+
+/// <summary>
+/// Dedicated egress threads. Thread <c>t</c> owns ports <c>p</c> where <c>p % N == t</c> and sends
+/// them in port order. The tick thread signals with <see cref="Signal"/>; nothing allocates and no
+/// mailbox sits in between. <c>EGRESS_THREADS</c> = N (0 keeps the Akka egress actors).
+/// <c>EGRESS_STAGGER_US</c> delays thread t's flush by t * that many microseconds after the tick
+/// ends, so the ports do not hit the NIC in one burst.
+/// </summary>
+internal sealed class EgressThreads : IDisposable
+{
+    public static int ConfiguredThreads { get; } = ReadInt("EGRESS_THREADS", 0);
+    private static int StaggerUs { get; } = ReadInt("EGRESS_STAGGER_US", 0);
+
+    /// <summary>The running instance, set by <see cref="Start"/>; null while actors do the sending.</summary>
+    public static EgressThreads? Active { get; private set; }
+
+    private readonly EgressPort[] _ports;
+    private readonly Worker[] _workers;
+
+    private EgressThreads(TickTelemetry telemetry, PortBatchPool pool, int portCount, int threads)
+    {
+        _ports = new EgressPort[portCount];
+        for (var p = 0; p < portCount; p++)
+            _ports[p] = new EgressPort(telemetry, pool, p);
+
+        _workers = new Worker[threads];
+        for (var t = 0; t < threads; t++)
+        {
+            var worker = new Worker(this, t, threads, portCount);
+            _workers[t] = worker;
+        }
+    }
+
+    public static EgressThreads? Start(TickTelemetry telemetry, PortBatchPool pool, int portCount)
+    {
+        if (ConfiguredThreads <= 0 || !OperatingSystem.IsLinux())
+            return null;
+
+        var threads = Math.Min(ConfiguredThreads, portCount);
+        var instance = new EgressThreads(telemetry, pool, portCount, threads);
+        Active = instance;
+        foreach (var worker in instance._workers)
+            worker.Begin();
+        Console.WriteLine($"egress threads={threads} stagger_us={StaggerUs}");
+        return instance;
+    }
+
+    public EgressPort Port(int port) => _ports[port];
+
+    /// <summary>Tick thread. The port's flush is armed; wake its owner.</summary>
+    public void Signal(int port) => _workers[port % _workers.Length].Wake(port);
+
+    public void Dispose()
+    {
+        foreach (var worker in _workers)
+            worker.Stop();
+    }
+
+    private static int ReadInt(string name, int fallback) =>
+        int.TryParse(Environment.GetEnvironmentVariable(name), out var v) && v >= 0 ? v : fallback;
+
+    private sealed class Worker
+    {
+        private readonly EgressThreads _owner;
+        private readonly int _index;
+        private readonly int _stride;
+        private readonly int _portCount;
+        private readonly SemaphoreSlim _wake = new(0);
+        private readonly Thread _thread;
+        private int _mask; // bit p set: port p has a flush armed (port count <= 31)
+        private volatile bool _stop;
+
+        public Worker(EgressThreads owner, int index, int stride, int portCount)
+        {
+            _owner = owner;
+            _index = index;
+            _stride = stride;
+            _portCount = portCount;
+            _thread = new Thread(Run) { IsBackground = true, Name = $"egress-{index}" };
+        }
+
+        public void Begin() => _thread.Start();
+
+        public void Wake(int port)
+        {
+            var bit = 1 << port;
+            var before = Interlocked.Or(ref _mask, bit);
+            if (before == 0)
+                _wake.Release();
+        }
+
+        public void Stop()
+        {
+            _stop = true;
+            _wake.Release();
+        }
+
+        private void Run()
+        {
+            while (true)
+            {
+                _wake.Wait();
+                if (_stop)
+                    return;
+
+                var mask = Interlocked.Exchange(ref _mask, 0);
+                if (mask == 0)
+                    continue;
+
+                if (StaggerUs > 0 && _index > 0)
+                    SpinUntil(Stopwatch.GetTimestamp() + _index * StaggerUs * Stopwatch.Frequency / 1_000_000);
+
+                for (var p = _index; p < _portCount; p += _stride)
+                {
+                    if ((mask & (1 << p)) != 0)
+                        _owner._ports[p].Flush();
+                }
+            }
+        }
+
+        private static void SpinUntil(long deadline)
+        {
+            var spin = new SpinWait();
+            while (Stopwatch.GetTimestamp() < deadline)
+                spin.SpinOnce(sleep1Threshold: -1);
+        }
+    }
+}

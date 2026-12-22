@@ -108,7 +108,12 @@ public sealed class ServerRuntime
 
                 batch.Publish();
                 if (World.Pool.TryArmFlush(i, stepEnd))
-                    Egress[i].Tell(FlushSignal.Instance);
+                {
+                    if (EgressThreads.Active is { } threads)
+                        threads.Signal(i);
+                    else
+                        Egress[i].Tell(FlushSignal.Instance);
+                }
             }
 
             foreach (var ingress in Ingress)
