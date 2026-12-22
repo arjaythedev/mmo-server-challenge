@@ -141,6 +141,8 @@ You need Docker for the easy path, or Ubuntu 24.04 for the real one.
 ./run.sh              # UDP server on port 7000 (PORT and HOTSPOT_SEED override)
 ```
 
+`build.sh` first does the plain release build, then a profile-guided (PGO) rebuild: it builds an instrumented `sendbench`, runs it for 60 ticks on a 23,000-player `peak` crowd, merges the profile with `llvm-profdata` (from the toolchain's `llvm-tools` component, which `install.sh` adds) and rebuilds the server with it. The PGO step adds about 25 s. If any part of it fails (no `llvm-profdata`, a build or training error, a timeout), `build.sh` keeps the plain binary, exits 0 and says why; the log ends with `PGO: used` or `PGO: failed`. `SML_PGO=0 ./build.sh` gives the plain build only. PGO changes code layout and inlining only, not what the server sends.
+
 The server loads the terrain map `terrain.txt` from the folder it runs in (`--terrain <file>` picks another; no file means the open map) and logs which one it loaded. `dev/gen_terrain.py` writes it: nine 7 x 7-cell rooftop pads that allow layers 0 and 1, centred near x and y = 2,000, 5,000 and 8,000, on open ground that allows layer 0 only. Santa's ring only lands on a pad (`hotspot 2`), and walking on layer 0 is the same as on the open map. Every player joins on layer 0; `LAYER 1` on a pad switches to the rooftop (anywhere else it gets `REJECT 16`), where a player can't walk off the pad until `LAYER 0`. TICK_END carries the layer. The server refuses a map that doesn't allow layer 0 in every cell. The browser forecasts Santa's next rooftop and the Yeti Pass from the same nine pads, written into `web/js/forecast.js` (`web/test/terrain.test.mjs` checks them against `terrain.txt`).
 
 Run these from this folder. `dev/ci-replica.sh` needs `dev/build-tools.sh` run first.
@@ -287,4 +289,4 @@ Unknown or malformed extension frames from a client are ignored. A client that s
 
 ## Credits
 
-`crates/common`, the `data/` files and `install.sh` are from the MMO Server Challenge repo by Arjay McCandless, used under the MIT License. `install.sh` is the reference installer with a pinned toolchain. See `LICENSE` in this folder. Everything else here is new code written for this entry.
+`crates/common`, the `data/` files and `install.sh` are from the MMO Server Challenge repo by Arjay McCandless, used under the MIT License. `install.sh` is the reference installer with a pinned toolchain; we added the `llvm-tools` component for the PGO build. See `LICENSE` in this folder. Everything else here is new code written for this entry.

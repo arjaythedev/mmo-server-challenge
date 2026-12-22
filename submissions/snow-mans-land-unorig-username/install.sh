@@ -20,3 +20,8 @@ if ! command -v cargo >/dev/null 2>&1; then
     chmod 755 "/usr/local/bin/$t"
   done
 fi
+# llvm-profdata for build.sh's PGO step, from the pinned toolchain's own LLVM. Runs even where cargo
+# already exists; build.sh (non-root) cannot write /usr/local/rustup. A failure only means build.sh skips PGO.
+export RUSTUP_HOME=/usr/local/rustup
+rustup component add llvm-tools --toolchain 1.100.1 || echo "llvm-tools unavailable; build.sh will build without PGO" >&2
+chmod -R a+rX /usr/local/rustup || true
