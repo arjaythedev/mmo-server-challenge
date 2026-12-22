@@ -357,53 +357,96 @@ internal static partial class PortIo
                     continue;
                 }
 
-                var segs = 1;
-                var total = d.Length;
-                iovBase[i] = new Iovec { Base = d.Pinned, Len = (nuint)d.Length };
+                // Same-endpoint datagrams are consecutive (one session packs together). UDP does not
+                // order them, so send the biggest first: equal sizes then merge into one GSO message
+                // with at most one shorter tail, instead of breaking at every small reliable datagram.
+                var group = 1;
                 if (gso)
                 {
-                    var size = d.Length;
-                    while (i + segs < datagrams.Count && segs < GsoMaxSegs)
+                    while (i + group < datagrams.Count && group < GsoMaxSegs
+                        && ReferenceEquals(datagrams[i + group].Endpoint, d.Endpoint)
+                        && datagrams[i + group].Pinned != IntPtr.Zero && datagrams[i + group].Length > 0)
+                        group++;
+                }
+
+                if (group == 1)
+                {
+                    iovBase[i] = new Iovec { Base = d.Pinned, Len = (nuint)d.Length };
+                    msgBase[built] = BuildOne(name, iovBase + i, 1, 0, ctlBase + (built * 24));
+                    vectors.First[built] = i;
+                    vectors.Segs[built] = 1;
+                    built++;
+                    i++;
+                    continue;
+                }
+
+                Span<int> order = stackalloc int[GsoMaxSegs];
+                for (var k = 0; k < group; k++)
+                    order[k] = i + k;
+                for (var k = 1; k < group; k++) // stable insertion sort, longest first
+                {
+                    var cur = order[k];
+                    var len = datagrams[cur].Length;
+                    var m = k - 1;
+                    while (m >= 0 && datagrams[order[m]].Length < len)
                     {
-                        var n = datagrams[i + segs];
-                        if (!ReferenceEquals(n.Endpoint, d.Endpoint) || n.Pinned == IntPtr.Zero
-                            || n.Length > size || n.Length <= 0 || total + n.Length > GsoMaxBytes)
-                            break;
-                        iovBase[i + segs] = new Iovec { Base = n.Pinned, Len = (nuint)n.Length };
-                        segs++;
-                        total += n.Length;
-                        if (n.Length < size)
-                            break; // a short segment must be last
+                        order[m + 1] = order[m];
+                        m--;
                     }
+
+                    order[m + 1] = cur;
                 }
 
-                var msg = new Msghdr
+                for (var k = 0; k < group; k++)
+                    iovBase[i + k] = new Iovec { Base = datagrams[order[k]].Pinned, Len = (nuint)datagrams[order[k]].Length };
+
+                var pos = 0;
+                while (pos < group)
                 {
-                    Name = (nint)name,
-                    NameLen = 16,
-                    Iov = (nint)(iovBase + i),
-                    IovLen = (nuint)segs,
-                };
-                if (segs > 1)
-                {
-                    var ctl = ctlBase + (built * 24);
-                    *(nuint*)ctl = 18;              // cmsg_len = CMSG_LEN(2)
-                    *(int*)(ctl + 8) = 17;          // SOL_UDP
-                    *(int*)(ctl + 12) = 103;        // UDP_SEGMENT
-                    *(ushort*)(ctl + 16) = (ushort)d.Length;
-                    msg.Control = (nint)ctl;
-                    msg.ControlLen = 24;
+                    var size = datagrams[order[pos]].Length;
+                    var n = 1;
+                    var bytes = size;
+                    while (pos + n < group && datagrams[order[pos + n]].Length == size && bytes + size <= GsoMaxBytes)
+                    {
+                        bytes += size;
+                        n++;
+                    }
+
+                    if (pos + n < group && datagrams[order[pos + n]].Length < size && bytes + datagrams[order[pos + n]].Length <= GsoMaxBytes)
+                        n++; // one shorter tail is allowed
+
+                    var nm = nameBase + (built * 16);
+                    if (nm != name)
+                        Buffer.MemoryCopy(name, nm, 16, 16);
+                    msgBase[built] = BuildOne(nm, iovBase + i + pos, n, size, ctlBase + (built * 24));
+                    vectors.First[built] = i;
+                    vectors.Segs[built] = n;
+                    built++;
+                    pos += n;
                 }
 
-                msgBase[built] = new Mmsghdr { Header = msg };
-                vectors.First[built] = i;
-                vectors.Segs[built] = segs;
-                built++;
-                i += segs;
+                i += group;
+                continue;
             }
         }
 
         return built;
+    }
+
+    private static unsafe Mmsghdr BuildOne(byte* name, Iovec* iov, int segs, int gsoSize, byte* ctl)
+    {
+        var msg = new Msghdr { Name = (nint)name, NameLen = 16, Iov = (nint)iov, IovLen = (nuint)segs };
+        if (segs > 1)
+        {
+            *(nuint*)ctl = 18;              // cmsg_len = CMSG_LEN(2)
+            *(int*)(ctl + 8) = 17;          // SOL_UDP
+            *(int*)(ctl + 12) = 103;        // UDP_SEGMENT
+            *(ushort*)(ctl + 16) = (ushort)gsoSize;
+            msg.Control = (nint)ctl;
+            msg.ControlLen = 24;
+        }
+
+        return new Mmsghdr { Header = msg };
     }
 
     private static unsafe int SendTo(int fd, byte* payload, int length, IPEndPoint endpoint)

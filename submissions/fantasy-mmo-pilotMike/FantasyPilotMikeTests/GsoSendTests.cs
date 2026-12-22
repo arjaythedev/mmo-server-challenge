@@ -21,10 +21,10 @@ public class GsoSendTests
         var ea = (IPEndPoint)a.LocalEndPoint!;
         var eb = (IPEndPoint)b.LocalEndPoint!;
 
-        // a: 1400,1400,900 (one GSO run); b: 1000,1200 (second is longer: two messages); a again: 700.
+        // a: 300,1400,1400,900 then (after b) 1400,700; b: 1000,1200.
         var plan = new (IPEndPoint To, int Len)[]
         {
-            (ea, 1400), (ea, 1400), (ea, 900), (eb, 1000), (eb, 1200), (ea, 700),
+            (ea, 300), (ea, 1400), (ea, 1400), (ea, 900), (eb, 1000), (eb, 1200), (ea, 1400), (ea, 700),
         };
         var batch = new PortBatch(0);
         var expected = new List<(IPEndPoint To, byte[] Data)>();
@@ -42,16 +42,16 @@ public class GsoSendTests
         Assert.That(report.Datagrams, Is.EqualTo(plan.Length));
         Assert.That(PortIo.GsoEnabled, Is.True, "kernel rejected UDP_SEGMENT");
 
-        var gotA = Drain(a, 4);
+        var gotA = Drain(a, 6);
         var gotB = Drain(b, 2);
         var wantA = expected.Where(e => e.To.Equals(ea)).Select(e => e.Data).ToList();
         var wantB = expected.Where(e => e.To.Equals(eb)).Select(e => e.Data).ToList();
         Assert.That(gotA.Count, Is.EqualTo(wantA.Count));
         Assert.That(gotB.Count, Is.EqualTo(wantB.Count));
-        for (var i = 0; i < wantA.Count; i++)
-            Assert.That(gotA[i], Is.EqualTo(wantA[i]));
-        for (var i = 0; i < wantB.Count; i++)
-            Assert.That(gotB[i], Is.EqualTo(wantB[i]));
+        // GSO sends the longest first, so arrival order within a destination is not the batch order.
+        static string Key(byte[] d) => d.Length + ":" + Convert.ToHexString(d);
+        Assert.That(gotA.Select(Key).Order().ToList(), Is.EqualTo(wantA.Select(Key).Order().ToList()));
+        Assert.That(gotB.Select(Key).Order().ToList(), Is.EqualTo(wantB.Select(Key).Order().ToList()));
     }
 
     private static Socket Bind()

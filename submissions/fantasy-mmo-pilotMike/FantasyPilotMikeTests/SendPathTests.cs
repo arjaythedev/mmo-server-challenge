@@ -218,7 +218,7 @@ public class SendPathTests
             buffer[0] = (byte)(20 + i);
             buffer[1] = 0x7E;
             buffer[2] = (byte)i;
-            batch.Datagrams.Add(new OutboundDatagram(remote, buffer, 32 + i, pinned: pinned));
+            batch.Datagrams.Add(new OutboundDatagram(remote, buffer, 36 - i, pinned: pinned)); // descending: GSO keeps this order
         }
 
         var send = PortIo.Send(source, batch, new SendVectors());
@@ -250,7 +250,7 @@ public class SendPathTests
             }
         }
 
-        Assert.That(lengths, Is.EqualTo(new[] { 32, 33, 34, 35, 36 }));
+        Assert.That(lengths, Is.EqualTo(new[] { 36, 35, 34, 33, 32 }));
         Assert.That(firsts, Is.EqualTo(new byte[] { 20, 21, 22, 23, 24 }));
     }
 
