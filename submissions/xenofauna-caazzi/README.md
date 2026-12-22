@@ -10,15 +10,17 @@ for first contact.
 ## Status
 
 Feature complete and conformant. The Go server passes the official 200-bot
-check (`CONFORMANT`, all rows PASS). Official benchmark run `49804678844`
-scored **10,000 players** on commit `f407340`: 10,000 hold PASS with tick p95
-25 ms / p99 97 ms, visibility 100%, 29,225 bytes/player/s. The 11,000 and
-12,000 holds failed on periodic 60-second tick stalls aligned with the hotspot
-jump, with large allocation bursts and send/pack tails. The current branch adds local performance slices (far snapshot layout,
-reliable/scheduler churn, uniform spawns, and UDP GSO send coalescing) with
-local A/B evidence recorded in `PROGRESS.md`. These are local gate results, not
-official scores. The official score remains 10,000 players on `f407340` until
-a new approved official run passes.
+check (`CONFORMANT`, all rows PASS). The best official score is **10,000
+players** on commit `73f05a9` (run `50335031045`): the 10,000 hold passed with
+tick p95 25 ms / p99 34 ms, visibility 100%, and 31,295 bytes/player/s, after
+a ramp best of 11,000; the 11,000 hold failed tick p95/p99 328/540 ms during
+send/fanout bursts. The current branch stacks local performance slices on top
+(uniform spawns, UDP GSO send coalescing, 32 MiB socket buffer requests with
+64 MiB `setup.sh` sysctl ceilings, and far-exit hysteresis at 150.25 units),
+all passed through local full and promotion gates with evidence in
+`PROGRESS.md`. These are local gate results, not official scores. The official
+score remains 10,000 players on `73f05a9` until a new approved official run
+passes.
 
 The game layer is client-driven. The browser client sends `GAME_HELLO` after
 the handshake, then scans fauna, fills a 3 x 3 codex, tracks world-first
@@ -41,12 +43,16 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
 
 - One goroutine owns the world and the tick; each of the sixteen UDP sockets
   has one reader and one writer, so nothing is shared across sockets.
-- Each socket has a 4 MiB receive buffer and a 1 MiB send buffer,
-  `IP_MTU_DISCOVER=IP_PMTUDISC_DO` (every datagram stays under 1,400 bytes)
-  and a 2,048-datagram fixed-node writer queue. On overflow the queue evicts
-  the oldest STATE-only datagram first, then the oldest without `TICK_END`,
-  in O(1) time without touching survivors, preserving FIFO order instead of
-  blocking the tick.
+- Each socket requests a 32 MiB receive buffer and a 32 MiB send buffer
+  (kernel doubled to 64 MiB when the ceiling allows). `setup.sh` raises
+  `net.core.rmem_max` and `net.core.wmem_max` to 64 MiB; on hosts with lower
+  sysctl ceilings the kernel clamps the requests and
+  `TestSocketBufferRequestsFollowKernelCap` checks the effective values.
+  Sockets also set `IP_MTU_DISCOVER=IP_PMTUDISC_DO` (every datagram stays
+  under 1,400 bytes) and a 2,048-datagram fixed-node writer queue. On overflow
+  the queue evicts the oldest STATE-only datagram first, then the oldest
+  without `TICK_END`, in O(1) time without touching survivors, preserving FIFO
+  order instead of blocking the tick.
 - The writer drains its queue with `sendmmsg` in batches of 64;
   `XF_SEND_BATCH=0` falls back to one `sendto` per datagram. The reader drains
   up to 64 datagrams per `recvmmsg` call with the same fallback;
@@ -75,7 +81,9 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
   lists, so the send phase only walks ids visible on the previous pass instead
   of a hash set or Go map, with no per-tick table clear. Only the due far
   bucket is stamped each tick and `farBits` is updated only when far membership
-  changes. A leaver emits `LEAVE` on the next pass within four ticks.
+  changes. New entries require 150 units; retained far viewers leave past
+  150.25 units, strictly inside the rule's 150-155 window. A leaver emits
+  `LEAVE` on the next pass within four ticks.
 - `STATE` is assembled per viewer straight from the grid and chunked at 105
   records, writing pre-encoded records directly into reserved chunks, then
   split into datagrams by the transport in the same fan-out. Datagram buffers

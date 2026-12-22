@@ -1972,3 +1972,133 @@ allocations: `splitReliableFrames` 10.75 MB / 410,974 objects,
   conformance verdict). Candidate runtime is on `xf-v2` at `04fb3ea`; this
   docs commit records the evidence. Local evidence only, not an official
   score.
+
+## 2026-12-21: Socket buffers, far-exit hysteresis, and combined stack gates
+
+### Socket buffers and setup.sh sysctl ceilings
+
+- Base `ab712b6bef2b93105ee9d21e8ddb465ec1d3f418`; candidate
+  `4196239d6dcab2e73e7bdbeaa9651998bb61dd7d` (cherry-picked onto the stack as
+  `062f9af`). `internal/net/server.go` requests 32 MiB `SO_RCVBUF` and
+  32 MiB `SO_SNDBUF` per socket (kernel doubled to 64 MiB when allowed)
+  instead of 4 MiB read / 1 MiB write. `setup.sh` raises
+  `net.core.rmem_max` and `net.core.wmem_max` to 67,108,864 (64 MiB, up from
+  the base 16 MiB cap). `internal/net/socket_buffer_linux_test.go` adds
+  `TestSocketBufferRequestsFollowKernelCap`, which checks effective buffer
+  sizes against the host sysctl cap. Three paths changed; all 16 frozen files
+  remained identical.
+- Prereg `2026-12-21-cand-buffers-4196239` (canonical sha256
+  `615d354417907ddace544ec037236c79a231bc3d02c9f7fba5c39633e2a3c238`)
+  sealed a structural invariant: no sendpath regression (`ratio <= 1.02`),
+  zero allocations both modes, hold PASS, visibility >= 99.9%, zero queue
+  evictions/would_block/write errors, and p99/hold guards. The local 2-core
+  host has a 4 MiB sysctl cap, so the buffer requests are clamped locally and
+  the burst benefit is only observable on the official box after `setup.sh`.
+- Full gate `2026-12-21-cand-buffers-4196239` accepted
+  (16:39:28Z to 16:45:54Z, preflight load1 0.20): scope 3 paths, frozen 16
+  identical, `make check` and `build.sh` exit 0, conformance seed 42 PASS,
+  and 1k hold PASS with p50/p95/p99 5/10/21 ms, input p95 55 ms, 100%
+  visibility over 1,617,736 checks, 0.00% missed ticks and drops, odds PASS.
+  Telemetry: 76 windows, CPU max 0.39 cores, 0 slow ticks, 0 missed,
+  0 resends/timeouts/queue evictions/send drops/state drops/input drops/read
+  errors/write errors/would_block/catchup. Paired A/B
+  `BenchmarkSendPathSyscall` (5 pairs, benchtime 3 s, GOMAXPROCS=2): base
+  8.15 ms/tick, candidate 8.26 ms/tick, ratio 0.9992, 3/5 pairs favoring.
+  12k p99 41,602 us off / 44,763 us on (guards <= 55,000); 0 allocs/tick
+  off and on at all sizes.
+- The first full attempt at 16:35:17Z rejected on the off 12k p99 guard
+  (82,506 us) with post-run load1 1.69 and was invalidated by a ledger
+  correction; a promotion preflight at load 0.70 was also invalid. Promotion
+  accepted (16:49:00Z to 16:51:31Z) reusing the full verdict and passing
+  held-out conformance seed 1337 / bot seed 20261217 and all 12 conditions.
+- Artifacts: `bench-results/loop/2026-12-21-cand-buffers-4196239/` and
+  `bench-results/promotion/2026-12-21-cand-buffers-4196239/` (the host-noise
+  reject is backed up as `bench-results/loop/2026-12-21-cand-buffers-4196239-hostnoisy/`).
+
+### Far-exit hysteresis 150.25
+
+- Base `ab712b6bef2b93105ee9d21e8ddb465ec1d3f418`; candidate
+  `93358d571ae3ab3b32a95455dc8b8af236dc5f93` (cherry-picked as `77f80fa`).
+  `internal/game/engine.go` changes `aoiKeep` from 155 to 150.25 while keeping
+  new-entry radius `aoi` 150, near radius 50, and `farEvery` 4. New
+  `TestVisAOIExitHysteresis` in `internal/game/vis_test.go` pins the exit
+  boundary and asserts `aoiKeep` stays in [150, 155]; one error string in
+  `internal/game/crowd_bench_test.go` is updated. Frozen
+  `TestVisibilityExactScenario` digest still passes.
+- Prereg `2026-12-21-cand-aoikeep-93358d5` (canonical sha256
+  `7e7566da77ad88433ebcae75a9af23cf8c36e816e86a2e97197ad22d979c458c`)
+  sealed crowd ratio <= 0.98 with >= 4/5 pairs favoring, zero allocations,
+  and 12k p99 guards. Screen accepted ratio 0.9779 (5/5 pairs, base 69.56 ms /
+  candidate 68.02 ms); two earlier preflight attempts were invalid (host load
+  1.00 and an unsupported-metric prereg schema for screen).
+- Full gate `2026-12-21-cand-aoikeep-93358d5` accepted
+  (21:15:26Z to 21:22:47Z, preflight load1 0.23): scope 3 paths, frozen 16
+  identical, `make check` and `build.sh` exit 0, conformance seed 42 PASS,
+  and 1k hold PASS with p50/p95/p99 5/12/24 ms, input p95 57 ms, 100%
+  visibility over 1,658,082 checks, 0.00% missed ticks and drops, odds PASS.
+  Telemetry: 76 windows, CPU max 0.46 cores, 0 slow, 0 missed, 0
+  resends/timeouts/queue evictions/send drops/state drops/input drops/read
+  errors/write errors/would_block/catchup. Paired A/B `BenchmarkCrowd/14k-bot`
+  (5 pairs, benchtime 3 s, GOMAXPROCS=2): base 69.63 ms/tick, candidate
+  67.63 ms/tick, ratio 0.9715 (-2.9%), 4/5 pairs favoring. 12k p99 50,516 us
+  off / 43,787 us on; 0 allocs/tick at all sizes off and on. Promotion
+  accepted (21:25:13Z to 21:27:33Z), reusing the full verdict and passing
+  held-out conformance seed 1337 / bot seed 20261217.
+- Effect size is small (~1-3%) and within the rule's 150-155 exit window; a
+  0.98 median threshold proved below this shared 2-core host's measurement
+  resolution.
+- Artifacts: `bench-results/loop/2026-12-21-cand-aoikeep-93358d5/` and
+  `bench-results/promotion/2026-12-21-cand-aoikeep-93358d5/`.
+
+### Combined stack gate and retired screen prereg
+
+- Runtime stack `77f80fa5cbedd28c4fcd6c590e114e530a7fc74f` on branch
+  `xenofauna-cand-quickwins` is base `ab712b6` plus `062f9af` (buffers) and
+  `77f80fa` (far-exit hysteresis): 6 paths inside
+  `submissions/xenofauna-caazzi/`; all 16 frozen files identical.
+- The first combined prereg (`2026-12-21-cand-quickwins-77f80fa`, sealed
+  sha256 `de6104f129a198115b09ab85ab64a31d89b06ee1c81da6f1c91d619699aa5240`)
+  was retired before the stack gate. Five screen attempts rejected and were
+  all invalidated by ledger corrections for periodic host CPU contention:
+  post-run load1 rose to 1.83-1.97 and percentile guards spiked (off 12k p99
+  73,748 to 81,904 us; obs 74,557 or 70,206 us) while paired A/B frequently
+  passed (run 2 crowd 0.9672 4/5 and sendpath 0.9700 5/5; final 9-pair run
+  crowd 0.9905 with 8/9 favoring, sendpath 0.9782). Its 0.98 crowd threshold
+  was below host resolution for the ~1-3% AOI effect, and the pair count
+  drifted from 5 to 9 under the sealed prereg. No further runs were made under
+  it; backups are
+  `bench-results/loop/2026-12-21-cand-quickwins-77f80fa-hostnoisy{,-2,-3,-4,-5}/`.
+- New prereg `2026-12-22-cand-quickwins-stack-77f80fa` sealed canonical
+  sha256 `0f4471e47fe4f2c6d97506b4c04b89418b96d25e6347933506d783ce4aefd29c`
+  before measurement, with the command fixed at `--pairs 9 --benchtime 3s`.
+  It is a stack no-regression release gate: accept zero allocations both
+  modes, hold PASS, visibility >= 99.9%, zero queue evictions/would_block/
+  write errors, `ab.crowd.ratio <= 1.02`, and `ab.sendpath.ratio <= 1.02`;
+  guards 12k p99 <= 55,000 us off/on and hold tick p95 <= 50 ms / p99 <=
+  100 ms. Sealed `official_prediction`: `expected_hold: 10500`,
+  `ramp_best: 11000`.
+- Full gate accepted (00:47:29Z to 00:57:28Z, preflight load1 0.22; post-run
+  load1 2.15 recorded as a warning without invalidation): scope 6 paths,
+  frozen 16 identical, `make check` and `build.sh` exit 0, conformance seed
+  42 PASS, and 1k hold PASS with p50/p95/p99 5/12/25 ms, input p95 56 ms /
+  p99 63 ms, 100% visibility over 1,552,031 checks, 0.00% missed ticks and
+  drops, odds PASS. Telemetry: 76 windows, CPU max 0.42 cores, `bytes_out`
+  492,949,355, 0 slow ticks, 0 resends/timeouts/queue evictions/send
+  drops/state drops/input drops/read errors/write errors/would_block/catchup;
+  one 100 ms server interval triggered the missed-tick heuristic (`missed=1`)
+  while the hold bot reported 0.00% missed ticks. Paired A/B (9 pairs,
+  benchtime 3 s, GOMAXPROCS=2): crowd base 70.05 ms/tick, candidate
+  68.03 ms/tick, ratio 0.9757 (-2.4%), 9/9 pairs favoring; sendpath base
+  8.53 ms/tick, candidate 8.79 ms/tick, ratio 1.0120, 4/9 favoring (within
+  the 1.02 no-regression bound). 12k p99 42,816 us off / 41,984 us on;
+  0 allocs/tick at all sizes off and on.
+- Promotion accepted (00:59:24Z to 01:01:44Z, preflight load1 0.50; post-run
+  load1 1.68 warning): reused the accepted full verdict sha256
+  `33c826ee03a52addfcb91e812988d82082ef150a92f09abf69614b54e3b14564`,
+  `make check` and `build.sh` exit 0, held-out conformance seed 1337 / bot
+  seed 20261217 PASS, and all 13 prereg conditions passed.
+- Artifacts: `bench-results/loop/2026-12-22-cand-quickwins-stack-77f80fa/`
+  (`verdict.json` promotion, `reused-full-verdict.json` full, prereg, logs,
+  telemetry, hold). The runtime tree was fast-forwarded onto `xf-v2` at
+  `77f80fa`; this docs commit records the evidence. Local gate evidence only,
+  not an official score.

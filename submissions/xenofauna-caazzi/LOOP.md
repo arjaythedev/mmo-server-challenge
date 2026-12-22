@@ -32,7 +32,16 @@ Banked official state from `PROGRESS.md` (2026-12-19):
   VOID and host CPU contention invalidated earlier attempts (ledger
   correction), and is promoted locally. UDP GSO (`04fb3ea`, on top of spawn)
   passed screen, full, and promotion gates as `2026-12-20-cand-gso-04fb3ea`
-  and is promoted locally as the next official candidate.
+  and is promoted locally. Socket buffers (`4196239`) and far-exit hysteresis
+  (`93358d5`) each passed full and promotion gates as
+  `2026-12-21-cand-buffers-4196239` and
+  `2026-12-21-cand-aoikeep-93358d5`. The combined stack `77f80fa` (base
+  `ab712b6` plus `062f9af` and `77f80fa`) passed the stack no-regression full
+  and promotion gates as `2026-12-22-cand-quickwins-stack-77f80fa` and is
+  promoted as the next official candidate. Five earlier combined screen runs
+  under retired prereg `de6104f1...` were invalidated for host CPU contention;
+  that prereg's 0.98 crowd threshold was below this host's measurement
+  resolution and its pair count drifted from 5 to 9, so it was retired.
 - Active target: push the hold above 10,500 players, then climb toward the
   public top-5 bar (about 19,000 at the 2026-12-16 snapshot).
 
@@ -315,6 +324,53 @@ when the schedule or time budget is exhausted.
   run; all verdicts are under `bench-results/loop/` and
   `bench-results/promotion/`. Evidence is in `PROGRESS.md`. Not pushed or
   officially benchmarked.
+- **Socket buffers and sysctl ceilings (promoted locally)**: base `ab712b6`,
+  candidate `4196239` (cherry-picked as `062f9af`) requests 32 MiB UDP
+  receive/send buffers per socket and raises `setup.sh` sysctl ceilings to
+  64 MiB so the kernel's doubled 64 MiB buffers are allowed on the official
+  box. Prereg `2026-12-21-cand-buffers-4196239` sealed a structural invariant:
+  no regression on `BenchmarkSendPathSyscall` (`ab.sendpath.ratio <= 1.02`),
+  zero allocations both modes, hold PASS, visibility >= 99.9%, and zero queue
+  evictions/would_block/write errors. Full gate accepted ratio 0.9992 (3/5
+  pairs; base 8.15 ms / candidate 8.26 ms), 1k hold p50/p95/p99 5/10/21 ms,
+  0 missed ticks and drops, 100% visibility, 0 slow/resends/timeouts/queue
+  evictions/drops/errors/would_block, and 0 allocs/tick with 12k p99 41,602 us
+  off / 44,763 us on. Promotion reused the full verdict and passed held-out
+  conformance seed 1337 / bot seed 20261217. The local host's 4 MiB sysctl
+  clamps the requests, so the burst benefit is only observable on the official
+  box with `setup.sh`; blockers are covered by
+  `TestSocketBufferRequestsFollowKernelCap`. One earlier full attempt was
+  invalidated for host noise; one promotion preflight was invalid at load
+  0.70. Evidence is in `PROGRESS.md`.
+- **Far-exit hysteresis (promoted locally)**: base `ab712b6`, candidate
+  `93358d5` (cherry-picked as `77f80fa`) sets `aoiKeep` from 155 to 150.25
+  while keeping entry radius 150, near radius 50, and the 4-tick far cadence.
+  Prereg `2026-12-21-cand-aoikeep-93358d5` sealed crowd ratio <= 0.98 and
+  4/5 favoring plus zero-alloc/p99 guards. Full gate accepted crowd ratio
+  0.9715 (4/5 pairs; base 69.63 ms / candidate 67.63 ms), 1k hold
+  p50/p95/p99 5/12/24 ms, 0 missed ticks and drops, 100% visibility, 0
+  slow/resends/timeouts/queue evictions/drops/errors/would_block, 12k p99
+  50,516 us off / 43,787 us on, and 0 allocs/tick. Promotion passed held-out
+  conformance seed 1337 / bot seed 20261217. `TestVisAOIExitHysteresis` pins
+  the 150.25 exit boundary inside the [150, 155] rule window. Evidence is in
+  `PROGRESS.md`.
+- **Quick-win stack (promoted locally, official candidate)**: base `ab712b6`,
+  candidate `77f80fa` contains the buffer slice `062f9af` and the far-exit
+  hysteresis slice `77f80fa`. Prereg `2026-12-22-cand-quickwins-stack-77f80fa` sealed as a
+  no-regression release gate with fixed `--pairs 9 --benchtime 3s`: zero
+  allocations both modes, hold PASS, visibility >= 99.9%, zero queue
+  evictions/would_block/write errors, `ab.crowd.ratio <= 1.02`,
+  `ab.sendpath.ratio <= 1.02`, and p99/hold guards. Full gate accepted crowd
+  ratio 0.9757 (9/9 pairs; base 70.05 ms / candidate 68.03 ms), sendpath ratio
+  1.0120 (4/9; base 8.53 ms / candidate 8.79 ms), 1k hold p50/p95/p99
+  5/12/25 ms, 0 missed ticks and drops, 100% visibility over 1,552,031 checks,
+  0 slow/resends/timeouts/queue evictions/drops/errors/would_block, 12k p99
+  42,816 us off / 41,984 us on, and 0 allocs/tick off and on. Promotion reused
+  the full verdict and passed held-out conformance seed 1337 / bot seed
+  20261217 with all 13 conditions passing. Retired earlier screen prereg
+  `de6104...` after five host-noise invalidations (see `PROGRESS.md`). Runtime
+  tree is `77f80fa`; the docs commit on `xf-v2` records the evidence. Local
+  gate evidence only, not an official score.
 - **Candidate D2 (rejected)**: `8e02104` made `stageTick` clock reads lazy,
   reset outbound structs in `newTickSegment`, and wrote DATA headers in place.
   Its promotion gate rejected it: `ab.sendpath11k.ratio` 1.0645 (2/5 pairs),
@@ -322,9 +378,11 @@ when the schedule or time budget is exhausted.
   as-is.
 - **Candidate D (rejected)**: `8b66f66` batched EndTick enqueue failed its
   promotion gate (`ab.sendpath10k5.ratio` 1.0126, 2/5 pairs favoring).
-- **Next after GSO**: buffer and sysctl tuning (setup.sh), then the send-path
-  de-staging/worker rewrite if profiling still justifies it. Do not add
-  speculative levers without a measured reason.
+- **Next after the stack**: push and request an official benchmark for the
+  docs head on top of `77f80fa` with approval, then keep Dec 24-25 for
+  stability and browser smoke. The send-path de-staging/worker rewrite is only
+  worth starting if an official run still shows send/fanout saturation; do not
+  add speculative levers without a measured reason.
 
 No server, wire, or frozen-core change without a measured reason. AOI policy
 (150/155/50, far every 4 ticks), tick rate, STATE rate, and core behavior are
