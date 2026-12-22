@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="terrain" content="/data/terrain.txt">
+<title>The Nether's Farm</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="scene"></canvas>
+
+  <div id="hud" class="hidden">
+    <div id="margin">
+    <div id="side" class="plate">
+      <div id="bless">
+        <canvas id="moon"></canvas>
+        <b id="bless-secs"></b>
+        <div id="bless-text"></div>
+        <div id="bless-hint"></div>
+      </div>
+      <span id="l-map" class="sr"></span>
+      <canvas id="map"></canvas>
+      <div id="l-want"></div>
+      <div id="l-castle" role="button" tabindex="0"><span id="castle-t"></span><div id="castle-crop" class="hidden"></div><div id="castle-bar" class="bar"><i></i></div><span id="castle-go"></span></div>
+      <div id="l-queen" class="hidden" role="button" tabindex="0"><canvas id="queen-crown"></canvas><span id="queen-t"></span></div>
+    </div>
+    <div id="l-heard" class="hidden"><div id="heard-head"><b id="heard-h"></b><button id="heard-sw" class="hide-others-s" type="button"></button></div><div id="heard-list"></div></div>
+    </div>
+
+    <div id="strip">
+      <div id="top">
+        <div id="money"><canvas id="coin-art"></canvas><span id="l-money" class="sr"></span><b id="coins">0</b></div>
+        <div id="rank">
+          <canvas id="seal"></canvas>
+          <div class="rk"><div id="l-rank"><span class="rn"></span><span class="rp"></span></div><div id="rank-bar" class="bar"><i></i></div></div>
+        </div>
+        <div id="chips"><div id="l-plots"></div><div id="l-grace"></div></div>
+      </div>
+      <div id="bottom">
+        <div id="seedbar" class="hidden"></div>
+        <button id="grace" class="hidden"><span id="grace-t"></span></button>
+        <span id="l-tool" class="sr"></span>
+        <div id="tools"></div>
+      </div>
+      <div id="goal" class="hidden" role="button" tabindex="0">
+        <b id="goal-next"></b><span id="goal-text"></span><kbd id="goal-key" class="hidden"></kbd><span id="goal-pic" class="hidden"></span><button id="goal-porter" class="hidden"></button> <b id="goal-dist"></b>
+        <div id="goal-bar" class="bar hidden"><i></i></div>
+      </div>
+      <div id="tail">
+        <button id="speak-btn" aria-label="Speak"><canvas></canvas></button>
+        <button id="sound" aria-label="Sound"><canvas></canvas></button>
+        <button id="help-btn" aria-label="Help">?</button>
+      </div>
+    </div>
+
+    <div id="goal-arrow" class="hidden"><canvas></canvas><b></b></div>
+    <div id="notices" role="status"></div>
+    <div id="news" class="hidden" role="status"><i id="news-tag"></i><span id="news-text"></span></div>
+    <div id="rankup" class="hidden"><canvas id="rankup-art"></canvas><div class="rt">
+      <i id="rankup-title"></i><b id="rankup-name"></b><span id="rankup-line"></span></div></div>
+    <form id="speak" class="hidden" autocomplete="off">
+      <div id="speak-stock"></div>
+      <div class="row"><input id="speak-in" maxlength="120" spellcheck="false"><button id="speak-send" type="submit"></button><button id="speak-x" type="button">&times;</button></div>
+      <button class="hide-others" type="button"></button>
+    </form>
+    <div id="shop" class="hidden"></div>
+    <button id="slip-tab" class="hidden"></button>
+    <div id="help" class="hidden" role="dialog" aria-label="Help"><div class="sheet"><div class="body"></div></div></div>
+    <div id="stick"><i></i></div>
+    <button id="action"><span id="action-t"></span></button>
+  </div>
+
+  <div id="join">
+    <form id="join-form" autocomplete="off">
+      <canvas id="join-art"></canvas>
+      <h1 id="join-title"></h1>
+      <p id="join-tag"></p>
+      <div class="row"><input id="join-name" maxlength="16" spellcheck="false" aria-label="Your name"><button id="join-go" type="submit"></button></div>
+      <div id="join-err"></div>
+    </form>
+  </div>
+  <div id="gone" class="hidden"><canvas id="gone-hatch"></canvas><div id="gone-card"><p id="gone-why"></p><button id="reconnect"></button></div></div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

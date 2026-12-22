@@ -1,0 +1,408 @@
+/* The night print: the margins. Real text and real buttons in the page; the ink is drawn on canvases behind them (ui/paper.js).
+   Colour only means something: madder = mine, ochre = ripe / coin, verdigris = the church, woad = shade. No shadows, no gradients, no alpha. */
+@font-face { font-family: "Pirata One"; src: url(fonts/pirata-one-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "IM Fell English"; src: url(fonts/im-fell-english-latin-400-normal.woff2) format("woff2"); font-style: normal; }
+@font-face { font-family: "IM Fell English"; src: url(fonts/im-fell-english-latin-400-italic.woff2) format("woff2"); font-style: italic; }
+
+/* Every digit comes from one face with plain lining figures (the other two have old-style ones where a 0 looks like an o); the
+   unicode-range makes it automatic for all text, so no number is forgotten. */
+@font-face { font-family: "Digits"; src: url(fonts/alegreya-sans-latin-700-normal.woff2) format("woff2"); font-style: normal; unicode-range: U+0030-0039; }
+@font-face { font-family: "Digits"; src: url(fonts/alegreya-sans-latin-700-italic.woff2) format("woff2"); font-style: italic; unicode-range: U+0030-0039; }
+
+:root { --ink: #16110d; --paper: #eadfc2; --mad: #b3281b; --och: #d09a33; --ver: #5f8f77; --woa: #5b7f94; --tone: #1d1a14;
+  --serif: "Digits", "IM Fell English", "Palatino Linotype", Georgia, serif; --title: "Digits", "Pirata One", "IM Fell English", serif; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #4a5a4c; color: var(--paper); font: 17px/1.22 var(--serif); touch-action: none; user-select: none; -webkit-user-select: none; }
+#app, #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.hidden { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+canvas.bg { position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none; }
+.plate { position: absolute; isolation: isolate; }
+/* the interface scale (ui/scale.js sets --ui): the page keeps its own units and is grown by a transform, so every size below is in page units */
+#hud, #join, #gone { transform: scale(var(--ui, 1)); transform-origin: 0 0; width: calc(100% / var(--ui, 1)); height: calc(100% / var(--ui, 1)); }
+#hud { position: fixed; left: 0; top: 0; pointer-events: none; }
+#hud button, #hud #speak, #hud #goal-arrow, #hud #map, #hud .plate, #hud #shop, #hud #help, #hud #stick, #hud #goal { pointer-events: auto; }
+button { font: inherit; color: var(--ink); cursor: pointer; background: none; border: 0; padding: 0; }
+button:focus-visible, input:focus-visible, #goal:focus-visible { outline: 3px dashed var(--och); outline-offset: 3px; }
+#shop button:focus-visible, #help button:focus-visible, #join button:focus-visible, #gone button:focus-visible, #join input:focus-visible { outline-color: var(--mad); }
+
+/* ----- buttons: a paper block with a knife-cut edge (a nine-slice picture made in ui/paper.js) */
+.btn, .tool, .seed, #shop .b, #shop .sell, #grace, #sound, #help-btn, #reconnect, #join-go, #action, #slip-tab {
+  border: 14px solid transparent; border-image: var(--btn-paper) var(--sl) fill / 14px / 0 stretch; background: none; color: var(--ink); }
+button:disabled, button.off { border-image-source: var(--btn-off); color: #3d3424; cursor: default; }
+.primary, #join-go.primary, #reconnect.primary, #shop .sell.primary { border-image-source: var(--btn-mad); }
+.primary:disabled, #shop .sell.primary:disabled, #shop .primary.off { border-image-source: var(--btn-off); }
+
+/* ----- the corner: the moon, the map. A column in real flow: every block sits under the one above it and the plate grows with what
+   is in it, so a line that wraps pushes the rest down and nothing can run into the next (the phone keeps its own placed layout below) */
+#margin { position: absolute; left: 0; top: 0; width: 164px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; pointer-events: none; }
+#side { position: relative; width: 164px; padding-bottom: 12px; }
+#bless { position: relative; width: 164px; }
+#moon { display: block; margin: 2px 0 0 5px; width: 152px; height: 152px; cursor: pointer; }
+#bless-secs { display: block; position: relative; height: 27px; margin-top: -15px; text-align: center; font: 27px/1 var(--serif); color: var(--paper); font-variant-numeric: lining-nums; pointer-events: none; }
+#bless-secs::before { content: attr(data-label) ' '; font: italic 13px var(--serif); letter-spacing: 0; }
+#bless-text { margin: -1px 6px 0 8px; font-size: 14px; font-style: italic; line-height: 1.05; color: var(--paper); text-align: center; }
+#bless-hint { margin: 3px 6px 0 8px; font-size: 12px; font-style: italic; line-height: 1.05; color: var(--och); text-align: center; }
+#bless-text:empty, #bless-hint:empty { display: none; }
+.bar { height: 5px; background: var(--ink); border: 1px solid var(--paper); }
+.bar i { display: block; height: 100%; width: 0; background: var(--paper); position: relative; }
+/* the castle moved without you: a brief ink tick across the end of the bar, then gone */
+.bar.tick i::after { content: ""; position: absolute; right: -1px; top: -4px; bottom: -4px; width: 3px; background: var(--paper); border: 1px solid var(--ink); }
+#bless.soon #bless-secs { color: var(--och); }
+#map { display: block; margin: 8px 0 0 12px; width: 140px; height: 130px; cursor: crosshair; }
+#l-want { margin: 8px 6px 0 10px; font-size: 15px; font-style: italic; color: var(--paper); line-height: 1.1; display: flex; align-items: center; gap: 4px; }
+#l-want canvas { flex: none; }
+#l-want span { display: block; min-width: 0; line-height: 1.08; }
+#l-want b { display: block; font-weight: normal; font-size: 13px; line-height: 1.05; }
+#l-want i { display: block; color: var(--och); font-size: 12px; line-height: 1.05; }
+#l-castle { position: relative; margin: 10px 6px 0 10px; font-size: 14px; font-style: italic; color: var(--paper); line-height: 1.1; cursor: pointer; }
+#l-castle:hover #castle-t { text-decoration: underline; }
+#l-castle #castle-t { display: block; }
+#l-castle .bar { margin: 3px 0 2px; }
+#l-castle #castle-go { display: block; font-size: 13px; }
+/* once the castle is whole: the crop the work in hand wants, a small picture and a sentence (a phone keeps the picture and a few words) */
+#l-castle #castle-crop { display: flex; align-items: center; gap: 4px; margin: 3px 0 0; font-size: 13px; line-height: 1.05; color: var(--och); }
+#l-castle #castle-crop.hidden { display: none; }
+#l-castle #castle-crop canvas { flex: none; }
+/* Queen Anastasia, once she is about: where she stands, with her crown; a click walks to her */
+#l-queen { display: flex; align-items: center; gap: 5px; margin: 9px 6px 0 10px; font-size: 14px; font-style: italic; line-height: 1.1; color: var(--paper); cursor: pointer; }
+#l-queen:hover #queen-t { text-decoration: underline; }
+#l-queen canvas { flex: none; }
+#l-queen.hidden { display: none; }
+
+/* ----- the strip along the bottom */
+#strip { position: absolute; left: 0; right: 0; bottom: 0; height: 56px; isolation: isolate; display: flex; align-items: center; gap: 18px; padding: 0 12px 0 14px; }
+#top { flex: none; height: 56px; display: flex; align-items: center; gap: 14px; padding-left: 4px; }
+#money { display: flex; align-items: center; gap: 6px; width: 96px; }
+#coins { font: 30px/1 var(--serif); color: var(--och);  font-variant-numeric: lining-nums; }
+#rank { display: flex; align-items: center; gap: 8px; width: 330px; }
+#seal { flex: none; width: 46px; height: 46px; }
+.rk { position: relative; top: 3px; flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; line-height: 1; color: var(--paper); }
+/* the rank's name has the block's whole width and is never cut; under it the bar, and the points beside the bar */
+#l-rank { display: contents; }
+#l-rank .rn { grid-column: 1 / -1; font: 22px/1 var(--title); }
+#l-rank .rp { grid-row: 2; grid-column: 2; font: 16px/1 var(--serif); white-space: nowrap; }
+#rank-bar i { background: var(--mad); }
+#rank-bar { grid-row: 2; grid-column: 1; border-color: var(--paper); height: 7px; }
+#chips { font-size: 15px; line-height: 1.15; color: var(--paper); width: 104px; }
+#chips div { white-space: nowrap; }
+#l-grace:empty { display: none; }
+#bottom { position: relative; flex: none; height: 52px; margin-top: -2px; }
+#tools { display: flex; gap: 2px; }
+.tool, .seed { border: 0; border-image: none; background: var(--blk-56) 0 0 / 100% 100% no-repeat; }
+.seed { background-image: var(--blk-50); }
+.tool.wide { background-image: var(--blk-104); }
+.tool.sel { background-image: var(--blks-56); }
+.tool.wide.sel { background-image: var(--blks-104); }
+.seed.sel { background-image: var(--blks-50); }
+.tool { position: relative; width: 56px; height: 52px; padding: 0; margin: 0; }
+.tool .k { position: absolute; left: -3px; bottom: -3px; width: 18px; height: 18px; background: var(--ink); color: var(--paper); font: 15px/18px var(--serif); font-style: italic; text-align: center; }
+.tool canvas { position: absolute; left: 4px; top: 6px; width: 44px; height: 40px; pointer-events: none; }
+.tool .nm { display: none; }
+.tool.wide { width: 104px; }
+.tool.wide .ct { left: 54px; right: auto; top: 6px; bottom: auto; font: 22px/1 var(--title); background: none; border: 0; padding: 0; }
+.tool.wide .hint { position: absolute; left: 54px; bottom: 7px; font: italic 15px/1 var(--serif); color: #4a3d2b; white-space: nowrap; }
+#seedbar { position: absolute; left: 0; bottom: 60px; display: flex; flex-wrap: wrap; width: 288px; gap: 1px; padding: 8px 10px 8px; isolation: isolate; }
+#seedbar .cap { flex: 0 0 100%; font-size: 16px; font-style: italic; color: var(--paper); padding: 0 2px 4px; }
+.seed { position: relative; width: 50px; height: 50px; padding: 0; }
+.seed canvas { position: absolute; left: 5px; top: 4px; width: 40px; height: 38px; pointer-events: none; }
+.seed .nm { display: none; }
+.tool .ct, .seed .ct { position: absolute; right: 2px; bottom: 2px; font: 17px/1 var(--serif); color: var(--ink); background: var(--paper); border-top: 2px solid var(--ink); border-left: 2px solid var(--ink); padding: 2px 4px 1px; }
+.seed.none canvas { opacity: 0.35; }
+.seed.none .ct { color: #3d3424; }
+#grace.off #grace-t { text-decoration: line-through; text-decoration-thickness: 2px; opacity: 0.8; }
+#grace { position: absolute; left: 120px; bottom: 60px; padding: 2px 6px; font-size: 16px; white-space: nowrap; }
+#goal { position: relative; flex: 1; min-width: 220px; height: 56px; display: flex; align-items: center; gap: 10px; font-size: 18px; font-style: italic; line-height: 1.14; color: var(--paper); cursor: pointer; }
+#goal-next { flex: none; width: 48px; font: 23px/1 var(--title); font-weight: normal; color: var(--paper); text-align: center; }
+#goal-text { flex: 0 1 auto; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.06; padding-bottom: 2px; }
+#goal.long #goal-text { font-size: 16px; line-height: 1.12; -webkit-line-clamp: 3; padding-bottom: 0; }
+#goal-key { flex: none; font: 19px/1 var(--serif); color: var(--ink); background: var(--paper); padding: 4px 8px 2px; border: 2px solid var(--ink); border-bottom-width: 4px; margin-left: 4px; }
+#goal-porter { flex: none; font: 16px/1.1 var(--serif); font-style: italic; color: var(--ink); background: var(--paper); padding: 3px 8px 2px; border: 2px solid var(--ink); border-bottom-width: 4px; margin-left: 2px; cursor: pointer; }
+#goal-porter:hover { background: var(--och); }
+body.phone #goal-porter { font-size: 15px; padding: 4px 8px 3px; }
+/* a porter on the line takes room: the desktop line drops its hand and a size of type so that the text keeps two lines; the phone's puts the button on a row of its own */
+#goal.has-porter { gap: 6px; font-size: 16px; }
+#goal.has-porter #goal-next { display: none; }
+#goal.has-porter #goal-key { display: none; }   /* the two prices need the room: the button says T, and G still sells */
+#goal.has-porter #goal-porter { font-size: 15px; padding: 3px 6px 2px; }
+body.phone #goal.has-porter { flex-wrap: wrap; font-size: 16px; row-gap: 4px; }
+body.phone #goal.has-porter #goal-next { display: block; }
+body.phone #goal.has-porter #goal-text { flex: 1 1 150px; min-width: 150px; }
+body.phone #goal.has-porter #goal-porter { margin-left: 44px; }
+#goal-dist { font: 18px var(--serif); font-style: normal; }
+#goal-bar { position: absolute; left: 62px; right: 4px; bottom: 5px; height: 4px; }
+#goal-bar i { background: var(--mad); }
+#tail { flex: none; height: 56px; display: flex; align-items: center; gap: 6px; }
+#sound, #help-btn { width: 40px; height: 40px; padding: 0; position: relative; }
+#sound canvas { position: absolute; left: -7px; top: -7px; width: 28px; height: 28px; }
+#help-btn { font: 24px/12px var(--title); text-align: center; }
+
+/* ----- the edge arrow toward a goal off the picture */
+/* only the disc takes a tap: the box round it and the label under it let it through to the ground (np15 034: a tap meant for a field tile walked the player off) */
+#goal-arrow, #queen-arrow { position: absolute; width: 72px; height: 72px; pointer-events: none; }
+#hud #goal-arrow, #hud #queen-arrow { pointer-events: none; }
+#goal-arrow canvas, #queen-arrow canvas { position: absolute; inset: 0; width: 72px; height: 72px; pointer-events: auto; cursor: pointer; border-radius: 50%; }
+#goal-arrow b, #queen-arrow b { pointer-events: none; position: absolute; left: 50%; top: 62px; transform: translateX(-50%); font: 16px/1 var(--serif); color: var(--paper); background: var(--ink); padding: 2px 6px 1px; white-space: nowrap; }
+
+/* ----- notices: slips of paper stacked under the top edge, two at most; the loud ones carry a woodcut */
+#notices { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; width: 520px; max-width: 70%; pointer-events: none; }
+.notice { position: relative; display: none; align-items: center; gap: 8px; padding: 6px 18px; isolation: isolate; max-width: 100%; color: var(--ink); text-align: center; }
+.notice.on { display: flex; }
+.notice .art { display: none; width: 56px; height: 56px; flex: none; }
+.notice.loud { padding: 8px 24px 8px 14px; }
+.notice.loud .art { display: block; }
+.notice .tx { display: flex; flex-direction: column; text-align: left; }
+.notice .t1 { font-size: 17px; font-style: italic; }
+.notice.loud .t1 { font: 28px/1 var(--title); font-style: normal; }
+.notice.loud.long .t1 { font-size: 21px; line-height: 1.1; }
+.notice .t2 { font-size: 15px; display: none; }
+.notice.loud .t2, .notice.two .t2 { display: block; }
+.notice:not(.loud) .tx { text-align: center; }
+.notice.letter { max-width: 100%; padding: 12px 24px 12px 14px; }
+.notice.letter .t1 { font: italic 17px/1.2 var(--serif); }
+.notice.letter .t2 { font: 19px/1 var(--title); text-align: right; margin-top: 4px; }
+.notice.letter .art { align-self: flex-start; }
+
+/* ----- the rank vignette */
+#rankup { position: absolute; left: 50%; top: 76px; transform: translateX(-50%); width: 430px; padding: 14px 20px; display: flex; align-items: center; gap: 16px; isolation: isolate; color: var(--ink); }
+#rankup-art { flex: none; width: 72px; height: 72px; }
+.rt { display: flex; flex-direction: column; min-width: 0; }
+#rankup-title { font-size: 15px; }
+#rankup-name { font: 28px/1.02 var(--title); font-weight: normal; margin: 1px 0 3px; }
+#rankup-line { font-size: 15px; line-height: 1.15; font-style: italic; }
+
+/* ----- the market: a handbill nailed to a post, at the side */
+#shop { position: absolute; right: 24px; top: 14px; width: 322px; max-height: calc(100% - 14px - 66px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--ink) transparent; padding: 18px 20px 14px 22px; transform: rotate(-0.7deg); isolation: isolate; color: var(--ink); }
+#shop h3 { margin: 0 0 4px; font: 36px/1 var(--title); font-weight: normal; text-align: center; }
+#shop h3 + .sub { text-align: center; font-style: italic; font-size: 15px; margin: 14px 0 6px; }
+#shop .sub:empty { display: none; }
+#shop .want { height: 176px; overflow: hidden; position: relative; margin: 6px 0 8px; padding: 6px 4px 4px 4px; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--ink); }
+#shop .want .hd { font-size: 15px; font-style: italic; }
+#shop .want .row1 { display: flex; align-items: center; gap: 8px; }
+#shop .want .big { font: 25px/1 var(--title); }
+#shop .want .x2 { font: 15px var(--serif); }
+#shop .want .nx { display: flex; align-items: center; gap: 2px; font-size: 15px; font-style: italic; margin-top: 1px; }
+#shop .letter { margin-top: 5px; padding-left: 8px; border-left: 3px solid var(--ver); font-size: 15px; line-height: 1.16; font-style: italic; }
+#shop .letter .by { display: block; font-style: normal; font-size: 15px; margin-top: 2px; text-align: right; }
+#shop .sell { display: block; width: 100%; margin: 4px 0 4px; padding: 2px 4px 0; font: 21px/1.1 var(--title); text-align: center; border-width: 12px; border-image-width: 12px; }
+#shop .sell { position: relative; display: flex; align-items: center; justify-content: center; }
+#shop .sell:has(.keycap) { padding-right: 38px; }
+#shop .sell:has(.keycap).none { padding-right: 4px; }
+#shop .sell .txt { flex: 0 1 auto; min-width: 0; line-height: 24px; }
+#shop .sell .keycap { position: absolute; right: 6px; top: 50%; margin-top: -13px; font: 16px/1 var(--serif); font-style: normal; color: var(--ink); background: var(--paper); padding: 3px 6px 1px; border: 2px solid var(--ink); border-bottom-width: 4px; }
+#shop .sell.none .keycap { display: none; }
+/* nothing to sell: a quiet line, not a button */
+/* a button with nothing to do keeps its size and its place: it only goes flat and quiet */
+#shop .sell, body.phone #shop .sell { min-height: 52px; box-sizing: border-box; }
+#shop .sell.none, body.phone #shop .sell.none { border-image-source: var(--btn-off); font: italic 17px/1.1 var(--serif); }
+#shop .sell-ends.note { color: var(--ink); margin: 0 0 2px; font-size: 14px; white-space: nowrap; }
+#shop .sell-ends.dim { visibility: hidden; }
+#shop .sell-ends.wrap { white-space: normal; font-size: 14px; line-height: 1.15; margin: 0 0 4px; }
+#shop .offered .crowd { font: italic 14px/1.15 var(--serif); margin-top: 3px; }
+#shop .togo { font-style: italic; }
+#shop .sell-ends { text-align: center; font-size: 15px; font-style: italic; color: var(--mad); margin: -2px 0 2px; }
+#shop .sell-ends:empty::before { content: "\00a0"; }
+#shop .nm.two { display: block; line-height: 1.05; }
+#shop .nm small { display: block; font-size: 12px; font-style: italic; line-height: 1.1; }
+#shop .buy h4 { margin: 6px 0 0; font: 20px/1 var(--title); font-weight: normal; }
+#shop .row { display: flex; align-items: center; gap: 4px; margin-top: 1px; min-height: 29px; }
+#shop .pr { min-width: 34px; text-align: right; font: 17px var(--serif); }
+#shop .row canvas { flex: none; width: 26px; height: 26px; }
+#shop .nm { flex: 1; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#shop .b { padding: 0 4px 0; font-size: 15px; line-height: 17px; min-width: 38px; margin: 0; border-width: 6px; border-image-width: 6px; }
+#shop .b::before { content: ""; }
+#shop .b:disabled, #shop .b.off { border-image-source: var(--btn-off); color: #3d3424; }
+#shop .church-note { font-size: 15px; font-style: italic; margin-top: 6px; line-height: 1.15; }
+#shop .castle { margin-top: 6px; }
+#shop .castle canvas { width: 100%; display: block; }
+#shop .castle div { font-size: 15px; margin-top: 2px; }
+#shop .offered { font-size: 16px; margin: 4px 0; }
+#shop .offered b { font: 26px/1 var(--title); font-weight: normal; display: block; }
+#shop.church h3 { font-size: 31px; }
+#shop .nail { position: absolute; width: 9px; height: 9px; background: var(--ink); border-radius: 50%; top: 9px; }
+#shop .nail.l { left: 12px; }
+#shop .nail.r { right: 12px; }
+
+/* ----- the help sheet, behind one key */
+/* the page is a layer over the whole game, so that nothing underneath is touched while it is open; a tap on it outside the sheet closes it */
+#help { position: absolute; inset: 0; z-index: 6; }
+#help .sheet { position: absolute; left: 50%; top: 40px; transform: translateX(-50%) rotate(0.5deg); width: min(1100px, calc(100% - 32px)); max-height: calc(100% - 118px); display: flex; flex-direction: column; isolation: isolate; color: var(--ink); }
+#help .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 22px 34px 22px; scrollbar-width: thin; scrollbar-color: var(--ink) transparent; }
+#help .more { position: absolute; left: 34px; right: 34px; bottom: 0; padding: 3px 0 5px; text-align: center; font: 20px/1 var(--title); color: var(--ink); background: var(--paper); border-top: 2px solid var(--ink); cursor: pointer; z-index: 2; }
+#help .more::after { content: ' \2193'; }
+#help .more.hidden { display: none; }
+/* the cross: a paper block with two ink strokes, at the corner of a slip */
+button.x { width: 42px; height: 42px; padding: 0; background: var(--blk-50) 0 0 / 100% 100% no-repeat; z-index: 3; }
+button.x canvas { display: block; margin: 6px auto 0; }
+#help .sheet > .x { position: absolute; right: 6px; top: 6px; }
+#shop > .x { position: sticky; top: 0; float: right; margin: -14px -14px 0 8px; }
+#slip-tab { position: absolute; right: 24px; top: 14px; padding: 0 4px; font: 20px/1.1 var(--title); white-space: nowrap; }
+#help h2 { margin: 0 24px 10px; font: 38px/1 var(--title); font-weight: normal; text-align: center; }
+/* a wide sheet in columns, so that every row is in view at once; a narrow window gets fewer columns and a scroll as the fallback */
+#help .cols { column-width: 300px; column-gap: 32px; column-rule: 1px solid var(--ink); }
+#help .kv { break-inside: avoid; padding: 4px 0 5px; border-bottom: 1px solid var(--ink); font-size: 17px; line-height: 1.2; }
+#help .kv b { display: block; font: 20px/1.1 var(--title); font-weight: normal; }
+#help .foot { margin-top: 12px; font-style: italic; font-size: 16px; text-align: center; }
+
+/* ----- touch */
+#stick, #action { display: none; }
+body.touch #stick { display: block; }
+body.touch #action { display: block; }
+
+/* ----- the join screen: a poster; the real view of the game runs behind it */
+#join { position: fixed; left: 0; top: 0; z-index: 10; pointer-events: none; }
+#join-form { position: absolute; left: 0; top: 0; width: 520px; height: 100%; pointer-events: auto; }
+#join-art { position: absolute; left: 0; top: 0; width: 520px; height: 100%; }
+#join-title { position: absolute; left: 44px; top: 20px; margin: 0; font: 86px/0.92 var(--title); font-weight: normal; color: var(--paper); }
+#join-tag { position: absolute; left: 44px; right: 56px; top: 584px; margin: 0; font-size: 22px; line-height: 1.18; font-style: italic; color: var(--paper); }
+#join-form .row { position: absolute; left: 40px; right: 52px; top: 646px; display: flex; gap: 12px; align-items: stretch; }
+#join-name { flex: 1; min-width: 0; font: 26px var(--serif); color: var(--ink); background: var(--paper); border: 0; border-radius: 0; padding: 10px 12px 6px; height: 56px; border-bottom: 3px solid var(--ink); outline-offset: 2px; }
+#join-name::placeholder { color: #6b5d46; font-style: italic; }
+#join-go { padding: 4px 18px 0; font: 28px/1 var(--title); height: 62px; white-space: nowrap; }
+#join-err { position: absolute; left: 44px; right: 52px; top: 700px; font-size: 15px; color: var(--paper); font-style: italic; }
+
+/* ----- disconnected */
+#gone { position: fixed; left: 0; top: 0; z-index: 9; display: flex; align-items: center; justify-content: center; }
+#gone-hatch { position: absolute; inset: 0; width: 100%; height: 100%; }
+#gone-card { position: relative; z-index: 1; width: 400px; padding: 26px 30px 24px; text-align: center; color: var(--ink); isolation: isolate; }
+#gone-why { margin: 0 0 14px; font: 31px/1.05 var(--title); }
+#reconnect { padding: 4px 22px 0; font: 26px/1.1 var(--title); }
+
+/* ======================================================= the phone: 390 x 844, one thumb left to walk, one right to act */
+body.phone #margin { position: static; display: block; width: auto; }
+body.phone #side { position: absolute; left: 0; top: 0; width: 106px; height: 218px; padding: 0; }
+body.phone #bless { position: absolute; left: 0; top: 0; width: 106px; height: 140px; }
+body.phone #moon, body.phone #bless-secs, body.phone #bless-text, body.phone #bless-hint, body.phone #map { position: absolute; margin: 0; }
+body.phone #moon { left: 3px; top: 0; width: 100px; height: 100px; }
+body.phone #bless-secs { left: 0; top: 86px; width: 106px; height: auto; font-size: 18px; }
+body.phone #bless-secs::before { font-size: 10px; }
+/* under the moon: how far the Blessing is, and whether a tap on the moon will take you there in time */
+body.phone #bless-text { left: 2px; right: 2px; top: 106px; font-size: 14px; line-height: 1; white-space: nowrap; }
+body.phone #bless-hint { left: 2px; right: 2px; top: 122px; font-size: 12px; line-height: 1; font-style: normal; }
+body.phone #map { left: 6px; top: 144px; width: 94px; height: 66px; }
+body.phone #l-want { display: none; }
+/* the castle has no room in the corner of a phone: a small ink plate under the two round buttons */
+body.phone #l-castle { position: absolute; margin: 0; left: 8px; right: auto; top: 282px; width: 98px; padding: 4px 6px 5px; background: var(--ink); border: 1px solid var(--paper); white-space: normal; pointer-events: auto; }
+body.phone #l-castle #castle-t { font-size: 15px; }
+/* her line: a small ink plate under the castle's (hud.js puts it where the castle's ends) */
+body.phone #l-queen { position: absolute; margin: 0; left: 8px; top: 360px; width: 98px; padding: 4px 6px 5px; background: var(--ink); border: 1px solid var(--paper); pointer-events: auto; }
+body.phone.calm-castle #l-queen { visibility: hidden; }
+body.phone #l-castle #castle-crop { font-size: 13px; }
+body.phone #strip { position: static; height: 0; display: block; padding: 0; }
+body.phone #top, body.phone #goal, body.phone #tail { position: absolute; }
+body.phone #strip > .bg { display: none; }
+#top > .bg, #goal > .bg { display: none; }
+body.phone #top > .bg, body.phone #goal > .bg { display: block; }
+body.phone #top { left: auto; right: 6px; top: 6px; width: 262px; height: auto; min-height: 54px; gap: 8px; padding: 6px 8px; }
+body.phone #money { width: 66px; gap: 3px; }
+body.phone #coins { font-size: 24px; }
+body.phone #rank { width: 172px; gap: 5px; }
+body.phone #seal { width: 36px; height: 36px; }
+/* the rank's name has the plate's whole width, the points under it (np24 016: "Ragge...", "Stiff...", a name cut to 5 letters) */
+body.phone .rk { top: 1px; gap: 2px 8px; }
+body.phone #l-rank .rn { font-size: 17px; line-height: 1.02; }
+body.phone #l-rank .rp { grid-column: 1 / -1; justify-self: end; font-size: 13px; }
+body.phone #rank-bar { grid-row: 3; grid-column: 1 / -1; height: 5px; }
+/* a notice or a rank-up never goes under the market's slip on a phone (np24 108: the rank-up's key line was lost behind it) */
+body.phone.shop-open #rankup, body.phone.shop-open #notices { z-index: 5; }
+body.phone #chips { display: none; }
+body.phone #goal { left: auto; right: 6px; top: calc(var(--top-h, 54px) + 12px); width: 262px; height: auto; min-height: 56px; padding: 6px 12px 8px 8px; font-size: 16px; }
+body.phone #goal-text { display: block; padding-bottom: 0; }
+body.phone #goal-next { width: 38px; font-size: 19px; }
+body.phone #tail { right: auto; left: 8px; top: 228px; height: 46px; gap: 8px; }
+body.phone #sound, body.phone #help-btn { width: 46px; height: 46px; }
+
+body.phone #bottom { position: absolute; left: auto; right: 14px; top: auto; bottom: 150px; height: auto; display: flex; flex-direction: column; align-items: flex-end; }
+body.phone #tools { flex-direction: column; gap: 6px; }
+body.phone .tool { width: 56px; height: 52px; }
+body.phone .tool.wide { width: 56px; background-image: var(--blk-56); }
+body.phone .tool.wide.sel { background-image: var(--blks-56); }
+body.phone .tool.wide .hint { display: none; }
+body.phone .tool.wide .ct { left: auto; right: 2px; top: auto; bottom: 2px; font: 17px/1 var(--serif); }
+body.phone #seedbar { position: absolute; right: 72px; bottom: 0; left: auto; width: 72px; padding: 8px 10px; }
+body.phone #seedbar .cap { display: none; }
+/* a phone's seed list names each seed (np29 003, 027: icons alone were not read): one row each, icon, name, count */
+body.phone #seedbar { width: 236px; flex-direction: column; flex-wrap: nowrap; right: 72px; }
+body.phone .seed { width: 100%; text-align: left; }
+body.phone .seed .nm { display: block; position: absolute; left: 48px; top: 0; right: 34px; height: 100%; display: flex; align-items: center; font: 16px/1 var(--serif); color: var(--ink); white-space: nowrap; overflow: hidden; }
+body.phone #grace { left: auto; right: 74px; bottom: 6px; }
+body.phone #notices { left: 112px; transform: none; top: calc(var(--top-h, 54px) + 76px); width: 272px; max-width: none; }
+body.phone #goal-arrow { }
+body.phone #rankup { width: 330px; top: 262px; padding: 12px 14px; gap: 12px; }
+body.phone #rankup-art { width: 64px; height: 64px; }
+body.phone #rankup-name { font-size: 25px; }
+body.phone.shop-open #stick, body.phone.shop-open #action, body.phone.shop-open #bottom { display: none; }
+body.phone #shop { left: 6px; right: 6px; width: auto; top: auto; bottom: 6px; max-height: 60%; overflow-y: auto; transform: none; padding: 18px 16px 12px 18px; }
+body.phone #shop { touch-action: pan-y; max-height: 56%; }
+/* on a phone the slip is a low sheet: the want's letter and the church's castle picture are the first to go, so the world stays above it */
+body.phone #shop .want { height: auto; padding-bottom: 6px; }
+body.phone #shop .letter { display: none; }
+body.phone #shop .castle canvas { max-height: 70px; width: auto; margin: 0 auto; }
+body.phone #shop .b { min-width: 52px; line-height: 30px; border-width: 8px; border-image-width: 8px; margin-left: 2px; }
+body.phone #shop .row { min-height: 44px; }
+body.phone #shop .sell { padding-top: 8px; padding-bottom: 6px; }
+body.phone #shop .nail { display: none; }
+body.phone #shop h3 { font-size: 30px; }
+body.phone #help .sheet { width: 366px; top: 10px; max-height: calc(100% - 20px); }
+body.phone #help .body { padding: 18px 20px 20px; }
+body.phone #help .kv { padding: 5px 0; }
+body.phone #help .cols { column-width: auto; column-count: 1; column-rule: 0; }
+body.phone #slip-tab { right: auto; left: 150px; top: auto; bottom: 36px; font-size: 19px; }
+body.phone #stick { position: absolute; left: 16px; bottom: 18px; width: 124px; height: 124px; border: 3px solid var(--paper); border-radius: 50%; touch-action: none; }
+body.phone #stick i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: var(--paper); border: 3px solid var(--ink); }
+body.phone #action { position: absolute; right: 14px; bottom: 28px; width: 104px; height: 104px; border: 0; border-image: none; background: var(--disc) 0 0 / 100% 100% no-repeat; color: var(--paper); font: 25px/1 var(--title); }
+body.phone #action span { display: block; }
+body.phone #action:active { transform: translate(2px, 2px); }
+body.phone #join-form { width: 100%; }
+body.phone #join-art { width: 100%; }
+body.phone #join-title { font-size: 62px; left: 26px; top: 20px; }
+body.phone #join-tag { left: 28px; right: 28px; top: 606px; font-size: 20px; }
+body.phone #join-form .row { left: 22px; right: 22px; top: 672px; flex-direction: column; gap: 10px; }
+body.phone #join-go { height: 60px; }
+body.phone #join-err { left: 28px; right: 28px; top: 790px; }
+body.phone #gone-card { width: 330px; }
+
+/* ----- a phone's first screen: one instruction (the goal line); the rest appears when it first matters (panels.js firstScreen) */
+body.phone.calm-top #top { visibility: hidden; }
+body.phone.calm-top #goal { top: 6px; }
+body.phone.calm-castle #l-castle { visibility: hidden; }
+body.phone.calm-bless #bless-secs, body.phone.calm-bless #bless-text, body.phone.calm-bless #bless-hint { visibility: hidden; }
+/* no keys on a touch screen: the number caps on the tool boxes */
+body.touch .tool .k { display: none; }
+#goal-pic { flex: none; line-height: 0; }
+#goal-pic.hidden { display: none; }
+
+/* ----- nearby chat: the speak print (a touch screen), the box, and the margin's "Overheard" (ui/speak.js) */
+#speak-btn { display: none; width: 40px; height: 40px; padding: 0; position: relative; border: 14px solid transparent; border-image: var(--btn-paper) var(--sl) fill / 14px / 0 stretch; }
+#speak-btn canvas { position: absolute; left: -7px; top: -7px; width: 28px; height: 28px; }
+body.touch #speak-btn { display: block; }
+#speak { position: fixed; left: 50%; bottom: calc(var(--kb, 0px) + 74px); transform: translateX(-50%); width: min(460px, calc(100% - 16px)); z-index: 6; pointer-events: auto; background: var(--paper); border: 3px solid var(--ink); padding: 8px 10px 6px; color: var(--ink); }
+#speak .row { display: flex; gap: 6px; align-items: stretch; }
+#speak-in { flex: 1; min-width: 0; font: italic 20px var(--serif); color: var(--ink); background: var(--paper); border: 0; border-bottom: 3px solid var(--ink); border-radius: 0; padding: 6px 6px 3px; height: 38px; user-select: text; -webkit-user-select: text; }
+#speak-in::placeholder { color: #6b5d46; }
+#speak-send, #speak-x { flex: none; font: 18px/1 var(--serif); font-style: italic; color: var(--paper); background: var(--mad); border: 2px solid var(--ink); border-bottom-width: 4px; padding: 4px 12px 2px; }
+#speak-x { background: var(--ink); padding: 4px 10px 2px; }
+#speak-stock { display: none; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+body.touch #speak-stock { display: flex; margin: 8px 0 0; }
+body.touch #speak { display: flex; flex-direction: column; }
+body.touch #speak.hidden { display: none; }
+body.touch #speak .row { order: 1; }
+body.touch #speak-stock { order: 2; }
+body.touch #speak .hide-others { order: 3; align-self: flex-start; }
+#speak .stock { font: italic 18px/1.1 var(--serif); color: var(--ink); background: var(--paper); border: 2px solid var(--ink); border-bottom-width: 4px; padding: 7px 10px 5px; }
+.hide-others { font: italic 14px var(--serif); color: var(--ink); text-decoration: underline; margin-top: 5px; padding: 2px 0; }
+body.phone #speak { bottom: calc(var(--kb, 0px) + 6px); }
+#l-heard { position: relative; margin-left: 8px; width: 154px; max-height: 190px; overflow: hidden; background: var(--paper); border: 3px solid var(--ink); color: var(--ink); padding: 4px 6px 4px; pointer-events: auto; }
+#heard-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid var(--ink); margin-bottom: 3px; }
+#heard-h { font: 17px/1.1 var(--title); }
+#heard-sw { font: italic 13px var(--serif); color: var(--ink); text-decoration: underline; }
+#heard-list p { margin: 0 0 3px; padding-left: 5px; border-left: 4px solid var(--ink); font-size: 14px; line-height: 1.1; }
+#heard-list b { font-weight: normal; color: #4a3d2b; }
+#heard-list i { color: var(--ink); overflow-wrap: anywhere; }
+body.phone #l-heard { display: none; }
+
+/* ----- the news line (news.js): a rare find told to everyone, an ink strip at the top right, never over the play area's middle; not a paper slip, so never read as speech */
+#news { position: absolute; right: 12px; top: 10px; max-width: 280px; padding: 6px 12px 7px; background: var(--ink); color: var(--paper); border: 1px solid var(--paper); outline: 2px solid var(--ink); display: flex; align-items: baseline; gap: 8px; pointer-events: none; font-style: italic; font-size: 15px; line-height: 1.15; }
+#news.hidden { display: none; }
+#news #news-tag { font-style: normal; font: 12px/1 var(--title); letter-spacing: .08em; text-transform: uppercase; color: var(--och); flex: none; }
+body.phone #news { right: 6px; top: 6px; max-width: 200px; font-size: 14px; }
