@@ -116,3 +116,9 @@ In-server A/B on the loopback ramp, 8-core pin, egress threads on, start 21,000,
 Both cap at 22,000 and fail 22,500 and 23,000 with a tick runaway. The probe's 0.5x CPU ratio did not carry into the server:
 the per-session survey and the close/teleport bookkeeping cost more than the probe modeled. The gate (+1,000 in both runs) is not met,
 so `AOI_MODE=history` stays opt-in. Tests and the protocol proof remain.
+
+## Dedicated tick-team threads (2026-12-21): rejected
+
+Replacing `Parallel.For` in the interest and pack phases with 7 spinning helper threads scored 22,000 in both rounds
+against 23,000 for the thread pool (start 22,000, 8-core pin), with worse tails at 23,000. Spinning helpers compete
+with the egress and ingress threads for the same 8 cores. The code was not kept.
