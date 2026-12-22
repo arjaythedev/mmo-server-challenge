@@ -1,0 +1,9 @@
+[package]
+name = "tide-bot"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tide = { path = "../common" }
+mio = { version = "1", features = ["os-poll", "net"] }
+serde_json = "1"

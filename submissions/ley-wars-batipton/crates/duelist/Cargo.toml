@@ -1,0 +1,10 @@
+[package]
+name = "ley-duelist"
+version.workspace = true
+edition.workspace = true
+
+# Local test opponents for Ley Wars: ordinary clients that play with spells.
+# Not part of the server or the benchmark.
+
+[dependencies]
+tide = { path = "../common" }
