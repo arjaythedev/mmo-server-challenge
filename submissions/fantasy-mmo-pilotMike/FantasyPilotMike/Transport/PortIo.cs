@@ -13,6 +13,10 @@ internal sealed class SendVectors
     public Mmsghdr[] Msgs = new Mmsghdr[64];
     public Iovec[] Iovs = new Iovec[64];
     public byte[] Names = new byte[64 * 16];
+    /// <summary>Per-message UDP_SEGMENT cmsg (24 bytes each) and the datagram span each message carries.</summary>
+    public byte[] Control = new byte[64 * 24];
+    public int[] First = new int[64];
+    public int[] Segs = new int[64];
 
     public void Ensure(int count)
     {
@@ -26,6 +30,9 @@ internal sealed class SendVectors
         Msgs = new Mmsghdr[n];
         Iovs = new Iovec[n];
         Names = new byte[n * 16];
+        Control = new byte[n * 24];
+        First = new int[n];
+        Segs = new int[n];
     }
 }
 
@@ -250,80 +257,153 @@ internal static partial class PortIo
         return new SendReport(sent, calls, failures);
     }
 
+    /// <summary>UDP GSO (<c>UDP_SEGMENT</c>): same-destination runs go out as one message. GSO=0 disables.</summary>
+    private static volatile bool _gso = Environment.GetEnvironmentVariable("GSO") != "0";
+    private const int GsoMaxSegs = 64;
+    private const int GsoMaxBytes = 65000;
+
+    internal static bool GsoEnabled => _gso;
+
     private static unsafe SendReport SendMmsg(int fd, List<OutboundDatagram> datagrams, SendVectors vectors)
     {
         vectors.Ensure(datagrams.Count);
         var sent = 0;
         var calls = 0;
         var failures = 0;
-        var offset = 0;
-        var built = 0;
+        var from = 0;
 
-        fixed (byte* nameBase = vectors.Names)
-        fixed (Iovec* iovBase = vectors.Iovs)
-        fixed (Mmsghdr* msgBase = vectors.Msgs)
+        while (from < datagrams.Count)
         {
-            for (var i = 0; i < datagrams.Count; i++)
-            {
-                var datagram = datagrams[i];
-                var name = nameBase + (built * 16);
-                if (datagram.Pinned == IntPtr.Zero || datagram.Endpoint is null
-                    || !WriteLinuxSockaddr(name, datagram.Endpoint))
-                {
-                    failures++;
-                    continue;
-                }
+            var gso = _gso;
+            var built = BuildMessages(datagrams, from, vectors, gso, ref failures);
+            if (built == 0)
+                break;
 
-                iovBase[built] = new Iovec
-                {
-                    Base = datagram.Pinned,
-                    Len = (nuint)datagram.Length,
-                };
-                msgBase[built] = new Mmsghdr
-                {
-                    Header = new Msghdr
-                    {
-                        Name = (nint)name,
-                        NameLen = 16,
-                        Iov = (nint)(iovBase + built),
-                        IovLen = 1,
-                    },
-                };
-                built++;
-            }
-
-            while (offset < built)
+            var offset = 0;
+            var retry = false;
+            fixed (Mmsghdr* msgBase = vectors.Msgs)
             {
-                var count = Math.Min(built - offset, MaxMmsg);
-                calls++;
-                var rc = sendmmsg(fd, msgBase + offset, (uint)count, 0);
-                if (rc < 0)
+                while (offset < built)
                 {
-                    var err = Marshal.GetLastPInvokeError();
-                    if (err == Eintr)
+                    var count = Math.Min(built - offset, MaxMmsg);
+                    calls++;
+                    var rc = sendmmsg(fd, msgBase + offset, (uint)count, 0);
+                    if (rc < 0)
                     {
-                        calls--;
-                        continue;
+                        var err = Marshal.GetLastPInvokeError();
+                        if (err == Eintr)
+                        {
+                            calls--;
+                            continue;
+                        }
+
+                        if (gso && (err == 5 || err == 22 || err == 92 || err == 95))
+                        {
+                            // Kernel or device refuses UDP_SEGMENT. Resume without it.
+                            _gso = false;
+                            from = vectors.First[offset];
+                            retry = true;
+                            break;
+                        }
+
+                        for (var m = offset; m < built; m++)
+                            failures += vectors.Segs[m];
+                        break;
                     }
 
-                    failures += built - offset;
-                    break;
-                }
+                    if (rc == 0)
+                    {
+                        for (var m = offset; m < built; m++)
+                            failures += vectors.Segs[m];
+                        break;
+                    }
 
-                if (rc == 0)
-                {
-                    failures += built - offset;
-                    break;
+                    for (var m = offset; m < offset + rc; m++)
+                        sent += vectors.Segs[m];
+                    offset += rc;
                 }
-
-                sent += rc;
-                offset += rc;
             }
+
+            if (!retry)
+                break;
         }
 
         if (failures > 0)
             GameMetrics.NoteUdpSendFailed(failures);
         return new SendReport(sent, calls, failures);
+    }
+
+    /// <summary>
+    /// Builds messages for datagrams[from..]. With GSO, consecutive datagrams to the same endpoint
+    /// become one message when every one but the last has the first one's length and the last is not longer.
+    /// </summary>
+    private static unsafe int BuildMessages(List<OutboundDatagram> datagrams, int from, SendVectors vectors, bool gso, ref int failures)
+    {
+        var built = 0;
+        fixed (byte* nameBase = vectors.Names)
+        fixed (byte* ctlBase = vectors.Control)
+        fixed (Iovec* iovBase = vectors.Iovs)
+        fixed (Mmsghdr* msgBase = vectors.Msgs)
+        {
+            var i = from;
+            while (i < datagrams.Count)
+            {
+                var d = datagrams[i];
+                var name = nameBase + (built * 16);
+                if (d.Pinned == IntPtr.Zero || d.Endpoint is null || !WriteLinuxSockaddr(name, d.Endpoint))
+                {
+                    failures++;
+                    i++;
+                    continue;
+                }
+
+                var segs = 1;
+                var total = d.Length;
+                iovBase[i] = new Iovec { Base = d.Pinned, Len = (nuint)d.Length };
+                if (gso)
+                {
+                    var size = d.Length;
+                    while (i + segs < datagrams.Count && segs < GsoMaxSegs)
+                    {
+                        var n = datagrams[i + segs];
+                        if (!ReferenceEquals(n.Endpoint, d.Endpoint) || n.Pinned == IntPtr.Zero
+                            || n.Length > size || n.Length <= 0 || total + n.Length > GsoMaxBytes)
+                            break;
+                        iovBase[i + segs] = new Iovec { Base = n.Pinned, Len = (nuint)n.Length };
+                        segs++;
+                        total += n.Length;
+                        if (n.Length < size)
+                            break; // a short segment must be last
+                    }
+                }
+
+                var msg = new Msghdr
+                {
+                    Name = (nint)name,
+                    NameLen = 16,
+                    Iov = (nint)(iovBase + i),
+                    IovLen = (nuint)segs,
+                };
+                if (segs > 1)
+                {
+                    var ctl = ctlBase + (built * 24);
+                    *(nuint*)ctl = 18;              // cmsg_len = CMSG_LEN(2)
+                    *(int*)(ctl + 8) = 17;          // SOL_UDP
+                    *(int*)(ctl + 12) = 103;        // UDP_SEGMENT
+                    *(ushort*)(ctl + 16) = (ushort)d.Length;
+                    msg.Control = (nint)ctl;
+                    msg.ControlLen = 24;
+                }
+
+                msgBase[built] = new Mmsghdr { Header = msg };
+                vectors.First[built] = i;
+                vectors.Segs[built] = segs;
+                built++;
+                i += segs;
+            }
+        }
+
+        return built;
     }
 
     private static unsafe int SendTo(int fd, byte* payload, int length, IPEndPoint endpoint)
