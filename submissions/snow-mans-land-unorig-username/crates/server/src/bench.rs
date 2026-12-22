@@ -25,6 +25,8 @@ pub struct Bench {
     scratch: Vec<SendScratch>,
     stats: Stats,
     _sink: UdpSocket,
+    /// SML_SPATIAL set: each worker's Morton send order (`server::respace`), one re-sorted a tick as in the server.
+    order: Option<Vec<Vec<u64>>>,
 }
 
 /// One worker's send phase of a tick; `errs` counts `sendmmsg` EAGAIN and other errors.
@@ -61,7 +63,8 @@ impl Bench {
             nets.push(net);
         }
         let scratch = (0..workers).map(|_| SendScratch::default()).collect();
-        Ok(Bench { g, sess, nets, scratch, stats, _sink: sink })
+        let order = std::env::var_os("SML_SPATIAL").map(|_| vec![Vec::new(); workers]);
+        Ok(Bench { g, sess, nets, scratch, stats, _sink: sink, order })
     }
 
     pub fn players(&mut self) -> &mut Players {
@@ -77,7 +80,17 @@ impl Bench {
             for s in &mut self.sess[w] {
                 s.out.on_ack(s.max_sent + 1);
             }
-            let split = tick::send(&mut self.nets[w], &self.g, self.sess[w].iter_mut(), w, tick, &mut self.scratch[w], &self.stats, false);
+            let split = match &mut self.order {
+                None => tick::send(&mut self.nets[w], &self.g, self.sess[w].iter_mut(), w, tick, &mut self.scratch[w], &self.stats, false),
+                Some(order) => {
+                    let n = order.len();
+                    crate::server::respace(&mut order[w], &self.sess[w], &self.g.players, w == tick as usize % n);
+                    let base = self.sess[w].as_mut_ptr();
+                    // SAFETY: `order[w]` is a permutation of this table's indices, so each session is borrowed once.
+                    let it = order[w].iter().map(|&e| unsafe { &mut *base.add(e as u32 as usize) });
+                    tick::send(&mut self.nets[w], &self.g, it, w, tick, &mut self.scratch[w], &self.stats, false)
+                }
+            };
             let st = &self.stats;
             let errs = st.eagain.swap(0, Relaxed) + st.other_err.swap(0, Relaxed);
             out.push(WorkerTick { split, dgrams: st.tx_pkts.swap(0, Relaxed), bytes: st.tx_bytes.swap(0, Relaxed), errs });
