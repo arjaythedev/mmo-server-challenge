@@ -474,7 +474,8 @@ impl Game {
     }
 
     fn push_royal(&mut self, tick: u32, e: Event) {
-        self.royal_events.retain(|o| tick.wrapping_sub(o.0) < SCORES_EVERY);
+        // one tick past the SCORES window, for a SCORES deferred a tick (SML_EXTDEFER)
+        self.royal_events.retain(|o| tick.wrapping_sub(o.0) <= SCORES_EVERY);
         self.royal_events.push((tick, e));
     }
 
@@ -742,6 +743,9 @@ pub(crate) struct SendScratch {
     /// This tick's MINIMAP frame, the same for every player: built once per worker per tick.
     minimap: Vec<u8>,
     minimap_tick: Option<u32>,
+    /// SML_EXTDEFER: this tick's extension pushes wait a tick (`server::worker`), and last tick's go out now.
+    pub defer_ext: bool,
+    pub deferred_ext: bool,
 }
 
 /// Phase 3 (each worker, its own sessions): HOTSPOT on a period's first tick, LEAVE and INFO from the
@@ -763,6 +767,7 @@ pub(crate) fn send(net: &mut Net, g: &Game, sess: &mut [Session], w: usize, tick
     let (mut bytes, mut pkts, mut resends, mut ext, mut info, mut leave, mut errs) = (0, 0, 0, 0, 0, 0, SendStats::default());
     // skipped sessions and a closed client's frames count toward the next client's view
     let mut t = now_ns();
+    let (defer, deferred) = (x.defer_ext, x.deferred_ext);
     for s in sess.iter_mut() {
         let Some(slot) = s.slot.filter(|_| s.st == St::Open) else { continue };
         debug_assert!(slot - w * SLOTS_PER_WORKER < SLOTS_PER_WORKER);
@@ -786,8 +791,20 @@ pub(crate) fn send(net: &mut Net, g: &Game, sess: &mut [Session], w: usize, tick
         }
         (leave, info) = (leave + (leave_end - at) as u64, info + (x.frames.len() - leave_end) as u64);
         let (id, ext_at) = (p.id[slot], x.frames.len());
-        if due(SCORES, tick, id) {
-            g.events(tick, &mut x.events);
+        // a deferred push is sent with its own tick's event window, so no SCORES event is skipped
+        let ext_due = |k| {
+            if defer {
+                None
+            } else if due(k, tick, id) {
+                Some(tick)
+            } else if deferred && due(k, tick.wrapping_sub(1), id) {
+                Some(tick.wrapping_sub(1))
+            } else {
+                None
+            }
+        };
+        if let Some(at) = ext_due(SCORES) {
+            g.events(at, &mut x.events);
             let team = p.team[slot];
             let r = &g.royal;
             let f = ext::ScoresFrame {
@@ -805,11 +822,11 @@ pub(crate) fn send(net: &mut Net, g: &Game, sess: &mut [Session], w: usize, tick
             };
             ext::scores(&mut x.frames, &f, &x.events);
         }
-        if due(PAINT_WINDOW, tick, id) {
+        if ext_due(PAINT_WINDOW).is_some() {
             let (cx, cy) = ext::window_origin(p.x[slot], p.y[slot]);
             ext::paint_window(&mut x.frames, tick, &g.paint, cx, cy);
         }
-        if due(MINIMAP, tick, id) {
+        if ext_due(MINIMAP).is_some() {
             if x.minimap_tick != Some(tick) {
                 x.minimap.clear();
                 ext::minimap(&mut x.minimap, tick, &g.paint);
@@ -817,7 +834,7 @@ pub(crate) fn send(net: &mut Net, g: &Game, sess: &mut [Session], w: usize, tick
             }
             x.frames.extend_from_slice(&x.minimap);
         }
-        if due(ROUND_BOARD, tick, id) {
+        if ext_due(ROUND_BOARD).is_some() {
             x.frames.extend_from_slice(&g.board);
         }
         g.pinged(slot, &mut x.frames);

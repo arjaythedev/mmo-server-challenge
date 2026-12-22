@@ -26,7 +26,7 @@ use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::Barrier;
 use tide::rng::SplitMix64;
 use tide::udp::{parse_data, HELLO_MIN, K_BYE, K_CONNECT, K_DATA, K_HELLO};
@@ -254,6 +254,11 @@ struct Shared {
     hold: bool,
     /// SML_HOLD2=<margin ms>: hold on ticks predicted late (`hold_after`), with a budget of all of apply.
     hold2: Option<u64>,
+    /// SML_EXTDEFER=<margin ms>: on a tick worker 0 predicts late as `hold_after` does, every worker
+    /// sends that tick's extension pushes a tick later; never two ticks running, so none waits longer.
+    ext_defer: Option<u64>,
+    /// The last tick whose extension pushes waited, set by worker 0 in phase 2.
+    ext_late: AtomicU32,
     cookies: Cookies,
     stats: Stats,
     t0: u64,
@@ -454,9 +459,18 @@ fn worker(w: usize, sh: &Shared, socks: Vec<Vec<UdpSocket>>) {
             sh.stats.ext_bytes.fetch_add(std::mem::take(&mut g.ext_bytes), std::sync::atomic::Ordering::Relaxed);
             let a = tick::lap(&sh.stats, 1, t) - t;
             sh.apply_ns.store((sh.apply_ns.load(Relaxed) * 7 + a) / 8, Relaxed);
+            if let Some(m) = sh.ext_defer {
+                if sh.ext_late.load(Relaxed) != tick.wrapping_sub(1) && hold_after(tick::now_ns(), send_est, deadline, m) == 0 {
+                    sh.ext_late.store(tick, Relaxed);
+                }
+            }
         }
         sh.after_apply.wait();
         let t = tick::now_ns();
+        if sh.ext_defer.is_some() {
+            let d = sh.ext_late.load(Relaxed);
+            (send.defer_ext, send.deferred_ext) = (d == tick, d == tick.wrapping_sub(1));
+        }
         if may_hold {
             let a = sh.apply_ns.load(Relaxed);
             (hold.after, hold.budget) = match sh.hold2 {
@@ -489,6 +503,9 @@ pub(crate) fn run(cfg: Config) -> io::Result<()> {
         apply_ns: AtomicU64::new(0),
         hold: std::env::var_os("SML_NO_HOLD").is_none(),
         hold2: std::env::var("SML_HOLD2").ok().map(|m| m.parse::<u64>().unwrap_or(0) * 1_000_000),
+        ext_defer: std::env::var("SML_EXTDEFER").ok().map(|m| m.parse::<u64>().unwrap_or(0) * 1_000_000),
+        // not a tick and not the one before the first: no push waits before worker 0 says so
+        ext_late: AtomicU32::new(cfg.start_tick.wrapping_sub(2)),
         cookies: Cookies::new(),
         stats: Stats::default(),
         t0: tick::now_ns(),

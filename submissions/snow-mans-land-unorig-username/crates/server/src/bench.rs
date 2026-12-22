@@ -366,4 +366,24 @@ pub(crate) mod tests {
         assert_eq!((msgs, bytes, h), (4500, 10_895_677, 0x7a4b_cb3e_2beb_9d50));
         assert_eq!(counted, (dgrams, bytes as u64), "tx_pkts and tx_bytes count every queued datagram and byte");
     }
+
+    /// SML_EXTDEFER: a deferred tick sends no extension pushes and the next tick sends both ticks' due ones,
+    /// so over the pair every push still goes out; the other ticks are untouched.
+    #[test]
+    fn deferred_ext_pushes_go_out_next_tick() {
+        let run = |defer: Option<u32>| {
+            let mut b = Bench::new(200, 2, false, 3).unwrap();
+            (1..7)
+                .map(|t| {
+                    b.scratch.iter_mut().for_each(|x| (x.defer_ext, x.deferred_ext) = (defer == Some(t), defer == Some(t - 1)));
+                    drop(b.tick(t));
+                    b.stats.ext_bytes.swap(0, Relaxed)
+                })
+                .collect::<Vec<_>>()
+        };
+        let (base, d) = (run(None), run(Some(3)));
+        assert!(base[2] > 0, "pushes due on tick 3");
+        assert_eq!((d[2], d[3]), (0, base[2] + base[3]));
+        assert_eq!((&d[..2], &d[4..]), (&base[..2], &base[4..]));
+    }
 }
