@@ -101,3 +101,18 @@ Prototype changes that this needed (and that M3 must carry into `World`):
 Not yet shown: cost of the exact near-tick known check (it is a ring lookup per near hit; M3 can replace it with the recent-joins list), the 255-record cap path, and wiring into `SessionRow`/`SnapshotPacker`. The transit probe, re-run with the final algorithm (ring 8, last-survey per viewer, surveys during warm-up) at 20k, gives history/current CPU ratios of 0.52-0.59 in every window (peak window 39.6 vs 67.3 ms), and enters+leaves track the current path's INFO+LEAVE (370k vs 347k at the peak, 99k vs 99k at the end).
 
 Next: M3, wiring `HistoryAoi` into `SnapshotAndPack` behind `AOI_MODE`, filling `SessionRow` fields, with per-session `lastSurveyTick`, `nearJoined`, and the `nearTold` registry on `World`.
+
+
+## M3/M5 result (2026-12-21): not the default
+
+In-server A/B on the loopback ramp, 8-core pin, egress threads on, start 21,000, two rounds each:
+
+| | stripe | history |
+|---|---|---|
+| highest passing step | 22,000, 22,000 | 22,000, 22,000 |
+| interest_ms p99 near the cap | 26.5, 31 | 40, 38 |
+| step p95 | 37, 47 | 50, 52 |
+
+Both cap at 22,000 and fail 22,500 and 23,000 with a tick runaway. The probe's 0.5x CPU ratio did not carry into the server:
+the per-session survey and the close/teleport bookkeeping cost more than the probe modeled. The gate (+1,000 in both runs) is not met,
+so `AOI_MODE=history` stays opt-in. Tests and the protocol proof remain.
