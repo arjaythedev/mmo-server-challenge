@@ -1,0 +1,373 @@
+{
+	"version": 1,
+	"sprites": {
+		"creature/hollow": {
+			"file": "creature/hollow.png",
+			"w": 140,
+			"h": 53,
+			"anchorX": 17,
+			"anchorY": 52,
+			"frames": 4
+		},
+		"hero/walk-down": {
+			"file": "hero/walk-down.png",
+			"w": 108,
+			"h": 29,
+			"anchorX": 13,
+			"anchorY": 28,
+			"frames": 4
+		},
+		"hero/walk-up": {
+			"file": "hero/walk-up.png",
+			"w": 104,
+			"h": 31,
+			"anchorX": 13,
+			"anchorY": 30,
+			"frames": 4
+		},
+		"prop/banner-pole": {
+			"file": "prop/banner-pole.png",
+			"w": 19,
+			"h": 47,
+			"anchorX": 5,
+			"anchorY": 46,
+			"frames": 1
+		},
+		"prop/beacon": {
+			"file": "prop/beacon.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 23,
+			"frames": 1
+		},
+		"prop/bell-tower": {
+			"file": "prop/bell-tower.png",
+			"w": 51,
+			"h": 108,
+			"anchorX": 30,
+			"anchorY": 107,
+			"frames": 1
+		},
+		"prop/brazier": {
+			"file": "prop/brazier.png",
+			"w": 17,
+			"h": 21,
+			"anchorX": 8,
+			"anchorY": 20,
+			"frames": 1
+		},
+		"prop/bridge": {
+			"file": "prop/bridge.png",
+			"w": 28,
+			"h": 22,
+			"anchorX": 13,
+			"anchorY": 21,
+			"frames": 1
+		},
+		"prop/cottage": {
+			"file": "prop/cottage.png",
+			"w": 45,
+			"h": 46,
+			"anchorX": 28,
+			"anchorY": 45,
+			"frames": 1
+		},
+		"prop/dead-tree": {
+			"file": "prop/dead-tree.png",
+			"w": 91,
+			"h": 94,
+			"anchorX": 48,
+			"anchorY": 93,
+			"frames": 1
+		},
+		"prop/festival-brazier": {
+			"file": "prop/festival-brazier.png",
+			"w": 23,
+			"h": 28,
+			"anchorX": 10,
+			"anchorY": 27,
+			"frames": 1
+		},
+		"prop/graveyard": {
+			"file": "prop/graveyard.png",
+			"w": 42,
+			"h": 36,
+			"anchorX": 20,
+			"anchorY": 35,
+			"frames": 1
+		},
+		"prop/house-large": {
+			"file": "prop/house-large.png",
+			"w": 78,
+			"h": 71,
+			"anchorX": 38,
+			"anchorY": 70,
+			"frames": 1
+		},
+		"prop/inn": {
+			"file": "prop/inn.png",
+			"w": 73,
+			"h": 77,
+			"anchorX": 33,
+			"anchorY": 76,
+			"frames": 1
+		},
+		"prop/lantern-post": {
+			"file": "prop/lantern-post.png",
+			"w": 20,
+			"h": 39,
+			"anchorX": 5,
+			"anchorY": 38,
+			"frames": 1
+		},
+		"prop/lantern-string": {
+			"file": "prop/lantern-string.png",
+			"w": 26,
+			"h": 13,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"prop/oak": {
+			"file": "prop/oak.png",
+			"w": 36,
+			"h": 44,
+			"anchorX": 18,
+			"anchorY": 43,
+			"frames": 1
+		},
+		"prop/pine": {
+			"file": "prop/pine.png",
+			"w": 30,
+			"h": 48,
+			"anchorX": 14,
+			"anchorY": 47,
+			"frames": 1
+		},
+		"prop/ruined-chapel": {
+			"file": "prop/ruined-chapel.png",
+			"w": 74,
+			"h": 75,
+			"anchorX": 42,
+			"anchorY": 74,
+			"frames": 1
+		},
+		"prop/stall-red": {
+			"file": "prop/stall-red.png",
+			"w": 30,
+			"h": 31,
+			"anchorX": 18,
+			"anchorY": 30,
+			"frames": 1
+		},
+		"prop/stall-teal": {
+			"file": "prop/stall-teal.png",
+			"w": 32,
+			"h": 31,
+			"anchorX": 18,
+			"anchorY": 30,
+			"frames": 1
+		},
+		"prop/stall-violet": {
+			"file": "prop/stall-violet.png",
+			"w": 29,
+			"h": 34,
+			"anchorX": 18,
+			"anchorY": 33,
+			"frames": 1
+		},
+		"prop/stone-arch": {
+			"file": "prop/stone-arch.png",
+			"w": 65,
+			"h": 55,
+			"anchorX": 47,
+			"anchorY": 54,
+			"frames": 1
+		},
+		"prop/well": {
+			"file": "prop/well.png",
+			"w": 21,
+			"h": 28,
+			"anchorX": 10,
+			"anchorY": 27,
+			"frames": 1
+		},
+		"spirit/common": {
+			"file": "spirit/common.png",
+			"w": 17,
+			"h": 17,
+			"anchorX": 8,
+			"anchorY": 16,
+			"frames": 1
+		},
+		"spirit/epic": {
+			"file": "spirit/epic.png",
+			"w": 28,
+			"h": 26,
+			"anchorX": 18,
+			"anchorY": 25,
+			"frames": 1
+		},
+		"spirit/great": {
+			"file": "spirit/great.png",
+			"w": 55,
+			"h": 75,
+			"anchorX": 34,
+			"anchorY": 74,
+			"frames": 1
+		},
+		"spirit/legendary": {
+			"file": "spirit/legendary.png",
+			"w": 27,
+			"h": 27,
+			"anchorX": 10,
+			"anchorY": 26,
+			"frames": 1
+		},
+		"spirit/mythic": {
+			"file": "spirit/mythic.png",
+			"w": 35,
+			"h": 29,
+			"anchorX": 13,
+			"anchorY": 28,
+			"frames": 1
+		},
+		"spirit/rare": {
+			"file": "spirit/rare.png",
+			"w": 23,
+			"h": 24,
+			"anchorX": 8,
+			"anchorY": 23,
+			"frames": 1
+		},
+		"spirit/uncommon": {
+			"file": "spirit/uncommon.png",
+			"w": 15,
+			"h": 17,
+			"anchorX": 8,
+			"anchorY": 16,
+			"frames": 1
+		},
+		"ui/bar-frame": {
+			"file": "ui/bar-frame.png",
+			"w": 70,
+			"h": 14,
+			"anchorX": 34,
+			"anchorY": 13,
+			"frames": 1
+		},
+		"ui/icon-beacon": {
+			"file": "ui/icon-beacon.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/icon-brazier": {
+			"file": "ui/icon-brazier.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/icon-crown": {
+			"file": "ui/icon-crown.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/icon-flame": {
+			"file": "ui/icon-flame.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/icon-flare": {
+			"file": "ui/icon-flare.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/icon-hollow": {
+			"file": "ui/icon-hollow.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/icon-lantern": {
+			"file": "ui/icon-lantern.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/icon-moon": {
+			"file": "ui/icon-moon.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/icon-pass": {
+			"file": "ui/icon-pass.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/icon-ping": {
+			"file": "ui/icon-ping.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/icon-spirit": {
+			"file": "ui/icon-spirit.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/icon-star": {
+			"file": "ui/icon-star.png",
+			"w": 24,
+			"h": 24,
+			"anchorX": 12,
+			"anchorY": 12,
+			"frames": 1
+		},
+		"ui/minimap-ring": {
+			"file": "ui/minimap-ring.png",
+			"w": 68,
+			"h": 75,
+			"anchorX": 34,
+			"anchorY": 74,
+			"frames": 1
+		},
+		"ui/panel-corner": {
+			"file": "ui/panel-corner.png",
+			"w": 17,
+			"h": 16,
+			"anchorX": 2,
+			"anchorY": 15,
+			"frames": 1
+		}
+	}
+}
