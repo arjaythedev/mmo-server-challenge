@@ -183,6 +183,18 @@ pub(crate) struct Hold {
     pub held: u64,
 }
 
+/// `Hold::after` under SML_HOLD2 for a send phase starting at `now`: 0, holding from the first chunk that
+/// fits, when this worker's average send time `est` predicts it ends within `margin` of the next deadline,
+/// else today's (only once past it).
+pub(crate) fn hold_after(now: u64, est: u64, deadline: u64, margin: u64) -> u64 {
+    let next = deadline + tick::TICK_NS;
+    if now + est + margin > next {
+        0
+    } else {
+        next
+    }
+}
+
 /// Phase 3 for worker `me`: its own table's chunks in order, then what is left of every other worker's,
 /// from `me + 1` on, each on that worker's sockets through `nets[v]` (clones; `nets[me]` is its own). The
 /// split is summed over every chunk it sent, with the count it took from other tables.
@@ -240,6 +252,8 @@ struct Shared {
     apply_ns: AtomicU64,
     /// Off with SML_NO_HOLD set, for A/B runs.
     hold: bool,
+    /// SML_HOLD2=<margin ms>: hold on ticks predicted late (`hold_after`), with a budget of all of apply.
+    hold2: Option<u64>,
     cookies: Cookies,
     stats: Stats,
     t0: u64,
@@ -403,6 +417,8 @@ fn worker(w: usize, sh: &Shared, socks: Vec<Vec<UdpSocket>>) {
     let mut rb = RecvBatch::new(RECV_BATCH);
     let mut send = tick::SendScratch::default();
     let mut hold = Hold::default();
+    // this worker's send phase (ns), a running average counting held flush time, for `hold_after`
+    let mut send_est = 0;
     let mut tick = sh.start_tick;
     loop {
         let deadline = sh.t0 + (tick - sh.start_tick) as u64 * tick::TICK_NS;
@@ -442,12 +458,19 @@ fn worker(w: usize, sh: &Shared, socks: Vec<Vec<UdpSocket>>) {
         sh.after_apply.wait();
         let t = tick::now_ns();
         if may_hold {
-            (hold.after, hold.budget) = (deadline + tick::TICK_NS, sh.apply_ns.load(Relaxed) * 4 / 5);
+            let a = sh.apply_ns.load(Relaxed);
+            (hold.after, hold.budget) = match sh.hold2 {
+                Some(m) => (hold_after(t, send_est, deadline, m), a),
+                None => (deadline + tick::TICK_NS, a * 4 / 5),
+            };
         }
         // SAFETY: phase 3: the game is read-only for every worker, worker 0 opened every table in phase 2,
         // and no worker touches its own table again before `wait_done`.
         let sp = unsafe { send_phase(w, &sh.tables, &mut nets, sh.game.get(), tick, &mut send, &sh.stats, &mut hold) };
-        sh.stats.send_phase(w, tick, tick::now_ns() - t, late, wait, &sp);
+        let d = tick::now_ns() - t;
+        sh.stats.send_phase(w, tick, d, late, wait, &sp);
+        // held flush counts, or a held tick would look fast and the next one would stop holding
+        send_est = (send_est * 7 + d + hold.held) / 8;
         tick += 1;
     }
 }
@@ -465,6 +488,7 @@ pub(crate) fn run(cfg: Config) -> io::Result<()> {
         after_apply: Barrier::new(cfg.workers),
         apply_ns: AtomicU64::new(0),
         hold: std::env::var_os("SML_NO_HOLD").is_none(),
+        hold2: std::env::var("SML_HOLD2").ok().map(|m| m.parse::<u64>().unwrap_or(0) * 1_000_000),
         cookies: Cookies::new(),
         stats: Stats::default(),
         t0: tick::now_ns(),
@@ -521,6 +545,17 @@ pub(crate) mod tests {
         let mut b = [0u8; 64];
         let n = peer.recv(&mut b).unwrap();
         assert_eq!(&b[..n], &[K_BYE, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn hold_after_predicts_a_late_tick() {
+        let (dl, ms) = (1_000 * tick::TICK_NS, 1_000_000);
+        let next = dl + tick::TICK_NS;
+        assert_eq!(hold_after(dl + 5 * ms, 40 * ms, dl, 0), next, "ends 5 ms early: today's rule");
+        assert_eq!(hold_after(dl + 5 * ms, 45 * ms, dl, 0), next, "ends on the deadline");
+        assert_eq!(hold_after(dl + 5 * ms, 46 * ms, dl, 0), 0, "ends 1 ms late");
+        assert_eq!(hold_after(dl + 5 * ms, 43 * ms, dl, 3 * ms), 0, "within the margin");
+        assert_eq!(hold_after(dl, 0, dl, 0), next, "no estimate yet");
     }
 
     #[test]
