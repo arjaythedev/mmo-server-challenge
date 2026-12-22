@@ -5,6 +5,14 @@ fn parse<T: std::str::FromStr>(flag: &str, val: &str) -> T {
 }
 
 fn main() -> std::io::Result<()> {
+    // before the arenas exist, so none of them is ever a huge page khugepaged would stall us compacting
+    if std::env::var_os("SML_THP_OFF").is_some() {
+        let z: libc::c_ulong = 0;
+        // SAFETY: prctl with integer arguments has no memory effects.
+        if unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 1 as libc::c_ulong, z, z, z) } != 0 {
+            eprintln!("SML_THP_OFF: prctl failed: {}", std::io::Error::last_os_error());
+        }
+    }
     let (mut bind, mut port, mut workers, mut terrain) = ("0.0.0.0".parse().unwrap(), 7000, 8, None);
     let mut seed = std::env::var("HOTSPOT_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
     let mut args = std::env::args().skip(1);
