@@ -22,6 +22,20 @@ internal sealed class EgressPort
         _port = port;
     }
 
+    /// <summary>
+    /// Diagnostic only. <c>SEND_COST_NS</c> burns this many ns of CPU per datagram sent, to stand in for the
+    /// NIC and virtualization cost a real ENA send has and loopback does not. 0 (default) is off.
+    /// </summary>
+    internal static readonly long SyntheticCostNs =
+        long.TryParse(Environment.GetEnvironmentVariable("SEND_COST_NS"), out var ns) && ns > 0 ? ns : 0;
+
+    private static void SpinFor(long ns)
+    {
+        var end = Stopwatch.GetTimestamp() + ns * Stopwatch.Frequency / 1_000_000_000;
+        while (Stopwatch.GetTimestamp() < end)
+            Thread.SpinWait(4);
+    }
+
     public Socket? Socket { get; set; }
 
     /// <summary>Clears the pending flush, then sends every batch the slot yields.</summary>
@@ -52,6 +66,8 @@ internal sealed class EgressPort
                 var rejectFrames = batch.LayerRejectFrames;
                 var sendStart = Stopwatch.GetTimestamp();
                 var report = PortIo.Send(socket, batch, _vectors);
+                if (SyntheticCostNs > 0)
+                    SpinFor(report.Datagrams * SyntheticCostNs);
                 _telemetry.NoteSend(Stopwatch.GetTimestamp() - sendStart, report.Syscalls, report.Datagrams);
                 GameMetrics.NoteRejectHandedOff(rejectFrames);
             }

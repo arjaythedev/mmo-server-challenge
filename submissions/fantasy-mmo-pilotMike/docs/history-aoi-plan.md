@@ -122,3 +122,18 @@ so `AOI_MODE=history` stays opt-in. Tests and the protocol proof remain.
 Replacing `Parallel.For` in the interest and pack phases with 7 spinning helper threads scored 22,000 in both rounds
 against 23,000 for the thread pool (start 22,000, 8-core pin), with worse tails at 23,000. Spinning helpers compete
 with the egress and ingress threads for the same 8 cores. The code was not kept.
+
+## Calibrated send-cost proxy and egress threads (2026-12-21)
+
+Loopback has no NIC cost, so `SEND_COST_NS` (diagnostic, default off) burns CPU per datagram sent. The old commit
+`822b476` with 2,500 or 5,000 ns passes through 15,000 and collapses at 16,000 with a 1-2 s tick, the shape of the official
+ramp (pass 15,000, fail 16,000 at 2001 ms). Current build, same costs:
+
+| egress threads | cost 2,500 | cost 5,000 | cost 0 (start 22,000) |
+|---|---|---|---|
+| old actors (822b476) | 15,000 | 15,000 | |
+| 4 | 15,500 | 15,000 | 22,000-23,000 |
+| 6 | | 15,000 | |
+| 8 | 19,000 (cap) | 16,000 | 23,000 |
+
+With a per-packet cost the send work is several cores, so the thread count caps egress. Default is now 8.
