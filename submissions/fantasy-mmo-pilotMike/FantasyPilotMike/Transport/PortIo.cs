@@ -259,10 +259,23 @@ internal static partial class PortIo
 
     /// <summary>UDP GSO (<c>UDP_SEGMENT</c>): same-destination runs go out as one message. GSO=0 disables.</summary>
     private static volatile bool _gso = Environment.GetEnvironmentVariable("GSO") != "0";
+    private static readonly int _padMax = int.TryParse(Environment.GetEnvironmentVariable("GSO_PAD"), out var pad) ? Math.Max(0, pad) : 0;
     private const int GsoMaxSegs = 64;
     private const int GsoMaxBytes = 65000;
 
     internal static bool GsoEnabled => _gso;
+
+    private static long _statMessages, _statDatagrams, _statPadBytes;
+    private static readonly Timer? StatTimer = Environment.GetEnvironmentVariable("GSO_STATS") == "1"
+        ? new Timer(_ =>
+        {
+            var m = Interlocked.Exchange(ref _statMessages, 0);
+            var d = Interlocked.Exchange(ref _statDatagrams, 0);
+            var pb = Interlocked.Exchange(ref _statPadBytes, 0);
+            if (d > 0)
+                Console.WriteLine($"gso stats datagrams={d} messages={m} per_msg={(double)d / Math.Max(1, m):F2} pad_bytes={pb}");
+        }, null, 5000, 5000)
+        : null;
 
     private static unsafe SendReport SendMmsg(int fd, List<OutboundDatagram> datagrams, SendVectors vectors)
     {
@@ -271,6 +284,7 @@ internal static partial class PortIo
         var calls = 0;
         var failures = 0;
         var from = 0;
+        var msgCount = 0;
 
         while (from < datagrams.Count)
         {
@@ -278,6 +292,7 @@ internal static partial class PortIo
             var built = BuildMessages(datagrams, from, vectors, gso, ref failures);
             if (built == 0)
                 break;
+            msgCount += built;
 
             var offset = 0;
             var retry = false;
@@ -326,6 +341,12 @@ internal static partial class PortIo
 
             if (!retry)
                 break;
+        }
+
+        if (StatTimer is not null)
+        {
+            Interlocked.Add(ref _statDatagrams, sent);
+            Interlocked.Add(ref _statMessages, msgCount);
         }
 
         if (failures > 0)
@@ -406,8 +427,20 @@ internal static partial class PortIo
                     var size = datagrams[order[pos]].Length;
                     var n = 1;
                     var bytes = size;
-                    while (pos + n < group && datagrams[order[pos + n]].Length == size && bytes + size <= GsoMaxBytes)
+                    // Absorb equal sizes, and with GSO_PAD also slightly shorter ones, zero-padded up to
+                    // the run size (PROTOCOL: a DATA datagram's unreliable tail may end in zero bytes).
+                    while (pos + n < group && bytes + size <= GsoMaxBytes)
                     {
+                        var next = order[pos + n];
+                        var len = datagrams[next].Length;
+                        if (len != size)
+                        {
+                            if (size - len > _padMax)
+                                break;
+                            PadTo(datagrams[next], size);
+                            iovBase[i + pos + n].Len = (nuint)size;
+                        }
+
                         bytes += size;
                         n++;
                     }
@@ -431,6 +464,13 @@ internal static partial class PortIo
         }
 
         return built;
+    }
+
+    private static void PadTo(in OutboundDatagram d, int size)
+    {
+        d.Buffer.AsSpan(d.Length, size - d.Length).Clear();
+        if (StatTimer is not null)
+            Interlocked.Add(ref _statPadBytes, size - d.Length);
     }
 
     private static unsafe Mmsghdr BuildOne(byte* name, Iovec* iov, int segs, int gsoSize, byte* ctl)
