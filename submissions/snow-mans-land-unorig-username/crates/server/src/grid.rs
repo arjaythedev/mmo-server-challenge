@@ -29,6 +29,12 @@ pub fn cell_of(x: f32, y: f32) -> usize {
     axis(y) * GRID + axis(x)
 }
 
+/// The Morton (Z-order) code of (x, y)'s cell: nearby cells get nearby codes.
+pub(crate) fn morton(x: f32, y: f32) -> u32 {
+    let (a, b) = (axis(x), axis(y));
+    (0..8).fold(0, |m, i| m | (a >> i & 1) << (2 * i) | (b >> i & 1) << (2 * i + 1)) as u32
+}
+
 /// The 12.5-unit subcell of (x, y) inside its cell, as a 4-bit Morton code: neighbours in a bucket sit
 /// together, so a view's set bits come in longer runs (fewer spans to push and pack).
 fn sub(x: f32, y: f32) -> usize {

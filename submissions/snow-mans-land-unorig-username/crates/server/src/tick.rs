@@ -758,7 +758,7 @@ pub(crate) struct SendScratch {
 /// Returns the phase's time split: the clock is read at the same points for every client every tick, so
 /// it adds a constant cost, not jitter.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn send(net: &mut Net, g: &Game, sess: &mut [Session], w: usize, tick: u32, x: &mut SendScratch, stats: &Stats, hold: bool) -> SendSplit {
+pub(crate) fn send<'a>(net: &mut Net, g: &Game, sess: impl Iterator<Item = &'a mut Session>, w: usize, tick: u32, x: &mut SendScratch, stats: &Stats, hold: bool) -> SendSplit {
     let p = &g.players;
     let mut built = 0;
     let mut sp = SendSplit::default();
@@ -768,7 +768,7 @@ pub(crate) fn send(net: &mut Net, g: &Game, sess: &mut [Session], w: usize, tick
     // skipped sessions and a closed client's frames count toward the next client's view
     let mut t = now_ns();
     let (defer, deferred) = (x.defer_ext, x.deferred_ext);
-    for s in sess.iter_mut() {
+    for s in sess {
         let Some(slot) = s.slot.filter(|_| s.st == St::Open) else { continue };
         debug_assert!(slot - w * SLOTS_PER_WORKER < SLOTS_PER_WORKER);
         let joined_now = p.joined[slot] == tick;

@@ -14,6 +14,7 @@
 //! hold its last chunks' messages queued and send them during the next apply (`Hold`), so `wait_done`
 //! no longer means a table's messages are on the wire; they still all go before the next send phase.
 
+use crate::grid;
 use crate::handshake::{accept_dgram, challenge, Cookies};
 use crate::net::{self, RecvBatch, SendBatch};
 use crate::players::{Players, SLOTS_PER_WORKER};
@@ -136,6 +137,9 @@ impl Session {
 pub(crate) struct Table {
     sess: AtomicPtr<Session>,
     len: AtomicUsize,
+    /// SML_SPATIAL: the send order (`respace`), empty for table order. Written by the owner in phase 1
+    /// after `wait_done`, read by senders in phase 3.
+    order: Phased<Vec<u64>>,
     /// This tick's chunk count, the next chunk to claim, and the chunks finished.
     pub(crate) n: AtomicUsize,
     next: AtomicUsize,
@@ -145,7 +149,15 @@ pub(crate) struct Table {
 impl Table {
     pub(crate) fn new() -> Self {
         let z = || AtomicUsize::new(0);
-        Table { sess: AtomicPtr::new(std::ptr::null_mut()), len: z(), n: z(), next: z(), done: z() }
+        Table { sess: AtomicPtr::new(std::ptr::null_mut()), len: z(), n: z(), next: z(), done: z(), order: Phased::new(Vec::new()) }
+    }
+
+    /// SML_SPATIAL, phase 1 (the owner, after `wait_done` and its ingest): `respace` on this table's order.
+    ///
+    /// # Safety
+    /// No other thread touches the order until the next send phase.
+    pub(crate) unsafe fn respace(&self, sess: &[Session], p: &Players, sort: bool) {
+        respace(unsafe { self.order.get_mut() }, sess, p, sort);
     }
 
     /// Phase 2 (worker 0, every table): this tick's sessions, open for claiming. Every claim of the last
@@ -164,6 +176,22 @@ impl Table {
         while self.done.load(Acquire) < n {
             std::hint::spin_loop();
         }
+    }
+}
+
+/// `order` as `(Morton code of the player's cell) << 32 | session index`, one entry per session: a new
+/// session goes last until `sort` re-sorts the lot, so a send phase's far-pass grid reads move across the
+/// map instead of jumping, and runs of near neighbours share warm buckets. Sessions with no player sort
+/// last; equal cells keep index order, so a re-sort moves only clients that changed cell.
+pub(crate) fn respace(order: &mut Vec<u64>, sess: &[Session], p: &Players, sort: bool) {
+    order.extend(order.len() as u64..sess.len() as u64);
+    if sort {
+        for e in order.iter_mut() {
+            let i = *e as u32 as usize;
+            let key = sess[i].slot.filter(|_| sess[i].st == St::Open).map_or(u32::MAX, |s| grid::morton(p.x[s], p.y[s]));
+            *e = (key as u64) << 32 | i as u64;
+        }
+        order.sort_unstable();
     }
 }
 
@@ -228,7 +256,13 @@ pub(crate) unsafe fn send_phase(me: usize, tables: &[Table], nets: &mut [Net], g
             // on the same net, so a table's hold, once started, runs to its end
             let tail = (t.n.load(Relaxed) - c) as u64 * h.chunk_flush;
             let hold = h.chunk_flush > 0 && h.held + tail <= h.budget && tick::now_ns() > h.after;
-            let s = tick::send(&mut nets[v], g, unsafe { std::slice::from_raw_parts_mut(t.sess.load(Relaxed).add(at), len) }, v, tick, x, stats, hold);
+            let (base, order) = (t.sess.load(Relaxed), unsafe { t.order.get() });
+            let s = if order.is_empty() {
+                tick::send(&mut nets[v], g, unsafe { std::slice::from_raw_parts_mut(base.add(at), len) }.iter_mut(), v, tick, x, stats, hold)
+            } else {
+                // SAFETY: as above; `order` is a permutation of the table's indices, so chunks stay disjoint
+                tick::send(&mut nets[v], g, order[at..at + len].iter().map(|&e| unsafe { &mut *base.add(e as u32 as usize) }), v, tick, x, stats, hold)
+            };
             if hold {
                 h.held += h.chunk_flush;
             } else {
@@ -254,6 +288,8 @@ struct Shared {
     hold: bool,
     /// SML_HOLD2=<margin ms>: hold on ticks predicted late (`hold_after`), with a budget of all of apply.
     hold2: Option<u64>,
+    /// SML_SPATIAL set: serve each table in its players' Morton order (`respace`), one table re-sorted a tick.
+    spatial: bool,
     /// SML_EXTDEFER=<margin ms>: on a tick worker 0 predicts late as `hold_after` does, every worker
     /// sends that tick's extension pushes a tick later; never two ticks running, so none waits longer.
     ext_defer: Option<u64>,
@@ -438,6 +474,10 @@ fn worker(w: usize, sh: &Shared, socks: Vec<Vec<UdpSocket>>) {
             let sess = unsafe { sh.sessions[w].get_mut() };
             let epoch = ((tick - sh.start_tick) / EPOCH_TICKS) as u64;
             nets[w].ingest(sess, &mut rb, tick, epoch, &sh.cookies);
+            if sh.spatial {
+                // SAFETY: phase 1 reads the game (last tick's positions); only phase 2 writes it.
+                unsafe { sh.tables[w].respace(sess, &sh.game.get().players, tick as usize % sh.tables.len() == w) };
+            }
         }
         tick::lap(&sh.stats, 0, t);
         sh.after_ingest.wait();
@@ -503,6 +543,7 @@ pub(crate) fn run(cfg: Config) -> io::Result<()> {
         apply_ns: AtomicU64::new(0),
         hold: std::env::var_os("SML_NO_HOLD").is_none(),
         hold2: std::env::var("SML_HOLD2").ok().map(|m| m.parse::<u64>().unwrap_or(0) * 1_000_000),
+        spatial: std::env::var_os("SML_SPATIAL").is_some(),
         ext_defer: std::env::var("SML_EXTDEFER").ok().map(|m| m.parse::<u64>().unwrap_or(0) * 1_000_000),
         // not a tick and not the one before the first: no push waits before worker 0 says so
         ext_late: AtomicU32::new(cfg.start_tick.wrapping_sub(2)),

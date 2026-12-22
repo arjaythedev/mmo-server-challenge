@@ -77,7 +77,7 @@ impl Bench {
             for s in &mut self.sess[w] {
                 s.out.on_ack(s.max_sent + 1);
             }
-            let split = tick::send(&mut self.nets[w], &self.g, &mut self.sess[w], w, tick, &mut self.scratch[w], &self.stats, false);
+            let split = tick::send(&mut self.nets[w], &self.g, self.sess[w].iter_mut(), w, tick, &mut self.scratch[w], &self.stats, false);
             let st = &self.stats;
             let errs = st.eagain.swap(0, Relaxed) + st.other_err.swap(0, Relaxed);
             out.push(WorkerTick { split, dgrams: st.tx_pkts.swap(0, Relaxed), bytes: st.tx_bytes.swap(0, Relaxed), errs });
@@ -146,7 +146,7 @@ pub(crate) mod tests {
             for w in 0..2 {
                 b.sess[w].iter_mut().for_each(|s| s.out.on_ack(s.max_sent + 1));
                 ALLOCS.set(Some(0));
-                tick::send(&mut b.nets[w], &b.g, &mut b.sess[w], w, t, &mut b.scratch[w], &b.stats, false);
+                tick::send(&mut b.nets[w], &b.g, b.sess[w].iter_mut(), w, t, &mut b.scratch[w], &b.stats, false);
                 n += ALLOCS.take().unwrap();
             }
         }
@@ -325,6 +325,56 @@ pub(crate) mod tests {
         assert!(taps(&mut got).len() > 1 && got.stats.eagain.load(Relaxed) > eagain);
         flush_held(&mut got);
         assert!(taps(&mut got).is_empty(), "what EAGAIN left was dropped");
+    }
+
+    /// SML_SPATIAL: a table sent in Morton order (`server::respace`) gives every client the same messages,
+    /// tick by tick, as table order does; only the order clients are served changes.
+    #[test]
+    fn spatial_order_sends_each_client_the_same_bytes() {
+        use crate::server::{send_phase, Hold, Table};
+        let mut bs = [0, 1].map(|_| Bench::new(300, 1, false, 19).unwrap());
+        for b in &mut bs {
+            let p = b.players();
+            for s in (0..p.alive.len()).filter(|&s| p.alive[s]) {
+                // clumps scattered over the map, so Morton order is far from table order
+                (p.x[s], p.y[s]) = ((s * 7919 % 40) as f32 * 230.0 + (s % 5) as f32 * 9.0, (s * 104_729 % 40) as f32 * 230.0 + (s % 3) as f32 * 9.0);
+            }
+            b.nets.iter_mut().flat_map(|n| &mut n.batches).for_each(|t| t.tap = Some(Vec::new()));
+        }
+        // kept across ticks, as the server keeps it: re-sorted on even ticks only
+        let (spatial, mut order) = (Table::new(), Vec::new());
+        for t in 0..6 {
+            let mut sids = Vec::new();
+            for (k, b) in bs.iter_mut().enumerate() {
+                b.g.grid.build(&b.g.players, t);
+                b.sess[0].iter_mut().for_each(|s| s.out.on_ack(s.max_sent + 1));
+                if k == 1 {
+                    let a = allocated();
+                    // SAFETY: one thread: nothing else touches the table.
+                    unsafe { spatial.respace(&b.sess[0], &b.g.players, t % 2 == 0) };
+                    assert!(t == 0 || allocated() == a, "a warm re-sort allocates nothing");
+                }
+                let plain = [Table::new()];
+                let tables = if k == 1 { std::slice::from_ref(&spatial) } else { &plain };
+                tables[0].open(&mut b.sess[0]);
+                // SAFETY: phase 3 on one thread: the game is read-only and the table was opened above.
+                unsafe { send_phase(0, tables, &mut b.nets, &b.g, t, &mut SendScratch::default(), &b.stats, &mut Hold::default()) };
+                let toks = tokens(b);
+                let mut by_sid = std::collections::BTreeMap::<u32, Vec<Vec<u8>>>::new();
+                let mut seq = Vec::new();
+                for (_, mut m, _) in b.nets.iter_mut().flat_map(|n| &mut n.batches).flat_map(|t| t.tap.replace(Vec::new()).unwrap()) {
+                    zero_tokens(&toks, &mut m);
+                    let sid = u32::from_le_bytes(m[1..5].try_into().unwrap());
+                    seq.push(sid);
+                    by_sid.entry(sid).or_default().push(m);
+                }
+                order.push(seq);
+                sids.push(by_sid);
+            }
+            assert!(!sids[0].is_empty());
+            assert_eq!(sids[0], sids[1], "tick {t}");
+        }
+        assert!(order.chunks(2).skip(1).all(|o| o[0] != o[1]), "the spatial table was served out of table order");
     }
 
     /// Every message `send` queues for a fixed scene, in queue order per socket, against the GSO message
