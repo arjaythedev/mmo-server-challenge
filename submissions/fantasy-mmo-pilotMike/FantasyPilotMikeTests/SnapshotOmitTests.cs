@@ -11,6 +11,13 @@ namespace FantasyPilotMikeTests;
 /// </summary>
 public sealed class SnapshotOmitTests
 {
+    // These fixtures count reliable, STATE and TICK_END datagrams separately.
+    [SetUp]
+    public void SplitDatagrams() => FantasyPilotMike.Simulation.SnapshotPacker.MergeReliable = false;
+
+    [TearDown]
+    public void RestoreMerge() => FantasyPilotMike.Simulation.SnapshotPacker.MergeReliable = true;
+
     [Test]
     public void F_SnapshotOmit_InFlightKeepsNearStateUntilRelease()
     {

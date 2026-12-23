@@ -111,6 +111,10 @@ internal sealed class SnapshotPacker
             chunks.Add((start, cursor - start));
     }
 
+    /// <summary>MERGE_REL=0 keeps STATE out of reliable datagrams (A/B switch).</summary>
+    internal static bool MergeReliable { get; set; } =
+        Environment.GetEnvironmentVariable("MERGE_REL") != "0";
+
     internal static int MaxStateRecords(int unreliableBudget)
     {
         if (unreliableBudget < Wire.StateFrameBytes(1))
@@ -522,9 +526,45 @@ internal sealed class SnapshotPacker
             row.FarPackedGeneration = batch.Generation;
         }
 
-        Span<int> statePerSeg = stackalloc int[64];
-        var packedStateSegs = stateCount > 0 ? PlanStateSegments(stateCount, statePerSeg, tailExtra) : 0;
         var reliableToPack = Math.Min(dueCount, cap);
+
+        // The last reliable datagram of the tick also carries the first STATE records
+        // that fit beside its chunk. Every reliable frame still precedes every STATE in
+        // seg order. Fewer, fuller datagrams: the ENA policer and the send path both
+        // charge per datagram.
+        var mergedHead = 0;
+        var mergedFitsEnd = false;
+        if (MergeReliable && reliableToPack > 0 && stateCount > 0)
+        {
+            var lastLen = row.Outbound[scratch.Due[reliableToPack - 1]].Length;
+            var budget0 = Wire.DataPayloadBudget(lastLen, hasReliable: true);
+            var withEnd0 = MaxStateRecords(budget0 - TickEndFrameBytes - tailExtra);
+            mergedFitsEnd = stateCount <= withEnd0;
+            mergedHead = mergedFitsEnd
+                ? stateCount
+                : Math.Min(MaxStateRecords(budget0), stateCount);
+        }
+
+        Span<int> statePerSeg = stackalloc int[64];
+        var packedStateSegs = 0;
+        if (mergedHead > 0)
+        {
+            var rest = stateCount - mergedHead;
+            if (rest > 0)
+            {
+                packedStateSegs = PlanStateSegments(rest, statePerSeg, tailExtra);
+            }
+            else if (!mergedFitsEnd)
+            {
+                // STATE filled the datagram but TICK_END does not fit beside it.
+                statePerSeg[0] = 0;
+                packedStateSegs = 1;
+            }
+        }
+        else if (stateCount > 0)
+        {
+            packedStateSegs = PlanStateSegments(stateCount, statePerSeg, tailExtra);
+        }
         if (dueCount > reliableToPack)
         {
             scratch.Counts.NsegTruncated++;
@@ -549,6 +589,36 @@ internal sealed class SnapshotPacker
             {
                 AppendBossTail(scratch, tailExtra, boss);
                 AppendTickEndScratch(scratch);
+            }
+            if (mergedHead > 0 && i == reliableToPack - 1)
+            {
+                var (mslot, mpinned) = batch.TakeSlot();
+                var mdest = mslot.AsSpan(0, ProtocolConstants.DatagramMaxBytes);
+                var mo = Wire.WriteDataHeader(
+                    mdest, row.SessionId, row.RecvNext, tick, relNext, (byte)seg, (byte)nseg, nrel: 1);
+                Wire.WriteU32(mdest[mo..], queued.Seq);
+                Wire.WriteU16(mdest[(mo + 4)..], (ushort)queued.Length);
+                queued.Body.AsSpan(0, queued.Length).CopyTo(mdest[(mo + 6)..]);
+                mo += 6 + queued.Length;
+                mo += Wire.WriteStateFrame(
+                    mdest[mo..], tick, row.StateGrid.AsSpan(0, stateCount),
+                    world.Spatial.Records, 0, mergedHead);
+                recordOffset = mergedHead;
+                var mtail = CollectionsMarshal.AsSpan(scratch.Unreliable);
+                if (mtail.Length > 0)
+                {
+                    mtail.CopyTo(mdest[mo..]);
+                    mo += mtail.Length;
+                }
+
+                batch.Datagrams.Add(new OutboundDatagram(row.Endpoint, mslot, mo, mpinned));
+                scratch.Counts.ReliableDatagrams++;
+                scratch.Counts.ReliableBytes += mo;
+                if (queued.LayerRejectFrames > 0)
+                    batch.LayerRejectFrames += queued.LayerRejectFrames;
+                NotePacked(row, index, tick, batch.Generation, scratch);
+                seg++;
+                continue;
             }
             AddPackedDatagram(
                 batch, row, tick, relNext, (byte)seg, (byte)nseg,

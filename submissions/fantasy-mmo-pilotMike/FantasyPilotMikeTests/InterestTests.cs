@@ -9,6 +9,13 @@ namespace FantasyPilotMikeTests;
 /// <summary>F-FarSkip, F-Leave, F-Info — Plan.md §12 interest fixtures.</summary>
 public sealed class InterestTests
 {
+    // These fixtures count reliable, STATE and TICK_END datagrams separately.
+    [SetUp]
+    public void SplitDatagrams() => FantasyPilotMike.Simulation.SnapshotPacker.MergeReliable = false;
+
+    [TearDown]
+    public void RestoreMerge() => FantasyPilotMike.Simulation.SnapshotPacker.MergeReliable = true;
+
     [Test]
     public void NearState_CopiesOneEncodedRecord_ToEveryObserver()
     {
