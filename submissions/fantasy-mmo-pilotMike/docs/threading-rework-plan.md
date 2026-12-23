@@ -226,3 +226,11 @@ CPU-saturated (`egress 1.5-1.8 + pool 1.2-1.6 + tick 0.5-0.7 + ingress 0.1` = ~3
 far STATE rises to ~1.4M/s; steady stretches recover to `step_ms=28/41/43` and `late99=2`. The ramp
 pass at 18.5k was a 45 s window, not a sustained hold. Local hold ceiling with the current build is
 17,500; the next CPU reduction must come from interest (~38% of CPU) and send (~50%).
+
+### WP4: interest compute (A/B only; no win landed)
+
+`AOI_MODE=history` on the rework binary (trains + 4 egress + catch-up), ramp 17k-19k: **18,000**
+(17k pass, 18k pass 11/16/23 ms, 19k fail p95 130, half 18.5k fail p95 130). The stripe path
+scored 18,500 on the same harness, so History AOI does not win; it stays opt-in. Whole-cell run
+copies and SIMD edge-mask changes remain the next candidates if time allows: interest plus pack is
+about 45% of CPU (send about 50%), and the local hold wall is transit + churn at 18k.
