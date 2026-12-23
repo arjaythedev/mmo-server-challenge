@@ -41,40 +41,54 @@ internal sealed class EgressPort
     /// <summary>Clears the pending flush, then sends every batch the slot yields.</summary>
     public void Flush()
     {
+        BeginFlush();
+        while (TryTakeForSend() is { } batch)
+            Send(batch);
+    }
+
+    /// <summary>Clears the port's pending flush flag. Called once when a signaled port is polled.</summary>
+    internal void BeginFlush()
+    {
         var enqueued = _pool.BeginFlush(_port);
         if (enqueued != 0)
             _telemetry.NoteMailbox(Stopwatch.GetTimestamp() - enqueued);
-        Drain();
     }
 
-    private void Drain()
+    /// <summary>
+    /// Takes the published batch and claims its generation immediately. Egress threads take every
+    /// signaled port before sending any of them, so a later step never repays far STATE for a batch
+    /// that is only waiting in this thread's own send loop.
+    /// </summary>
+    internal PortBatch? TryTakeForSend()
     {
-        while (_pool.TryTake(_port) is { } batch)
-        {
-            try
-            {
-                var socket = Socket;
-                if (socket is null)
-                {
-                    GameMetrics.NoteUdpSendFailed(batch.Datagrams.Count);
-                    continue;
-                }
+        var batch = _pool.TryTake(_port);
+        if (batch is not null)
+            _pool.Claim(batch);
+        return batch;
+    }
 
-                // A tick already taken has to finish. Claim before the first syscall
-                // so a later step does not put these reliable bytes in the next snapshot.
-                _pool.Claim(batch);
-                var rejectFrames = batch.LayerRejectFrames;
-                var sendStart = Stopwatch.GetTimestamp();
-                var report = PortIo.Send(socket, batch, _vectors);
-                if (SyntheticCostNs > 0)
-                    SpinFor(report.Datagrams * SyntheticCostNs);
-                _telemetry.NoteSend(Stopwatch.GetTimestamp() - sendStart, report.Syscalls, report.Datagrams);
-                GameMetrics.NoteRejectHandedOff(rejectFrames);
-            }
-            finally
+    internal void Send(PortBatch batch)
+    {
+        try
+        {
+            var socket = Socket;
+            if (socket is null)
             {
-                batch.Release();
+                GameMetrics.NoteUdpSendFailed(batch.Datagrams.Count);
+                return;
             }
+
+            var rejectFrames = batch.LayerRejectFrames;
+            var sendStart = Stopwatch.GetTimestamp();
+            var report = PortIo.Send(socket, batch, _vectors);
+            if (SyntheticCostNs > 0)
+                SpinFor(report.Datagrams * SyntheticCostNs);
+            _telemetry.NoteSend(Stopwatch.GetTimestamp() - sendStart, report.Syscalls, report.Datagrams);
+            GameMetrics.NoteRejectHandedOff(rejectFrames);
+        }
+        finally
+        {
+            batch.Release();
         }
     }
 }

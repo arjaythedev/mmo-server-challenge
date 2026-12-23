@@ -85,6 +85,8 @@ internal sealed class EgressThreads : IDisposable
         private readonly int _portCount;
         private readonly SemaphoreSlim _wake = new(0);
         private readonly Thread _thread;
+        private readonly PortBatch?[] _taken = new PortBatch?[32];
+        private readonly int[] _takenPort = new int[32];
         private int _mask; // bit p set: port p has a flush armed (port count <= 31)
         private volatile bool _stop;
 
@@ -139,10 +141,30 @@ internal sealed class EgressThreads : IDisposable
                 if (StaggerUs > 0 && _index > 0)
                     SpinUntil(Stopwatch.GetTimestamp() + _index * StaggerUs * Stopwatch.Frequency / 1_000_000);
 
+                // Take and claim every signaled port first, then send. A tick's batch is
+                // claimed before the next step's ApplyClaims even while this thread is still
+                // sending another port, so far STATE is never repaid for a batch about to go out.
+                var taken = 0;
                 for (var p = _index; p < _portCount; p += _stride)
                 {
-                    if ((mask & (1 << p)) != 0)
-                        _owner._ports[p].Flush();
+                    if ((mask & (1 << p)) == 0)
+                        continue;
+                    var port = _owner._ports[p];
+                    port.BeginFlush();
+                    if (port.TryTakeForSend() is { } batch)
+                    {
+                        _takenPort[taken] = p;
+                        _taken[taken] = batch;
+                        taken++;
+                    }
+                }
+
+                for (var k = 0; k < taken; k++)
+                {
+                    var batch = _taken[k];
+                    _taken[k] = null;
+                    if (batch is not null)
+                        _owner._ports[_takenPort[k]].Send(batch);
                 }
             }
         }
