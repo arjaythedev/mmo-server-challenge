@@ -42,7 +42,6 @@ value EXT_FIRST (0xA0)
 value R_BAD_STATE (1)
 value R_SANCTUARY (2)
 value R_ZONE_LOCKED (4)
-value R_TANK_FULL (5)
 value R_NOT_AT_PORTAL (6)
 value R_NO_MONEY (7)
 value R_MAX_LEVEL (8)
@@ -311,7 +310,8 @@ fn write_profile(
     reason: u8,
     delta: u32,
     chests_mask: u32,
-    regen_lv: u8
+    regen_lv: u8,
+    captured_id: u16
 ) {
     let at = frame_begin(buf, S_PROFILE)
     buf.write_u64_le(cash)
@@ -330,6 +330,7 @@ fn write_profile(
     buf.write_u32_le(delta)
     buf.write_u32_le(chests_mask)
     buf.write_byte(regen_lv)
+    buf.write_u16_le(captured_id)
     frame_end(buf, at)
 }
 

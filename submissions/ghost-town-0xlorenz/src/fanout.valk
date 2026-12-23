@@ -511,8 +511,11 @@ class Worker {
                 write_reject(p.events, C_TETHER, R_ZONE_LOCKED)
                 return true
             }
-            if p.plasma >= tank_cap(p.tank_lv) {
-                write_reject(p.events, C_TETHER, R_TANK_FULL)
+            // A tether update can arrive just after its ghost was captured: never re-tether a ghost that is gone
+            if this.is_haunt_captured(p, msg.seq, this.tick) {
+                p.tether_active = false
+                p.tether_progress = 0.0
+                p.tether_haunt_id = 0xFFFF
                 return true
             }
             let gx = clamp_f32(msg.dx, 0.0, WORLD_SIZE)
@@ -1035,16 +1038,25 @@ class Worker {
     }
 
     fn mark_haunt_captured_by_id(p: Player, hid: u32, tick: u32) {
-        let respawn = tick + 100
-        let i: uint = 0
-        while i < p.captured_haunts.length {
-            if p.captured_haunts[i].id == hid {
-                p.captured_haunts[i] = CapturedHaunt { id: hid, respawn_tick: respawn }
-                return
-            }
-            i++
+        let i: uint = p.captured_haunts.length
+        while i > 0 {
+            i--
+            let ch = p.captured_haunts[i]
+            if ch.id == hid || tick >= ch.respawn_tick : p.captured_haunts.remove(i)
         }
-        p.captured_haunts.append(CapturedHaunt { id: hid, respawn_tick: respawn })
+        let wait: u32 = hid >= 10000 ? RIFT_GHOST_RESPAWN_TICKS : HAUNT_RESPAWN_TICKS
+        p.captured_haunts.append(CapturedHaunt { id: hid, respawn_tick: tick + wait })
+        p.last_captured_id = hid.to(u16)
+    }
+
+    // A rift that moved brings a fresh set of ghosts
+    fn forget_rift_captures(p: Player, moved_rifts: u32) {
+        let i: uint = p.captured_haunts.length
+        while i > 0 {
+            i--
+            let id = p.captured_haunts[i].id
+            if id >= 10000 && (moved_rifts & (1.to(u32) << ((id - 10000) / 16))) != 0 : p.captured_haunts.remove(i)
+        }
     }
 
     fn mark_nearest_haunt_captured(p: Player, tx: f32, ty: f32, tick: u32) {
@@ -1204,6 +1216,8 @@ class Worker {
 
     fn step_player_combat(p: Player, tick: u32) {
         if p.tether_active {
+            // A released ghost needs a moment to drift back to its patrol path before it may attack again
+            if p.ambient_cd < 10 : p.ambient_cd = 10
             if p.tether_tier == BOSS_TETHER_TIER {
                 let b_alive = this.board.boss_fast[0] != 0
                 let bx = f32.from_bits(this.board.boss_fast[1])
@@ -1266,7 +1280,7 @@ class Worker {
                 let max_r = beam_reach(p.reach_lv) + 60.0
                 let tdx = p.tether_x - p.x
                 let tdy = p.tether_y - p.y
-                if is_in_sanctuary(p.x, p.y) || tick < p.overheat_until || p.plasma >= cap || (tdx * tdx + tdy * tdy) > max_r * max_r {
+                if is_in_sanctuary(p.x, p.y) || tick < p.overheat_until || (tdx * tdx + tdy * tdy) > max_r * max_r {
                     p.tether_active = false
                     p.tether_progress = 0.0
                 } else {
@@ -1290,16 +1304,6 @@ class Worker {
                             let tr = trap_rad(p.trap_lv) + 40.0
                             if tx * tx + ty * ty <= tr * tr : trapped = true
                         }
-                        if !trapped && p.tether_tier >= 1 {
-                            if p.atk_cd > 0 : p.atk_cd -= 1
-                            if p.atk_cd == 0 {
-                                if p.tether_tier == 1 : p.atk_cd = 34
-                                else if p.tether_tier == 2 : p.atk_cd = 28
-                                else if p.tether_tier == 3 : p.atk_cd = 30
-                                else : p.atk_cd = 26
-                                this.fire_tier_volley(p, p.tether_tier, p.tether_x, p.tether_y)
-                            }
-                        }
                         let speed_mult: f32 = 1.0 + p.stream_lv.to(f32) * 0.22
                         let trap_mult: f32 = trapped ? 2.0 : 1.0
                         p.tether_progress += (speed_mult * trap_mult * 0.05) / ghost_pull_sec(p.tether_tier)
@@ -1312,7 +1316,8 @@ class Worker {
                             let tpct: u32 = trapped ? 125 : 100
                             let gain = (base * zpct * rmult * tpct) / 10000
                             if gain < 1 : gain = base
-                            let room = cap - p.plasma
+                            // Ghosts can still be captured with a full tank; the overflow is lost
+                            let room: u32 = p.plasma >= cap ? 0 : cap - p.plasma
                             let added = gain > room ? room : gain
                             p.plasma += added
                             if p.tether_haunt_id != 0xFFFF {
@@ -1331,6 +1336,15 @@ class Worker {
                                     this.board.last_feed_tick[0] = tick
                                     write_feed(this.my_bcast, FEED_LORD, p.id, p.name, 4)
                                 }
+                            }
+                        } else if !trapped && p.tether_tier >= 1 {
+                            if p.atk_cd > 0 : p.atk_cd -= 1
+                            if p.atk_cd == 0 {
+                                if p.tether_tier == 1 : p.atk_cd = 34
+                                else if p.tether_tier == 2 : p.atk_cd = 28
+                                else if p.tether_tier == 3 : p.atk_cd = 30
+                                else : p.atk_cd = 26
+                                this.fire_tier_volley(p, p.tether_tier, p.tether_x, p.tether_y)
                             }
                         }
                     }
@@ -1544,18 +1558,18 @@ class Worker {
             write_hotspot(this.my_bcast, tick, this.hotspot.x.to(f32), this.hotspot.y.to(f32), HOTSPOT_RADIUS)
         }
 
-        let rift_changed = false
+        let moved_rifts: u32 = 0
         let ri: uint = 0
         while ri < this.rifts.length {
             let rf = this.rifts[ri]
             if tick >= rf.expires_tick {
                 this.place_rift(ri)
                 rf.expires_tick = tick + rf.lifetime
-                rift_changed = true
+                moved_rifts = moved_rifts | (1.to(u32) << ri.to(u32))
             }
             ri++
         }
-        if rift_changed {
+        if moved_rifts != 0 {
             write_rifts(this.my_bcast, this.rifts)
         }
 
@@ -1654,6 +1668,8 @@ class Worker {
                         p.send_profile(PROF_BOSS_KILL, BOSS_REWARD_PLASMA)
                     }
                 }
+
+                if moved_rifts != 0 : this.forget_rift_captures(p, moved_rifts)
 
                 // Per-player server-authoritative combat & ambient aggro
                 if p.tether_active || p.heat > 0.0 || p.hazards.length > 0 {

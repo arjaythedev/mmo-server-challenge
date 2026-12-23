@@ -13,6 +13,9 @@ value HAUNT_GRID_TOTAL (1600)
 value PORTAL_INTERACT_R (180.0)
 value PORTAL_SANCTUARY_R (180.0)
 value PROVOKE_TICKS (600) // 30s at 20 Hz
+// A captured ghost stays gone (no attacks, no tether) this long. Mirrored in web/app.js
+value HAUNT_RESPAWN_TICKS (280) // 14s
+value RIFT_GHOST_RESPAWN_TICKS (170) // 8.5s
 value BEAM_DURATION_TICKS (14)
 value CHAT_COOLDOWN_TICKS (40)
 value FEED_COOLDOWN_TICKS (200)
@@ -740,6 +743,7 @@ class Player {
     ambient_cd: u16 (16)
     hazards: Array[ServerHazard] (.{})
     captured_haunts: Array[CapturedHaunt] (.{})
+    last_captured_id: u16 (0xFFFF) // tells the client exactly which ghost a PROF_CAPTURED is about
 
     events: ByteBuffer (.new(128))
     unrel: ByteBuffer (.new(0))
@@ -863,7 +867,8 @@ class Player {
             reason,
             delta,
             this.chests_mask,
-            this.regen_lv
+            this.regen_lv,
+            this.last_captured_id
         )
     }
 }

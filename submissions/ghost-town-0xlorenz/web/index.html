@@ -6,7 +6,7 @@
   <title>Ghost Town — Haunted Frontier MMO</title>
   <link rel="preload" href="./fonts/barlow-condensed-600.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="./fonts/rye.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="./style.css?v=10" />
+  <link rel="stylesheet" href="./style.css?v=11" />
 </head>
 <body>
   <canvas id="scene"></canvas>
@@ -36,16 +36,12 @@
     </div>
   </div>
 
-  <!-- Top-Left HUD (Streamlined: Cash, Zone, Active Rifts) -->
+  <!-- Top-Left HUD (Nearby hunters, Zone, Active Rifts) -->
   <div id="hud-left" class="hud hidden">
     <div class="stat-row">
-      <div class="cash-pill">
-        <span class="label">Vault</span>
-        <span id="cash-val" class="val">0 P</span>
-      </div>
       <div class="online-pill">
         <span class="dot"></span>
-        <span id="nearby-val">0</span>
+        <span><span id="nearby-val">0</span> nearby</span>
       </div>
       <button id="mute-btn" class="icon-btn" title="Toggle audio" aria-label="Toggle audio"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="waves" d="M16.500 8.500a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12"/><path class="cross" d="M16 9l6 6M22 9l-6 6"/></svg></button>
     </div>
@@ -104,11 +100,15 @@
     </button>
   </div>
 
-  <!-- Bottom-Right: BIG Plasma Counter & Tank -->
+  <!-- Bottom-Right: Vault & Carried Tank -->
   <div id="hud-plasma" class="hud hidden">
     <div class="plasma-panel" id="plasma-panel">
+      <div class="vault-row">
+        <span class="plasma-tag">Vault</span>
+        <span id="cash-val" class="vault-val">0 P</span>
+      </div>
       <div class="plasma-top">
-        <span class="plasma-tag" id="plasma-tag">Ectoplasm</span>
+        <span class="plasma-tag" id="plasma-tag">Tank</span>
         <span class="plasma-bonus hidden" id="plasma-bonus">Full, +20%</span>
       </div>
       <div class="plasma-numbers">
@@ -147,6 +147,6 @@
   <!-- Toast Banner -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="./app.js?v=28"></script>
+  <script type="module" src="./app.js?v=29"></script>
 </body>
 </html>

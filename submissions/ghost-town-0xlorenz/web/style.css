@@ -176,7 +176,7 @@ kbd { margin-right: 6px; }
   width: 288px;
 }
 
-.cash-pill, .online-pill, .icon-btn, .zone-pill, .rifts-card, .minimap-wrap, .dock-btn, .plasma-panel {
+.online-pill, .icon-btn, .zone-pill, .rifts-card, .minimap-wrap, .dock-btn, .plasma-panel {
   background: var(--panel);
   border: 4px solid var(--edge);
   box-shadow: var(--frame);
@@ -184,11 +184,7 @@ kbd { margin-right: 6px; }
 
 .stat-row { display: flex; align-items: stretch; gap: 6px; }
 
-.cash-pill { flex: 1; padding: 5px 14px 6px; display: flex; align-items: baseline; justify-content: space-between; }
-.cash-pill .label { font-size: 17px; color: #e8c793; }
-.cash-pill .val { font-size: 27px; line-height: 1.1; font-weight: 700; color: var(--gold); font-variant-numeric: tabular-nums; }
-
-.online-pill { padding: 0 11px; font-size: 17px; display: flex; align-items: center; gap: 6px; }
+.online-pill { flex: 1; min-height: 40px; padding: 0 14px; font-size: 17px; display: flex; align-items: center; gap: 6px; }
 .online-pill .dot { width: 8px; height: 8px; background: var(--ecto); }
 
 .icon-btn { width: 46px; color: var(--text); cursor: pointer; display: grid; place-items: center; }
@@ -260,6 +256,8 @@ kbd { margin-right: 6px; }
 /* BIG Bottom-Right Plasma Counter */
 #hud-plasma { right: 18px; bottom: 18px; }
 .plasma-panel { width: 268px; padding: 8px 18px 16px; }
+.vault-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 6px; margin-bottom: 6px; border-bottom: 2px solid #3a3158; }
+.vault-val { white-space: nowrap; font-size: 30px; line-height: 1.15; font-weight: 700; color: var(--gold); font-variant-numeric: tabular-nums; }
 .plasma-top { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
 .plasma-tag { font-size: 17px; color: #e8c793; }
 .plasma-bonus { font-size: 15px; font-weight: 700; color: #2a1b17; background: var(--gold); padding: 0 8px; }
@@ -347,5 +345,6 @@ kbd { margin-right: 6px; }
   #hud-left { width: 250px; }
   .plasma-panel { width: 214px; }
   .plasma-cur { font-size: 38px; }
+  .vault-val { font-size: 24px; }
   .dock-btn { width: 80px; height: 80px; }
 }

@@ -42,7 +42,6 @@ const REJECT_MSG = {
   1: 'Recover first!',
   2: 'Leave the Safe Zone to hunt ghosts!',
   4: 'Upgrade your Proton Stream (or head further North) for this ghost!',
-  5: 'Tank FULL! Bank in any Safe Zone for +20% bonus!',
   6: 'Walk closer to a Safe Zone or Haunted Chest',
   7: 'Not enough plasma',
   8: 'Already maxed / looted!',
@@ -187,6 +186,9 @@ const UPGRADES = [
 
 const SAFE_ZONE_R = 180;
 const WORLD_SIZE = 10000;
+// Mirrors world.valk: a captured ghost can't attack or be wrangled until this many ticks later
+const HAUNT_RESPAWN_TICKS = 280, RIFT_GHOST_RESPAWN_TICKS = 170;
+const RISE_TICKS = 26;   // start the 1.1 s rise early enough that a ghost is solid before it can attack
 const TERRAIN_GRID = 400;
 const TERRAIN_CELL = 25;
 const DIR8 = [
@@ -572,6 +574,7 @@ let knockoutUntil = 0;
 let invulnUntil = 0;
 let hitFlashUntil = 0;
 let tankMeterShowUntil = 0;
+let lastFullToastAt = -Infinity;
 let coinClinkSeq = 0;
 let plasmaAbsorbSeq = 0;
 let snapCamera = false;
@@ -582,7 +585,6 @@ let lastTetherSyncAt = 0;
 let shopOpen = false;
 let chatFocused = false;
 let toastTimer = null;
-let lastGhostPopAt = 0;
 let lastMinimapAt = 0;
 let prevRadarCdStr = '';
 let prevTrapCdStr = '';
@@ -769,7 +771,7 @@ let lastTickAt = 0;
 let renderTick = 0;
 let lastAutoDepositAt = 0;
 let nextGhostId = 1;
-const HAUNT_SLOTS = []; // Persistent world spawn slots: { x, y, r, tier, layer, kind, ghost, respawnAt }
+const HAUNT_SLOTS = []; // Persistent world spawn slots: { x, y, r, tier, layer, kind, ghost, respawnTick }
 const RIFT_SLOTS = [];  // Persistent slots anchored to the 3 Giant Rifts
 
 function hauntPosAt(sl, tickF) {
@@ -812,7 +814,7 @@ function buildPersistentHaunts() {
         y: lm.y + Math.sin(a) * rad,
         homeX: lm.x, homeY: lm.y, homeR: lm.r,
         tier: lm.tiers[i], layer: lm.layer,
-        kind: lm.kind, ghost: null, respawnAt: 0,
+        kind: lm.kind, ghost: null, respawnTick: 0,
       });
     }
   }
@@ -829,36 +831,29 @@ function buildPersistentHaunts() {
     { yMin:  450, yMax: 1800, clusters: 10, tiers: [3, 3, 4] },          // Abyssal North: Revenants & Abyssal Lords
   ];
 
-  const placedCenters = [];
+  // The server works in f32, so round the same way
+  const f = Math.fround, d2 = (x, y, p) => (x - p.x) ** 2 + (y - p.y) ** 2;
+  const centers = [];
   for (const b of bands) {
-    let made = 0, tries = 0;
-    while (made < b.clusters && tries < 400) {
-      tries++;
-      const cx = 480 + rnd() * (WORLD_SIZE - 960);
-      const cy = b.yMin + rnd() * (b.yMax - b.yMin);
-      if (nearestSafeZone(cx, cy).dist < SAFE_ZONE_R + 180) continue;
-      if (Math.hypot(cx - BOSS_HOME.x, cy - BOSS_HOME.y) < 480) continue;
-      // Keep clusters nicely spaced from each other & from landmarks
-      let tooClose = false;
-      for (const lm of LANDMARKS) if (Math.hypot(cx - lm.x, cy - lm.y) < lm.r + 170) { tooClose = true; break; }
-      if (!tooClose) {
-        for (const pc of placedCenters) if (Math.hypot(cx - pc[0], cy - pc[1]) < 460) { tooClose = true; break; }
-      }
-      if (tooClose) continue;
-
-      placedCenters.push([cx, cy]);
+    for (let made = 0, tries = 0; made < b.clusters && tries < b.clusters * 35; tries++) {
+      const cx = f(480 + rnd() * (WORLD_SIZE - 960));
+      const cy = f(b.yMin + rnd() * (b.yMax - b.yMin));
+      if (SAFE_ZONES.some((z) => d2(cx, cy, z) < 520 ** 2)) continue;
+      if (d2(cx, cy, BOSS_HOME) < 580 ** 2) continue;
+      if (LANDMARKS.some((lm) => d2(cx, cy, lm) < (lm.r + 230) ** 2)) continue;
+      if (centers.some((c) => d2(cx, cy, c) < 540 ** 2)) continue;
+      centers.push({ x: cx, y: cy });
       made++;
-      const homeR = 145 + rnd() * 55;
-      for (let i = 0; i < b.tiers.length; i++) {
+      for (const tier of b.tiers) {
         const a = rnd() * Math.PI * 2;
-        const rad = 25 + rnd() * (homeR * 0.75);
+        const rad = 35 + rnd() * 90;
         HAUNT_SLOTS.push({
           hauntIdx: HAUNT_SLOTS.length,
           x: cx + Math.cos(a) * rad,
           y: cy + Math.sin(a) * rad,
-          homeX: cx, homeY: cy, homeR,
-          tier: b.tiers[i], layer: 0,
-          kind: 'haunt', ghost: null, respawnAt: 0,
+          homeX: cx, homeY: cy, homeR: 165,
+          tier, layer: 0,
+          kind: 'haunt', ghost: null, respawnTick: 0,
         });
       }
     }
@@ -891,24 +886,18 @@ function initWorldGhosts() {
   buildPersistentHaunts();
   ghosts.length = 0;
   for (const sl of HAUNT_SLOTS) {
-    sl.respawnAt = 0;
+    sl.respawnTick = 0;
     const [gx, gy] = hauntPosAt(sl, me.tick || 0);
     const g = makeGhost(gx, gy, sl.tier, sl.homeX, sl.homeY, sl.homeR, sl.layer, sl, false);
     sl.ghost = g;
     ghosts.push(g);
   }
-  syncRiftGhosts(false);
+  RIFT_SLOTS.length = 0;
+  syncRiftGhosts();
 }
 
-function syncRiftGhosts(materialize = true) {
-  // Remove previous rift ghosts and rebuild slots anchored to the current 3 Giant Rifts
-  for (let i = ghosts.length - 1; i >= 0; i--) {
-    if (ghosts[i].slot && ghosts[i].slot.kind === 'rift') {
-      if (tetheredGhost === ghosts[i]) tetheredGhost = null;
-      ghosts.splice(i, 1);
-    }
-  }
-  RIFT_SLOTS.length = 0;
+function syncRiftGhosts() {
+  // Rebuild the slots of rifts that moved; a rift that stayed keeps its ghosts and respawn timers
   const rifts = getAllRifts();
   // Tiered vertical-band Rifts matching server world.valk 1-to-1:
   // 0 = South Rift (Wisps & Shades), 1 = Mid Rift (up to Revenant), 2 = North Rift (Banshee/Revenant/Abyssal Lord)
@@ -917,17 +906,22 @@ function syncRiftGhosts(materialize = true) {
     [1, 1, 2, 2, 2, 3, 3, 3],
     [2, 2, 3, 3, 3, 4, 4, 4],
   ];
+  const kept = RIFT_SLOTS.filter((sl) => rifts[sl.riftIdx]?.x === sl.x && rifts[sl.riftIdx].y === sl.y);
+  for (const sl of RIFT_SLOTS) if (!kept.includes(sl)) removeGhost(sl.ghost);
+  RIFT_SLOTS.length = 0;
+  RIFT_SLOTS.push(...kept);
   for (let ri = 0; ri < rifts.length; ri++) {
+    if (kept.some((sl) => sl.riftIdx === ri)) continue;
     const rf = rifts[ri];
     const riftTiers = riftTierTables[Math.min(ri, riftTierTables.length - 1)];
     for (let i = 0; i < riftTiers.length; i++) {
       const sl = {
         riftIdx: ri, riftSlot: i,
         x: rf.x, y: rf.y, homeX: rf.x, homeY: rf.y, homeR: rf.r - 20,
-        tier: riftTiers[i], layer: 0, kind: 'rift', ghost: null, respawnAt: 0,
+        tier: riftTiers[i], layer: 0, kind: 'rift', ghost: null, respawnTick: 0,
       };
       const [sx, sy] = hauntPosAt(sl, me.tick || 0);
-      const g = makeGhost(sx, sy, sl.tier, sl.homeX, sl.homeY, sl.homeR, 0, sl, materialize);
+      const g = makeGhost(sx, sy, sl.tier, sl.homeX, sl.homeY, sl.homeR, 0, sl);
       sl.ghost = g;
       RIFT_SLOTS.push(sl);
       ghosts.push(g);
@@ -935,24 +929,20 @@ function syncRiftGhosts(materialize = true) {
   }
 }
 
-function checkGhostRespawns(now) {
-  if (!joined) return;
-  for (const sl of HAUNT_SLOTS) {
-    if (!sl.ghost && sl.respawnAt > 0 && now >= sl.respawnAt) {
-      sl.respawnAt = 0;
-      const [gx, gy] = hauntPosAt(sl, me.tick || 0);
-      const g = makeGhost(gx, gy, sl.tier, sl.homeX, sl.homeY, sl.homeR, sl.layer, sl, true);
-      sl.ghost = g;
-      ghosts.push(g);
-    }
-  }
-  for (const sl of RIFT_SLOTS) {
-    if (!sl.ghost && sl.respawnAt > 0 && now >= sl.respawnAt) {
-      sl.respawnAt = 0;
-      const [gx, gy] = hauntPosAt(sl, me.tick || 0);
-      const g = makeGhost(gx, gy, sl.tier, sl.homeX, sl.homeY, sl.homeR, 0, sl, true);
-      sl.ghost = g;
-      ghosts.push(g);
+function removeGhost(g) {
+  const i = ghosts.indexOf(g);
+  if (i >= 0) ghosts.splice(i, 1);
+  if (tetheredGhost === g) tetheredGhost = null;
+  if (serverTetherGhost === g) serverTetherGhost = null;
+}
+
+function checkGhostRespawns() {
+  for (const slots of [HAUNT_SLOTS, RIFT_SLOTS]) {
+    for (const sl of slots) {
+      if (sl.ghost || me.tick < sl.respawnTick - RISE_TICKS) continue;
+      const [gx, gy] = hauntPosAt(sl, me.tick);
+      sl.ghost = makeGhost(gx, gy, sl.tier, sl.homeX, sl.homeY, sl.homeR, sl.layer, sl, true);
+      ghosts.push(sl.ghost);
     }
   }
 }
@@ -996,10 +986,8 @@ function syncTetherToServer(g, isBoss, now) {
 
 function updateCombatAndHazards(dt, now) {
   if (!joined) return;
-  if (now - lastGhostPopAt >= 300) {
-    lastGhostPopAt = now;
-    checkGhostRespawns(now);
-  }
+  checkGhostRespawns();
+  const simTick = (me.tick || 0) + Math.min(1, Math.max(0, (now - lastTickAt) / 50));
 
   // Update Electro-Traps (visual pull/stun; server tracks real trap position & bonus!)
   for (let i = traps.length - 1; i >= 0; i--) {
@@ -1007,8 +995,10 @@ function updateCombatAndHazards(dt, now) {
     tr.life -= dt;
     if (tr.life <= 0) { traps.splice(i, 1); continue; }
     for (const g of ghosts) {
-      if (Math.hypot(g.x - tr.x, g.y - tr.y) <= tr.r) {
-        g.stunUntil = Math.max(g.stunUntil, now + 600);
+      // Judge by the patrol position, like the server: a ghost that drifts out of the trap can attack again
+      const [px, py] = hauntPosAt(g.slot, simTick);
+      if (g.layer === me.layer && Math.hypot(px - tr.x, py - tr.y) <= tr.r) {
+        g.stunUntil = Math.max(g.stunUntil, now + 100);
         g.x += (tr.x - g.x) * Math.min(1, dt * 3.5);
         g.y += (tr.y - g.y) * Math.min(1, dt * 3.5);
       }
@@ -1047,7 +1037,7 @@ function updateCombatAndHazards(dt, now) {
       if (!tetheredGhost) {
         let best = null, bestScore = Infinity;
         for (const g of ghosts) {
-          if (g.layer !== me.layer || g.spawnAnim < 0.7) continue;
+          if (g.layer !== me.layer || g.spawnAnim < 1) continue;
           if (Math.hypot(g.x - me.rx, g.y - me.ry) > maxR) continue;
           const dCursor = Math.hypot(g.x - wx, g.y - wy);
           if (dCursor < 56 && dCursor < bestScore) { bestScore = dCursor; best = g; }
@@ -1059,9 +1049,6 @@ function updateCombatAndHazards(dt, now) {
         const spec = GHOST_TYPES[tetheredGhost.tier];
         if (prof.stream < spec.minStream) {
           if (Math.random() < dt * 1.5) showToast(`Upgrade Proton Stream to Lv ${spec.minStream} [B] for ${spec.name}!`);
-          tetheredGhost = null;
-        } else if (prof.plasma >= prof.cap) {
-          if (Math.random() < dt * 1.5) showToast('Tank FULL! Bank in a Safe Zone for +20% bonus!');
           tetheredGhost = null;
         }
       }
@@ -1082,7 +1069,6 @@ function updateCombatAndHazards(dt, now) {
   updateBeamAudio(canFire && now >= overheatUntil, Boolean(tetheredGhost || tetheredBoss), heat);
 
   // Update Nearby Ghosts (synced 1-to-1 with server deterministic patrol so bullets ALWAYS fire from visible monsters!)
-  const simTick = (me.tick || 0) + Math.min(1, Math.max(0, (now - lastTickAt) / 50));
   for (let i = ghosts.length - 1; i >= 0; i--) {
     const g = ghosts[i];
     const dMe = Math.hypot(g.x - me.rx, g.y - me.ry);
@@ -1393,7 +1379,7 @@ function handleFrame(op, r) {
     }
     const hadRifts = activeRifts.length > 0;
     activeRifts = list;
-    if (joined) syncRiftGhosts(hadRifts);
+    if (joined) syncRiftGhosts();
     if (joined && hadRifts) showToast('A giant Hell-Rift opened! Follow the big purple arrow!');
     renderRiftsHud();
     return;
@@ -1429,7 +1415,7 @@ function handleFrame(op, r) {
     const x = r.f32(), y = r.f32(), p0 = r.f32(), p1 = r.f32();
     const colId = r.u8();
     if (kind === 0) {
-      bolts.push({ x, y, vx: p0, vy: p1, color: '#ff2442', r: Math.max(5.5, colId), life: 2.4 });
+      bolts.push({ x, y, vx: p0, vy: p1, color: '#ff2442', r: Math.max(5.5, colId), life: colId >= 7 ? 2.95 : colId === 6 ? 2.85 : 2.45 });   // at least as long as the server's bullet lives
       spawnParticles(x, y, '#ff3b5c', 6, 48);
       // Flash the firing monster so the shot visibly bursts right out of it
       let bestG = null, bestD = 90;
@@ -1569,28 +1555,33 @@ function handleFrame(op, r) {
     const reason = r.u8();
     const delta = r.u32();
     prof.chests = r.u32();
-    prof.regen = r.p < r.end ? r.u8() : 0;
+    prof.regen = r.u8();
+    const capturedId = r.u16();
 
-    if (reason === 1 && delta > 0) {
+    if (reason === 1) {
       const now = performance.now();
+      const full = prof.plasma >= prof.cap;
       tankMeterShowUntil = now + 2000;
-      const capG = tetheredGhost || serverTetherGhost;
+      const slot = capturedId >= 10000
+        ? RIFT_SLOTS.find((sl) => 10000 + sl.riftIdx * 16 + sl.riftSlot === capturedId)
+        : HAUNT_SLOTS[capturedId];
+      const capG = slot?.ghost;
       if (capG) {
         const spec = GHOST_TYPES[capG.tier];
         sfxCapture(capG.tier);
         spawnParticles(capG.x, capG.y, spec.color, 18 + capG.tier * 6, 110);
-        spawnPlasmaDropFlair(capG.x, capG.y, capG.tier);
+        if (delta > 0) spawnPlasmaDropFlair(capG.x, capG.y, capG.tier);
         shakeMag = Math.max(shakeMag, 2.5 + capG.tier * 1.2);
-        if (capG.slot) {
-          capG.slot.ghost = null;
-          capG.slot.respawnAt = now + (capG.slot.kind === 'rift' ? 8500 : 14000);
-        }
-        const gi = ghosts.indexOf(capG);
-        if (gi >= 0) ghosts.splice(gi, 1);
+        slot.ghost = null;
+        slot.respawnTick = me.tick + (slot.kind === 'rift' ? RIFT_GHOST_RESPAWN_TICKS : HAUNT_RESPAWN_TICKS);
+        removeGhost(capG);
       }
-      tetheredGhost = null;
-      serverTetherGhost = null;
-      addPopup(me.rx, me.ry - 22, `+${fmtNum(delta)}`, '#39ff9c');
+      if (delta > 0) addPopup(me.rx, me.ry - 22, `+${fmtNum(delta)}`, '#39ff9c');
+      else addPopup(me.rx, me.ry - 22, 'Tank full', '#ffcf5a');
+      if (full && now - lastFullToastAt > 15000) {
+        lastFullToastAt = now;
+        showToast('Tank full! You can keep hunting, but bank in a Safe Zone to earn more (+20% bonus).');
+      }
     } else if (reason === 13) {
       const hasAny = prof.cash > 0 || prof.plasma > 0 || prof.stream > 0 || prof.reach > 0 || prof.cooler > 0 || prof.tank > 0 || prof.armor > 0 || prof.trap > 0 || prof.regen > 0 || prof.chests !== 0 || (prof.layers & 2) !== 0;
       if (hasAny) showToast('Progress restored!');
