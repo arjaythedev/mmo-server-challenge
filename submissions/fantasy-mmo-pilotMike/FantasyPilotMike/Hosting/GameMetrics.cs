@@ -76,6 +76,18 @@ public static class GameMetrics
     private static long _ingressAllocBytes;
     private static long _moveDropped;
     private static long _reliablePauses;
+    internal readonly record struct SendSnapshot(
+        long Syscalls, long Datagrams, long Failed, long Ingress,
+        long Rel, long State, long End, long RelB, long StateB, long EndB);
+
+    /// <summary>Cumulative send and pack counters for <see cref="StdoutStats"/>.</summary>
+    internal static SendSnapshot SnapshotSend() => new(
+        Volatile.Read(ref _sendSyscalls), Volatile.Read(ref _sendDatagrams),
+        Volatile.Read(ref _udpSendFailed), Volatile.Read(ref _ingressDatagrams),
+        Volatile.Read(ref _packedReliableDatagrams), Volatile.Read(ref _packedStateDatagrams),
+        Volatile.Read(ref _packedTickEndDatagrams), Volatile.Read(ref _packedReliableBytes),
+        Volatile.Read(ref _packedStateBytes), Volatile.Read(ref _packedTickEndBytes));
+
     private static long _udpSendFailed;
     private static long _sendSyscalls;
     private static long _sendDatagrams;

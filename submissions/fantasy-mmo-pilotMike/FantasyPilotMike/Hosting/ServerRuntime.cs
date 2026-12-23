@@ -119,6 +119,7 @@ public sealed class ServerRuntime
             foreach (var ingress in Ingress)
                 ingress.Tell(DrainCredit.Instance);
 
+            StdoutStats.NoteStep(stepEnd - stepStart, lateness);
             _telemetry.NoteStep(
                 stepEnd - stepStart,
                 lateness,
