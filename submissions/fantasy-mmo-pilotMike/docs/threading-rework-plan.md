@@ -114,3 +114,29 @@ Harness: server pinned to 4 E-cores (`taskset -c 4-7`, about 726/1024 capacity e
 | `b5b9acf` | 14,000 (fail 15,000, 14,500) | 14,000 | 14,000 | 15,000, 14,500 |
 
 Tie-break bytes/player/s: local 41,275 and 39,358 against official 41,018. The proxy `SEND_COST_NS` is no longer needed; with 4 slower cores the real loopback syscalls reproduce the official cliff. Use this pin (`SERVER_CPUS=4-7 BOT_CPUS=0-3,8-15`, the `run.sh` defaults) for every later A/B. Results from the old 8-core pin plus `SEND_COST_NS=7000` (nice, ingress=1, merge) need re-checking here.
+
+### WP0 re-check of earlier changes on the validated harness (head = `80a51a3` code, ramps from 14k)
+
+| Arm | Round 1 | Round 2 |
+|---|---|---|
+| head defaults (merge on, nice 10) | 16,000 | 16,000 |
+| `EGRESS_NICE=0` | 16,000 | 16,000 |
+| `MERGE_REL=0` | 15,500 | 15,000 |
+
+`b5b9acf` scored 14,000 on the same harness, so head is about +2,000. The reliable/state merge is worth +500 to +1,000; `EGRESS_NICE` has no measurable effect here (its earlier gain was an artifact of the 8-core pin plus `SEND_COST_NS`). Expect the next official run of head to land near 16k.
+
+## WP2 first result (2026-12-23): inline send does not raise the ceiling; the box is CPU-saturated
+
+`perf/wp2-inline` (the other agent's `INLINE_SEND=N`, cherry-picked onto head) on the validated harness, ramps from 15k, two rounds:
+
+| Arm | Round 1 | Round 2 | At 17k |
+|---|---|---|---|
+| `INLINE_SEND=0` (off) | 16,000 | 16,000 | tick p95 1,271 ms, p50 17 ms (partial collapse), input p95 188 ms |
+| `INLINE_SEND=16` | 16,000 | 16,000 | tick p50 1,782 ms (everything late), input p95 86 ms |
+| `INLINE_SEND=100000` (one send per port at the end) | 16,000 | 16,000 | tick p95 2,001 ms, input p95 92 ms |
+
+Inline send lowers input latency but makes the step 45-55 ms even at 15-16k, so one surge snowballs through the never-skip clock. It does not add capacity.
+
+Where the CPU goes (stats-line `thr[...]`, baseline arm, 17k surge, 4 pinned cores): egress x8 189% run + 560% run-queue wait; pool x5 127% + 93%; tick 69% + 29%; ingress 12% + 59%. About 4.0 cores of runnable work on 4 cores. At steady 16k: egress 1.8, pool 1.05, tick 0.5, ingress 0.1 (about 3.5 cores). Real send (kernel + managed) is about 45% of all CPU, simulation (interest + pack + tick) about 45%. Per player-tick that is about 5.6 us send and 4.8 us sim. A different thread arrangement cannot create the missing CPU; only fewer cycles per player, a smaller datagram count, or a catch-up policy that stops one overrun from snowballing can.
+
+Revised priorities: (1) `TICK_CATCHUP` prototype (changes the failure shape, needs D2); (2) cut send CPU: fewer datagrams per player (GSO trains, WP3) and cheaper per-datagram work; (3) cut sim CPU (interest, WP5); (4) cheap env sweeps first: `EGRESS_THREADS` 2/4, `INGRESS_THREADS`, Workstation vs Server GC.
