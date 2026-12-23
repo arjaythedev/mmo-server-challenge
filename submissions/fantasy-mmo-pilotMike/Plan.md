@@ -117,7 +117,7 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 ### ADR-005 — The clock calls `World.Step`
 **Status:** accepted.
 **Decision:** one dedicated thread. `TickSchedule.StartTimestamp(origin, n)` is `origin + n * 50ms` in `Stopwatch` ticks. When the deadline is reached, the thread calls `World.Step(n)`, then `Tell`s the sixteen egress actors. It does not publish a `Tick` message to an actor, and it does not use `TimerScheduler`.
-**On overrun:** call `NextIndex`, which is always `completed + 1`, and run that step immediately. Do not jump the counter forward to match the wall clock, and do not sleep an extra 50 ms to "recover."
+**On overrun:** normally run `completed + 1`. **Amended 2026-12-23:** when the clock is more than `TICK_CATCHUP` whole 50 ms intervals (default 1; 0 disables) past the next tick's deadline, `TickSchedule.NextIndexAfter` jumps to the elapsed tick and counts the skipped indices, so a late tick does not run the following ticks back-to-back. Skipped ticks count against the 0.5% missed-tick budget and need conformance to pass. Do not sleep an extra 50 ms to "recover."
 **Measures:** `tickStart`, `simDone`, `sendDone`. `sendDone` is observed from the egress side. The tick thread does not block on it.
 
 ### ADR-006 — STATE is a snapshot
@@ -695,7 +695,7 @@ Each one fails if the named rule regresses. F-Window and F-Tick are already in t
 | Id | Assertion | Green at |
 |---|---|---|
 | F-Window | A neighbor 155 units beyond the far edge of the observer's cell, and one 155 units before the near edge, both fall inside the query window. The interior window is 9×9. The map corner clamps to cell 0 | now (`SpatialGridTests`) |
-| F-Tick | Two ticks ahead is 100 ms on the stopwatch timeline. The index after tick 41 is 42, with no time argument that could skip | now (`TickScheduleTests`) |
+| F-Tick | Two ticks ahead is 100 ms on the stopwatch timeline. `NextIndex(41)` is 42. `NextIndexAfter` returns `completed + 1` unless the clock is more than `catchupTicks` intervals past the next deadline, then returns the elapsed tick and the skipped count; `catchupTicks = 0` never skips | now (`TickScheduleTests`) |
 | F-Hello | UDP `HELLO` does not create a row. Game `HELLO` does, and `WELCOME` plus the current `HOTSPOT` precede any `STATE` or `TICK_END` for that player | M0 |
 | F-Bye | `BYE`, and a session silent for 5 s, both produce `LEAVE` for observers and no further frames for the leaver. A malformed core opcode does the same | M0 |
 | F-Move | `unit_dir(3, -4)` then a step from a known point matches an independent `f32` expected value. A step that would leave `[0, 10000]` clamps. An older `MOVE` sequence does not replace a newer one | M1 |

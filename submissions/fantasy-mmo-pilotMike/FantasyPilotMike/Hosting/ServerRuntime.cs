@@ -56,6 +56,17 @@ public sealed class ServerRuntime
         _clockThread?.Join(TimeSpan.FromSeconds(2));
     }
 
+    /// <summary>
+    /// TICK_CATCHUP=K (default 1; 0 = off, the tick index never skips): when the clock is more than K
+    /// whole 50 ms intervals past the next tick's deadline, jump to the elapsed tick instead of
+    /// running ticks back to back. Skipped indices show up as missed ticks on the client, so K trades
+    /// a few missed ticks for no snowball. K=1 matches the top entries (skip once more than one tick late).
+    /// </summary>
+    private static readonly int CatchupTicks =
+        int.TryParse(Environment.GetEnvironmentVariable("TICK_CATCHUP"), out var k) && k >= 0 ? k : 1;
+
+    private long _skippedTicks;
+
     private void ClockLoop()
     {
         var token = _clockStop.Token;
@@ -138,7 +149,18 @@ public sealed class ServerRuntime
                 pauses > 0,
                 _laneStats.ExchangeDroppedMove());
 
-            tick = Simulation.TickSchedule.NextIndex(tick);
+            tick = Simulation.TickSchedule.NextIndexAfter(
+                origin,
+                tick,
+                Stopwatch.GetTimestamp(),
+                CatchupTicks,
+                out var skipped);
+            if (skipped > 0)
+            {
+                _skippedTicks += skipped;
+                StdoutStats.NoteSkipped((int)skipped);
+                Console.WriteLine($"tick catch-up: skipped {skipped} ticks (total {_skippedTicks})");
+            }
         }
     }
 }

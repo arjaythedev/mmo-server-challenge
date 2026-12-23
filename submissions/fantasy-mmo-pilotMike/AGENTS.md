@@ -33,7 +33,7 @@ This folder is one entry in the MMO Server Challenge. It is an Akka.NET server f
 | `FantasyPilotMike/Simulation/World.cs` | `Step`. SoA hot state + cold rows. Phase order is fixed; later milestone bodies stay stubs |
 | `FantasyPilotMike/Game/` | Boss roster, sim, cast shapes, personal outcomes. Not an actor |
 | `FantasyPilotMike/Simulation/Movement.cs` | `UnitDir` / `StepPos` (f32, match core.rs) |
-| `FantasyPilotMike/Simulation/TickSchedule.cs` | Absolute 50 ms deadlines. The tick index never skips |
+| `FantasyPilotMike/Simulation/TickSchedule.cs` | Absolute 50 ms deadlines. Late ticks skip to the elapsed tick beyond `TICK_CATCHUP` (default 1); `0` never skips |
 | `FantasyPilotMike/World/SpatialGrid.cs` | Cell size and the 9×9 window |
 | `FantasyPilotMike/Terrain/` | 25-unit map, validator, `CreateOpenPads` / `CreateValley` / `CreateLayeredValley` / `CreateDensity` |
 | `terrain.txt` | Committed scoring open-pads walk mask (`free 3` / `hotspot 2`). Server loads it; bots get the same file via `--terrain` |

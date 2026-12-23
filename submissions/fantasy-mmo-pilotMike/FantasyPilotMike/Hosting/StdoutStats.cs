@@ -19,6 +19,7 @@ internal static unsafe class StdoutStats
     private static Func<int> _players = () => 0;
     private static Timer? _timer;
     private static long _gsoOff;
+    private static long _tickSkipped;
 
     private static long _lastSyscalls, _lastDatagrams, _lastFailed, _lastIngress;
     private static long _lastRel, _lastState, _lastEnd, _lastRelB, _lastStateB, _lastEndB;
@@ -35,6 +36,14 @@ internal static unsafe class StdoutStats
     {
         if (Interlocked.Increment(ref _gsoOff) == 1)
             Console.WriteLine($"gso disabled errno={errno}");
+    }
+
+    /// <summary>Late-tick catch-up skipped this many tick indices since the last stats line.</summary>
+    internal static void NoteSkipped(int count)
+    {
+        if (!Enabled || count <= 0)
+            return;
+        Interlocked.Add(ref _tickSkipped, count);
     }
 
     internal static void NoteStep(long stepTicks, long lateTicks)
@@ -84,7 +93,8 @@ internal static unsafe class StdoutStats
             var c = GameMetrics.SnapshotSend();
             var sb = new StringBuilder(512);
             var ci = CultureInfo.InvariantCulture;
-            sb.Append(ci, $"stats players={_players()} step_ms={s50:F0}/{s95:F0}/{s99:F0} late99={l99:F0}");
+            var tickSkipped = Interlocked.Exchange(ref _tickSkipped, 0);
+            sb.Append(ci, $"stats players={_players()} step_ms={s50:F0}/{s95:F0}/{s99:F0} late99={l99:F0} tick_skip={tickSkipped}");
             sb.Append(ci, $" dgram/s={(c.Datagrams - _lastDatagrams) / secs:F0} sendmmsg/s={(c.Syscalls - _lastSyscalls) / secs:F0}");
             sb.Append(ci, $" rel/state/end={(c.Rel - _lastRel) / secs:F0}/{(c.State - _lastState) / secs:F0}/{(c.End - _lastEnd) / secs:F0}");
             sb.Append(ci, $" MB/s={((c.RelB - _lastRelB) + (c.StateB - _lastStateB) + (c.EndB - _lastEndB)) / secs / 1e6:F0}");

@@ -116,7 +116,7 @@ Player ids are never reused. Flags on the wire are `0` until the game defines th
 
 | Constraint | Value |
 |---|---|
-| Tick | 20 Hz, never skip the index |
+| Tick | 20 Hz; late ticks skip to elapsed beyond `TICK_CATCHUP` (default 1) |
 | Step | 5 units/tick, `f32`, clamp `[0, 10000]` |
 | Datagram | ≤ 1,400 B; reliable body ≤ 1,300 B |
 | `nseg` | `u8`, cap 255 datagrams per player per tick |
