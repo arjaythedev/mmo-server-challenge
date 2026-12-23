@@ -223,8 +223,9 @@ pub(crate) fn hold_after(now: u64, est: u64, deadline: u64, margin: u64) -> u64 
     }
 }
 
-/// Most ticks one resume moves the clock: the bot rejects a TICK_END more than 200 past the last.
-const RESUME_MAX: u32 = 100;
+/// Most ticks one resume moves the clock: the bot rejects a TICK_END more than 200 past the last it got, so
+/// back-to-back resumes with one or two TICK_ENDs lost between them stay within that.
+const RESUME_MAX: u32 = 49;
 /// Wire ticks that must run so the hotspot period's equality checks fire (jump at 0, Yeti Pass refill at 600).
 const RESUME_ALIGN: u32 = 600;
 
@@ -236,9 +237,9 @@ pub(crate) fn clock_off(tick: u32, off: u32, start: u32, t0: u64, now: u64, behi
     if now <= t0 + w.wrapping_sub(start) as u64 * tick::TICK_NS + behind {
         return off;
     }
-    // now is past w's deadline, so wall >= w; align > w - 1, so align >= w
+    // now is past w's deadline, so wall >= w; align >= w
     let wall = start.wrapping_add(((now - t0) / tick::TICK_NS) as u32);
-    let align = (w.wrapping_sub(1) / RESUME_ALIGN + 1) * RESUME_ALIGN;
+    let align = w.next_multiple_of(RESUME_ALIGN);
     off.wrapping_add(wall.min(w + RESUME_MAX).min(align) - w)
 }
 
@@ -587,7 +588,8 @@ pub(crate) fn run(cfg: Config) -> io::Result<()> {
         ext_defer: std::env::var("SML_EXTDEFER").ok().map(|m| m.parse::<u64>().unwrap_or(0) * 1_000_000),
         // not a tick and not the one before the first: no push waits before worker 0 says so
         ext_late: AtomicU32::new(cfg.start_tick.wrapping_sub(2)),
-        clock_behind: std::env::var("SML_CLOCK").ok().map(|m| m.parse::<u64>().unwrap_or(0) * 1_000_000),
+        // a value that is not a whole number of ms leaves it off
+        clock_behind: std::env::var("SML_CLOCK").ok().and_then(|m| m.parse::<u64>().ok()).map(|ms| ms * 1_000_000),
         clock: AtomicU64::new((cfg.start_tick.wrapping_sub(1) as u64) << 32),
         cookies: Cookies::new(),
         stats: Stats::default(),
@@ -671,10 +673,12 @@ pub(crate) mod tests {
         assert!(dl(w) <= now && dl(w) > now - b, "resumed tick's deadline is 0-50 ms past");
         assert_eq!(1195 + clock_off(1195, 0, start, t0, dl(1250), b), 1200, "stops at the period boundary");
         assert_eq!(clock_off(1200, 0, start, t0, dl(1250), b), 0, "the boundary tick runs");
-        assert_eq!(clock_off(1801, 0, start, t0, dl(1801 + 400), b), 100, "at most RESUME_MAX");
+        assert_eq!(clock_off(1801, 0, start, t0, dl(1801 + 400), b), RESUME_MAX, "at most RESUME_MAX");
+        assert_eq!(clock_off(0, 0, start, t0, dl(0) + b + 1, b), 0, "tick 0 is on the boundary: it runs");
+        assert_eq!(clock_off(1, 0, start, t0, dl(30), b), 29, "just past tick 0");
         assert_eq!(clock_off(990, 10, start, t0, dl(1030), b), 10 + 30, "adds to the last offset");
         assert_eq!(clock_off(1000, 0, start, t0, dl(1000) + 1, 0), 0, "1 ns late: still the next tick");
-        assert_eq!(clock_off(1000, 3, 7, t0, t0 + 1050 * n, b), 1057 - 1000, "non-zero start tick");
+        assert_eq!(clock_off(1000, 3, 7, t0, t0 + 1030 * n, b), 1037 - 1000, "non-zero start tick");
     }
 
     #[test]

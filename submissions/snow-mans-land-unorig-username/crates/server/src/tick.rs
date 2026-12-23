@@ -118,7 +118,8 @@ pub(crate) struct Game {
     /// Extension bytes queued in phase 2 (GAME_HELLO), for the stats.
     pub ext_bytes: u64,
     /// Wire tick minus the internal tick: grows when SML_CLOCK resumes the clock at wall time. The game advances
-    /// one step per tick run; only numbers sent to clients and the hotspot schedule use the wire tick.
+    /// one step per tick run; numbers sent to clients, the round and hotspot schedules and the USE cooldown use
+    /// the wire tick, the other timers the internal one.
     pub off: u32,
     /// The hotspot period of each team's last stray hand-off (u32::MAX: none yet).
     handed: [u32; TEAMS],
@@ -174,7 +175,7 @@ impl Game {
     fn game_hello(&mut self, out: &mut Vec<u8>, team: u8) {
         let at = out.len();
         let r = self.round;
-        ext::game_hello(out, self.seed, r.end - r.start, r.start.wrapping_add(self.off), team);
+        ext::game_hello(out, self.seed, r.end - r.start, r.start, team);
         self.ext_bytes += (out.len() - at) as u64;
     }
 
@@ -325,7 +326,7 @@ impl Game {
                 self.resume_token(out, s, false);
             }
             (Msg::Move(seq, dx, dy), Some(s)) => apply_move(&mut self.players, s, seq, dx, dy),
-            (Msg::Use(seq), Some(s)) => match apply_use(&mut self.players, s, tick, self.rng.f64()) {
+            (Msg::Use(seq), Some(s)) => match apply_use(&mut self.players, s, tick.wrapping_add(self.off), self.rng.f64()) {
                 UseReply::Result { outcome, balance } => {
                     wire::result(out, seq, outcome, balance);
                     let id = self.players.id[s];
@@ -385,14 +386,15 @@ impl Game {
         self.royal.target = stocking_target(self.live);
         let n = self.players.alive.len();
         step(&mut self.players, &self.map, 0..n);
-        let wipe = self.round.is_end(tick);
+        let (every, wt) = (core().hotspot.every_ticks, tick.wrapping_add(self.off));
+        let wipe = self.round.is_end(wt);
         if wipe {
             // the truce froze the scores every client saw last; this tick's footprints open the new round
             self.winner = self.royal.won.or_else(|| leader(&self.scores.team).map(|team| Win { team, path: SNOW_DAY, id: 0 }));
             if let Some(w) = self.winner.filter(|w| w.path == SNOW_DAY) {
-                self.push_royal(tick, Event { id: 0, kind: WIN, team: w.team, x: SNOW_DAY as u16, y: tick as u16 });
+                self.push_royal(tick, Event { id: 0, kind: WIN, team: w.team, x: SNOW_DAY as u16, y: wt as u16 });
             }
-            self.tele.end_round(self.round.n, tick - self.round.start, self.winner, self.royal.stocking, self.royal.target);
+            self.tele.end_round(self.round.n, wt - self.round.start, self.winner, self.royal.stocking, self.royal.target);
             self.paint.wipe();
             self.scores.reset();
             self.players.fresh.fill(0);
@@ -404,7 +406,6 @@ impl Game {
         if tick % CONSCRIPT_EVERY == 0 {
             self.conscript(tick);
         }
-        let (every, wt) = (core().hotspot.every_ticks, tick.wrapping_add(self.off));
         let jump = wt % every == 0 && wt > 0;
         if jump {
             // the pass moves first, so this tick's suits use the new one; `self.zone` is still the ring left
@@ -415,7 +416,7 @@ impl Game {
             self.royal.suits = PASS_SUITS; // a second dozen for whoever walks over after the stampede (design 14.11)
             self.tele.refill(tick);
         }
-        if !self.round.in_truce(tick) {
+        if !self.round.in_truce(wt) {
             // this tick's ring: on a jump tick `self.zone` is still the ring being left
             let ring = Zone::new(self.hot.x, self.hot.y);
             for s in 0..n {
@@ -443,14 +444,14 @@ impl Game {
         // the shared Blizzard: this tick's deliveries and topples are in; the meter restarts with the round
         // not later in a truce (its first tick is fine: a winning delivery may fill the meter): leavers there would
         // shrink the target onto a frozen meter and carry the event past the wipe
-        if let Some(n) = (!self.round.in_truce(tick.saturating_sub(1))).then(|| self.royal.blizzard(self.live)).flatten() {
+        if let Some(n) = (!self.round.in_truce(wt.saturating_sub(1))).then(|| self.royal.blizzard(self.live)).flatten() {
             let sat = |v: u32| v.min(u16::MAX as u32) as u16;
-            self.tele.blizzard = Some(tick - self.round.start);
+            self.tele.blizzard = Some(wt - self.round.start);
             self.push_royal(tick, Event { id: self.round.n, kind: BLIZZARD, team: 0, x: sat(n), y: sat(blizzard_target(self.live)) });
         }
         // the ring Santa leaves loads the sleigh, except in a truce (a win earlier this tick starts one) or in
         // a round's first 600 ticks; then the zone follows `hot`
-        if jump && self.round.loads(tick) {
+        if jump && self.round.loads(wt) {
             let (lead, held) = ring_leader(&self.paint, &self.zone);
             self.tele.jump(lead, &held);
             if let Some(team) = lead {
@@ -490,7 +491,7 @@ impl Game {
             if let Some(s) = winner {
                 self.players.merit[s] = self.players.merit[s].saturating_add(MERIT_WIN);
             }
-            self.round.on_win(tick);
+            self.round.on_win(tick.wrapping_add(self.off));
             self.push_royal(tick, Event { id: w.id, kind: WIN, team: w.team, x: w.path as u16, y: self.round.end as u16 });
         }
     }
@@ -522,7 +523,7 @@ impl Game {
         let p = &mut self.players;
         let (team, foe) = (p.team[thrower], p.team[victim]);
         // a win by an earlier victim of the same splat starts the truce
-        if team == foe || p.is_out(victim, tick) || !beats(p.role[thrower], p.role[victim]) || self.round.in_truce(tick) {
+        if team == foe || p.is_out(victim, tick) || !beats(p.role[thrower], p.role[victim]) || self.round.in_truce(tick.wrapping_add(self.off)) {
             return;
         }
         let carried = p.gift[victim];
@@ -556,7 +557,7 @@ impl Game {
     fn deliver(&mut self, tick: u32) {
         let target = self.royal.target;
         for team in 0..TEAMS as u8 {
-            if self.round.in_truce(tick) {
+            if self.round.in_truce(tick.wrapping_add(self.off)) {
                 return;
             }
             let Some(q) = self.queen_of(team).filter(|&q| !self.players.is_out(q, tick)) else { continue };
@@ -597,9 +598,9 @@ impl Game {
         let list = |a: [u32; TEAMS]| a.map(|v| v.to_string()).join(",");
         let win = |w: Option<Win>| w.map_or("-".into(), |w| format!("{}:{}", w.team, ["snowdown", "stocking", "sleigh", "snowday"][w.path as usize]));
         format!(
-            "[game] tick={tick} round={} rt={} queens={queens} yetis={yetis} carriers={carriers} out={out} stocking={} target={} crowns={} loads={} suits={} won={} last={} tokens={held}/{kept} hi={}{}",
+            "[game] tick={tick} round={} rt={} queens={queens} yetis={yetis} carriers={carriers} out={out} stocking={} target={} crowns={} loads={} suits={} won={} last={} tokens={held}/{kept} hi={} off={}{}",
             self.round.n,
-            tick.saturating_sub(self.round.start),
+            tick.wrapping_add(self.off).saturating_sub(self.round.start),
             list(r.stocking),
             r.target,
             list(r.crowns),
@@ -608,6 +609,7 @@ impl Game {
             win(r.won),
             win(self.winner),
             p.hi.iter().map(|h| h.to_string()).collect::<Vec<_>>().join(","),
+            self.off,
             self.tele.fields(),
         )
     }
@@ -665,7 +667,7 @@ impl Game {
             }
             self.big_throws.push_back((tick, Event { id: t.id, kind: t.outcome + 1, team, x: x as u16, y: y as u16 }));
         }
-        if self.round.in_truce(tick) {
+        if self.round.in_truce(tick.wrapping_add(self.off)) {
             return;
         }
         let r = SPLAT_R[t.outcome as usize];
@@ -2266,7 +2268,7 @@ mod tests {
         leave(&mut g, gone, 1);
         let l = g.game_line(1);
         assert!(l.starts_with("[game] tick=1 round=0 rt=1 queens=1 yetis=1 carriers=1 out=1 stocking=0,0,7,0 target=30 "), "{l}");
-        assert!(l.contains(" suits=0 won=2:stocking last=- tokens=5/1 hi=6 ring=-"), "4 live tokens and 1 kept; ids 1-5 took slots 0-3 and 5: {l}");
+        assert!(l.contains(" suits=0 won=2:stocking last=- tokens=5/1 hi=6 off=0 ring=-"), "4 live tokens and 1 kept; ids 1-5 took slots 0-3 and 5: {l}");
         assert!(l.ends_with(" suits_out_last=- topples=0/0 vol=0,0,0,0 picks=0 melts=0 recrown=0"), "{l}");
     }
 
@@ -2435,6 +2437,23 @@ mod tests {
         out.clear();
         b.hotspot(&mut out, 1194);
         assert_eq!(wire_tick(&out), 1201, "HOTSPOT");
+    }
+
+    /// With an offset the round schedule and the USE cooldown follow the wire tick as well.
+    #[test]
+    fn round_and_cooldown_follow_the_wire_tick() {
+        let mut g = game();
+        g.off = 7;
+        run(&mut g, 592..593);
+        assert_eq!(g.round.n, 0, "wire tick 599: still the warm-up");
+        run(&mut g, 593..594);
+        assert_eq!(g.round, Round { n: 1, start: 600, end: 6600 }, "wiped on wire tick 600");
+        let a = join(&mut g, 594, (5000.0, 5000.0));
+        msg(&mut g, a, Msg::Use(1), 594);
+        assert_eq!(g.players.last_use[a], 601);
+        g.off += core().use_.cooldown_ticks;
+        msg(&mut g, a, Msg::Use(2), 595);
+        assert_eq!(g.players.last_use[a], 602 + core().use_.cooldown_ticks, "the cooldown ran out on the wire clock");
     }
 
     /// On the shipped map LAYER 1 is accepted on a rooftop pad (TICK_END then says layer 1, and the player
