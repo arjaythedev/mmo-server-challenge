@@ -6,7 +6,7 @@ value TICK_HZ (20)
 value TICK_NS (50_000_000)
 value MOVE_STEP (5.0)
 value AOI_DIST (150.0)
-value AOI_KEEP (152.0)
+value AOI_KEEP (150.0)
 value NEAR_DIST (50.0)
 value FAR_EVERY (4)
 

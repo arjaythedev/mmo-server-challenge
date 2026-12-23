@@ -21,9 +21,10 @@ Start in the safe Southern frontier hunting easy ghosts, bank ectoplasm in Safe 
 
 ## Server Architecture
 
-- Written in [Valk](https://valk-lang.dev) (`0.10.9`) and compiled to a static native binary.
-- Multi-threaded UDP fan-out across all 16 ports (`PORT..PORT+15`) using batched socket I/O (`recvmmsg` / `sendmmsg`) and Linux UDP GSO.
-- Spatial grid indexing and staggered near/far area-of-interest updates over shared read-only world snapshots, allowing worker threads to pack and send updates in parallel without contention.
+- Written in [Valk](https://valk-lang.dev) (`0.12.0`) and compiled to a static native binary (`--release --cpu native`).
+- Shared-nothing multi-worker engine across all 16 UDP ports (`PORT..PORT+15`): each worker owns its sockets, sessions, players, and simulation loop end-to-end with direct `recvmmsg` / `sendmmsg`, a cache-resident 64 KB flat transmit slab, and 1,395-byte Linux UDP GSO trains.
+- Stateless history-based area-of-interest visibility over a 32-unit spatial grid with O(1) interior cell runs and 8-wide vectorized boundary filters, eliminating per-viewer visibility sets.
+- Terrain map with 16 axis-aligned Spectral Convergence hotspot sites alongside the locked Northern Cursed Catacombs.
 
 ## Cheating Prevention
 

@@ -665,9 +665,13 @@ async function loadTerrain() {
     for (let r = 0; r < TERRAIN_GRID; r += 2) {
       for (let c = 0; c < TERRAIN_GRID; c += 2) {
         const mask = cells[r * TERRAIN_GRID + c];
-        if (mask === 2 || mask === 3) {
+        if ((mask & 2) !== 0) {
           // Northern Cursed Catacombs (Layer 1)
-          m.fillStyle = mask === 2 ? 'rgba(155, 55, 225, 0.58)' : 'rgba(220, 145, 255, 0.72)';
+          m.fillStyle = (mask & 1) === 0 ? 'rgba(155, 55, 225, 0.58)' : 'rgba(220, 145, 255, 0.72)';
+          m.fillRect(c * sc, r * sc, sc * 2.2, sc * 2.2);
+        } else if ((mask & 4) !== 0) {
+          // Spectral Convergence Site (Layer 2)
+          m.fillStyle = 'rgba(120, 235, 215, 0.36)';
           m.fillRect(c * sc, r * sc, sc * 2.2, sc * 2.2);
         } else if (mask === 0) {
           m.fillStyle = 'rgba(175, 145, 135, 0.55)';
@@ -1766,7 +1770,7 @@ function updateProximityButtons() {
   if (inSafe) {
     zp.textContent = `SAFE ZONE • ${ns.zone.name.toUpperCase()}`;
     zp.className = 'zone-pill sanctuary';
-  } else if (me.layer >= 1) {
+  } else if (me.layer === 1) {
     zp.textContent = 'NORTH CATACOMB • +100% • BOSSES';
     zp.className = 'zone-pill catacomb';
   } else if (me.y <= 1800) {
@@ -1789,7 +1793,7 @@ function updateProximityButtons() {
   const mask = terrainMaskAt(me.x, me.y);
   const btnL = $('#btn-layer');
   const lblL = $('#layer-btn-label');
-  if (mask === 3) {
+  if ((mask & 3) === 3) {
     btnL.classList.remove('hidden');
     lblL.textContent = me.layer === 1 ? 'EXIT CRYPT' : 'ENTER CRYPT';
   } else {
@@ -1923,7 +1927,7 @@ function tryOpenChest() {
 function tryToggleLayer() {
   if (!joined) return;
   const mask = terrainMaskAt(me.x, me.y);
-  if (mask !== 3) { showToast('Stand on a Northern Crypt Gate to enter/exit Catacombs'); return; }
+  if ((mask & 3) !== 3) { showToast('Stand on a Northern Crypt Gate to enter/exit Catacombs'); return; }
   const target = me.layer === 1 ? 0 : 1;
   layerSeq += 1;
   sendFrame(new W(C.LAYER).u32(layerSeq).u8(target));
@@ -2964,7 +2968,7 @@ function loop(now) {
       const px = gx + (h % 95);
       const py = gy + ((h >> 8) % 95);
       if (inSanctuary(px, py)) continue;
-      if (terrainMaskAt(px, py) !== 1) continue;
+      if ((terrainMaskAt(px, py) & 1) === 0) continue;
 
       if ((h & 7) === 0) {
         if (py <= 3400) {

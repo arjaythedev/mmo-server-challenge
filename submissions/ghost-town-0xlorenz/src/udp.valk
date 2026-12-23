@@ -1,15 +1,46 @@
-// 100% pure safe Valk parallel UDP transport: 2 paced RX threads sweeping 8 ports each (zero steady-state epoll!)
+// Direct non-blocking Linux UDP sockets with recvmmsg, flat 64 KB cache-hot TX slab, and sendmmsg + UDP GSO
 
 use valk.core
-use valk.net
-use valk.sync
-use valk.thread
-use valk.time
+use valk.ext
+use valk.mem
+
+extern fn socket(domain: i32, type: i32, protocol: i32) i32;
+extern fn bind(sockfd: i32, addr: ptr, addrlen: u32) i32;
+extern fn setsockopt(sockfd: i32, level: i32, optname: i32, optval: ?ptr, optlen: u32) i32;
+extern fn getsockopt(sockfd: i32, level: i32, optname: i32, optval: ptr, optlen: *u32) i32;
+extern fn close(fd: i32) i32;
+extern fn recvmmsg(fd: i32, msgvec: ptr, vlen: u32, flags: i32, timeout: ?ptr) i32;
+extern fn sendmmsg(fd: i32, msgvec: ptr, vlen: u32, flags: i32) i32;
+extern fn sched_yield() i32;
 
 value NUM_PORTS (16)
-value NUM_RX_THREADS (2)
-value RX_BATCH_CAP (512)
-value RX_PACE_NS (4_000_000)
+value RX_BATCH_CAP (256)
+value RX_SLOT_BYTES (1500)
+value RX_MAX_ROUNDS (64)
+
+value TX_SYSCALL_BATCH (64)
+value TX_QUEUE_CAP (256)
+value TX_FLUSH_BYTES (65536)
+value TX_GSO_MAX_SEGS (40)
+value TX_MAX_UDP_PAYLOAD (65507)
+
+value DGRAM_MAX (1400)
+value SEG_BYTES (1395) // 21 DATA_HDR + 9 STATE_HDR + 105 * 13 STATE records (zero padding)
+value REL_MAX (1300)
+value DATA_HDR (21)
+value NSEG_AT (18)
+value REL_HDR (6)
+value HELLO_MIN (32)
+value TRAIN_BYTES_MAX (255 * SEG_BYTES)
+value TX_SLAB_BYTES (TRAIN_BYTES_MAX + 2 * TX_FLUSH_BYTES)
+
+value RESEND_TICKS (5)
+value IDLE_TICKS (100)
+value COOKIE_EPOCH_TICKS (200)
+value MAX_BACKLOG (524288)
+value MAX_BYTES_PER_TICK (262144)
+value MAX_MSGS_PER_TICK (256)
+value NEVER_TICK (0xFFFFFFFF)
 
 // UDP datagram kinds
 value K_HELLO (1)
@@ -19,50 +50,58 @@ value K_ACCEPT (4)
 value K_DATA (5)
 value K_BYE (6)
 
-value DGRAM_MAX (1400)
-value REL_MAX (1300)
-value DATA_HDR (21)
-value NSEG_AT (18)
-value REL_HDR (6)
-value HELLO_MIN (32)
+// Linux socket option constants
+value SOCK_BUF_BYTES (33554432) // 32 MiB
+value SO_SNDBUFFORCE_VAL (32)
+value SO_RCVBUFFORCE_VAL (33)
+value SOL_UDP_VAL (17)
+value UDP_SEGMENT_VAL (103)
+value EIO_VAL (5)
 
-value RESEND_TICKS (5)
-value IDLE_TIMEOUT_MS (5000)
-value MAX_BACKLOG (524288)
-value MAX_BYTES_PER_TICK (262144)
-value MAX_MSGS_PER_TICK (256)
-value NEVER_TICK (0xFFFFFFFF)
-
-// Event kinds pushed from IO threads to World
-value EV_OPEN (1)
-value EV_CLOSE (2)
-value EV_MSG (3)
-
-// Indices in per-session atomic Array[u32] sync state
-value SYNC_ACK (0)
-value SYNC_RECV_NEXT (1)
-value SYNC_KILL (2)
-
-// Inline value-type event record between IO thread and World (zero heap allocations per packet!)
-struct NetEvent {
-    kind: u8 (0)
-    conn: u32 (0)
-    sock_idx: u8 (0)
-    session_id: u32 (0)
-    sin_addr: u32 (0)
-    sin_port: u16 (0)
-    sync: atomic Array[u32] (Array[u32]{ 1, 1, 0 })
-
-    op: u8 (0)
-    seq: u32 (0)
-    dx: f32 (0.0)
-    dy: f32 (0.0)
-    arg0: u8 (0)
-    arg1: u8 (0)
-    text: String ("")
+struct RawIoVec {
+    base: ?ptr (null)
+    length: uint (0)
 }
 
-// Inline reliable-message metadata (payload bytes live in per-slot ByteBuffer — zero GC allocations!)
+struct RawMsgHdr {
+    name: ?ptr (null)
+    name_length: u32 (0)
+    _pad0: u32 (0)
+    iov: ?ptr (null)
+    iov_count: uint (0)
+    control: ?ptr (null)
+    control_length: uint (0)
+    flags: i32 (0)
+    _pad1: i32 (0)
+}
+
+struct RawMMsgHdr {
+    hdr: RawMsgHdr (.{})
+    len: u32 (0)
+    _pad2: u32 (0)
+}
+
+struct RawSockaddrIn {
+    sin_family: u16 (2)
+    sin_port: u16 (0)
+    sin_addr: u32 (0)
+    sin_zero: u64 (0)
+}
+
+struct RawSockaddrStorage {
+    data: [u8 x 28] (.{ 0... })
+}
+
+struct RawCmsgGso {
+    cmsg_len: uint (18)
+    cmsg_level: i32 (SOL_UDP_VAL)
+    cmsg_type: i32 (UDP_SEGMENT_VAL)
+    gso_size: u16 (0)
+    _pad0: u16 (0)
+    _pad1: u32 (0)
+}
+
+// Inline reliable-message metadata (payload bytes live in per-slot ByteBuffer)
 struct RelMeta {
     seq: u32 (0)
     off: u32 (0)
@@ -70,490 +109,353 @@ struct RelMeta {
     sent_tick: u32 (NEVER_TICK)
 }
 
-class IoInbox {
-    events: Array[NetEvent] (.new(512))
+// Queued outgoing message descriptor pointing into a worker's flat TX slab
+struct TxMsg {
+    addr_be: u32 (0)
+    port_be: u16 (0)
+    seg_size: u16 (0)
+    off: u32 (0)
+    len: u32 (0)
 }
 
-class SenderHolder {
-    sender: ?atomic net.UdpSender (null)
+fn htons_u16(v: u16) u16 $inline {
+    return ((v & 0xFF) << 8) | ((v >> 8) & 0xFF)
 }
 
-// Per-port IO thread state (owned exclusively by its OS thread)
-class PortSession {
-    local_idx: u16 (0)
-    conn: u32 (0)
-    session_id: u32 (0)
-    addr_key: u64 (0)
-    sin_addr: u32 (0)
-    sin_port: u16 (0)
-    nonce: u64 (0)
-    last_rx_ms: uint (0)
-    last_ack: u32 (1)
-    tick_gen: u32 (0)
-    tick_msgs: u32 (0)
-    tick_bytes: uint (0)
-    recv_next: u32 (1)
-    ooo: HashMap[u32, String] (.{})
-    sync: atomic Array[u32] (Array[u32]{ 1, 1, 0 })
+fn parse_ipv4_be(host: String) u32 {
+    if host == "0.0.0.0" || host.is_empty() : return 0
+    if host == "127.0.0.1" : return 0x0100007F
+    let parts = host.split(".")
+    if parts.length != 4 : return 0
+    let a = (parts.get(0) ! "0").to_uint() ! 0
+    let b = (parts.get(1) ! "0").to_uint() ! 0
+    let c = (parts.get(2) ! "0").to_uint() ! 0
+    let d = (parts.get(3) ! "0").to_uint() ! 0
+    return (a & 0xFF).to(u32) | ((b & 0xFF).to(u32) << 8) | ((c & 0xFF).to(u32) << 16) | ((d & 0xFF).to(u32) << 24)
 }
 
-class IoPortWorker {
-    sock_idx: uint
-    sock: net.UdpServer
-    inbox_lock: core.Lock[IoInbox]
-    flush_flag: atomic Array[u8]
-    secret: u64
-    t0_ms: uint
-    last_sweep_ms: uint
-    cur_tick_gen: u32 (1)
-    local_seq: u32 (1)
-    sessions: HashMap[u64, PortSession] (.new(2048))
-    session_arr: Array[?PortSession] (.new(2048))
-    free_sidx: Array[u16] (.new(256))
-    local_inbox: Array[NetEvent] (.new(512))
-    dead_buf: Array[PortSession] (.new(64))
-    reply_buf: ByteBuffer (.new(32))
-    empty_sync: atomic Array[u32] (Array[u32]{ 0, 0, 0 })
+// Pre-allocated flat receive batch (zero allocations per tick)
+class FastRecvBatch {
+    slab: Array[u8]
+    lens: Array[u16]
+    addrs_be: Array[u32]
+    ports_be: Array[u16]
+    ok_v4: Array[u8]
+    raw_addrs: Array[RawSockaddrStorage]
+    iovs: Array[RawIoVec]
+    msgs: Array[RawMMsgHdr]
 
-    fn epoch(now_ms: uint) u64 $inline {
-        return ((now_ms - this.t0_ms) / 10000).to(u64)
-    }
-
-    fn cookie(addr_key: u64, nonce: u64, ep: u64) u64 $inline {
-        let h: u64 = this.secret ^ addr_key
-        h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9
-        h ^= nonce
-        h = (h ^ (h >> 27)) * 0x94D049BB133111EB
-        h ^= ep
-        h = (h ^ (h >> 31)) * 0x9E3779B97F4A7C15
-        return h ^ (h >> 31)
-    }
-
-    fn close_session(sess: PortSession, say_bye: bool) {
-        this.sessions.remove(sess.addr_key)
-        let sidx = sess.local_idx.to(uint)
-        if sidx < this.session_arr.length {
-            this.session_arr[sidx] = null
-            this.free_sidx.append(sess.local_idx)
+    static fn new() FastRecvBatch {
+        let slab = Array[u8]{ 0 x RX_BATCH_CAP * RX_SLOT_BYTES }
+        let b = FastRecvBatch {
+            slab: slab
+            lens: Array[u16]{ 0 x RX_BATCH_CAP }
+            addrs_be: Array[u32]{ 0 x RX_BATCH_CAP }
+            ports_be: Array[u16]{ 0 x RX_BATCH_CAP }
+            ok_v4: Array[u8]{ 0 x RX_BATCH_CAP }
+            raw_addrs: Array[RawSockaddrStorage]{ RawSockaddrStorage {} x RX_BATCH_CAP }
+            iovs: Array[RawIoVec]{ RawIoVec {} x RX_BATCH_CAP }
+            msgs: Array[RawMMsgHdr]{ RawMMsgHdr {} x RX_BATCH_CAP }
         }
-        sess.sync[SYNC_KILL] = 1
-        if say_bye {
-            this.reply_buf.clear()
-            this.reply_buf.write_byte(K_BYE)
-            this.reply_buf.write_u32_le(sess.session_id)
-            this.sock.send_to_ipv4(this.reply_buf, sess.sin_addr, sess.sin_port) _
-        }
-        this.local_inbox.append(NetEvent { kind: EV_CLOSE, conn: sess.conn, sync: this.empty_sync })
+        b.bind_ptrs()
+        return b
     }
 
-    fn on_datagram(data: local &[u8], sin_addr: u32, sin_port: u16, now_ms: uint) {
-        let len = data.length
-        if len == 0 : return
-        let addr_key = (sin_addr.to(u64) << 16) | sin_port.to(u64)
-        let kind = data[0]
+    fn bind_ptrs() {
+        let slab_p = this.slab.items()
+        let addrs_p = this.raw_addrs.items()
+        let iovs_p = this.iovs.items()
+        let msgs_p = this.msgs.items()
+        let i: uint = 0
+        while i < RX_BATCH_CAP {
+            let iov = @ref(@ptrv(iovs_p, RawIoVec, i))
+            @ptrv(iov, RawIoVec).base = slab_p.@offset(i * RX_SLOT_BYTES)
+            @ptrv(iov, RawIoVec).length = RX_SLOT_BYTES
+            let msg = @ref(@ptrv(msgs_p, RawMMsgHdr, i))
+            @ptrv(msg, RawMMsgHdr).hdr.name = @ref(@ptrv(addrs_p, RawSockaddrStorage, i))
+            @ptrv(msg, RawMMsgHdr).hdr.name_length = 28
+            @ptrv(msg, RawMMsgHdr).hdr.iov = iov
+            @ptrv(msg, RawMMsgHdr).hdr.iov_count = 1
+            @ptrv(msg, RawMMsgHdr).hdr.control = null
+            @ptrv(msg, RawMMsgHdr).hdr.control_length = 0
+            @ptrv(msg, RawMMsgHdr).hdr.flags = 0
+            @ptrv(msg, RawMMsgHdr).len = 0
+            i++
+        }
+    }
 
-        if kind == K_DATA {
-            if len < DATA_HDR : return
-            let sid = slice_u32_le(data, 1)
-            let sidx = (sid & 0xFFFF).to(uint)
-            if sidx >= this.session_arr.length : return
-            let sess = this.session_arr[sidx]
-            if !isset(sess) || sess.session_id != sid || sess.addr_key != addr_key : return
+    fn packet(idx: uint) local &[u8] $inline {
+        return this.slab.view(idx * RX_SLOT_BYTES, this.lens[idx].to(uint))
+    }
+}
 
-            let ack = slice_u32_le(data, 5)
-            let nrel = slice_u16_le(data, 19).to(uint)
-            sess.last_rx_ms = now_ms
-            if sess.tick_gen != this.cur_tick_gen {
-                sess.tick_gen = this.cur_tick_gen
-                sess.tick_msgs = 0
-                sess.tick_bytes = 0
+// Per-worker flat 64 KB cache-hot TX staging slab + per-owned-socket queues
+class FastSendSlab {
+    slab: Array[u8]
+    out_used: uint (0)
+    gso_enabled: bool (true)
+    queues: Array[Array[TxMsg]] (.{})
+    q_lens: Array[uint] (.{})
+
+    // Scratch syscall tables reused across every sendmmsg call
+    tx_addrs: Array[RawSockaddrIn]
+    tx_iovs: Array[RawIoVec]
+    tx_cmsgs: Array[RawCmsgGso]
+    tx_msgs: Array[RawMMsgHdr]
+    start_msg_idx: Array[uint]
+    start_off: Array[u32]
+
+    static fn new(num_owned_socks: uint, gso_ok: bool) FastSendSlab {
+        let s = FastSendSlab {
+            slab: Array[u8]{ 0 x TX_SLAB_BYTES }
+            gso_enabled: gso_ok
+            tx_addrs: Array[RawSockaddrIn]{ RawSockaddrIn {} x TX_SYSCALL_BATCH }
+            tx_iovs: Array[RawIoVec]{ RawIoVec {} x TX_SYSCALL_BATCH }
+            tx_cmsgs: Array[RawCmsgGso]{ RawCmsgGso {} x TX_SYSCALL_BATCH }
+            tx_msgs: Array[RawMMsgHdr]{ RawMMsgHdr {} x TX_SYSCALL_BATCH }
+            start_msg_idx: Array[uint]{ 0 x TX_SYSCALL_BATCH + 1 }
+            start_off: Array[u32]{ 0 x TX_SYSCALL_BATCH + 1 }
+        }
+        let i: uint = 0
+        while i < num_owned_socks {
+            s.queues.append(Array[TxMsg]{ TxMsg {} x TX_QUEUE_CAP })
+            s.q_lens.append(0)
+            i++
+        }
+        return s
+    }
+
+    fn push_msg(place: uint, addr_be: u32, port_be: u16, seg_size: u16, off: u32, len: u32) $inline {
+        let q = this.queues[place]
+        let idx = this.q_lens[place]
+        q[idx] = TxMsg { addr_be: addr_be, port_be: port_be, seg_size: seg_size, off: off, len: len }
+        this.q_lens[place] = idx + 1
+    }
+
+    fn flush_all(socks: Array[RawUdpSock]) {
+        if this.out_used == 0 : return
+        let n = socks.length
+        let place: uint = 0
+        while place < n {
+            let cnt = this.q_lens[place]
+            if cnt > 0 {
+                socks[place].send_queue(this, this.queues[place], cnt)
+                this.q_lens[place] = 0
             }
-            sess.tick_bytes += len
+            place++
+        }
+        this.out_used = 0
+    }
+}
 
-            // Validate reliable message bounds first
-            let p: uint = DATA_HDR
-            let idx: uint = 0
-            while idx < nrel {
-                if len < p + REL_HDR : return
-                let rlen = slice_u16_le(data, p + 4).to(uint)
-                p += REL_HDR
-                if len < p + rlen : return
-                p += rlen
-                idx++
+// Direct non-blocking Linux UDP socket owned exclusively by one worker thread
+class RawUdpSock {
+    fd: i32 (-1)
+    port_idx: uint (0)
+    gso_supported: bool (false)
+
+    static fn open(bind_host: String, port: u16, port_idx: uint) RawUdpSock {
+        @unsafe {
+            let fd = socket(ext.AF_INET, ext.SOCK_DGRAM | ext.SOCK_NONBLOCK | ext.SOCK_CLOEXEC, 0)
+            if fd < 0 : panic("UDP socket creation failed on port " + port)
+
+            let one: i32 = 1
+            setsockopt(fd, ext.SOL_SOCKET, ext.SO_REUSEADDR, @ref(one), 4)
+
+            let wanted: i32 = SOCK_BUF_BYTES
+            if setsockopt(fd, ext.SOL_SOCKET, SO_RCVBUFFORCE_VAL, @ref(wanted), 4) != 0 {
+                setsockopt(fd, ext.SOL_SOCKET, ext.SO_RCVBUF, @ref(wanted), 4)
+            }
+            if setsockopt(fd, ext.SOL_SOCKET, SO_SNDBUFFORCE_VAL, @ref(wanted), 4) != 0 {
+                setsockopt(fd, ext.SOL_SOCKET, ext.SO_SNDBUF, @ref(wanted), 4)
             }
 
-            if ack > sess.last_ack {
-                sess.last_ack = ack
-                sess.sync[SYNC_ACK] = ack
+            let pmtu: i32 = ext.IP_PMTUDISC_DO
+            setsockopt(fd, ext.IPPROTO_IP, ext.IP_MTU_DISCOVER, @ref(pmtu), 4)
+
+            let sa = RawSockaddrIn {
+                sin_family: ext.AF_INET.to(u16)
+                sin_port: htons_u16(port)
+                sin_addr: parse_ipv4_be(bind_host)
+                sin_zero: 0
+            }
+            let rc = bind(fd, @ref(sa), 16)
+            if rc != 0 {
+                close(fd)
+                panic("UDP bind failed on " + bind_host + ":" + port)
             }
 
-            let ok = sess.tick_bytes <= MAX_BYTES_PER_TICK
-            let count: u32 = 0
-            if nrel > 0 {
-                p = DATA_HDR
-                idx = 0
-                while idx < nrel {
-                    let seq = slice_u32_le(data, p)
-                    let rlen = slice_u16_le(data, p + 4).to(uint)
-                    p += REL_HDR
-                    let body = data.view(p, rlen)
-                    p += rlen
+            let seg_probe: i32 = 0
+            let seg_len: u32 = 4
+            let gso_ok = getsockopt(fd, SOL_UDP_VAL, UDP_SEGMENT_VAL, @ref(seg_probe), @ref(seg_len)) == 0
 
-                    if seq >= sess.recv_next {
-                        if seq > sess.recv_next {
-                            if sess.ooo.length < 64 && !sess.ooo.has(seq) {
-                                sess.ooo.set(seq, body.to_string())
-                            }
+            return RawUdpSock {
+                fd: fd
+                port_idx: port_idx
+                gso_supported: gso_ok
+            }
+        }
+    }
+
+    fn recv_batch(rx: FastRecvBatch) uint {
+        @unsafe {
+            let msgs_p = rx.msgs.items()
+            let addrs_p = rx.raw_addrs.items()
+            while true {
+                let r = recvmmsg(this.fd, msgs_p, RX_BATCH_CAP.to(u32), ext.MSG_DONTWAIT, null)
+                if r > 0 {
+                    let cnt = r.to(uint)
+                    let lens_v = rx.lens.view(0, cnt)
+                    let addrs_v = rx.addrs_be.view(0, cnt)
+                    let ports_v = rx.ports_be.view(0, cnt)
+                    let ok_v = rx.ok_v4.view(0, cnt)
+                    let i: uint = 0
+                    while i < cnt {
+                        let msg = @ref(@ptrv(msgs_p, RawMMsgHdr, i))
+                        let n = @ptrv(msg, RawMMsgHdr).len
+                        let namelen = @ptrv(msg, RawMMsgHdr).hdr.name_length
+                        @ptrv(msg, RawMMsgHdr).hdr.name_length = 28
+                        lens_v[i] = n > RX_SLOT_BYTES.to(u32) ? RX_SLOT_BYTES.to(u16) : n.to(u16)
+                        let sa_p = @ref(@ptrv(addrs_p, RawSockaddrStorage, i)).@cast(ptr)
+                        let fam = @ptrv(sa_p, u16, 0).to(i32)
+                        if fam == ext.AF_INET && namelen >= 16 {
+                            ok_v[i] = 1
+                            addrs_v[i] = @ptrv(sa_p, u32, 1)
+                            ports_v[i] = @ptrv(sa_p, u16, 1)
                         } else {
-                            let delivered, n_msgs = this.deliver_frames(body, sess.conn)
-                            if !delivered : ok = false
-                            count += n_msgs
-                            sess.recv_next += 1
-                            if sess.ooo.length > 0 {
-                                while true {
-                                    let next_s = sess.ooo.get(sess.recv_next) ! break
-                                    sess.ooo.remove(sess.recv_next)
-                                    let d2, n2 = this.deliver_frames(next_s, sess.conn)
-                                    if !d2 : ok = false
-                                    count += n2
-                                    sess.recv_next += 1
-                                }
-                            }
-                            sess.sync[SYNC_RECV_NEXT] = sess.recv_next
+                            ok_v[i] = 0
                         }
+                        i++
                     }
-                    idx++
+                    return cnt
                 }
+                if r < 0 && ext.get_errno() == ext.EINTR : continue
+                return 0
             }
-            sess.tick_msgs += count
-            if !ok || sess.tick_msgs > MAX_MSGS_PER_TICK {
-                this.close_session(sess, true)
-            }
-            return
-        }
-
-        if kind == K_HELLO {
-            if len < HELLO_MIN : return
-            let nonce = slice_u64_le(data, 1)
-            let ep = this.epoch(now_ms)
-            let ck = this.cookie(addr_key, nonce, ep)
-            this.reply_buf.clear()
-            this.reply_buf.write_byte(K_CHALLENGE)
-            this.reply_buf.write_u64_le(nonce)
-            this.reply_buf.write_u64_le(ck)
-            this.sock.send_to_ipv4(this.reply_buf, sin_addr, sin_port) _
-            return
-        }
-
-        if kind == K_CONNECT {
-            if len < 17 : return
-            let nonce = slice_u64_le(data, 1)
-            let ck = slice_u64_le(data, 9)
-            let ep = this.epoch(now_ms)
-            if ck != this.cookie(addr_key, nonce, ep) && ck != this.cookie(addr_key, nonce, ep - 1) {
-                return
-            }
-            let existing = this.sessions.get(addr_key) !? null
-            if isset(existing) {
-                if existing.nonce == nonce {
-                    this.reply_buf.clear()
-                    this.reply_buf.write_byte(K_ACCEPT)
-                    this.reply_buf.write_u64_le(nonce)
-                    this.reply_buf.write_u32_le(existing.session_id)
-                    this.sock.send_to_ipv4(this.reply_buf, sin_addr, sin_port) _
-                    return
-                }
-                this.close_session(existing, false)
-            }
-            let sidx_u16: u16 = 0
-            let popped = this.free_sidx.pop_last() !? 0xFFFF
-            if popped != 0xFFFF {
-                sidx_u16 = popped
-            } else {
-                if this.session_arr.length >= 65535 : return
-                sidx_u16 = this.session_arr.length.to(u16)
-                this.session_arr.append(null)
-            }
-            let conn = (this.local_seq << 4) | this.sock_idx.to(u32)
-            this.local_seq += 1
-            let tag = ((this.cookie(addr_key, nonce, 0xFFFFFFFFFFFFFFFF).to(u32)) & 0xFFFF) | 1
-            let sid = (tag << 16) | sidx_u16.to(u32)
-            let s_sync: atomic Array[u32] = Array[u32]{ 1, 1, 0 }
-            let sess = PortSession {
-                local_idx: sidx_u16
-                conn: conn
-                session_id: sid
-                addr_key: addr_key
-                sin_addr: sin_addr
-                sin_port: sin_port
-                nonce: nonce
-                last_rx_ms: now_ms
-                sync: s_sync
-            }
-            this.session_arr[sidx_u16.to(uint)] = sess
-            this.sessions.set(addr_key, sess)
-            this.local_inbox.append(NetEvent {
-                kind: EV_OPEN
-                conn: conn
-                sock_idx: this.sock_idx.to(u8)
-                session_id: sid
-                sin_addr: sin_addr
-                sin_port: sin_port
-                sync: s_sync
-            })
-
-            this.reply_buf.clear()
-            this.reply_buf.write_byte(K_ACCEPT)
-            this.reply_buf.write_u64_le(nonce)
-            this.reply_buf.write_u32_le(sid)
-            this.sock.send_to_ipv4(this.reply_buf, sin_addr, sin_port) _
-            return
-        }
-
-        if kind == K_BYE {
-            if len < 5 : return
-            let sid = slice_u32_le(data, 1)
-            let sidx = (sid & 0xFFFF).to(uint)
-            if sidx >= this.session_arr.length : return
-            let sess = this.session_arr[sidx]
-            if isset(sess) && sess.session_id == sid && sess.addr_key == addr_key {
-                this.close_session(sess, false)
-            }
-            return
         }
     }
 
-    fn deliver_frames(body: local &[u8], conn: u32) (bool, u32) {
-        let len = body.length
-        let p: uint = 0
-        let count: u32 = 0
-        while p < len {
-            if len - p < 2 : return (false, count)
-            let flen = slice_u16_le(body, p).to(uint)
-            if flen == 0 || len - p - 2 < flen : return (false, count)
-            let op = body[p + 2]
-            let payload = body.view(p + 3, flen - 1)
-            let msg = parse_client_frame(op, payload)
-            if msg.op == 0 : return (false, count)
-            count += 1
-            if op < EXT_FIRST || op == C_DEPOSIT || op == C_BUY_UPGRADE || op == C_CHAT || op == C_TRAP || op == C_CHEST || op == C_TETHER || op == C_AUTH {
-                this.local_inbox.append(NetEvent {
-                    kind: EV_MSG
-                    conn: conn
-                    sync: this.empty_sync
-                    op: msg.op
-                    seq: msg.seq
-                    dx: msg.dx
-                    dy: msg.dy
-                    arg0: msg.arg0
-                    arg1: msg.arg1
-                    text: msg.name
-                })
-            }
-            p += 2 + flen
-        }
-        return (p == len, count)
-    }
+    fn send_queue(tx: FastSendSlab, q: Array[TxMsg], q_len: uint) {
+        if q_len == 0 : return
+        @unsafe {
+            let slab_p = tx.slab.items()
+            let addrs_p = tx.tx_addrs.items()
+            let iovs_p = tx.tx_iovs.items()
+            let cmsgs_p = tx.tx_cmsgs.items()
+            let msgs_p = tx.tx_msgs.items()
+            let s_idx_v = tx.start_msg_idx.view(0, TX_SYSCALL_BATCH + 1)
+            let s_off_v = tx.start_off.view(0, TX_SYSCALL_BATCH + 1)
 
-    fn poll_once(batch: net.UdpRecvBatch, now_ms: uint) uint {
-        // O(1) per-tick rate-limit reset (zero 30k-session HashMap walks!)
-        if this.flush_flag[0] != 0 {
-            this.flush_flag[0] = 0
-            this.cur_tick_gen += 1
-        }
+            let cur_msg: uint = 0
+            let cur_off: u32 = 0
 
-        let rx_total: uint = 0
-        while true {
-            let n = this.sock.recv_batch(batch) !? 0
-            if n > 0 {
-                rx_total += n
-                let k: uint = 0
-                while k < n {
-                    let is_v4, sin_addr, sin_port = batch.ipv4_peer(k)
-                    if is_v4 {
-                        this.on_datagram(batch.packet(k), sin_addr, sin_port, now_ms)
+            while cur_msg < q_len {
+                let use_gso = tx.gso_enabled
+                let fill_msg = cur_msg
+                let fill_off = cur_off
+                let prepared: uint = 0
+
+                while prepared < TX_SYSCALL_BATCH && fill_msg < q_len {
+                    let m = q[fill_msg]
+                    if m.len == 0 {
+                        fill_msg += 1
+                        fill_off = 0
+                        continue
                     }
-                    k++
-                }
-            }
-            // Socket drained when n < RX_BATCH_CAP — break without triggering a second recvmmsg -> EAGAIN -> epoll!
-            if n < RX_BATCH_CAP : break
-        }
-
-        // Sweep idle or worker-killed sessions every 500 ms sequentially (zero HashMap walk!)
-        if now_ms - this.last_sweep_ms >= 500 {
-            this.last_sweep_ms = now_ms
-            this.dead_buf.clear()
-            let si: uint = 0
-            let slen = this.session_arr.length
-            while si < slen {
-                let sess = this.session_arr[si]
-                if isset(sess) {
-                    if sess.sync[SYNC_KILL] != 0 || (now_ms - sess.last_rx_ms > IDLE_TIMEOUT_MS) {
-                        this.dead_buf.append(sess)
-                    }
-                }
-                si++
-            }
-            let di: uint = 0
-            while di < this.dead_buf.length {
-                let sess = this.dead_buf.get(di) ! break
-                this.close_session(sess, true)
-                di++
-            }
-        }
-        return rx_total
-    }
-}
-
-// Main-thread handle to the 2 paced RX threads (8 ports each across 16 ports!)
-class UdpServerPool {
-    inboxes: Array[core.Lock[IoInbox]] (.{})
-    flush_flags: Array[atomic Array[u8]] (.{})
-    senders: Array[atomic net.UdpSender] (.{})
-
-    static fn start(bind_host: String, base_port: u16) UdpServerPool {
-        let pool = UdpServerPool {}
-        let secret: u64 = time.mono_ns().to(u64) ^ 0x9E3779B97F4A7C15
-        let t0_ms = time.mono_ms()
-        let ready_bar: atomic sync.Barrier = sync.Barrier.new(NUM_RX_THREADS + 1) ! panic("io barrier init failed")
-        let holder_locks = Array[core.Lock[SenderHolder]]{}
-
-        let r: uint = 0
-        while r < NUM_RX_THREADS {
-            let il = core.Lock[IoInbox].new(IoInbox {}) ! panic("inbox lock init failed")
-            pool.inboxes.append(il)
-            r++
-        }
-
-        let i: uint = 0
-        while i < NUM_PORTS {
-            let ff: atomic Array[u8] = Array[u8]{ 0 }
-            let hl = core.Lock[SenderHolder].new(SenderHolder {}) ! panic("sender lock init failed")
-            pool.flush_flags.append(ff)
-            holder_locks.append(hl)
-            i++
-        }
-
-        r = 0
-        while r < NUM_RX_THREADS {
-            let rx_id = r
-            let il = pool.inboxes.get(rx_id) ! panic("missing rx inbox")
-            let host = bind_host
-            let bp = base_port
-            let sec = secret
-            let t0 = t0_ms
-
-            let ff0 = pool.flush_flags.get(rx_id + 0) ! panic("ff")
-            let ff1 = pool.flush_flags.get(rx_id + 2) ! panic("ff")
-            let ff2 = pool.flush_flags.get(rx_id + 4) ! panic("ff")
-            let ff3 = pool.flush_flags.get(rx_id + 6) ! panic("ff")
-            let ff4 = pool.flush_flags.get(rx_id + 8) ! panic("ff")
-            let ff5 = pool.flush_flags.get(rx_id + 10) ! panic("ff")
-            let ff6 = pool.flush_flags.get(rx_id + 12) ! panic("ff")
-            let ff7 = pool.flush_flags.get(rx_id + 14) ! panic("ff")
-            let my_ff: atomic Array[atomic Array[u8]] = Array[atomic Array[u8]]{ ff0, ff1, ff2, ff3, ff4, ff5, ff6, ff7 }
-
-            let hl0 = holder_locks.get(rx_id + 0) ! panic("hl")
-            let hl1 = holder_locks.get(rx_id + 2) ! panic("hl")
-            let hl2 = holder_locks.get(rx_id + 4) ! panic("hl")
-            let hl3 = holder_locks.get(rx_id + 6) ! panic("hl")
-            let hl4 = holder_locks.get(rx_id + 8) ! panic("hl")
-            let hl5 = holder_locks.get(rx_id + 10) ! panic("hl")
-            let hl6 = holder_locks.get(rx_id + 12) ! panic("hl")
-            let hl7 = holder_locks.get(rx_id + 14) ! panic("hl")
-            let my_hl: atomic Array[core.Lock[SenderHolder]] = Array[core.Lock[SenderHolder]]{ hl0, hl1, hl2, hl3, hl4, hl5, hl6, hl7 }
-
-            thread.start(fn() {
-                let workers = Array[IoPortWorker]{}
-                let shared_inbox = Array[NetEvent].new(2048)
-                let k: uint = 0
-                let pidx = rx_id
-                while pidx < NUM_PORTS {
-                    let port = (bp.to(uint) + pidx).to(u16)
-                    let sock = net.udp_server(host, port) ! panic("Failed to bind UDP port " + port)
-                    sock.set_receive_buffer(32 * 1024 * 1024) _
-                    sock.set_send_buffer(32 * 1024 * 1024) _
-                    sock.set_dont_fragment(true) _
-                    sock.read_timeout_ms = 1
-
-                    let snd = sock.sender()
-                    let hl = my_hl.get(k) ! panic("missing hl")
-                    lock hl as h : h.sender = snd
-
-                    let ff = my_ff.get(k) ! panic("missing ff")
-                    workers.append(IoPortWorker {
-                        sock_idx: pidx
-                        sock: sock
-                        inbox_lock: il
-                        flush_flag: ff
-                        secret: sec
-                        t0_ms: t0
-                        last_sweep_ms: t0
-                        local_inbox: shared_inbox
-                    })
-                    pidx += NUM_RX_THREADS
-                    k++
-                }
-
-                // All 8 ports on this RX thread are bound — signal main thread
-                ready_bar.wait() _
-
-                // Paced batch sweep across all 8 ports: large recvmmsg bursts, 1 inbox lock per sweep, zero epoll wakeups at load!
-                let batch = net.UdpRecvBatch.new(RX_BATCH_CAP, 2048)
-                while true {
-                    let now_ms = time.mono_ms()
-                    let total_rx: uint = 0
-                    let wi: uint = 0
-                    while wi < workers.length {
-                        let w = workers.get(wi) ! break
-                        total_rx += w.poll_once(batch, now_ms)
-                        wi++
-                    }
-                    if shared_inbox.length > 0 {
-                        lock il as box {
-                            let ei: uint = 0
-                            while ei < shared_inbox.length {
-                                let ev = shared_inbox.get(ei) ! break
-                                box.events.append(ev)
-                                ei++
-                            }
+                    let rem = m.len - fill_off
+                    let seg_u32 = m.seg_size.to(u32)
+                    let is_train = seg_u32 > 0 && m.len > seg_u32
+                    let piece_len: u32 = rem
+                    if is_train {
+                        let limit = seg_u32
+                        if use_gso {
+                            let max_s: u32 = TX_MAX_UDP_PAYLOAD.to(u32) / seg_u32
+                            let segs = max_s > TX_GSO_MAX_SEGS.to(u32) ? TX_GSO_MAX_SEGS.to(u32) : max_s
+                            if segs < 1 : segs = 1
+                            limit = segs * seg_u32
                         }
-                        shared_inbox.clear()
+                        if rem > limit : piece_len = limit
                     }
-                    if total_rx > 0 {
-                        time.sleep_ns(RX_PACE_NS)
+
+                    s_idx_v[prepared] = fill_msg
+                    s_off_v[prepared] = fill_off
+
+                    let sa = @ref(@ptrv(addrs_p, RawSockaddrIn, prepared))
+                    @ptrv(sa, RawSockaddrIn).sin_family = ext.AF_INET.to(u16)
+                    @ptrv(sa, RawSockaddrIn).sin_port = m.port_be
+                    @ptrv(sa, RawSockaddrIn).sin_addr = m.addr_be
+                    @ptrv(sa, RawSockaddrIn).sin_zero = 0
+
+                    let iov = @ref(@ptrv(iovs_p, RawIoVec, prepared))
+                    @ptrv(iov, RawIoVec).base = slab_p.@offset((m.off + fill_off).to(uint))
+                    @ptrv(iov, RawIoVec).length = piece_len.to(uint)
+
+                    let msg = @ref(@ptrv(msgs_p, RawMMsgHdr, prepared))
+                    @ptrv(msg, RawMMsgHdr).hdr.name = sa
+                    @ptrv(msg, RawMMsgHdr).hdr.name_length = 16
+                    @ptrv(msg, RawMMsgHdr).hdr.iov = iov
+                    @ptrv(msg, RawMMsgHdr).hdr.iov_count = 1
+                    @ptrv(msg, RawMMsgHdr).hdr.flags = 0
+                    @ptrv(msg, RawMMsgHdr).len = 0
+
+                    if use_gso && is_train && piece_len > seg_u32 {
+                        let cmsg = @ref(@ptrv(cmsgs_p, RawCmsgGso, prepared))
+                        @ptrv(cmsg, RawCmsgGso).cmsg_len = 18
+                        @ptrv(cmsg, RawCmsgGso).cmsg_level = SOL_UDP_VAL
+                        @ptrv(cmsg, RawCmsgGso).cmsg_type = UDP_SEGMENT_VAL
+                        @ptrv(cmsg, RawCmsgGso).gso_size = m.seg_size
+                        @ptrv(msg, RawMMsgHdr).hdr.control = cmsg
+                        @ptrv(msg, RawMMsgHdr).hdr.control_length = 24
+                    } else {
+                        @ptrv(msg, RawMMsgHdr).hdr.control = null
+                        @ptrv(msg, RawMMsgHdr).hdr.control_length = 0
+                    }
+
+                    prepared += 1
+                    fill_off += piece_len
+                    if fill_off >= m.len {
+                        fill_msg += 1
+                        fill_off = 0
                     }
                 }
-            }) ! panic("Failed to spawn UDP RX thread")
-            r++
+
+                if prepared == 0 : break
+                s_idx_v[prepared] = fill_msg
+                s_off_v[prepared] = fill_off
+
+                let done: uint = 0
+                let rebuild = false
+                while done < prepared && !rebuild {
+                    let r = sendmmsg(this.fd, @ref(@ptrv(msgs_p, RawMMsgHdr, done)), (prepared - done).to(u32), ext.MSG_DONTWAIT)
+                    if r > 0 {
+                        done += r.to(uint)
+                        continue
+                    }
+                    if r < 0 && ext.get_errno() == ext.EINTR : continue
+                    let err = r < 0 ? ext.get_errno() : ext.EAGAIN
+                    if err == ext.EAGAIN || err == ext.ENOBUFS {
+                        // Socket TX queue saturated: drop remaining prepared batch without stalling the tick
+                        cur_msg = fill_off > 0 ? (fill_msg + 1) : fill_msg
+                        cur_off = 0
+                        rebuild = true
+                    } else if (err == EIO_VAL || err == ext.EINVAL) && use_gso && @ptrv(@ref(@ptrv(msgs_p, RawMMsgHdr, done)), RawMMsgHdr).hdr.control_length > 0 {
+                        // Kernel/NIC refused GSO: fall back to individual datagrams
+                        tx.gso_enabled = false
+                        cur_msg = s_idx_v[done]
+                        cur_off = s_off_v[done]
+                        rebuild = true
+                    } else {
+                        // Skip single unsendable message
+                        cur_msg = s_idx_v[done] + 1
+                        cur_off = 0
+                        rebuild = true
+                    }
+                }
+                if !rebuild {
+                    cur_msg = fill_msg
+                    cur_off = fill_off
+                }
+            }
         }
-
-        // Wait until all 16 ports across both RX threads are bound and ready
-        ready_bar.wait() _
-
-        i = 0
-        while i < NUM_PORTS {
-            let hl = holder_locks.get(i) ! break
-            let snd: ?atomic net.UdpSender = null
-            lock hl as h : snd = h.sender
-            if isset(snd) : pool.senders.append(snd)
-            else : panic("Missing UDP sender for port " + i)
-            i++
-        }
-        return pool
-    }
-
-    fn signal_tick_flush() {
-        let i: uint = 0
-        while i < NUM_PORTS {
-            let ff = this.flush_flags.get(i) ! break
-            ff[0] = 1
-            i++
-        }
-    }
-
-    fn sender_at(idx: uint) atomic net.UdpSender {
-        return this.senders.get(idx) ! panic("Invalid UDP sender index")
     }
 }

@@ -7,14 +7,16 @@ South-to-North Haunted Frontier (no swamps!):
   - North (y = 0..3500): Shadowlands, Abyssal North & 3 Cursed Catacombs (Revenants & Abyssal Lords)
 
 Layers:
-  Layer 0 (free, hotspot): Open Ghost Town Frontier
-  Layer 1 (locked -> Crypt Cloak): 3 Northern Cursed Catacombs (+100% plasma)
+  Layer 0 (free): Open Ghost Town Frontier
+  Layer 1 (locked -> Crypt Cloak): 2 Northern Cursed Catacombs (+100% plasma)
+  Layer 2 (free, hotspot): 16 Spectral Convergence Sites on a 3,000-unit 4x4 grid
 
 Cell hex masks:
   0 = solid canyon rock / obsidian outcrop (blocked for all)
   1 = open Ghost Town Frontier (layer 0)
   2 = deep Cursed Catacomb (layer 1 only)
   3 = Crypt Gate / entrance (layer 0 + layer 1)
+  5 = Spectral Convergence Site (layer 0 + layer 2, hotspot-eligible)
 """
 import math
 import os
@@ -53,6 +55,10 @@ ROCK_OUTCROPS = [
     (3550.0, 2150.0, 60.0),
     (6650.0, 2200.0, 60.0),
 ]
+
+# 16 Spectral Convergence Sites on an axis-aligned 4x4 grid (3,000-unit spacing)
+CONVERGENCE_COORDS = (500, 3500, 6500, 9500)
+CONVERGENCE_HALF_CELLS = 2  # 4x4 cells = 100x100 units per site
 
 def rot_ellipse_norm(cx, cy, ox, oy, rx, ry, ang):
     dx = cx - ox
@@ -100,11 +106,20 @@ def generate():
                         grid[r][c] = 0
                         break
 
+    # Mark 16 Spectral Convergence Sites (Layer 0 + Layer 2 = mask 5)
+    for sy in CONVERGENCE_COORDS:
+        cy0 = int(sy // CELL)
+        for sx in CONVERGENCE_COORDS:
+            cx0 = int(sx // CELL)
+            for dr in range(-CONVERGENCE_HALF_CELLS, CONVERGENCE_HALF_CELLS):
+                for dc in range(-CONVERGENCE_HALF_CELLS, CONVERGENCE_HALF_CELLS):
+                    grid[cy0 + dr][cx0 + dc] = 5
+
     os.makedirs("data", exist_ok=True)
     out_path = "terrain.txt"
     with open(out_path, "w", encoding="utf-8") as f:
-        f.write("free 1\n")
-        f.write("hotspot 1\n")
+        f.write("free 5\n")
+        f.write("hotspot 4\n")
         for row in grid:
             f.write("".join(f"{v:X}" for v in row) + "\n")
 

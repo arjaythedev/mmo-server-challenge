@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VALK_VERSION="0.10.9"
+VALK_VERSION="0.12.0"
 ARCH="$(uname -m)"
 case "$ARCH" in
     x86_64)  VALK_ARCH="linux-x64" ;;

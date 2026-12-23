@@ -112,12 +112,12 @@ class TerrainMap {
         if layer >= 4 : return false
         if this.is_open : return layer == 0
         let cell = this.cell_of_f32(x, y)
-        let m = this.cells.get(cell) !? 0
+        let m = this.cells.get(cell) ! 0
         return ((m >> layer) & 1) == 1
     }
 
     fn is_hot_cell(cell: uint) bool $inline {
-        let m = this.cells.get(cell) !? 0
+        let m = this.cells.get(cell) ! 0
         return (m & this.hot_mask) != 0
     }
 

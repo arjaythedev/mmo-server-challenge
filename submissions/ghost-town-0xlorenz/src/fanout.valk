@@ -1,79 +1,54 @@
-// 100% pure safe Valk parallel AOI fan-out:
-// - core.RwLock[FanSnapshot] for zero-atomic concurrent reads
-// - Viewer-staggered dual-radius AOI (r=50 every tick, r=152/150 every 4th tick per docs/CORE.md)
-// - Row-span interior fast-path (ZERO float math + bulk S_STATE memcpy for interior cells!)
-// - L1D-resident Array[u8] stamp (21 KB @ 21k!) + compact Array[u16] vis (2x cache density!)
-// - Zero-call direct-to-slice GSO packer (zero ByteBuffer.write_* / memmove / GC write barriers!)
-// - L2-cache-friendly byte-capped sendmmsg flushing + port-partitioned exclusive socket ownership!
+// Shared-nothing multi-worker engine: direct UDP RX/TX, session/reliable lane, parallel sim, stateless visibility, and flat 64 KB GSO train packing
 
 use valk.core
 use valk.math
 use valk.mem
-use valk.net
-use valk.sync
-use valk.thread
-
-value GSO_MAX_SEGS (45)
-value SEND_BATCH_CAP (64)
-value SEND_FLUSH_AT (58)
-value SEND_FLUSH_BYTES (262144)
-value MAX_CHUNKS (6)
-value RETRY_BUDGET (24576)
-value SNAP_INIT_CAP (32768)
+use valk.time
 
 value STATE_HDR_SIZE (9)
 value TICK_END_SIZE (21)
 value RECS_PER_FULL_SEG (105)
 value RECS_WITH_TICK_END (103)
 value MAX_UNREL_RECS (26668)
+value RETRY_BUDGET (24576)
 
-// Fast inline cell coordinate (0..GRID_DIM-1) without cross-file call overhead
-fn fan_cell_coord(v: f32) uint $inline {
-    if v <= 0.0 : return 0
-    let c = (v / GRID_CELL).to(uint)
-    if c >= GRID_DIM : return GRID_DIM - 1
-    return c
-}
-
-// Fast inline little-endian writers (same-file so Valk inlines them with zero call overhead!)
-fn fan_wr_u16_le(dst: local mut &[u8], off: uint, v: u16) $inline {
+fn wr_u16_le(dst: local mut &[u8], off: uint, v: u16) $inline {
     dst[off] = (v & 0xFF).to(u8)
     dst[off + 1] = ((v >> 8) & 0xFF).to(u8)
 }
 
-fn fan_wr_u32_le(dst: local mut &[u8], off: uint, v: u32) $inline {
+fn wr_u32_le(dst: local mut &[u8], off: uint, v: u32) $inline {
     dst[off] = (v & 0xFF).to(u8)
     dst[off + 1] = ((v >> 8) & 0xFF).to(u8)
     dst[off + 2] = ((v >> 16) & 0xFF).to(u8)
     dst[off + 3] = ((v >> 24) & 0xFF).to(u8)
 }
 
-// Inline direct-to-slice UDP/frame writers (zero ByteBuffer.write_* / checked_add / memmove calls!)
 fn wr_data_hdr(dst: local mut &[u8], off: uint, sid: u32, recv_next: u32, tick: u32, next_seq: u32, seg: u8, nseg: u8, nrel: u16) $inline {
     dst[off] = K_DATA
-    fan_wr_u32_le(dst, off + 1, sid)
-    fan_wr_u32_le(dst, off + 5, recv_next)
-    fan_wr_u32_le(dst, off + 9, tick)
-    fan_wr_u32_le(dst, off + 13, next_seq)
+    wr_u32_le(dst, off + 1, sid)
+    wr_u32_le(dst, off + 5, recv_next)
+    wr_u32_le(dst, off + 9, tick)
+    wr_u32_le(dst, off + 13, next_seq)
     dst[off + 17] = seg
     dst[off + 18] = nseg
-    fan_wr_u16_le(dst, off + 19, nrel)
+    wr_u16_le(dst, off + 19, nrel)
 }
 
 fn wr_state_hdr(dst: local mut &[u8], off: uint, tick: u32, k: uint) $inline {
-    fan_wr_u16_le(dst, off, (7 + k * STATE_RECORD_SIZE).to(u16))
+    wr_u16_le(dst, off, (7 + k * STATE_RECORD_SIZE).to(u16))
     dst[off + 2] = S_STATE
-    fan_wr_u32_le(dst, off + 3, tick)
-    fan_wr_u16_le(dst, off + 7, k.to(u16))
+    wr_u32_le(dst, off + 3, tick)
+    wr_u16_le(dst, off + 7, k.to(u16))
 }
 
 fn wr_tick_end(dst: local mut &[u8], off: uint, tick: u32, move_seq: u32, vx: f32, vy: f32, flags: u8, layer: u8) $inline {
-    fan_wr_u16_le(dst, off, 19)
+    wr_u16_le(dst, off, 19)
     dst[off + 2] = S_TICK_END
-    fan_wr_u32_le(dst, off + 3, tick)
-    fan_wr_u32_le(dst, off + 7, move_seq)
-    fan_wr_u32_le(dst, off + 11, vx.to_bits())
-    fan_wr_u32_le(dst, off + 15, vy.to_bits())
+    wr_u32_le(dst, off + 3, tick)
+    wr_u32_le(dst, off + 7, move_seq)
+    wr_u32_le(dst, off + 11, vx.to_bits())
+    wr_u32_le(dst, off + 15, vy.to_bits())
     dst[off + 19] = flags
     dst[off + 20] = layer
 }
@@ -90,736 +65,1862 @@ fn wr_zero(dst: local mut &[u8], off: uint, cnt: uint) $inline {
     }
 }
 
-// Tiny register-resident helper: pre-stamp previous visible list into L1D u8 stamp table (zero stack spills!)
-fn prestamp_vis(vis_v: local &[u16], stamp_v: local mut &[u8], was: u8) {
-    let vlen = vis_v.length
-    let vi: uint = 0
-    while vi < vlen {
-        stamp_v[vis_v[vi].to(uint)] = was
-        vi++
-    }
+fn write_state_record(dst: local mut &[u8], off: uint, pid: u32, px: f32, py: f32, flags: u8) $inline {
+    let xb = px.to_bits()
+    let yb = py.to_bits()
+    dst[off] = (pid & 0xFF).to(u8)
+    dst[off + 1] = ((pid >> 8) & 0xFF).to(u8)
+    dst[off + 2] = ((pid >> 16) & 0xFF).to(u8)
+    dst[off + 3] = ((pid >> 24) & 0xFF).to(u8)
+    dst[off + 4] = (xb & 0xFF).to(u8)
+    dst[off + 5] = ((xb >> 8) & 0xFF).to(u8)
+    dst[off + 6] = ((xb >> 16) & 0xFF).to(u8)
+    dst[off + 7] = ((xb >> 24) & 0xFF).to(u8)
+    dst[off + 8] = (yb & 0xFF).to(u8)
+    dst[off + 9] = ((yb >> 8) & 0xFF).to(u8)
+    dst[off + 10] = ((yb >> 16) & 0xFF).to(u8)
+    dst[off + 11] = ((yb >> 24) & 0xFF).to(u8)
+    dst[off + 12] = flags
 }
 
-// Tiny register-resident helper: mark interior contiguous grid_slots span in L1D u8 stamp table
-fn stamp_interior_span(
-    grid_slots_v: local &[u32],
-    ia: uint,
-    ib: uint,
-    stamp_v: local mut &[u8],
-    vis_scratch_v: local mut &[u16],
-    enters_v: local mut &[u32],
-    was: u8,
-    kept: u8,
-    vn_in: uint,
-    ne_in: uint
-) (uint, uint) {
-    let vn = vn_in
-    let ne = ne_in
-    let ki = ia
-    while ki < ib {
-        let q = grid_slots_v[ki]
-        let qu = q.to(uint)
-        let st = stamp_v[qu]
-        stamp_v[qu] = kept
-        vis_scratch_v[vn] = q.to(u16)
-        vn += 1
-        if st != was {
-            enters_v[ne] = q
-            ne += 1
-        }
-        ki++
-    }
-    return (vn, ne)
+// Per-worker chat copy gathered from all workers after the barrier
+struct ReceivedChat {
+    sender_id: u32 (0)
+    x: f32 (0.0)
+    y: f32 (0.0)
+    off: u32 (0)
+    len: u16 (0)
 }
 
-// Tiny register-resident helper: scan previous visible list and emit S_LEAVE frames for departed slots
-fn emit_vis_leaves(
-    vis_v: local &[u16],
-    stamp_v: local &[u8],
-    s_id_v: local &[u32],
-    kept: u8,
-    tick: u32,
-    out: ByteBuffer
-) {
-    let vlen = vis_v.length
-    let leaves_at: uint = uint.$max
-    let nleave: uint = 0
-    let vi: uint = 0
-    while vi < vlen {
-        let eslot = vis_v[vi].to(uint)
-        if stamp_v[eslot] != kept {
-            let eid = s_id_v[eslot]
-            if leaves_at == uint.$max || nleave == LEAVE_UDP_IDS {
-                if leaves_at != uint.$max {
-                    write_u16_at(out, leaves_at + 7, nleave.to(u16))
-                    frame_end(out, leaves_at)
-                }
-                leaves_at = frame_begin(out, S_LEAVE)
-                out.write_u32_le(tick)
-                out.write_u16_le(0)
-                nleave = 0
-            }
-            out.write_u32_le(eid)
-            nleave += 1
-        }
-        vi++
-    }
-    if leaves_at != uint.$max {
-        write_u16_at(out, leaves_at + 7, nleave.to(u16))
-        frame_end(out, leaves_at)
-    }
-}
-
-// Flat 16-byte hot metadata per slot (4 players per cache line — lets 75% near-ticks bypass WorkerSlot completely!)
-struct SlotHot {
-    pid: u32 (0)
-    last_full: u32 (NEVER_TICK)
-    next_seq: u32 (1)
-    out_bytes: u32 (0)
-}
-
-// Per-slot state owned exclusively by one worker thread (zero sharing, zero locks, zero per-tick GC allocs!)
-class WorkerSlot {
-    player_id: u32 (0)
-    vis: Array[u16] (.{})
-    vis_len: uint (0)
-    last_full_tick: u32 (NEVER_TICK)
-    near_entered: Array[u32] (.{})
-    rel_metas: Array[RelMeta] (.{})
-    rel_head: uint (0)
-    rel_buf: ByteBuffer (.new(0))
-    next_seq: u32 (1)
-    out_bytes: uint (0)
-
-    fn reset(new_id: u32) {
-        this.player_id = new_id
-        this.vis_len = 0
-        this.last_full_tick = NEVER_TICK
-        this.near_entered.clear()
-        this.rel_metas.clear()
-        this.rel_head = 0
-        this.rel_buf.clear()
-        this.next_seq = 1
-        this.out_bytes = 0
-    }
-
-    fn push_vis_one(slot: u16) $inline {
-        if this.vis_len < this.vis.length {
-            this.vis[this.vis_len] = slot
-        } else {
-            this.vis.append(slot)
-        }
-        this.vis_len += 1
-    }
-
-    fn set_vis_from(src: local &[u16], count: uint) {
-        while this.vis.length < count {
-            this.vis.append(0)
-        }
-        if count > 0 {
-            let dst = this.vis.view(0, count)
-            let i: uint = 0
-            while i < count {
-                dst[i] = src[i]
-                i++
-            }
-        }
-        this.vis_len = count
-    }
-}
-
-// 100% plain non-atomic world snapshot shared via core.RwLock[FanSnapshot]!
-// Written under `lock mut` during sim; read concurrently by all fan-out threads under `lock` with zero atomics!
-class FanSnapshot {
-    tick: u32 (0)
-    n_slots: uint (0)
-    total_alive: uint (0)
-    max_join_tick: u32 (0)
-    last_respawn_tick: u32 (NEVER_TICK)
-    has_chats: bool (false)
-    senders: Array[atomic net.UdpSender] (.{})
-
-    cell_start: Array[u32] (Array[u32]{ 0 x GRID_TOTAL + 1 })
-    grid_slots: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-    grid_px: Array[f32] (Array[f32]{ 0.0 x SNAP_INIT_CAP })
-    grid_py: Array[f32] (Array[f32]{ 0.0 x SNAP_INIT_CAP })
-    // recs is stored in GRID ORDER (k * 13) for 100% sequential L1/bulk-memcpy streaming!
-    recs: Array[u8] (Array[u8]{ 0 x SNAP_INIT_CAP * STATE_RECORD_SIZE })
-
-    // Per-port live slot partitions in SPATIAL CELL ORDER for zero-contention socket-owned fan-out
-    port_start: Array[u32] (Array[u32]{ 0 x NUM_PORTS + 1 })
-    port_slots: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-
-    fresh_head: Array[u32] (Array[u32]{ 0 x GRID_TOTAL })
-    fresh_next: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-    fresh_bins: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-    fresh_bins_len: uint (0)
-
-    slot_alive: Array[u8] (Array[u8]{ 0 x SNAP_INIT_CAP })
-    slot_grid_idx: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-    slot_id: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-    slot_x: Array[f32] (Array[f32]{ 0.0 x SNAP_INIT_CAP })
-    slot_y: Array[f32] (Array[f32]{ 0.0 x SNAP_INIT_CAP })
-    slot_flags: Array[u8] (Array[u8]{ 0 x SNAP_INIT_CAP })
-    slot_layer: Array[u8] (Array[u8]{ 0 x SNAP_INIT_CAP })
-    slot_move_seq: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-    slot_sock: Array[u8] (Array[u8]{ 0 x SNAP_INIT_CAP })
-    slot_sid: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-    slot_addr: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-    slot_port: Array[u16] (Array[u16]{ 0 x SNAP_INIT_CAP })
-    slot_ack: Array[u32] (Array[u32]{ 1 x SNAP_INIT_CAP })
-    slot_recv_next: Array[u32] (Array[u32]{ 1 x SNAP_INIT_CAP })
-    slot_ev_off: Array[uint] (Array[uint]{ 0 x SNAP_INIT_CAP })
-    slot_ev_len: Array[uint] (Array[uint]{ 0 x SNAP_INIT_CAP })
-    slot_unrel_off: Array[uint] (Array[uint]{ 0 x SNAP_INIT_CAP })
-    slot_unrel_len: Array[uint] (Array[uint]{ 0 x SNAP_INIT_CAP })
-    slot_name_off: Array[uint] (Array[uint]{ 0 x SNAP_INIT_CAP })
-    slot_name_len: Array[uint] (Array[uint]{ 0 x SNAP_INIT_CAP })
-    slot_chat_off: Array[uint] (Array[uint]{ 0 x SNAP_INIT_CAP })
-    slot_chat_len: Array[uint] (Array[uint]{ 0 x SNAP_INIT_CAP })
-    slot_join_tick: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-
-    all_events: Array[u8] (Array[u8]{ 0 x 65536 })
-    all_unrel: Array[u8] (Array[u8]{ 0 x 65536 })
-    all_names: Array[u8] (Array[u8]{ 0 x SNAP_INIT_CAP * NAME_STRIDE })
-    all_chats: Array[u8] (Array[u8]{ 0 x 4096 })
-    bcast: Array[u8] (Array[u8]{ 0 x 4096 })
-    bcast_len: uint (0)
-
-    fn ensure_slot_cap(needed: uint) {
-        if this.slot_alive.length >= needed : return
-        let cap = this.slot_alive.length
-        if cap < 1024 : cap = 1024
-        while cap < needed : cap *= 2
-        while this.slot_alive.length < cap {
-            this.slot_alive.append(0)
-            this.slot_grid_idx.append(0)
-            this.slot_id.append(0)
-            this.slot_x.append(0.0)
-            this.slot_y.append(0.0)
-            this.slot_flags.append(0)
-            this.slot_layer.append(0)
-            this.slot_move_seq.append(0)
-            this.slot_sock.append(0)
-            this.slot_sid.append(0)
-            this.slot_addr.append(0)
-            this.slot_port.append(0)
-            this.slot_ack.append(1)
-            this.slot_recv_next.append(1)
-            this.slot_ev_off.append(0)
-            this.slot_ev_len.append(0)
-            this.slot_unrel_off.append(0)
-            this.slot_unrel_len.append(0)
-            this.slot_name_off.append(0)
-            this.slot_name_len.append(0)
-            this.slot_chat_off.append(0)
-            this.slot_chat_len.append(0)
-            this.slot_join_tick.append(0)
-            this.fresh_next.append(0)
-            this.fresh_bins.append(0)
-        }
-        let need_names = cap * NAME_STRIDE
-        while this.all_names.length < need_names : this.all_names.append(0)
-    }
-
-    fn ensure_grid_cap(needed: uint) {
-        if this.grid_slots.length >= needed : return
-        let cap = this.grid_slots.length
-        if cap < 1024 : cap = 1024
-        while cap < needed : cap *= 2
-        while this.grid_slots.length < cap {
-            this.grid_slots.append(0)
-            this.grid_px.append(0.0)
-            this.grid_py.append(0.0)
-            this.port_slots.append(0)
-        }
-        let need_recs = cap * STATE_RECORD_SIZE
-        while this.recs.length < need_recs : this.recs.append(0)
-    }
-}
-
-// Thread-local worker scratch & owned slots (pre-allocated for zero steady-state GC allocations!)
-class WorkerLocal {
+// Shared-nothing worker thread: owns its UDP sockets, sessions, players, visibility index, and 64 KB TX slab
+class Worker {
     worker_id: uint
     num_workers: uint
-    port_partitioned: bool
-    slot_hot: Array[SlotHot] (Array[SlotHot]{ SlotHot {} x SNAP_INIT_CAP })
-    slots: Array[?WorkerSlot] (Array[?WorkerSlot]{ null x SNAP_INIT_CAP })
-    // Direct zero-copy net.UdpSendBatch (port-partitioned uses a single L2-hot batch; strided uses per-port batches)
-    port_batch: net.UdpSendBatch (net.UdpSendBatch.new(SEND_BATCH_CAP, 2 * DGRAM_MAX))
-    batches: Array[net.UdpSendBatch] (.{})
+    first_slot: uint
+    slot_room: uint
+    no_death: bool
+    seed: u64
+    secret: u64
 
-    // L1D-cache-resident u8 stamp array (21 KB at 21k players!)
-    stamp: Array[u8] (Array[u8]{ 0 x SNAP_INIT_CAP })
-    stamp_gen: u8 (0)
+    map: TerrainMap
+    board: atomic SharedBoard
+    haunt_grid: HauntGrid
+    hotspot: HotspotPath
+    hotspot_k: u64 (0)
+    rifts: Array[RiftSlot] (.{})
+    rift_rng: SplitMix64
+    rng: SplitMix64
 
-    // Pre-sized call-free scratch arrays so hot AOI loops hoist all bounds checks!
-    send_starts: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-    send_lens: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-    enters_buf: Array[u32] (Array[u32]{ 0 x SNAP_INIT_CAP })
-    vis_scratch: Array[u16] (Array[u16]{ 0 x SNAP_INIT_CAP })
+    // Cached rift monster coordinates updated once per tick (3 rifts x 8 monsters)
+    rift_mx: Array[f32] (Array[f32]{ 0.0 x 24 })
+    rift_my: Array[f32] (Array[f32]{ 0.0 x 24 })
 
-    // Direct multi-chunk GSO buffer refs (only touched if a viewer overflows GSO_MAX_SEGS = 45 segs!)
-    chunk_bufs: Array[?ByteBuffer] (Array[?ByteBuffer]{ null x MAX_CHUNKS })
-    chunk_counts: Array[uint] (Array[uint]{ 0 x MAX_CHUNKS })
+    // Exclusively owned UDP sockets + flat RX/TX buffers
+    socks: Array[RawUdpSock] (.{})
+    rx: FastRecvBatch
+    tx: FastSendSlab
 
-    chat_from: Array[u32] (.new(64))
+    // Exclusively owned sessions & players (indexed by local_slot 0..slot_room-1)
+    players: Array[Player] (.new(4096))
+    free_slots: Array[u16] (.new(256))
+    addr_tables: Array[HashMap[u64, u16]] (.{})
+    online: uint (0)
+    tick: u32 (0)
+
+    // Stateless visibility index & scratch
+    vis: VisIndex (VisIndex {})
+    sel: VisSelection (VisSelection {})
+
+    // Per-tick local event/broadcast/chat buffers
+    my_chats: Array[BusChat] (.new(8))
+    my_chat_bytes: ByteBuffer (.new(256))
+    my_bcast: ByteBuffer (.new(128))
+    all_chats: Array[ReceivedChat] (.new(16))
+    all_chat_bytes: ByteBuffer (.new(512))
+    all_bcast: ByteBuffer (.new(256))
+    bcast_offs: Array[u32] (.new(8))
+    bcast_lens: Array[u16] (.new(8))
+
+    // Scratch buffers for packing & reliable compaction
     view_out: ByteBuffer (.new(2048))
-    bcast_offs: Array[u32] (.new(16))
-    bcast_lens: Array[u16] (.new(16))
     rel_compact: ByteBuffer (.new(4096))
+    reply_buf: ByteBuffer (.new(32))
+    tmp_boss_buf: ByteBuffer (.new(512))
 
-    static fn new(wid: uint, nworkers: uint) WorkerLocal {
-        let part = (NUM_PORTS % nworkers) == 0
-        let wl = WorkerLocal {
+    // Telemetry accumulators (logged by worker 0 every 200 ticks)
+    last_log_tick: u32 (0)
+    sum_rx_us: uint (0)
+    sum_sim_us: uint (0)
+    sum_bar_us: uint (0)
+    sum_vis_us: uint (0)
+    sum_fan_us: uint (0)
+    max_tot_us: uint (0)
+
+    static fn new(
+        wid: uint,
+        nworkers: uint,
+        bind_host: String,
+        base_port: u16,
+        seed: u64,
+        terrain_text: String,
+        no_death: bool,
+        board: atomic SharedBoard
+    ) Worker {
+        let map = terrain_text.is_empty() ? TerrainMap.open() : TerrainMap.parse(terrain_text)
+        let share = VIS_SLOT_CAP / nworkers
+        let first_slot = wid * share
+
+        let socks = Array[RawUdpSock]{}
+        let addr_tables = Array[HashMap[u64, u16]]{}
+        let gso_ok = true
+        let p = wid
+        while p < NUM_PORTS {
+            let s = RawUdpSock.open(bind_host, (base_port.to(uint) + p).to(u16), p)
+            if !s.gso_supported : gso_ok = false
+            socks.append(s)
+            addr_tables.append(HashMap[u64, u16].new(2048))
+            p += nworkers
+        }
+
+        let w = Worker {
             worker_id: wid
             num_workers: nworkers
-            port_partitioned: part
+            first_slot: first_slot
+            slot_room: share
+            no_death: no_death
+            seed: seed
+            secret: time.mono_ns().to(u64) ^ 0x9E3779B97F4A7C15 ^ ((wid + 1).to(u64) * 0xBF58476D1CE4E5B9)
+            map: map
+            board: board
+            haunt_grid: HauntGrid.build()
+            hotspot: HotspotPath.new(seed, map)
+            rift_rng: SplitMix64.new(seed ^ 0x517CC1B727220A95)
+            rng: SplitMix64.new(seed ^ 0xA5A55A5ADEADBEEF ^ time.mono_ns().to(u64) ^ ((wid + 1).to(u64) * 0x94D049BB133111EB))
+            socks: socks
+            rx: FastRecvBatch.new()
+            tx: FastSendSlab.new(socks.length, gso_ok)
+            addr_tables: addr_tables
         }
-        if !part {
-            let i: uint = 0
-            while i < NUM_PORTS {
-                wl.batches.append(net.UdpSendBatch.new(SEND_BATCH_CAP, 2 * DGRAM_MAX))
-                i++
-            }
-        }
-        return wl
+
+        w.rifts.append(RiftSlot { expires_tick: 1800, lifetime: 2400 })
+        w.rifts.append(RiftSlot { expires_tick: 2600, lifetime: 2800 })
+        w.rifts.append(RiftSlot { expires_tick: 3400, lifetime: 3200 })
+        w.place_rift(0)
+        w.place_rift(1)
+        w.place_rift(2)
+        return w
     }
 
-    fn ensure_scratch(needed: uint) {
-        if this.stamp.length >= needed : return
-        let cap = this.stamp.length
-        if cap < 1024 : cap = 1024
-        while cap < needed : cap *= 2
-        while this.stamp.length < cap {
-            this.stamp.append(0)
-            this.send_starts.append(0)
-            this.send_lens.append(0)
-            this.enters_buf.append(0)
-            this.vis_scratch.append(0)
-            this.slot_hot.append(SlotHot {})
-            this.slots.append(null)
+    // ------------------------------------------------------------ Deterministic rifts & helpers
+
+    fn place_rift(idx: uint) {
+        let rf = this.rifts.get(idx) ! return
+        let y_min: f64 = 7100.0
+        let y_max: f64 = 9300.0
+        if idx == 1 {
+            y_min = 3800.0
+            y_max = 6500.0
+        } else if idx == 2 {
+            y_min = 700.0
+            y_max = 3100.0
         }
-    }
-
-    fn ensure_slot(v: uint) WorkerSlot $inline {
-        let cur = this.slots[v]
-        if isset(cur) : return cur
-        let ws = WorkerSlot {}
-        this.slots[v] = ws
-        return ws
-    }
-
-    fn push_rel_slice(ws: WorkerSlot, body: local &[u8]) $inline {
-        let blen = body.length
-        let seq = ws.next_seq
-        ws.next_seq += 1
-        let off = ws.rel_buf.length.to(u32)
-        ws.rel_buf.write(body)
-        ws.out_bytes += blen
-        ws.rel_metas.append(RelMeta { seq: seq, off: off, len: blen.to(u16), sent_tick: NEVER_TICK })
-    }
-
-    fn queue_reliable_slice(ws: WorkerSlot, view: local &[u8]) {
-        let total = view.length
-        if total == 0 : return
-        let start: uint = 0
-        let p: uint = 0
-        while p + 2 <= total {
-            let flen = 2 + slice_u16_le(view, p).to(uint)
-            if p + flen > total : break
-            if p + flen - start > REL_MAX && p > start {
-                this.push_rel_slice(ws, view.view(start, p - start))
-                start = p
-            }
-            p += flen
-        }
-        if p > start {
-            this.push_rel_slice(ws, view.view(start, p - start))
-        }
-    }
-
-    fn build_bcast_chunks_slice(view: local &[u8]) {
-        this.bcast_offs.clear()
-        this.bcast_lens.clear()
-        let total = view.length
-        if total == 0 : return
-        let start: uint = 0
-        let p: uint = 0
-        while p + 2 <= total {
-            let flen = 2 + slice_u16_le(view, p).to(uint)
-            if p + flen > total : break
-            if p + flen - start > REL_MAX && p > start {
-                this.bcast_offs.append(start.to(u32))
-                this.bcast_lens.append((p - start).to(u16))
-                start = p
-            }
-            p += flen
-        }
-        if p > start {
-            this.bcast_offs.append(start.to(u32))
-            this.bcast_lens.append((p - start).to(u16))
-        }
-    }
-
-    // Zero-double-copy, direct-to-slice GSO packer for full ticks & reliable frames (returns total bytes committed)
-    fn pack_and_send(
-        tick: u32,
-        v: uint,
-        ws: WorkerSlot,
-        vx: f32,
-        vy: f32,
-        sid: u32,
-        ack: u32,
-        recv_next: u32,
-        sin_addr: u32,
-        sin_port: u16,
-        move_seq: u32,
-        flags: u8,
-        layer: u8,
-        ev_slice: local &[u8],
-        unrel_slice: local &[u8],
-        bcast_slice: local &[u8],
-        recs_slice: local &[u8],
-        send_starts_v: local &[u32],
-        send_lens_v: local &[u32],
-        n_runs: uint,
-        total_sends: uint,
-        batch: net.UdpSendBatch,
-        slot_kill: atomic Array[u8],
-        any_kill: atomic Array[u8]
-    ) uint {
-        // Free acked reliable messages (ONLY touch rel_metas/rel_buf when out_bytes > 0!)
-        if ws.out_bytes > 0 {
-            while ws.rel_head < ws.rel_metas.length {
-                let front = ws.rel_metas[ws.rel_head]
-                if front.seq >= ack : break
-                ws.out_bytes -= front.len.to(uint)
-                ws.rel_head += 1
-            }
-            if ws.rel_head >= ws.rel_metas.length {
-                ws.rel_metas.clear()
-                ws.rel_buf.clear()
-                ws.rel_head = 0
-            } else if ws.rel_head >= 32 && ws.rel_buf.length > 4096 {
-                this.rel_compact.clear()
-                let src_len = ws.rel_metas.length
-                let wi: uint = 0
-                let ri = ws.rel_head
-                while ri < src_len {
-                    let m = ws.rel_metas[ri]
-                    let new_off = this.rel_compact.length.to(u32)
-                    this.rel_compact.write(ws.rel_buf.view(m.off.to(uint), m.len.to(uint)))
-                    ws.rel_metas[wi] = RelMeta { seq: m.seq, off: new_off, len: m.len, sent_tick: m.sent_tick }
-                    wi++
-                    ri++
-                }
-                while ws.rel_metas.length > wi : ws.rel_metas.pop_last() _
-                ws.rel_head = 0
-                ws.rel_buf.clear()
-                ws.rel_buf.write(this.rel_compact.view(0, this.rel_compact.length))
-            }
-        }
-
-        // Queue this tick's reliable frames: own events -> shared bcast -> view_out
-        if ev_slice.length > 0 {
-            this.queue_reliable_slice(ws, ev_slice)
-        }
-        let bi: uint = 0
-        while bi < this.bcast_offs.length {
-            let boff = this.bcast_offs[bi].to(uint)
-            let blen = this.bcast_lens[bi].to(uint)
-            this.push_rel_slice(ws, bcast_slice.view(boff, blen))
-            bi++
-        }
-        if this.view_out.length > 0 {
-            this.queue_reliable_slice(ws, this.view_out.view(0, this.view_out.length))
-        }
-
-        if ws.out_bytes > MAX_BACKLOG {
-            slot_kill[v] = 1
-            any_kill[0] = 1
-            return 0
-        }
-
-        // Fast-path: no reliable messages due and no unreliable extensions -> exact direct-to-slice packer!
-        if ws.out_bytes == 0 && unrel_slice.length == 0 {
-            return this.pack_and_send_unrel_fast(
-                tick, vx, vy, sid, recv_next, ws.next_seq, sin_addr, sin_port, move_seq, flags, layer,
-                recs_slice, send_starts_v, send_lens_v, n_runs, total_sends, batch
-            )
-        }
-
-        let buf = batch.next_buffer()
-        let first_buf = buf
-        let chunk_idx: uint = 0
-        let chunk_segs: uint = 1
-        let segs: uint = 1
-        let committed_bytes: uint = 0
-
-        let seg_start: uint = 0
-        let nrel: u16 = 0
-
-        // Reserve & write first segment header directly in-place
-        buf.resize(DATA_HDR)
-        wr_data_hdr(buf.view(0, DATA_HDR), 0, sid, recv_next, tick, ws.next_seq, 0, 1, 0)
-
-        // 1. Pack due reliable messages straight from ws.rel_buf using mem.copy!
-        if ws.out_bytes > 0 {
-            let retry_rem: uint = RETRY_BUDGET
-            let oi = ws.rel_head
-            let olen = ws.rel_metas.length
-            let rel_src = ws.rel_buf.view(0, ws.rel_buf.length)
-            while oi < olen {
-                let m = ws.rel_metas[oi]
-                let fresh = m.sent_tick == NEVER_TICK
-                let blen = m.len.to(uint)
-                if fresh || ((tick - m.sent_tick) >= RESEND_TICKS && (REL_HDR + blen) <= retry_rem) {
-                    if !fresh : retry_rem -= (REL_HDR + blen)
-                    let used = buf.length - seg_start
-                    let room = DGRAM_MAX - used
-                    if REL_HDR + blen > room && used > DATA_HDR {
-                        if segs >= 254 : break
-                        let seg_end = seg_start + DGRAM_MAX
-                        buf.resize(seg_end)
-                        let sview = buf.view(seg_start, DGRAM_MAX)
-                        fan_wr_u16_le(sview, 19, nrel)
-                        wr_zero(sview, used, DGRAM_MAX - used)
-
-                        if chunk_segs >= GSO_MAX_SEGS {
-                            if chunk_idx == 0 : this.chunk_bufs[0] = first_buf
-                            this.chunk_counts[chunk_idx] = chunk_segs
-                            committed_bytes += buf.length
-                            batch.commit_ipv4(sin_addr, sin_port, DGRAM_MAX.to(u16))
-                            chunk_idx += 1
-                            buf = batch.next_buffer()
-                            this.chunk_bufs[chunk_idx] = buf
-                            chunk_segs = 0
+        let tries: uint = 0
+        while tries < 24 {
+            let rx = (650.0 + this.rift_rng.draw_f64() * (WORLD_SIZE.to(f64) - 1300.0)).to(f32)
+            let ry = (y_min + this.rift_rng.draw_f64() * (y_max - y_min)).to(f32)
+            let bdx = rx - BOSS_HOME_X
+            let bdy = ry - BOSS_HOME_Y
+            let ok = this.map.allowed_at(rx, ry, 0)
+                && nearest_portal_dist_sq(rx, ry) > 760.0 * 760.0
+                && (bdx * bdx + bdy * bdy > 820.0 * 820.0)
+            if ok {
+                let oi: uint = 0
+                while oi < this.rifts.length {
+                    if oi != idx {
+                        let other = this.rifts.get(oi) ! break
+                        let dx = rx - other.x
+                        let dy = ry - other.y
+                        if dx * dx + dy * dy < 1600.0 * 1600.0 {
+                            ok = false
+                            break
                         }
-
-                        seg_start = buf.length
-                        buf.resize(seg_start + DATA_HDR)
-                        wr_data_hdr(buf.view(seg_start, DATA_HDR), 0, sid, recv_next, tick, ws.next_seq, segs.to(u8), 0, 0)
-                        nrel = 0
-                        segs += 1
-                        chunk_segs += 1
                     }
-                    let wpos = buf.length
-                    buf.resize(wpos + REL_HDR + blen)
-                    let rdst = buf.view(wpos, REL_HDR + blen)
-                    fan_wr_u32_le(rdst, 0, m.seq)
-                    fan_wr_u16_le(rdst, 4, m.len)
-                    mem.copy(rel_src.view(m.off.to(uint), blen), rdst.view(REL_HDR, blen))
-                    nrel += 1
-                    ws.rel_metas[oi] = RelMeta { seq: m.seq, off: m.off, len: m.len, sent_tick: tick }
+                    oi++
                 }
-                oi++
+            }
+            if ok {
+                rf.x = rx
+                rf.y = ry
+                rf.r = RIFT_RADIUS
+                return
+            }
+            tries++
+        }
+        rf.x = 5000.0
+        rf.y = ((y_min + y_max) * 0.5).to(f32)
+        rf.r = RIFT_RADIUS
+    }
+
+    fn max_rift_tier_at(x: f32, y: f32, extra: f32) u8 {
+        let best: u8 = 0
+        let i: uint = 0
+        while i < this.rifts.length {
+            let rf = this.rifts[i]
+            let rad = rf.r + extra
+            let dx = x - rf.x
+            let dy = y - rf.y
+            if dx * dx + dy * dy <= rad * rad {
+                let mt: u8 = i == 0 ? 1 : (i == 1 ? 3 : 4)
+                if mt > best : best = mt
+            }
+            i++
+        }
+        return best
+    }
+
+    fn is_in_any_rift(x: f32, y: f32, extra: f32) bool {
+        let i: uint = 0
+        while i < this.rifts.length {
+            let rf = this.rifts[i]
+            let rad = rf.r + extra
+            let dx = x - rf.x
+            let dy = y - rf.y
+            if dx * dx + dy * dy <= rad * rad : return true
+            i++
+        }
+        return false
+    }
+
+    fn is_at_any_rift(x: f32, y: f32) bool {
+        let i: uint = 0
+        while i < this.rifts.length {
+            let rf = this.rifts[i]
+            let rad = rf.r + 35.0
+            let dx = x - rf.x
+            let dy = y - rf.y
+            if dx * dx + dy * dy <= rad * rad : return true
+            i++
+        }
+        return false
+    }
+
+    // ------------------------------------------------------------ UDP handshake, sessions & RX
+
+    fn cookie(addr_key: u64, nonce: u64, ep: u64) u64 $inline {
+        let h: u64 = this.secret ^ addr_key
+        h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9
+        h ^= nonce
+        h = (h ^ (h >> 27)) * 0x94D049BB133111EB
+        h ^= ep
+        h = (h ^ (h >> 31)) * 0x9E3779B97F4A7C15
+        return h ^ (h >> 31)
+    }
+
+    fn post_control_dgram(place: uint, addr_be: u32, port_be: u16, data: local &[u8]) {
+        let dlen = data.length
+        if this.tx.out_used + dlen > TX_SLAB_BYTES || this.tx.q_lens[place] >= TX_QUEUE_CAP {
+            this.tx.flush_all(this.socks)
+        }
+        let off = this.tx.out_used
+        mem.copy(data, this.tx.slab.view(off, dlen))
+        this.tx.out_used = off + dlen
+        this.tx.push_msg(place, addr_be, port_be, 0, off.to(u32), dlen.to(u32))
+    }
+
+    fn sync_account_locked(p: Player, keep_safe_plasma: bool) {
+        if p.account_hash.is_empty() : return
+        lock this.board.accounts_lock as store {
+            let acc = store.accounts.get(p.account_hash) ! return
+            acc.cash = p.cash
+            acc.plasma = (keep_safe_plasma && is_in_sanctuary(p.x, p.y)) ? p.plasma : 0
+            acc.stream_lv = p.stream_lv
+            acc.reach_lv = p.reach_lv
+            acc.cooler_lv = p.cooler_lv
+            acc.tank_lv = p.tank_lv
+            acc.armor_lv = p.armor_lv
+            acc.trap_lv = p.trap_lv
+            acc.regen_lv = p.regen_lv
+            acc.unlocked_layers = p.unlocked_layers
+            acc.chests_mask = p.chests_mask
+            acc.has_crown = p.has_crown
+            store.dirty = true
+        }
+    }
+
+    fn close_session(p: Player, say_bye: bool) {
+        if !p.present : return
+        let place = p.sock_place.to(uint)
+        this.addr_tables[place].remove(p.addr_key)
+        if p.joined {
+            if !p.account_hash.is_empty() : this.sync_account_locked(p, true)
+            if this.online > 0 : this.online -= 1
+        }
+        if say_bye {
+            this.reply_buf.clear()
+            this.reply_buf.write_byte(K_BYE)
+            this.reply_buf.write_u32_le(p.session_id)
+            this.post_control_dgram(place, p.addr_be, p.port_be, this.reply_buf.view(0, this.reply_buf.length))
+        }
+        p.present = false
+        p.joined = false
+        p.id = 0
+        p.account_hash = ""
+        this.free_slots.append(p.local_slot)
+    }
+
+    fn join_player(p: Player, raw_name: String) {
+        p.generation = (p.generation % 65534) + 1
+        let global_slot = this.first_slot + p.local_slot.to(uint)
+        let pid = (p.generation << 16) | global_slot.to(u32)
+        let name = clean_name(raw_name, pid)
+
+        // Spread spawns uniformly across the bottom 30% Southern Frontier (x=50..9950, y=7000..9950)
+        let sx: f32 = 4150.0
+        let sy: f32 = 8820.0
+        let tries: uint = 0
+        while tries < 32 {
+            let cx = (50.0 + this.rng.draw_f64() * 9900.0).to(f32)
+            let cy = (7000.0 + this.rng.draw_f64() * 2950.0).to(f32)
+            if this.map.allowed_at(cx, cy, 0) {
+                sx = cx
+                sy = cy
+                break
+            }
+            tries++
+        }
+
+        let kill_gen = this.board.boss_fast[3]
+        p.reset_gameplay(pid, name, sx, sy, this.map.free_mask, kill_gen)
+        p.flags = p.compute_flags(this.tick)
+        this.online += 1
+        this.board.put_name(global_slot, name)
+
+        write_welcome(p.events, pid, this.tick, sx, sy, name)
+        write_hotspot(p.events, this.tick, this.hotspot.x.to(f32), this.hotspot.y.to(f32), HOTSPOT_RADIUS)
+        write_rifts(p.events, this.rifts)
+
+        let boss_alive = this.board.boss_fast[0] != 0
+        let bx = f32.from_bits(this.board.boss_fast[1])
+        let by = f32.from_bits(this.board.boss_fast[2])
+        write_boss(p.events, boss_alive, bx, by, boss_alive ? BOSS_MAX_HP : 0, BOSS_MAX_HP, 0)
+        p.send_profile(PROF_SYNC, 0)
+    }
+
+    fn apply_frame(p: Player, msg: ClientMsg) bool {
+        let op = msg.op
+        if op == C_HELLO {
+            if p.joined {
+                write_reject(p.events, C_HELLO, R_BAD_STATE)
+                return true
+            }
+            this.join_player(p, msg.name)
+            return true
+        }
+        if !p.joined : return false
+
+        if op == C_MOVE {
+            let dx, dy = unit_dir(msg.dx, msg.dy)
+            p.move_seq = msg.seq
+            p.dir_x = dx
+            p.dir_y = dy
+            if dx != 0.0 || dy != 0.0 {
+                p.facing = dir_to_octant(dx, dy)
+            }
+            return true
+        }
+        if op == C_USE {
+            if p.has_used && (this.tick - p.last_use_tick) < USE_COOLDOWN_TICKS {
+                write_reject(p.events, C_USE, R_TOO_SOON)
+                return true
+            }
+            p.has_used = true
+            p.last_use_tick = this.tick
+            p.beam_until = this.tick + 8
+            let outcome, reward = roll_use_outcome(this.rng.draw_f64())
+            p.use_total += reward
+            write_result(p.events, msg.seq, outcome, p.use_total)
+            return true
+        }
+        if op == C_LAYER {
+            if !this.map.allowed_at(p.x, p.y, msg.arg0) {
+                write_reject(p.events, C_LAYER, R_LAYER)
+                return true
+            }
+            if !p.has_layer(msg.arg0, this.map) {
+                write_reject(p.events, C_LAYER, R_LAYER_LOCKED)
+                return true
+            }
+            p.layer = msg.arg0
+            return true
+        }
+        if op == C_TETHER {
+            let tier = msg.arg0
+            if tier == 255 {
+                p.tether_active = false
+                p.tether_progress = 0.0
+                p.tether_haunt_id = 0xFFFF
+                return true
+            }
+            if this.tick < p.knockout_until {
+                p.tether_active = false
+                p.tether_progress = 0.0
+                p.tether_haunt_id = 0xFFFF
+                write_reject(p.events, C_TETHER, R_BAD_STATE)
+                return true
+            }
+            if tier == BOSS_TETHER_TIER {
+                let b_alive = this.board.boss_fast[0] != 0
+                let bx = f32.from_bits(this.board.boss_fast[1])
+                let by = f32.from_bits(this.board.boss_fast[2])
+                if !b_alive || p.layer == 1 || this.tick < p.overheat_until || is_in_sanctuary(p.x, p.y) {
+                    p.tether_active = false
+                    p.tether_progress = 0.0
+                    p.tether_haunt_id = 0xFFFF
+                    return true
+                }
+                let max_br = beam_reach(p.reach_lv) + 105.0
+                let bdx = bx - p.x
+                let bdy = by - p.y
+                if bdx * bdx + bdy * bdy > max_br * max_br {
+                    p.tether_active = false
+                    p.tether_progress = 0.0
+                    p.tether_haunt_id = 0xFFFF
+                    return true
+                }
+                p.tether_active = true
+                p.tether_tier = BOSS_TETHER_TIER
+                p.tether_haunt_id = BOSS_HAUNT_ID
+                p.tether_x = bx
+                p.tether_y = by
+                p.provoked_until = this.tick + PROVOKE_TICKS
+                return true
+            }
+            if tier > 4 {
+                write_reject(p.events, C_TETHER, R_BAD_INPUT)
+                return true
+            }
+            if this.tick < p.overheat_until {
+                write_reject(p.events, C_TETHER, R_RATE_LIMIT)
+                return true
+            }
+            if is_in_sanctuary(p.x, p.y) {
+                write_reject(p.events, C_TETHER, R_SANCTUARY)
+                return true
+            }
+            if p.stream_lv < ghost_min_stream(tier) {
+                write_reject(p.events, C_TETHER, R_ZONE_LOCKED)
+                return true
+            }
+            if p.plasma >= tank_cap(p.tank_lv) {
+                write_reject(p.events, C_TETHER, R_TANK_FULL)
+                return true
+            }
+            let gx = clamp_f32(msg.dx, 0.0, WORLD_SIZE)
+            let gy = clamp_f32(msg.dy, 0.0, WORLD_SIZE)
+            if is_in_sanctuary(gx, gy) {
+                write_reject(p.events, C_TETHER, R_SANCTUARY)
+                return true
+            }
+            let max_r = beam_reach(p.reach_lv) + 45.0
+            let dx = gx - p.x
+            let dy = gy - p.y
+            if dx * dx + dy * dy > max_r * max_r {
+                p.tether_active = false
+                p.tether_progress = 0.0
+                return true
+            }
+            let rm1 = this.max_rift_tier_at(gx, gy, 60.0)
+            let rm2 = this.max_rift_tier_at(p.x, p.y, 60.0)
+            let rift_max = rm1 > rm2 ? rm1 : rm2
+            if !tier_allowed_at(tier, gy, p.layer, rift_max) {
+                write_reject(p.events, C_TETHER, R_ZONE_LOCKED)
+                return true
+            }
+            let same_ghost = p.tether_active && p.tether_tier == tier && p.tether_haunt_id == msg.seq
+            if same_ghost {
+                let gdx = gx - p.tether_x
+                let gdy = gy - p.tether_y
+                if gdx * gdx + gdy * gdy > 110.0 * 110.0 : same_ghost = false
+            }
+            p.tether_active = true
+            p.tether_tier = tier
+            p.tether_haunt_id = msg.seq
+            p.tether_x = gx
+            p.tether_y = gy
+            p.provoked_until = this.tick + PROVOKE_TICKS
+            if !same_ghost {
+                p.tether_progress = 0.0
+                if p.atk_cd < 12 : p.atk_cd = 12
+            }
+            return true
+        }
+        if op == C_TRAP {
+            if this.tick < p.knockout_until {
+                write_reject(p.events, C_TRAP, R_BAD_STATE)
+                return true
+            }
+            if p.trap_lv == 0 {
+                write_reject(p.events, C_TRAP, R_ZONE_LOCKED)
+                return true
+            }
+            if this.tick < p.trap_ready_tick {
+                write_reject(p.events, C_TRAP, R_RATE_LIMIT)
+                return true
+            }
+            p.trap_x = p.x
+            p.trap_y = p.y
+            p.trap_until = this.tick + 90
+            p.trap_ready_tick = this.tick + trap_cooldown_ticks(p.trap_lv)
+            p.provoked_until = this.tick + PROVOKE_TICKS
+            p.send_profile(PROF_TRAP_OK, trap_cooldown_ticks(p.trap_lv))
+            return true
+        }
+        if op == C_CHEST {
+            let idx = msg.arg0.to(uint)
+            if idx >= NUM_CHESTS {
+                write_reject(p.events, C_CHEST, R_BAD_INPUT)
+                return true
+            }
+            let bit: u32 = 1 << idx.to(u32)
+            if (p.chests_mask & bit) != 0 {
+                write_reject(p.events, C_CHEST, R_MAX_LEVEL)
+                return true
+            }
+            if idx >= 17 && p.layer != 1 {
+                write_reject(p.events, C_CHEST, R_LAYER_LOCKED)
+                return true
+            }
+            let dx = p.x - chest_x(idx)
+            let dy = p.y - chest_y(idx)
+            if dx * dx + dy * dy > CHEST_INTERACT_R * CHEST_INTERACT_R {
+                write_reject(p.events, C_CHEST, R_NOT_AT_PORTAL)
+                return true
+            }
+            let reward = chest_reward(idx)
+            p.chests_mask |= bit
+            p.cash += reward.to(u64)
+            this.sync_account_locked(p, false)
+            p.send_profile(PROF_CHEST, reward)
+            return true
+        }
+        if op == C_DEPOSIT {
+            if p.plasma == 0 {
+                write_reject(p.events, C_DEPOSIT, R_TANK_EMPTY)
+                return true
+            }
+            let at_portal = is_near_portal(p.x, p.y)
+            let at_rift = this.is_at_any_rift(p.x, p.y)
+            if !at_portal && !at_rift {
+                write_reject(p.events, C_DEPOSIT, R_NOT_AT_PORTAL)
+                return true
+            }
+            let cap = tank_cap(p.tank_lv)
+            let was_full = p.plasma >= cap
+            let earned = p.plasma.to(u64)
+            if was_full : earned = (earned * 120) / 100
+            if at_rift : earned = (earned * 125) / 100
+            p.plasma = 0
+            p.cash += earned
+            p.hp = armor_max_hp(p.armor_lv)
+            let delta32: u32 = earned > 0xFFFFFFFF ? 0xFFFFFFFF : earned.to(u32)
+            let reason: u8 = PROF_DEPOSITED
+            if at_rift : reason = PROF_DEPOSITED_RIFT
+            else if was_full : reason = PROF_DEPOSITED_FULL
+            this.sync_account_locked(p, false)
+            p.send_profile(reason, delta32)
+            return true
+        }
+        if op == C_BUY_UPGRADE {
+            let uid = msg.arg0
+            let total_plasma = p.cash + p.plasma.to(u64)
+            if uid == UPG_CRYPT_CLOAK {
+                if (p.unlocked_layers & 2) != 0 {
+                    write_reject(p.events, C_BUY_UPGRADE, R_MAX_LEVEL)
+                    return true
+                }
+                if total_plasma < COST_CRYPT_CLOAK {
+                    write_reject(p.events, C_BUY_UPGRADE, R_NO_MONEY)
+                    return true
+                }
+                let rem: u64 = COST_CRYPT_CLOAK
+                let from_tank: u64 = p.plasma.to(u64) >= rem ? rem : p.plasma.to(u64)
+                p.plasma -= from_tank.to(u32)
+                p.cash -= (rem - from_tank)
+                p.unlocked_layers |= 2
+                this.sync_account_locked(p, false)
+                p.send_profile(PROF_UPGRADED, uid.to(u32))
+                write_feed(this.my_bcast, FEED_MAX_GEAR, p.id, p.name, uid.to(u16))
+                return true
+            }
+            if uid > UPG_REGEN {
+                write_reject(p.events, C_BUY_UPGRADE, R_BAD_INPUT)
+                return true
+            }
+            let cur_lv: u8 = 0
+            if uid == UPG_STREAM : cur_lv = p.stream_lv
+            else if uid == UPG_REACH : cur_lv = p.reach_lv
+            else if uid == UPG_COOLER : cur_lv = p.cooler_lv
+            else if uid == UPG_TANK : cur_lv = p.tank_lv
+            else if uid == UPG_ARMOR : cur_lv = p.armor_lv
+            else if uid == UPG_TRAP : cur_lv = p.trap_lv
+            else : cur_lv = p.regen_lv
+
+            let max_lv = upgrade_max_lv(uid)
+            if cur_lv >= max_lv {
+                write_reject(p.events, C_BUY_UPGRADE, R_MAX_LEVEL)
+                return true
+            }
+            let cost = upgrade_cost(uid, cur_lv)
+            if total_plasma < cost {
+                write_reject(p.events, C_BUY_UPGRADE, R_NO_MONEY)
+                return true
+            }
+            let from_tank: u64 = p.plasma.to(u64) >= cost ? cost : p.plasma.to(u64)
+            p.plasma -= from_tank.to(u32)
+            p.cash -= (cost - from_tank)
+            let new_lv = cur_lv + 1
+            if uid == UPG_STREAM : p.stream_lv = new_lv
+            else if uid == UPG_REACH : p.reach_lv = new_lv
+            else if uid == UPG_COOLER : p.cooler_lv = new_lv
+            else if uid == UPG_TANK : p.tank_lv = new_lv
+            else if uid == UPG_ARMOR {
+                p.armor_lv = new_lv
+                p.hp = armor_max_hp(new_lv)
+            } else if uid == UPG_TRAP {
+                p.trap_lv = new_lv
+            } else {
+                p.regen_lv = new_lv
+                if p.hp < armor_max_hp(p.armor_lv) {
+                    let target_t = this.tick + regen_interval_ticks(new_lv)
+                    if p.next_regen_tick == 0 || p.next_regen_tick > target_t : p.next_regen_tick = target_t
+                }
+            }
+            this.sync_account_locked(p, false)
+            p.send_profile(PROF_UPGRADED, uid.to(u32))
+            if new_lv == max_lv {
+                write_feed(this.my_bcast, FEED_MAX_GEAR, p.id, p.name, uid.to(u16))
+            }
+            return true
+        }
+        if op == C_AUTH {
+            if !p.account_hash.is_empty() : return true
+            lock this.board.accounts_lock as store {
+                if is_valid_hex_token(msg.name) {
+                    let h = store.hash_token(msg.name)
+                    let existing = store.accounts.get(h) ! null
+                    if isset(existing) {
+                        p.cash = existing.cash
+                        p.stream_lv = existing.stream_lv
+                        p.reach_lv = existing.reach_lv
+                        p.cooler_lv = existing.cooler_lv
+                        p.tank_lv = existing.tank_lv
+                        p.armor_lv = existing.armor_lv
+                        p.trap_lv = existing.trap_lv
+                        p.regen_lv = existing.regen_lv
+                        p.unlocked_layers = existing.unlocked_layers | this.map.free_mask
+                        p.chests_mask = existing.chests_mask
+                        p.has_crown = existing.has_crown
+                        p.hp = armor_max_hp(p.armor_lv)
+                        let cap = tank_cap(p.tank_lv)
+                        p.plasma = existing.plasma > cap ? cap : existing.plasma
+                        p.account_hash = h
+                        write_auth(p.events, msg.name)
+                        p.send_profile(PROF_RESTORED, 0)
+                        return true
+                    }
+                }
+                let tok = store.generate_token()
+                let h = store.hash_token(tok)
+                let acc = SavedAccount {
+                    token_hash: h
+                    unlocked_layers: p.unlocked_layers
+                }
+                store.accounts.set(h, acc)
+                store.dirty = true
+                p.account_hash = h
+                write_auth(p.events, tok)
+            }
+            return true
+        }
+        if op == C_CHAT {
+            if this.tick < p.chat_ready_tick {
+                write_reject(p.events, C_CHAT, R_RATE_LIMIT)
+                return true
+            }
+            let txt = clean_chat(msg.name)
+            if txt.is_empty() : return true
+            p.chat_ready_tick = this.tick + CHAT_COOLDOWN_TICKS
+            let off = this.my_chat_bytes.length.to(u32)
+            this.my_chat_bytes.write(txt.view(0, txt.bytes))
+            this.my_chats.append(BusChat { sender_id: p.id, x: p.x, y: p.y, off: off, len: txt.bytes.to(u16) })
+            return true
+        }
+        return true
+    }
+
+    fn deliver_frames(p: Player, body: local &[u8]) (bool, u32) {
+        let len = body.length
+        let pos: uint = 0
+        let count: u32 = 0
+        while pos < len {
+            if len - pos < 2 : return (false, count)
+            let flen = slice_u16_le(body, pos).to(uint)
+            if flen == 0 || len - pos - 2 < flen : return (false, count)
+            let op = body[pos + 2]
+            let payload = body.view(pos + 3, flen - 1)
+            let msg = parse_client_frame(op, payload)
+            if msg.op == 0 : return (false, count)
+            count += 1
+            if !this.apply_frame(p, msg) : return (false, count)
+            pos += 2 + flen
+        }
+        return (pos == len, count)
+    }
+
+    fn on_datagram(place: uint, data: local &[u8], addr_be: u32, port_be: u16) {
+        let len = data.length
+        if len == 0 : return
+        let addr_key = (addr_be.to(u64) << 16) | port_be.to(u64)
+        let kind = data[0]
+
+        if kind == K_DATA {
+            if len < DATA_HDR : return
+            let sid = slice_u32_le(data, 1)
+            let sidx = (sid & 0xFFFF).to(uint)
+            if sidx >= this.players.length : return
+            let p = this.players[sidx]
+            if !p.present || p.session_id != sid || p.addr_key != addr_key || p.sock_place.to(uint) != place : return
+
+            let ack = slice_u32_le(data, 5)
+            let nrel = slice_u16_le(data, 19).to(uint)
+            p.last_rx_tick = this.tick
+            if p.rate_tick != this.tick {
+                p.rate_tick = this.tick
+                p.rate_msgs = 0
+                p.rate_bytes = 0
+            }
+            p.rate_bytes += len
+
+            // Validate reliable chunk bounds upfront
+            let pos: uint = DATA_HDR
+            let idx: uint = 0
+            while idx < nrel {
+                if len < pos + REL_HDR : return
+                let rlen = slice_u16_le(data, pos + 4).to(uint)
+                pos += REL_HDR
+                if len < pos + rlen : return
+                pos += rlen
+                idx++
+            }
+
+            if ack > p.last_ack : p.last_ack = ack
+
+            let ok = p.rate_bytes <= MAX_BYTES_PER_TICK
+            let count: u32 = 0
+            if nrel > 0 {
+                pos = DATA_HDR
+                idx = 0
+                while idx < nrel {
+                    let seq = slice_u32_le(data, pos)
+                    let rlen = slice_u16_le(data, pos + 4).to(uint)
+                    pos += REL_HDR
+                    let body = data.view(pos, rlen)
+                    pos += rlen
+
+                    if seq >= p.recv_next {
+                        if seq > p.recv_next {
+                            if p.ooo.length < 64 && !p.ooo.has(seq) {
+                                p.ooo.set(seq, body.to_string())
+                            }
+                        } else {
+                            let d1, n1 = this.deliver_frames(p, body)
+                            if !d1 : ok = false
+                            count += n1
+                            p.recv_next += 1
+                            if p.ooo.length > 0 {
+                                while true {
+                                    let next_s = p.ooo.get(p.recv_next) ! break
+                                    p.ooo.remove(p.recv_next)
+                                    let d2, n2 = this.deliver_frames(p, next_s.view(0, next_s.bytes))
+                                    if !d2 : ok = false
+                                    count += n2
+                                    p.recv_next += 1
+                                }
+                            }
+                        }
+                    }
+                    idx++
+                }
+            }
+            p.rate_msgs += count
+            if !ok || p.rate_msgs > MAX_MSGS_PER_TICK {
+                this.close_session(p, true)
+            }
+            return
+        }
+
+        if kind == K_HELLO {
+            if len < HELLO_MIN : return
+            let nonce = slice_u64_le(data, 1)
+            let ep = (this.tick / COOKIE_EPOCH_TICKS).to(u64)
+            let ck = this.cookie(addr_key, nonce, ep)
+            this.reply_buf.clear()
+            this.reply_buf.write_byte(K_CHALLENGE)
+            this.reply_buf.write_u64_le(nonce)
+            this.reply_buf.write_u64_le(ck)
+            this.post_control_dgram(place, addr_be, port_be, this.reply_buf.view(0, this.reply_buf.length))
+            return
+        }
+
+        if kind == K_CONNECT {
+            if len < 17 : return
+            let nonce = slice_u64_le(data, 1)
+            let ck = slice_u64_le(data, 9)
+            let ep = (this.tick / COOKIE_EPOCH_TICKS).to(u64)
+            let prev_ep = ep > 0 ? (ep - 1) : 0
+            if ck != this.cookie(addr_key, nonce, ep) && ck != this.cookie(addr_key, nonce, prev_ep) {
+                return
+            }
+            let atab = this.addr_tables[place]
+            let ex_slot = atab.get(addr_key) ! 0xFFFF
+            if ex_slot != 0xFFFF && ex_slot.to(uint) < this.players.length {
+                let ep_sess = this.players[ex_slot.to(uint)]
+                if ep_sess.present {
+                    if ep_sess.nonce == nonce {
+                        this.reply_buf.clear()
+                        this.reply_buf.write_byte(K_ACCEPT)
+                        this.reply_buf.write_u64_le(nonce)
+                        this.reply_buf.write_u32_le(ep_sess.session_id)
+                        this.post_control_dgram(place, addr_be, port_be, this.reply_buf.view(0, this.reply_buf.length))
+                        return
+                    }
+                    this.close_session(ep_sess, false)
+                }
+            }
+
+            let sidx_u16: u16 = 0
+            let popped = this.free_slots.pop_last() ! 0xFFFF
+            if popped != 0xFFFF {
+                sidx_u16 = popped
+            } else {
+                if this.players.length >= this.slot_room : return
+                sidx_u16 = this.players.length.to(u16)
+                this.players.append(Player { local_slot: sidx_u16 })
+            }
+
+            let tag = ((this.cookie(addr_key, nonce, 0xFFFFFFFFFFFFFFFF).to(u32)) & 0xFFFF) | 1
+            let sid = (tag << 16) | sidx_u16.to(u32)
+            let p = this.players[sidx_u16.to(uint)]
+            p.reset_session(place.to(u8), sid, addr_key, addr_be, port_be, nonce, this.tick)
+            atab.set(addr_key, sidx_u16)
+
+            this.reply_buf.clear()
+            this.reply_buf.write_byte(K_ACCEPT)
+            this.reply_buf.write_u64_le(nonce)
+            this.reply_buf.write_u32_le(sid)
+            this.post_control_dgram(place, addr_be, port_be, this.reply_buf.view(0, this.reply_buf.length))
+            return
+        }
+
+        if kind == K_BYE {
+            if len < 5 : return
+            let sid = slice_u32_le(data, 1)
+            let sidx = (sid & 0xFFFF).to(uint)
+            if sidx >= this.players.length : return
+            let p = this.players[sidx]
+            if p.present && p.session_id == sid && p.addr_key == addr_key && p.sock_place.to(uint) == place {
+                this.close_session(p, false)
+            }
+            return
+        }
+    }
+
+    fn receive_all() {
+        let nsocks = this.socks.length
+        let place: uint = 0
+        while place < nsocks {
+            let sock = this.socks[place]
+            let round: uint = 0
+            while round < RX_MAX_ROUNDS {
+                let n = sock.recv_batch(this.rx)
+                if n > 0 {
+                    let ok_v = this.rx.ok_v4.view(0, n)
+                    let addrs_v = this.rx.addrs_be.view(0, n)
+                    let ports_v = this.rx.ports_be.view(0, n)
+                    let k: uint = 0
+                    while k < n {
+                        if ok_v[k] != 0 {
+                            this.on_datagram(place, this.rx.packet(k), addrs_v[k], ports_v[k])
+                        }
+                        k++
+                    }
+                }
+                if n < RX_BATCH_CAP : break
+                round += 1
+            }
+            place++
+        }
+        // Flush any handshake replies / BYE control datagrams immediately
+        this.tx.flush_all(this.socks)
+    }
+
+    // ------------------------------------------------------------ Per-player Ghost Town combat
+
+    fn spawn_bullet(p: Player, x: f32, y: f32, ang: f64, speed: f32, r: f32, ttl: u16) {
+        if p.hazards.length >= 24 : return
+        let vx = (math.cos(ang) * speed.to(f64)).to(f32)
+        let vy = (math.sin(ang) * speed.to(f64)).to(f32)
+        p.hazards.append(ServerHazard { kind: 0, x: x, y: y, vx: vx, vy: vy, r: r, ttl: ttl })
+        write_hazard(p.unrel, 0, x, y, vx, vy, r.to(u8))
+    }
+
+    fn spawn_ring(p: Player, x: f32, y: f32, r: f32, telegraph_ticks: u16, color_id: u8) {
+        if p.hazards.length >= 24 : return
+        p.hazards.append(ServerHazard { kind: 1, x: x, y: y, r: r, ttl: telegraph_ticks })
+        write_hazard(p.unrel, 1, x, y, r, telegraph_ticks.to(f32) * 0.05, color_id)
+    }
+
+    fn damage_player(p: Player) {
+        if this.no_death || this.tick < p.invuln_until || this.tick < p.knockout_until || is_in_sanctuary(p.x, p.y) : return
+        p.invuln_until = this.tick + armor_invuln_ticks(p.armor_lv)
+        if p.hp > 1 {
+            p.hp -= 1
+            p.send_profile(PROF_HIT, 1)
+            return
+        }
+        let lost = p.plasma
+        p.plasma = 0
+        p.tether_active = false
+        p.tether_progress = 0.0
+        p.tether_haunt_id = 0xFFFF
+        p.heat = 0.0
+        p.overheat_until = 0
+        p.hazards.clear()
+        p.hp = armor_max_hp(p.armor_lv)
+        p.knockout_until = this.tick + KNOCKOUT_TICKS
+        p.invuln_until = this.tick + KNOCKOUT_TICKS + 40
+        p.send_profile(PROF_KNOCKOUT, lost)
+    }
+
+    fn fire_tier_volley(p: Player, tier: u8, ox: f32, oy: f32) {
+        let base_a = math.atan2((p.y - oy).to(f64), (p.x - ox).to(f64))
+        if tier == 1 {
+            this.spawn_bullet(p, ox, oy, base_a, 145.0, 5.5, 48)
+        } else if tier == 2 {
+            this.spawn_bullet(p, ox, oy, base_a - 0.19, 152.0, 5.5, 48)
+            this.spawn_bullet(p, ox, oy, base_a, 162.0, 5.8, 48)
+            this.spawn_bullet(p, ox, oy, base_a + 0.19, 152.0, 5.5, 48)
+        } else if tier == 3 {
+            this.spawn_ring(p, p.x, p.y, 44.0, 24, 0)
+            this.spawn_bullet(p, ox, oy, base_a - 0.13, 174.0, 6.2, 52)
+            this.spawn_bullet(p, ox, oy, base_a + 0.13, 174.0, 6.2, 52)
+        } else if tier >= 4 {
+            this.spawn_ring(p, p.x, p.y, 50.0, 22, 1)
+            let k: int = -2
+            while k <= 2 {
+                this.spawn_bullet(p, ox, oy, base_a + k.to(f64) * 0.18, 182.0, 6.5, 56)
+                k++
+            }
+        }
+    }
+
+    fn is_haunt_captured(p: Player, hid: u32, tick: u32) bool {
+        let i: uint = 0
+        while i < p.captured_haunts.length {
+            let ch = p.captured_haunts[i]
+            if ch.id == hid && tick < ch.respawn_tick : return true
+            i++
+        }
+        return false
+    }
+
+    fn mark_haunt_captured_by_id(p: Player, hid: u32, tick: u32) {
+        let respawn = tick + 100
+        let i: uint = 0
+        while i < p.captured_haunts.length {
+            if p.captured_haunts[i].id == hid {
+                p.captured_haunts[i] = CapturedHaunt { id: hid, respawn_tick: respawn }
+                return
+            }
+            i++
+        }
+        p.captured_haunts.append(CapturedHaunt { id: hid, respawn_tick: respawn })
+    }
+
+    fn mark_nearest_haunt_captured(p: Player, tx: f32, ty: f32, tick: u32) {
+        let best_id: u32 = 0xFFFFFFFF
+        let best_d2: f32 = 165.0 * 165.0
+        let haunts = this.haunt_grid.haunts
+        let p_catacomb = p.layer == 1
+        let i: uint = 0
+        while i < haunts.length {
+            let h = haunts[i]
+            if (h.layer == 1) == p_catacomb {
+                let adx = h.ax - tx
+                let ady = h.ay - ty
+                if adx >= -240.0 && adx <= 240.0 && ady >= -240.0 && ady <= 240.0 {
+                    let gx, gy = haunt_pos_at(h, tick)
+                    let dx = gx - tx
+                    let dy = gy - ty
+                    let d2 = dx * dx + dy * dy
+                    if d2 < best_d2 {
+                        best_d2 = d2
+                        best_id = h.id
+                    }
+                }
+            }
+            i++
+        }
+        if !p_catacomb {
+            let ri: uint = 0
+            while ri < this.rifts.length {
+                let rf = this.rifts[ri]
+                let rad = rf.r + 200.0
+                let rdx = rf.x - tx
+                let rdy = rf.y - ty
+                if rdx * rdx + rdy * rdy <= rad * rad {
+                    let si: uint = 0
+                    while si < 8 {
+                        let gx = this.rift_mx[ri * 8 + si]
+                        let gy = this.rift_my[ri * 8 + si]
+                        let dx = gx - tx
+                        let dy = gy - ty
+                        let d2 = dx * dx + dy * dy
+                        if d2 < best_d2 {
+                            best_d2 = d2
+                            best_id = 10000 + (ri * 16 + si).to(u32)
+                        }
+                        si++
+                    }
+                }
+                ri++
+            }
+        }
+        if best_id != 0xFFFFFFFF : this.mark_haunt_captured_by_id(p, best_id, tick)
+    }
+
+    fn find_aggro_monster(p: Player, tick: u32) (u8, f32, f32) {
+        let provoked = tick < p.provoked_until
+        let min_tier: u8 = provoked ? 1 : 3
+        let best_tier: u8 = 0
+        let best_x: f32 = 0.0
+        let best_y: f32 = 0.0
+        let best_d2: f32 = 1e18
+
+        let has_trap = p.trap_lv > 0 && tick < p.trap_until
+        let trap_r2 = has_trap ? (trap_rad(p.trap_lv) + 36.0) * (trap_rad(p.trap_lv) + 36.0) : 0.0
+        let p_catacomb = p.layer == 1
+
+        // 1. Check persistent world haunts (skip tier>=3 lookup in the South where no persistent tier>=3 haunts exist)
+        if provoked || p.y <= 3750.0 {
+            let cell = haunt_grid_coord(p.y) * HAUNT_GRID_DIM + haunt_grid_coord(p.x)
+            let hg = this.haunt_grid
+            let ha = provoked ? hg.cell_start[cell].to(uint) : hg.hi_cell_start[cell].to(uint)
+            let hb = provoked ? hg.cell_start[cell + 1].to(uint) : hg.hi_cell_start[cell + 1].to(uint)
+            let ci = ha
+            while ci < hb {
+                let hi = (provoked ? hg.cell_items[ci] : hg.hi_cell_items[ci]).to(uint)
+                let h = hg.haunts[hi]
+                if (h.layer == 1) == p_catacomb {
+                    let adx = h.ax - p.x
+                    let ady = h.ay - p.y
+                    if adx >= -240.0 && adx <= 240.0 && ady >= -210.0 && ady <= 210.0 {
+                        if !this.is_haunt_captured(p, h.id, tick) {
+                            let gx, gy = haunt_pos_at(h, tick)
+                            let dy = gy - p.y
+                            if dy >= -128.0 && dy <= 128.0 {
+                                let sight: f32 = h.tier == 1 ? 135.0 : (h.tier == 2 ? 148.0 : (h.tier == 3 ? 158.0 : 168.0))
+                                let dx = gx - p.x
+                                let d2 = dx * dx + dy * dy
+                                if d2 <= sight * sight && d2 < best_d2 && !is_in_sanctuary(gx, gy) {
+                                    let stunned = false
+                                    if has_trap {
+                                        let tdx = gx - p.trap_x
+                                        let tdy = gy - p.trap_y
+                                        if tdx * tdx + tdy * tdy <= trap_r2 : stunned = true
+                                    }
+                                    if !stunned {
+                                        best_d2 = d2
+                                        best_tier = h.tier
+                                        best_x = gx
+                                        best_y = gy
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                ci++
             }
         }
 
-        // 2. Bulk-stream contiguous S_STATE runs straight into buf via direct slice writes + mem.copy!
-        if total_sends > 0 {
-            let rem_total = total_sends
-            let r_idx: uint = 0
-            let r_off: uint = 0
-            while rem_total > 0 {
-                let cur_used = buf.length - seg_start
-                let cur_room = DGRAM_MAX - cur_used
-                if cur_room < STATE_HDR_SIZE + STATE_RECORD_SIZE {
-                    if segs >= 254 : break
-                    buf.resize(seg_start + DGRAM_MAX)
-                    let sview = buf.view(seg_start, DGRAM_MAX)
-                    fan_wr_u16_le(sview, 19, nrel)
-                    wr_zero(sview, cur_used, DGRAM_MAX - cur_used)
-
-                    if chunk_segs >= GSO_MAX_SEGS {
-                        if chunk_idx == 0 : this.chunk_bufs[0] = first_buf
-                        this.chunk_counts[chunk_idx] = chunk_segs
-                        committed_bytes += buf.length
-                        batch.commit_ipv4(sin_addr, sin_port, DGRAM_MAX.to(u16))
-                        chunk_idx += 1
-                        buf = batch.next_buffer()
-                        this.chunk_bufs[chunk_idx] = buf
-                        chunk_segs = 0
-                    }
-
-                    seg_start = buf.length
-                    buf.resize(seg_start + DATA_HDR)
-                    wr_data_hdr(buf.view(seg_start, DATA_HDR), 0, sid, recv_next, tick, ws.next_seq, segs.to(u8), 0, 0)
-                    nrel = 0
-                    segs += 1
-                    chunk_segs += 1
-                    continue
-                }
-                let fit = (cur_room - STATE_HDR_SIZE) / STATE_RECORD_SIZE
-                let k = fit < rem_total ? fit : rem_total
-                let write_bytes = STATE_HDR_SIZE + k * STATE_RECORD_SIZE
-                let wpos = buf.length
-                buf.resize(wpos + write_bytes)
-                let dst = buf.view(wpos, write_bytes)
-                wr_state_hdr(dst, 0, tick, k)
-
-                let dpos: uint = STATE_HDR_SIZE
-                let need = k
-                while need > 0 && r_idx < n_runs {
-                    let r_len = send_lens_v[r_idx].to(uint)
-                    let r_rem = r_len - r_off
-                    let take = need < r_rem ? need : r_rem
-                    let cbytes = take * STATE_RECORD_SIZE
-                    let g_start = send_starts_v[r_idx].to(uint) + r_off
-                    mem.copy(recs_slice.view(g_start * STATE_RECORD_SIZE, cbytes), dst.view(dpos, cbytes))
-                    dpos += cbytes
-                    need -= take
-                    r_off += take
-                    if r_off >= r_len {
-                        r_idx += 1
-                        r_off = 0
+        // 2. Check active Hell-Rift monsters (cached per-tick positions!)
+        if !p_catacomb {
+            let ri: uint = provoked ? 0 : 1
+            while ri < this.rifts.length {
+                let rf = this.rifts[ri]
+                let rdx = rf.x - p.x
+                let rdy = rf.y - p.y
+                let rmax = rf.r + 200.0
+                if rdx * rdx + rdy * rdy <= rmax * rmax {
+                    let si: uint = 0
+                    while si < 8 {
+                        let tier = rift_monster_tier(ri, si)
+                        if tier >= min_tier {
+                            let rid: u32 = 10000 + (ri * 16 + si).to(u32)
+                            if !this.is_haunt_captured(p, rid, tick) {
+                                let gx = this.rift_mx[ri * 8 + si]
+                                let gy = this.rift_my[ri * 8 + si]
+                                let dy = gy - p.y
+                                if dy >= -128.0 && dy <= 128.0 {
+                                    let sight: f32 = tier == 1 ? 135.0 : (tier == 2 ? 148.0 : (tier == 3 ? 158.0 : 168.0))
+                                    let dx = gx - p.x
+                                    let d2 = dx * dx + dy * dy
+                                    if d2 <= sight * sight && d2 < best_d2 && !is_in_sanctuary(gx, gy) {
+                                        let stunned = false
+                                        if has_trap {
+                                            let tdx = gx - p.trap_x
+                                            let tdy = gy - p.trap_y
+                                            if tdx * tdx + tdy * tdy <= trap_r2 : stunned = true
+                                        }
+                                        if !stunned {
+                                            best_d2 = d2
+                                            best_tier = tier
+                                            best_x = gx
+                                            best_y = gy
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        si++
                     }
                 }
-                rem_total -= k
+                ri++
             }
         }
+        return (best_tier, best_x, best_y)
+    }
 
-        // 2.5. Write transient unreliable extension frames (e.g. S_HAZARD projectiles/rings)
-        if unrel_slice.length > 0 {
-            let up: uint = 0
-            let ulen = unrel_slice.length
-            while up + 2 <= ulen {
-                let flen = 2 + slice_u16_le(unrel_slice, up).to(uint)
-                if up + flen > ulen : break
-                let cur_used = buf.length - seg_start
-                if DGRAM_MAX - cur_used < flen && cur_used > DATA_HDR {
-                    if segs >= 254 : break
-                    buf.resize(seg_start + DGRAM_MAX)
-                    let sview = buf.view(seg_start, DGRAM_MAX)
-                    fan_wr_u16_le(sview, 19, nrel)
-                    wr_zero(sview, cur_used, DGRAM_MAX - cur_used)
-
-                    if chunk_segs >= GSO_MAX_SEGS {
-                        if chunk_idx == 0 : this.chunk_bufs[0] = first_buf
-                        this.chunk_counts[chunk_idx] = chunk_segs
-                        committed_bytes += buf.length
-                        batch.commit_ipv4(sin_addr, sin_port, DGRAM_MAX.to(u16))
-                        chunk_idx += 1
-                        buf = batch.next_buffer()
-                        this.chunk_bufs[chunk_idx] = buf
-                        chunk_segs = 0
+    fn step_player_combat(p: Player, tick: u32) {
+        if p.tether_active {
+            if p.tether_tier == BOSS_TETHER_TIER {
+                let b_alive = this.board.boss_fast[0] != 0
+                let bx = f32.from_bits(this.board.boss_fast[1])
+                let by = f32.from_bits(this.board.boss_fast[2])
+                let max_br = beam_reach(p.reach_lv) + 115.0
+                let bdx = bx - p.x
+                let bdy = by - p.y
+                if !b_alive || p.layer == 1 || is_in_sanctuary(p.x, p.y) || tick < p.overheat_until || (bdx * bdx + bdy * bdy) > max_br * max_br {
+                    p.tether_active = false
+                    p.tether_progress = 0.0
+                    p.tether_haunt_id = 0xFFFF
+                } else {
+                    p.beam_until = tick + 4
+                    p.provoked_until = tick + PROVOKE_TICKS
+                    p.tether_x = bx
+                    p.tether_y = by
+                    let cool_factor: f32 = 1.0 - p.cooler_lv.to(f32) * 0.13
+                    let hrate: f32 = 38.0 * cool_factor
+                    if hrate < 12.0 : hrate = 12.0
+                    p.heat += hrate * 0.05
+                    if p.heat >= 100.0 {
+                        p.heat = 100.0
+                        p.overheat_until = tick + 48
+                        p.tether_active = false
+                        p.tether_progress = 0.0
+                        p.tether_haunt_id = 0xFFFF
+                        p.send_profile(PROF_OVERHEAT, 48)
+                    } else {
+                        let dmg: u32 = 10 + p.stream_lv.to(u32) * 4
+                        lock this.board.boss_lock as bs {
+                            if bs.alive {
+                                bs.damagers.set(p.id, true)
+                                if bs.hp > dmg {
+                                    bs.hp -= dmg
+                                } else {
+                                    bs.hp = 0
+                                    bs.alive = false
+                                    bs.respawn_tick = tick + BOSS_RESPAWN_TICKS
+                                    bs.hazards.clear()
+                                    bs.kill_gen += 1
+                                    bs.last_killer_id = p.id
+                                    bs.last_killer_name = p.name
+                                    bs.last_slayers = bs.damagers.length.to(u16)
+                                    bs.last_kill_damagers.clear()
+                                    each bs.damagers as _, did : bs.last_kill_damagers.set(did, true)
+                                    bs.damagers.clear()
+                                    this.tmp_boss_buf.clear()
+                                    write_boss(this.tmp_boss_buf, false, bs.x, bs.y, 0, BOSS_MAX_HP, BOSS_RESPAWN_TICKS)
+                                    write_feed(this.tmp_boss_buf, FEED_BOSS_KILL, p.id, p.name, bs.last_slayers)
+                                    bs.pending_bcast.write(this.tmp_boss_buf.view(0, this.tmp_boss_buf.length))
+                                    this.board.boss_fast[0] = 0
+                                    this.board.boss_fast[3] = bs.kill_gen
+                                }
+                            }
+                        }
                     }
-
-                    seg_start = buf.length
-                    buf.resize(seg_start + DATA_HDR)
-                    wr_data_hdr(buf.view(seg_start, DATA_HDR), 0, sid, recv_next, tick, ws.next_seq, segs.to(u8), 0, 0)
-                    nrel = 0
-                    segs += 1
-                    chunk_segs += 1
-                }
-                let wpos = buf.length
-                buf.resize(wpos + flen)
-                mem.copy(unrel_slice.view(up, flen), buf.view(wpos, flen))
-                up += flen
-            }
-        }
-
-        // 3. Write S_TICK_END (21 bytes) directly into current or fresh segment
-        let te_used = buf.length - seg_start
-        if DGRAM_MAX - te_used < TICK_END_SIZE && te_used > DATA_HDR {
-            buf.resize(seg_start + DGRAM_MAX)
-            let sview = buf.view(seg_start, DGRAM_MAX)
-            fan_wr_u16_le(sview, 19, nrel)
-            wr_zero(sview, te_used, DGRAM_MAX - te_used)
-
-            if chunk_segs >= GSO_MAX_SEGS {
-                if chunk_idx == 0 : this.chunk_bufs[0] = first_buf
-                this.chunk_counts[chunk_idx] = chunk_segs
-                committed_bytes += buf.length
-                batch.commit_ipv4(sin_addr, sin_port, DGRAM_MAX.to(u16))
-                chunk_idx += 1
-                buf = batch.next_buffer()
-                this.chunk_bufs[chunk_idx] = buf
-                chunk_segs = 0
-            }
-
-            seg_start = buf.length
-            buf.resize(seg_start + DATA_HDR)
-            wr_data_hdr(buf.view(seg_start, DATA_HDR), 0, sid, recv_next, tick, ws.next_seq, segs.to(u8), 0, 0)
-            nrel = 0
-            segs += 1
-            chunk_segs += 1
-        }
-        let te_pos = buf.length
-        buf.resize(te_pos + TICK_END_SIZE)
-        wr_tick_end(buf.view(te_pos, TICK_END_SIZE), 0, tick, move_seq, vx, vy, flags, layer)
-
-        // Patch final segment's nrel and commit final chunk
-        let final_seg_v = buf.view(seg_start, DATA_HDR)
-        fan_wr_u16_le(final_seg_v, 19, nrel)
-        committed_bytes += buf.length
-        batch.commit_ipv4(sin_addr, sin_port, chunk_segs > 1 ? DGRAM_MAX.to(u16) : 0)
-
-        // Patch nseg across segments (fast zero-barrier path when chunk_idx == 0!)
-        if segs > 1 {
-            let nseg_u8 = segs.to(u8)
-            if chunk_idx == 0 {
-                let bv = buf.view(0, buf.length)
-                let s: uint = 0
-                while s < chunk_segs {
-                    bv[s * DGRAM_MAX + NSEG_AT] = nseg_u8
-                    s++
                 }
             } else {
-                this.chunk_counts[chunk_idx] = chunk_segs
-                let ci: uint = 0
-                while ci <= chunk_idx {
-                    let cb = this.chunk_bufs[ci]
-                    if isset(cb) {
-                        let bv = cb.view(0, cb.length)
-                        let cnt = this.chunk_counts[ci]
-                        let s: uint = 0
-                        while s < cnt {
-                            bv[s * DGRAM_MAX + NSEG_AT] = nseg_u8
-                            s++
+                let cap = tank_cap(p.tank_lv)
+                let max_r = beam_reach(p.reach_lv) + 60.0
+                let tdx = p.tether_x - p.x
+                let tdy = p.tether_y - p.y
+                if is_in_sanctuary(p.x, p.y) || tick < p.overheat_until || p.plasma >= cap || (tdx * tdx + tdy * tdy) > max_r * max_r {
+                    p.tether_active = false
+                    p.tether_progress = 0.0
+                } else {
+                    p.beam_until = tick + 4
+                    p.provoked_until = tick + PROVOKE_TICKS
+                    let cool_factor: f32 = 1.0 - p.cooler_lv.to(f32) * 0.13
+                    let hrate: f32 = 42.0 * cool_factor
+                    if hrate < 14.0 : hrate = 14.0
+                    p.heat += hrate * 0.05
+                    if p.heat >= 100.0 {
+                        p.heat = 100.0
+                        p.overheat_until = tick + 48
+                        p.tether_active = false
+                        p.tether_progress = 0.0
+                        p.send_profile(PROF_OVERHEAT, 48)
+                    } else {
+                        let trapped = false
+                        if p.trap_lv > 0 && tick < p.trap_until {
+                            let tx = p.tether_x - p.trap_x
+                            let ty = p.tether_y - p.trap_y
+                            let tr = trap_rad(p.trap_lv) + 40.0
+                            if tx * tx + ty * ty <= tr * tr : trapped = true
+                        }
+                        if !trapped && p.tether_tier >= 1 {
+                            if p.atk_cd > 0 : p.atk_cd -= 1
+                            if p.atk_cd == 0 {
+                                if p.tether_tier == 1 : p.atk_cd = 34
+                                else if p.tether_tier == 2 : p.atk_cd = 28
+                                else if p.tether_tier == 3 : p.atk_cd = 30
+                                else : p.atk_cd = 26
+                                this.fire_tier_volley(p, p.tether_tier, p.tether_x, p.tether_y)
+                            }
+                        }
+                        let speed_mult: f32 = 1.0 + p.stream_lv.to(f32) * 0.22
+                        let trap_mult: f32 = trapped ? 2.0 : 1.0
+                        p.tether_progress += (speed_mult * trap_mult * 0.05) / ghost_pull_sec(p.tether_tier)
+                        if p.tether_progress >= 1.0 {
+                            let tier = p.tether_tier
+                            let in_rift = this.is_in_any_rift(p.tether_x, p.tether_y, 60.0) || this.is_in_any_rift(p.x, p.y, 60.0)
+                            let base = ghost_plasma(tier)
+                            let zpct = layer_zone_pct(p.layer)
+                            let rmult: u32 = in_rift ? 3 : 1
+                            let tpct: u32 = trapped ? 125 : 100
+                            let gain = (base * zpct * rmult * tpct) / 10000
+                            if gain < 1 : gain = base
+                            let room = cap - p.plasma
+                            let added = gain > room ? room : gain
+                            p.plasma += added
+                            if p.tether_haunt_id != 0xFFFF {
+                                this.mark_haunt_captured_by_id(p, p.tether_haunt_id, tick)
+                            } else {
+                                this.mark_nearest_haunt_captured(p, p.tether_x, p.tether_y, tick)
+                            }
+                            p.tether_active = false
+                            p.tether_progress = 0.0
+                            p.tether_haunt_id = 0xFFFF
+                            p.beam_until = tick + BEAM_DURATION_TICKS
+                            p.send_profile(PROF_CAPTURED, added)
+                            if tier == 4 {
+                                let last_f = this.board.last_feed_tick[0]
+                                if tick == 0 || tick >= last_f + FEED_COOLDOWN_TICKS {
+                                    this.board.last_feed_tick[0] = tick
+                                    write_feed(this.my_bcast, FEED_LORD, p.id, p.name, 4)
+                                }
+                            }
                         }
                     }
-                    ci++
+                }
+            }
+        } else {
+            if p.heat > 0.0 {
+                let cool: f32 = 34.0 + p.cooler_lv.to(f32) * 12.0
+                p.heat -= cool * 0.05
+                if p.heat < 0.0 : p.heat = 0.0
+            }
+            if tick >= p.knockout_until {
+                if p.ambient_cd > 0 {
+                    p.ambient_cd -= 1
+                } else if is_in_sanctuary(p.x, p.y) {
+                    p.ambient_cd = 18
+                } else {
+                    let mtier, mx, my = this.find_aggro_monster(p, tick)
+                    if mtier >= 1 {
+                        if mtier == 1 : p.ambient_cd = 42
+                        else if mtier == 2 : p.ambient_cd = 34
+                        else if mtier == 3 : p.ambient_cd = 36
+                        else : p.ambient_cd = 32
+                        this.fire_tier_volley(p, mtier, mx, my)
+                    } else {
+                        p.ambient_cd = 13
+                    }
                 }
             }
         }
-        return committed_bytes
+
+        // Advance & collide personal hazards
+        let hi: uint = p.hazards.length
+        while hi > 0 {
+            hi--
+            let h = p.hazards[hi]
+            if h.kind == 0 {
+                h.x += h.vx * 0.05
+                h.y += h.vy * 0.05
+                if h.ttl == 0 || is_in_sanctuary(h.x, h.y) {
+                    p.hazards.remove(hi)
+                    continue
+                }
+                h.ttl -= 1
+                let dx = h.x - p.x
+                let dy = h.y - p.y
+                let hr = h.r + 9.0
+                if dx * dx + dy * dy <= hr * hr && !is_in_sanctuary(p.x, p.y) {
+                    p.hazards.remove(hi)
+                    this.damage_player(p)
+                    if p.hazards.length == 0 : break
+                }
+            } else {
+                if h.ttl > 1 {
+                    h.ttl -= 1
+                } else {
+                    let dx = h.x - p.x
+                    let dy = h.y - p.y
+                    let hr = h.r
+                    p.hazards.remove(hi)
+                    if dx * dx + dy * dy <= hr * hr && !is_in_sanctuary(p.x, p.y) {
+                        this.damage_player(p)
+                        if p.hazards.length == 0 : break
+                    }
+                }
+            }
+        }
     }
 
-    // Ultra-fast single-resize direct-to-slice GSO packer for unrel-only ticks with unrel_slice.length == 0!
-    // ZERO ByteBuffer.write_* calls, ZERO memmove, ZERO GC write barriers, ZERO nseg back-patching!
-    fn pack_and_send_unrel_fast(
-        tick: u32,
-        vx: f32,
-        vy: f32,
-        sid: u32,
-        recv_next: u32,
-        next_seq: u32,
-        sin_addr: u32,
-        sin_port: u16,
-        move_seq: u32,
-        flags: u8,
-        layer: u8,
-        recs_slice: local &[u8],
-        send_starts_v: local &[u32],
-        send_lens_v: local &[u32],
-        n_runs: uint,
-        total_sends: uint,
-        batch: net.UdpSendBatch
-    ) uint {
-        let send_count = total_sends
-        if send_count > MAX_UNREL_RECS : send_count = MAX_UNREL_RECS
+    // Worker 0 advances shared World Boss once per tick (single fast lock)
+    fn step_shared_boss_leader(tick: u32) {
+        lock this.board.boss_lock as bs {
+            if bs.pending_bcast.length > 0 {
+                this.my_bcast.write(bs.pending_bcast.view(0, bs.pending_bcast.length))
+                bs.pending_bcast.clear()
+            }
+            bs.new_hazards.clear()
 
-        // Trivial 0-neighbor fast-path: single 42-byte datagram!
+            if !bs.alive {
+                if tick >= bs.respawn_tick {
+                    bs.alive = true
+                    bs.hp = BOSS_MAX_HP
+                    bs.x = BOSS_HOME_X
+                    bs.y = BOSS_HOME_Y
+                    bs.atk_cd = 40
+                    bs.atk_pattern = 0
+                    bs.hazards.clear()
+                    bs.damagers.clear()
+                    this.board.boss_fast[0] = 1
+                    this.board.boss_fast[1] = bs.x.to_bits()
+                    this.board.boss_fast[2] = bs.y.to_bits()
+                    write_boss(this.my_bcast, true, bs.x, bs.y, bs.hp, BOSS_MAX_HP, 0)
+                    write_feed(this.my_bcast, FEED_BOSS_SPAWN, 0, "THE PHANTOM EMPEROR", 0)
+                }
+                bs.fighter_xs.clear()
+                bs.fighter_ys.clear()
+                bs.has_nearest = false
+                bs.nearest_d2 = 1e18
+                return
+            }
+
+            let bt = tick.to(f64) * 0.05
+            bs.x = BOSS_HOME_X + (math.cos(bt * 0.45) * 68.0).to(f32)
+            bs.y = BOSS_HOME_Y + (math.sin(bt * 0.65) * 34.0).to(f32)
+            this.board.boss_fast[1] = bs.x.to_bits()
+            this.board.boss_fast[2] = bs.y.to_bits()
+
+            if bs.fighter_xs.length > 0 {
+                if bs.atk_cd > 0 : bs.atk_cd -= 1
+                if bs.atk_cd == 0 {
+                    bs.atk_cd = 42
+                    let pat = bs.atk_pattern % 3
+                    bs.atk_pattern += 1
+                    this.tmp_boss_buf.clear()
+                    if pat == 0 {
+                        bs.nova_rot += 0.27
+                        let k: uint = 0
+                        while k < 12 {
+                            let a = bs.nova_rot + (k.to(f64) / 12.0) * math.TAU
+                            if bs.hazards.length < 96 {
+                                let vx = (math.cos(a) * 162.0).to(f32)
+                                let vy = (math.sin(a) * 162.0).to(f32)
+                                bs.hazards.append(ServerHazard { kind: 0, x: bs.x, y: bs.y, vx: vx, vy: vy, r: 7.5, ttl: 58 })
+                                write_hazard(this.tmp_boss_buf, 0, bs.x, bs.y, vx, vy, 7)
+                            }
+                            k++
+                        }
+                    } else if pat == 1 && bs.has_nearest {
+                        let base_a = math.atan2((bs.nearest_y - bs.y).to(f64), (bs.nearest_x - bs.x).to(f64))
+                        let k: int = -3
+                        while k <= 3 {
+                            if bs.hazards.length < 96 {
+                                let a = base_a + k.to(f64) * 0.17
+                                let vx = (math.cos(a) * 185.0).to(f32)
+                                let vy = (math.sin(a) * 185.0).to(f32)
+                                bs.hazards.append(ServerHazard { kind: 0, x: bs.x, y: bs.y, vx: vx, vy: vy, r: 7.2, ttl: 54 })
+                                write_hazard(this.tmp_boss_buf, 0, bs.x, bs.y, vx, vy, 7)
+                            }
+                            k++
+                        }
+                    } else {
+                        let rc: uint = bs.fighter_xs.length < 3 ? bs.fighter_xs.length : 3
+                        let rj: uint = 0
+                        while rj < rc {
+                            if bs.hazards.length < 96 {
+                                let fx = bs.fighter_xs[rj]
+                                let fy = bs.fighter_ys[rj]
+                                bs.hazards.append(ServerHazard { kind: 1, x: fx, y: fy, r: 52.0, ttl: 22 })
+                                write_hazard(this.tmp_boss_buf, 1, fx, fy, 52.0, 1.1, rj == 0 ? 1 : 0)
+                            }
+                            rj++
+                        }
+                        let k: uint = 0
+                        while k < 6 {
+                            let a = bs.nova_rot + (k.to(f64) / 6.0) * math.TAU
+                            if bs.hazards.length < 96 {
+                                let vx = (math.cos(a) * 150.0).to(f32)
+                                let vy = (math.sin(a) * 150.0).to(f32)
+                                bs.hazards.append(ServerHazard { kind: 0, x: bs.x, y: bs.y, vx: vx, vy: vy, r: 7.0, ttl: 56 })
+                                write_hazard(this.tmp_boss_buf, 0, bs.x, bs.y, vx, vy, 7)
+                            }
+                            k++
+                        }
+                    }
+                    if this.tmp_boss_buf.length > 0 {
+                        bs.new_hazards.write(this.tmp_boss_buf.view(0, this.tmp_boss_buf.length))
+                    }
+                }
+            } else {
+                if bs.atk_cd < 20 : bs.atk_cd = 20
+            }
+
+            // Advance boss hazards
+            let hi: uint = bs.hazards.length
+            while hi > 0 {
+                hi--
+                let h = bs.hazards[hi]
+                if h.kind == 0 {
+                    h.x += h.vx * 0.05
+                    h.y += h.vy * 0.05
+                    if h.ttl == 0 || h.x < 10.0 || h.x > WORLD_SIZE - 10.0 || h.y < 10.0 || h.y > WORLD_SIZE - 10.0 {
+                        bs.hazards.remove(hi)
+                    } else {
+                        h.ttl -= 1
+                    }
+                } else {
+                    if h.ttl > 0 : h.ttl -= 1
+                    else : bs.hazards.remove(hi)
+                }
+            }
+
+            bs.fighter_xs.clear()
+            bs.fighter_ys.clear()
+            bs.has_nearest = false
+            bs.nearest_d2 = 1e18
+        }
+    }
+
+    // ------------------------------------------------------------ Simulate & publish
+
+    fn simulate_and_publish(page: uint) {
+        let tick = this.tick
+
+        // 1. Advance deterministic HotspotPath & Hell-Rifts on every worker in lockstep
+        let k = (tick / HOTSPOT_EVERY_TICKS).to(u64)
+        if k > this.hotspot_k {
+            while this.hotspot_k < k {
+                this.hotspot.advance(this.map)
+                this.hotspot_k += 1
+            }
+            write_hotspot(this.my_bcast, tick, this.hotspot.x.to(f32), this.hotspot.y.to(f32), HOTSPOT_RADIUS)
+        }
+
+        let rift_changed = false
+        let ri: uint = 0
+        while ri < this.rifts.length {
+            let rf = this.rifts[ri]
+            if tick >= rf.expires_tick {
+                this.place_rift(ri)
+                rf.expires_tick = tick + rf.lifetime
+                rift_changed = true
+            }
+            ri++
+        }
+        if rift_changed {
+            write_rifts(this.my_bcast, this.rifts)
+        }
+
+        // Cache all 24 rift monster positions once for this tick
+        ri = 0
+        while ri < this.rifts.length {
+            let rf = this.rifts[ri]
+            let si: uint = 0
+            while si < 8 {
+                let gx, gy = rift_monster_pos(rf, ri, si, tick)
+                this.rift_mx[ri * 8 + si] = gx
+                this.rift_my[ri * 8 + si] = gy
+                si++
+            }
+            ri++
+        }
+
+        if this.worker_id == 0 {
+            this.step_shared_boss_leader(tick)
+            if (tick % 100) == 0 {
+                lock this.board.accounts_lock as store {
+                    if store.dirty : store.flush_if_dirty()
+                }
+            }
+        }
+
+        let boss_live = this.board.boss_fast[0] != 0
+        let bx = f32.from_bits(this.board.boss_fast[1])
+        let by = f32.from_bits(this.board.boss_fast[2])
+        let kill_gen = this.board.boss_fast[3]
+        let boss_max_y = by + BOSS_NOTIFY_R
+        let boss_notify_r2 = BOSS_NOTIFY_R * BOSS_NOTIFY_R
+        let boss_arena_r2 = BOSS_ARENA_R * BOSS_ARENA_R
+        let heal_tick = (tick % 40) == 0
+
+        let map = this.map
+        let n = this.players.length
+        let pub_lock = this.board.pub_locks[page * this.num_workers + this.worker_id]
+
+        lock mut pub_lock as pub {
+            pub.ensure_cap(n)
+            pub.chats.clear()
+            pub.chat_bytes_len = 0
+            pub.bcast_len = 0
+
+            let pub_ids = pub.ids.view(0, n)
+            let pub_xs = pub.xs.view(0, n)
+            let pub_ys = pub.ys.view(0, n)
+            let pub_rows = pub.rows.view(0, n * STATE_RECORD_SIZE)
+            let count: uint = 0
+
+            let i: uint = 0
+            while i < n {
+                let p = this.players[i]
+                if !p.present {
+                    i++
+                    continue
+                }
+                // Idle / unjoined session expiration
+                if tick >= p.last_rx_tick && (tick - p.last_rx_tick) > IDLE_TICKS {
+                    this.close_session(p, true)
+                    i++
+                    continue
+                }
+                if !p.joined {
+                    if tick >= p.opened_tick && (tick - p.opened_tick) > IDLE_TICKS {
+                        this.close_session(p, true)
+                    }
+                    i++
+                    continue
+                }
+
+                // Exact core movement with terrain sliding
+                if p.dir_x != 0.0 || p.dir_y != 0.0 {
+                    let nx, ny = map.step_terrain(p.x, p.y, p.dir_x, p.dir_y, p.layer)
+                    p.x = nx
+                    p.y = ny
+                }
+
+                // Award Boss Kill Crown & plasma if a kill occurred since this player last checked
+                if p.boss_kill_seen != kill_gen {
+                    p.boss_kill_seen = kill_gen
+                    if p.tether_active && p.tether_tier == BOSS_TETHER_TIER {
+                        p.tether_active = false
+                        p.tether_progress = 0.0
+                        p.tether_haunt_id = 0xFFFF
+                    }
+                    let was_damager = false
+                    lock this.board.boss_lock as bs {
+                        was_damager = bs.last_kill_damagers.has(p.id)
+                    }
+                    if was_damager {
+                        p.has_crown = true
+                        p.cash += BOSS_REWARD_PLASMA
+                        this.sync_account_locked(p, false)
+                        p.send_profile(PROF_BOSS_KILL, BOSS_REWARD_PLASMA)
+                    }
+                }
+
+                // Per-player server-authoritative combat & ambient aggro
+                if p.tether_active || p.heat > 0.0 || p.hazards.length > 0 {
+                    this.step_player_combat(p, tick)
+                } else if tick >= p.knockout_until {
+                    if p.ambient_cd > 0 {
+                        p.ambient_cd -= 1
+                    } else {
+                        this.step_player_combat(p, tick)
+                    }
+                }
+
+                // Sanctuary shield recharge
+                let max_hp = armor_max_hp(p.armor_lv)
+                if heal_tick && p.hp < max_hp && is_in_sanctuary(p.x, p.y) {
+                    p.hp += 1
+                    p.next_regen_tick = 0
+                    p.send_profile(PROF_HEALED, 1)
+                }
+                // Endgame Life Regen upgrade
+                if p.regen_lv > 0 {
+                    if p.hp < max_hp {
+                        let interval = regen_interval_ticks(p.regen_lv)
+                        if p.next_regen_tick == 0 {
+                            p.next_regen_tick = tick + interval
+                        } else if tick >= p.next_regen_tick {
+                            p.hp += 1
+                            p.next_regen_tick = p.hp < max_hp ? (tick + interval) : 0
+                            p.send_profile(PROF_HEALED, 1)
+                        }
+                    } else if p.next_regen_tick != 0 {
+                        p.next_regen_tick = 0
+                    }
+                }
+
+                // Shared World Boss arena interaction (only locks when actually inside Northern Boss Arena!)
+                if boss_live && p.layer != 1 && p.y <= boss_max_y {
+                    let dx = p.x - bx
+                    let dy = p.y - by
+                    if dx >= -BOSS_NOTIFY_R && dx <= BOSS_NOTIFY_R && dy >= -BOSS_NOTIFY_R && dy <= BOSS_NOTIFY_R {
+                        let d2 = dx * dx + dy * dy
+                        if d2 <= boss_notify_r2 {
+                            let hit_boss_hazard = false
+                            lock this.board.boss_lock as bs {
+                                if bs.new_hazards.length > 0 {
+                                    p.unrel.write(bs.new_hazards.view(0, bs.new_hazards.length))
+                                }
+                                if (tick % 4) == 0 {
+                                    write_boss(p.events, true, bs.x, bs.y, bs.hp, BOSS_MAX_HP, 0)
+                                }
+                                if tick >= p.knockout_until && d2 <= boss_arena_r2 {
+                                    bs.fighter_xs.append(p.x)
+                                    bs.fighter_ys.append(p.y)
+                                    if d2 < bs.nearest_d2 {
+                                        bs.nearest_d2 = d2
+                                        bs.nearest_x = p.x
+                                        bs.nearest_y = p.y
+                                        bs.has_nearest = true
+                                    }
+                                    let hi: uint = 0
+                                    while hi < bs.hazards.length {
+                                        let h = bs.hazards[hi]
+                                        if h.kind == 0 {
+                                            let hdx = h.x - p.x
+                                            let hdy = h.y - p.y
+                                            let hr = h.r + 9.0
+                                            if hdx * hdx + hdy * hdy <= hr * hr : hit_boss_hazard = true
+                                        } else if h.ttl == 0 {
+                                            let hdx = h.x - p.x
+                                            let hdy = h.y - p.y
+                                            if hdx * hdx + hdy * hdy <= h.r * h.r : hit_boss_hazard = true
+                                        }
+                                        hi++
+                                    }
+                                }
+                            }
+                            if hit_boss_hazard : this.damage_player(p)
+                        }
+                    }
+                }
+
+                p.flags = p.compute_flags(tick)
+
+                // Publish pre-encoded 13-byte STATE record directly to this worker's double-buffered page
+                pub_ids[count] = p.id
+                pub_xs[count] = p.x
+                pub_ys[count] = p.y
+                write_state_record(pub_rows, count * STATE_RECORD_SIZE, p.id, p.x, p.y, p.flags)
+                count += 1
+                i++
+            }
+            pub.count = count
+
+            // Publish any chats or global broadcasts from this worker
+            if this.my_chats.length > 0 {
+                let ci: uint = 0
+                while ci < this.my_chats.length {
+                    pub.chats.append(this.my_chats[ci])
+                    ci++
+                }
+                let clen = this.my_chat_bytes.length
+                if clen > 0 {
+                    while pub.chat_bytes.length < clen : pub.chat_bytes.append(0)
+                    mem.copy(this.my_chat_bytes.view(0, clen), pub.chat_bytes.view(0, clen))
+                    pub.chat_bytes_len = clen
+                }
+                this.my_chats.clear()
+                this.my_chat_bytes.clear()
+            }
+            let blen = this.my_bcast.length
+            if blen > 0 {
+                while pub.bcast.length < blen : pub.bcast.append(0)
+                mem.copy(this.my_bcast.view(0, blen), pub.bcast.view(0, blen))
+                pub.bcast_len = blen
+                this.my_bcast.clear()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ Collect board & rebuild spatial index
+
+    fn collect_and_rebuild(page: uint) {
+        let total: uint = 0
+        this.all_chats.clear()
+        this.all_chat_bytes.clear()
+        this.all_bcast.clear()
+
+        let in_ids_v = this.vis.in_ids.view(0, VIS_ROW_CAP)
+        let in_xs_v = this.vis.in_xs.view(0, VIS_ROW_CAP)
+        let in_ys_v = this.vis.in_ys.view(0, VIS_ROW_CAP)
+        let in_rows_v = this.vis.in_rows.view(0, VIS_ROW_CAP * STATE_RECORD_SIZE)
+
+        let base = page * this.num_workers
+        let w: uint = 0
+        while w < this.num_workers {
+            let plock = this.board.pub_locks[base + w]
+            lock plock as pub {
+                let cnt = pub.count
+                if cnt > 0 && total + cnt <= VIS_ROW_CAP {
+                    let s_ids = pub.ids.view(0, cnt)
+                    let s_xs = pub.xs.view(0, cnt)
+                    let s_ys = pub.ys.view(0, cnt)
+                    let i: uint = 0
+                    while i < cnt {
+                        in_ids_v[total + i] = s_ids[i]
+                        in_xs_v[total + i] = s_xs[i]
+                        in_ys_v[total + i] = s_ys[i]
+                        i++
+                    }
+                    mem.copy(pub.rows.view(0, cnt * STATE_RECORD_SIZE), in_rows_v.view(total * STATE_RECORD_SIZE, cnt * STATE_RECORD_SIZE))
+                    total += cnt
+                }
+                if pub.chats.length > 0 {
+                    let cb_base = this.all_chat_bytes.length.to(u32)
+                    if pub.chat_bytes_len > 0 {
+                        this.all_chat_bytes.write(pub.chat_bytes.view(0, pub.chat_bytes_len))
+                    }
+                    let ci: uint = 0
+                    while ci < pub.chats.length {
+                        let ch = pub.chats[ci]
+                        this.all_chats.append(ReceivedChat {
+                            sender_id: ch.sender_id
+                            x: ch.x
+                            y: ch.y
+                            off: cb_base + ch.off
+                            len: ch.len
+                        })
+                        ci++
+                    }
+                }
+                // Note: hotspot & rifts are deterministic per worker; only global feed/boss bcasts are shared across workers!
+                if w == 0 && pub.bcast_len > 0 {
+                    this.all_bcast.write(pub.bcast.view(0, pub.bcast_len))
+                } else if w > 0 && pub.bcast_len > 0 {
+                    // Only copy non-hotspot/non-rift frames (S_FEED / S_BOSS) from non-zero workers so hotspot/rifts aren't duplicated
+                    let bview = pub.bcast.view(0, pub.bcast_len)
+                    let bp: uint = 0
+                    while bp + 3 <= bview.length {
+                        let flen = 2 + slice_u16_le(bview, bp).to(uint)
+                        if bp + flen > bview.length : break
+                        let fop = bview[bp + 2]
+                        if fop != S_HOTSPOT && fop != S_RIFTS {
+                            this.all_bcast.write(pub.bcast.view(bp, flen))
+                        }
+                        bp += flen
+                    }
+                }
+            }
+            w++
+        }
+
+        // Pre-split shared broadcast frames into <= REL_MAX chunks once per tick
+        this.bcast_offs.clear()
+        this.bcast_lens.clear()
+        if this.all_bcast.length > 0 {
+            let bv = this.all_bcast.view(0, this.all_bcast.length)
+            let start: uint = 0
+            let bp: uint = 0
+            while bp + 2 <= bv.length {
+                let flen = 2 + slice_u16_le(bv, bp).to(uint)
+                if bp + flen > bv.length : break
+                if bp + flen - start > REL_MAX && bp > start {
+                    this.bcast_offs.append(start.to(u32))
+                    this.bcast_lens.append((bp - start).to(u16))
+                    start = bp
+                }
+                bp += flen
+            }
+            if bp > start {
+                this.bcast_offs.append(start.to(u32))
+                this.bcast_lens.append((bp - start).to(u16))
+            }
+        }
+
+        this.vis.rebuild(total)
+    }
+
+    // ------------------------------------------------------------ Reliable outbox & flat 64 KB GSO train packing
+
+    fn push_rel_slice(p: Player, body: local &[u8]) $inline {
+        let blen = body.length
+        let seq = p.next_seq
+        p.next_seq += 1
+        let off = p.rel_buf.length.to(u32)
+        p.rel_buf.write(body)
+        p.out_bytes += blen
+        p.rel_metas.append(RelMeta { seq: seq, off: off, len: blen.to(u16), sent_tick: NEVER_TICK })
+    }
+
+    fn queue_reliable_slice(p: Player, view: local &[u8]) {
+        let total = view.length
+        if total == 0 : return
+        let start: uint = 0
+        let pos: uint = 0
+        while pos + 2 <= total {
+            let flen = 2 + slice_u16_le(view, pos).to(uint)
+            if pos + flen > total : break
+            if pos + flen - start > REL_MAX && pos > start {
+                this.push_rel_slice(p, view.view(start, pos - start))
+                start = pos
+            }
+            pos += flen
+        }
+        if pos > start {
+            this.push_rel_slice(p, view.view(start, pos - start))
+        }
+    }
+
+    fn pack_unrel_fast_to_slab(p: Player, rows_slice: local &[u8], loose_slice: local &[u8], total_sends: uint) {
+        let send_count = total_sends > MAX_UNREL_RECS ? MAX_UNREL_RECS : total_sends
+        let tick = this.tick
+        let place = p.sock_place.to(uint)
+        let tx = this.tx
+
+        // 0-neighbor fast path: single 42-byte datagram straight into flat slab
         if send_count == 0 {
-            let buf = batch.next_buffer()
-            buf.resize(DATA_HDR + TICK_END_SIZE)
-            let dst = buf.view(0, DATA_HDR + TICK_END_SIZE)
-            wr_data_hdr(dst, 0, sid, recv_next, tick, next_seq, 0, 1, 0)
-            wr_tick_end(dst, DATA_HDR, tick, move_seq, vx, vy, flags, layer)
-            batch.commit_ipv4(sin_addr, sin_port, 0)
-            return DATA_HDR + TICK_END_SIZE
+            let dbytes: uint = DATA_HDR + TICK_END_SIZE
+            if tx.out_used + dbytes > TX_SLAB_BYTES || tx.q_lens[place] >= TX_QUEUE_CAP {
+                tx.flush_all(this.socks)
+            }
+            let base = tx.out_used
+            let dst = tx.slab.view(base, dbytes)
+            wr_data_hdr(dst, 0, p.session_id, p.recv_next, tick, p.next_seq, 0, 1, 0)
+            wr_tick_end(dst, DATA_HDR, tick, p.move_seq, p.x, p.y, p.flags, p.layer)
+            tx.out_used = base + dbytes
+            tx.push_msg(place, p.addr_be, p.port_be, 0, base.to(u32), dbytes.to(u32))
+            return
         }
 
         let n_full = send_count / RECS_PER_FULL_SEG
@@ -833,156 +1934,49 @@ class WorkerLocal {
             segs = n_full + 1
             last_seg_bytes = DATA_HDR + STATE_HDR_SIZE + rem * STATE_RECORD_SIZE + TICK_END_SIZE
         } else {
-            // rem == 104: fits in its own STATE segment (padded to 1400), TICK_END goes in final 42B segment
+            // rem == 104: full STATE segment padded to SEG_BYTES, TICK_END in trailing 42-byte segment
             segs = n_full + 2
             last_seg_bytes = DATA_HDR + TICK_END_SIZE
         }
 
+        let train_bytes = (segs - 1) * SEG_BYTES + last_seg_bytes
+        if tx.out_used + train_bytes > TX_SLAB_BYTES || tx.q_lens[place] >= TX_QUEUE_CAP {
+            tx.flush_all(this.socks)
+        }
+
+        let base = tx.out_used
+        let dst = tx.slab.view(base, train_bytes)
         let nseg_u8 = segs.to(u8)
+        let n_runs = this.sel.n_runs
+        let loose_recs = this.sel.loose_count
+
         let rem_total = send_count
         let r_idx: uint = 0
         let r_off: uint = 0
+        let l_off: uint = 0
         let seg_idx: uint = 0
-        let committed_bytes: uint = 0
 
         while seg_idx < segs {
-            let left_segs = segs - seg_idx
-            let chunk_segs = left_segs > GSO_MAX_SEGS ? GSO_MAX_SEGS : left_segs
-            let is_last_chunk = (seg_idx + chunk_segs) == segs
-            let chunk_bytes = is_last_chunk ? ((chunk_segs - 1) * DGRAM_MAX + last_seg_bytes) : (chunk_segs * DGRAM_MAX)
+            let off = seg_idx * SEG_BYTES
+            let is_last = (seg_idx == segs - 1)
+            wr_data_hdr(dst, off, p.session_id, p.recv_next, tick, p.next_seq, seg_idx.to(u8), nseg_u8, 0)
+            let pos = off + DATA_HDR
 
-            let buf = batch.next_buffer()
-            buf.resize(chunk_bytes)
-            let dst = buf.view(0, chunk_bytes)
+            if rem_total > 0 {
+                let k = rem_total >= RECS_PER_FULL_SEG ? RECS_PER_FULL_SEG : rem_total
+                wr_state_hdr(dst, pos, tick, k)
+                pos += STATE_HDR_SIZE
 
-            let cs: uint = 0
-            while cs < chunk_segs {
-                let off = cs * DGRAM_MAX
-                let is_last_seg = (seg_idx == segs - 1)
-                wr_data_hdr(dst, off, sid, recv_next, tick, next_seq, seg_idx.to(u8), nseg_u8, 0)
-                let pos = off + DATA_HDR
-
-                if rem_total > 0 {
-                    let k = rem_total >= RECS_PER_FULL_SEG ? RECS_PER_FULL_SEG : rem_total
-                    wr_state_hdr(dst, pos, tick, k)
-                    pos += STATE_HDR_SIZE
-
-                    let need = k
-                    while need > 0 && r_idx < n_runs {
-                        let r_len = send_lens_v[r_idx].to(uint)
-                        let r_rem = r_len - r_off
-                        let take = need < r_rem ? need : r_rem
-                        let cbytes = take * STATE_RECORD_SIZE
-                        let g_start = send_starts_v[r_idx].to(uint) + r_off
-                        mem.copy(recs_slice.view(g_start * STATE_RECORD_SIZE, cbytes), dst.view(pos, cbytes))
-                        pos += cbytes
-                        need -= take
-                        r_off += take
-                        if r_off >= r_len {
-                            r_idx += 1
-                            r_off = 0
-                        }
-                    }
-                    rem_total -= k
-                }
-
-                if is_last_seg {
-                    wr_tick_end(dst, pos, tick, move_seq, vx, vy, flags, layer)
-                } else {
-                    let used = pos - off
-                    if used < DGRAM_MAX : wr_zero(dst, pos, DGRAM_MAX - used)
-                }
-
-                seg_idx += 1
-                cs += 1
-            }
-
-            committed_bytes += chunk_bytes
-            batch.commit_ipv4(sin_addr, sin_port, chunk_segs > 1 ? DGRAM_MAX.to(u16) : 0)
-        }
-        return committed_bytes
-    }
-
-    // Direct-to-slice GSO packer for unrel-only ticks WITH transient unreliable extensions (e.g. S_HAZARD)
-    fn pack_and_send_unrel_ext(
-        tick: u32,
-        vx: f32,
-        vy: f32,
-        sid: u32,
-        recv_next: u32,
-        next_seq: u32,
-        sin_addr: u32,
-        sin_port: u16,
-        move_seq: u32,
-        flags: u8,
-        layer: u8,
-        unrel_slice: local &[u8],
-        recs_slice: local &[u8],
-        send_starts_v: local &[u32],
-        send_lens_v: local &[u32],
-        n_runs: uint,
-        total_sends: uint,
-        batch: net.UdpSendBatch
-    ) uint {
-        let buf = batch.next_buffer()
-        let first_buf = buf
-        let chunk_idx: uint = 0
-        let chunk_segs: uint = 1
-        let segs: uint = 1
-        let seg_start: uint = 0
-        let committed_bytes: uint = 0
-
-        buf.resize(DATA_HDR)
-        wr_data_hdr(buf.view(0, DATA_HDR), 0, sid, recv_next, tick, next_seq, 0, 1, 0)
-
-        if total_sends > 0 {
-            let rem_total = total_sends
-            let r_idx: uint = 0
-            let r_off: uint = 0
-            while rem_total > 0 {
-                let cur_used = buf.length - seg_start
-                let cur_room = DGRAM_MAX - cur_used
-                if cur_room < STATE_HDR_SIZE + STATE_RECORD_SIZE {
-                    if segs >= 254 : break
-                    buf.resize(seg_start + DGRAM_MAX)
-                    wr_zero(buf.view(seg_start, DGRAM_MAX), cur_used, DGRAM_MAX - cur_used)
-
-                    if chunk_segs >= GSO_MAX_SEGS {
-                        if chunk_idx == 0 : this.chunk_bufs[0] = first_buf
-                        this.chunk_counts[chunk_idx] = chunk_segs
-                        committed_bytes += buf.length
-                        batch.commit_ipv4(sin_addr, sin_port, DGRAM_MAX.to(u16))
-                        chunk_idx += 1
-                        buf = batch.next_buffer()
-                        this.chunk_bufs[chunk_idx] = buf
-                        chunk_segs = 0
-                    }
-
-                    seg_start = buf.length
-                    buf.resize(seg_start + DATA_HDR)
-                    wr_data_hdr(buf.view(seg_start, DATA_HDR), 0, sid, recv_next, tick, next_seq, segs.to(u8), 0, 0)
-                    segs += 1
-                    chunk_segs += 1
-                    continue
-                }
-                let fit = (cur_room - STATE_HDR_SIZE) / STATE_RECORD_SIZE
-                let k = fit < rem_total ? fit : rem_total
-                let write_bytes = STATE_HDR_SIZE + k * STATE_RECORD_SIZE
-                let wpos = buf.length
-                buf.resize(wpos + write_bytes)
-                let dst = buf.view(wpos, write_bytes)
-                wr_state_hdr(dst, 0, tick, k)
-
-                let dpos: uint = STATE_HDR_SIZE
                 let need = k
                 while need > 0 && r_idx < n_runs {
-                    let r_len = send_lens_v[r_idx].to(uint)
+                    let run = this.sel.runs[r_idx]
+                    let r_len = run.count.to(uint)
                     let r_rem = r_len - r_off
                     let take = need < r_rem ? need : r_rem
                     let cbytes = take * STATE_RECORD_SIZE
-                    let g_start = send_starts_v[r_idx].to(uint) + r_off
-                    mem.copy(recs_slice.view(g_start * STATE_RECORD_SIZE, cbytes), dst.view(dpos, cbytes))
-                    dpos += cbytes
+                    let g_start = run.start.to(uint) + r_off
+                    mem.copy(rows_slice.view(g_start * STATE_RECORD_SIZE, cbytes), dst.view(pos, cbytes))
+                    pos += cbytes
                     need -= take
                     r_off += take
                     if r_off >= r_len {
@@ -990,1078 +1984,423 @@ class WorkerLocal {
                         r_off = 0
                     }
                 }
+                if need > 0 && l_off < loose_recs {
+                    let l_rem = loose_recs - l_off
+                    let take = need < l_rem ? need : l_rem
+                    let cbytes = take * STATE_RECORD_SIZE
+                    mem.copy(loose_slice.view(l_off * STATE_RECORD_SIZE, cbytes), dst.view(pos, cbytes))
+                    pos += cbytes
+                    l_off += take
+                }
+                rem_total -= k
+            }
+
+            if is_last {
+                wr_tick_end(dst, pos, tick, p.move_seq, p.x, p.y, p.flags, p.layer)
+            } else {
+                let used = pos - off
+                if used < SEG_BYTES : wr_zero(dst, pos, SEG_BYTES - used)
+            }
+            seg_idx += 1
+        }
+
+        tx.out_used = base + train_bytes
+        tx.push_msg(place, p.addr_be, p.port_be, segs > 1 ? SEG_BYTES.to(u16) : 0, base.to(u32), train_bytes.to(u32))
+    }
+
+    fn pack_general_to_slab(p: Player, rows_slice: local &[u8], loose_slice: local &[u8], total_sends: uint) {
+        let tick = this.tick
+        let place = p.sock_place.to(uint)
+        let tx = this.tx
+
+        // Ensure room for a worst-case train in the flat slab
+        if tx.out_used + TRAIN_BYTES_MAX > TX_SLAB_BYTES || tx.q_lens[place] >= TX_QUEUE_CAP {
+            tx.flush_all(this.socks)
+        }
+
+        let base = tx.out_used
+        let dst = tx.slab.view(base, TX_SLAB_BYTES - base)
+        let segs: uint = 1
+        let seg_start: uint = 0
+        let cur_len: uint = DATA_HDR
+        let nrel: u16 = 0
+
+        wr_data_hdr(dst, 0, p.session_id, p.recv_next, tick, p.next_seq, 0, 1, 0)
+
+        // 1. Pack due reliable messages at the front of the train
+        if p.out_bytes > 0 {
+            let retry_rem: uint = RETRY_BUDGET
+            let oi = p.rel_head
+            let olen = p.rel_metas.length
+            let rel_src = p.rel_buf.view(0, p.rel_buf.length)
+            while oi < olen {
+                let m = p.rel_metas[oi]
+                let fresh = m.sent_tick == NEVER_TICK
+                let blen = m.len.to(uint)
+                if fresh || ((tick - m.sent_tick) >= RESEND_TICKS && (REL_HDR + blen) <= retry_rem) {
+                    if !fresh : retry_rem -= (REL_HDR + blen)
+                    let used = cur_len - seg_start
+                    let room = SEG_BYTES - used
+                    if REL_HDR + blen > room && used > DATA_HDR {
+                        if segs >= 254 : break
+                        wr_u16_le(dst, seg_start + 19, nrel)
+                        wr_zero(dst, cur_len, SEG_BYTES - used)
+                        seg_start += SEG_BYTES
+                        cur_len = seg_start + DATA_HDR
+                        wr_data_hdr(dst, seg_start, p.session_id, p.recv_next, tick, p.next_seq, segs.to(u8), 0, 0)
+                        nrel = 0
+                        segs += 1
+                    }
+                    wr_u32_le(dst, cur_len, m.seq)
+                    wr_u16_le(dst, cur_len + 4, m.len)
+                    mem.copy(rel_src.view(m.off.to(uint), blen), dst.view(cur_len + REL_HDR, blen))
+                    cur_len += REL_HDR + blen
+                    nrel += 1
+                    p.rel_metas[oi] = RelMeta { seq: m.seq, off: m.off, len: m.len, sent_tick: tick }
+                }
+                oi++
+            }
+        }
+
+        // 2. Pack contiguous S_STATE runs + loose edge records
+        if total_sends > 0 {
+            let rem_total = total_sends
+            let n_runs = this.sel.n_runs
+            let loose_recs = this.sel.loose_count
+            let r_idx: uint = 0
+            let r_off: uint = 0
+            let l_off: uint = 0
+
+            while rem_total > 0 {
+                let used = cur_len - seg_start
+                let room = SEG_BYTES - used
+                if room < STATE_HDR_SIZE + STATE_RECORD_SIZE {
+                    if segs >= 254 : break
+                    wr_u16_le(dst, seg_start + 19, nrel)
+                    wr_zero(dst, cur_len, SEG_BYTES - used)
+                    seg_start += SEG_BYTES
+                    cur_len = seg_start + DATA_HDR
+                    wr_data_hdr(dst, seg_start, p.session_id, p.recv_next, tick, p.next_seq, segs.to(u8), 0, 0)
+                    nrel = 0
+                    segs += 1
+                    continue
+                }
+                let fit = (room - STATE_HDR_SIZE) / STATE_RECORD_SIZE
+                let k = fit < rem_total ? fit : rem_total
+                wr_state_hdr(dst, cur_len, tick, k)
+                cur_len += STATE_HDR_SIZE
+
+                let need = k
+                while need > 0 && r_idx < n_runs {
+                    let run = this.sel.runs[r_idx]
+                    let r_len = run.count.to(uint)
+                    let r_rem = r_len - r_off
+                    let take = need < r_rem ? need : r_rem
+                    let cbytes = take * STATE_RECORD_SIZE
+                    let g_start = run.start.to(uint) + r_off
+                    mem.copy(rows_slice.view(g_start * STATE_RECORD_SIZE, cbytes), dst.view(cur_len, cbytes))
+                    cur_len += cbytes
+                    need -= take
+                    r_off += take
+                    if r_off >= r_len {
+                        r_idx += 1
+                        r_off = 0
+                    }
+                }
+                if need > 0 && l_off < loose_recs {
+                    let l_rem = loose_recs - l_off
+                    let take = need < l_rem ? need : l_rem
+                    let cbytes = take * STATE_RECORD_SIZE
+                    mem.copy(loose_slice.view(l_off * STATE_RECORD_SIZE, cbytes), dst.view(cur_len, cbytes))
+                    cur_len += cbytes
+                    l_off += take
+                }
                 rem_total -= k
             }
         }
 
-        let up: uint = 0
-        let ulen = unrel_slice.length
-        while up + 2 <= ulen {
-            let flen = 2 + slice_u16_le(unrel_slice, up).to(uint)
-            if up + flen > ulen : break
-            let cur_used = buf.length - seg_start
-            if DGRAM_MAX - cur_used < flen && cur_used > DATA_HDR {
-                if segs >= 254 : break
-                buf.resize(seg_start + DGRAM_MAX)
-                wr_zero(buf.view(seg_start, DGRAM_MAX), cur_used, DGRAM_MAX - cur_used)
-
-                if chunk_segs >= GSO_MAX_SEGS {
-                    if chunk_idx == 0 : this.chunk_bufs[0] = first_buf
-                    this.chunk_counts[chunk_idx] = chunk_segs
-                    committed_bytes += buf.length
-                    batch.commit_ipv4(sin_addr, sin_port, DGRAM_MAX.to(u16))
-                    chunk_idx += 1
-                    buf = batch.next_buffer()
-                    this.chunk_bufs[chunk_idx] = buf
-                    chunk_segs = 0
+        // 3. Pack transient unreliable extension frames (S_HAZARD)
+        if p.unrel.length > 0 {
+            let uview = p.unrel.view(0, p.unrel.length)
+            let up: uint = 0
+            while up + 2 <= uview.length {
+                let flen = 2 + slice_u16_le(uview, up).to(uint)
+                if up + flen > uview.length : break
+                let used = cur_len - seg_start
+                if SEG_BYTES - used < flen && used > DATA_HDR {
+                    if segs >= 254 : break
+                    wr_u16_le(dst, seg_start + 19, nrel)
+                    wr_zero(dst, cur_len, SEG_BYTES - used)
+                    seg_start += SEG_BYTES
+                    cur_len = seg_start + DATA_HDR
+                    wr_data_hdr(dst, seg_start, p.session_id, p.recv_next, tick, p.next_seq, segs.to(u8), 0, 0)
+                    nrel = 0
+                    segs += 1
                 }
-
-                seg_start = buf.length
-                buf.resize(seg_start + DATA_HDR)
-                wr_data_hdr(buf.view(seg_start, DATA_HDR), 0, sid, recv_next, tick, next_seq, segs.to(u8), 0, 0)
-                segs += 1
-                chunk_segs += 1
+                mem.copy(uview.view(up, flen), dst.view(cur_len, flen))
+                cur_len += flen
+                up += flen
             }
-            let wpos = buf.length
-            buf.resize(wpos + flen)
-            mem.copy(unrel_slice.view(up, flen), buf.view(wpos, flen))
-            up += flen
+            p.unrel.clear()
         }
 
-        let te_used = buf.length - seg_start
-        if DGRAM_MAX - te_used < TICK_END_SIZE && te_used > DATA_HDR {
-            buf.resize(seg_start + DGRAM_MAX)
-            wr_zero(buf.view(seg_start, DGRAM_MAX), te_used, DGRAM_MAX - te_used)
-
-            if chunk_segs >= GSO_MAX_SEGS {
-                if chunk_idx == 0 : this.chunk_bufs[0] = first_buf
-                this.chunk_counts[chunk_idx] = chunk_segs
-                committed_bytes += buf.length
-                batch.commit_ipv4(sin_addr, sin_port, DGRAM_MAX.to(u16))
-                chunk_idx += 1
-                buf = batch.next_buffer()
-                this.chunk_bufs[chunk_idx] = buf
-                chunk_segs = 0
-            }
-
-            seg_start = buf.length
-            buf.resize(seg_start + DATA_HDR)
-            wr_data_hdr(buf.view(seg_start, DATA_HDR), 0, sid, recv_next, tick, next_seq, segs.to(u8), 0, 0)
+        // 4. Write S_TICK_END
+        let te_used = cur_len - seg_start
+        if SEG_BYTES - te_used < TICK_END_SIZE && te_used > DATA_HDR {
+            wr_u16_le(dst, seg_start + 19, nrel)
+            wr_zero(dst, cur_len, SEG_BYTES - te_used)
+            seg_start += SEG_BYTES
+            cur_len = seg_start + DATA_HDR
+            wr_data_hdr(dst, seg_start, p.session_id, p.recv_next, tick, p.next_seq, segs.to(u8), 0, 0)
+            nrel = 0
             segs += 1
-            chunk_segs += 1
         }
-        let te_pos = buf.length
-        buf.resize(te_pos + TICK_END_SIZE)
-        wr_tick_end(buf.view(te_pos, TICK_END_SIZE), 0, tick, move_seq, vx, vy, flags, layer)
+        wr_tick_end(dst, cur_len, tick, p.move_seq, p.x, p.y, p.flags, p.layer)
+        cur_len += TICK_END_SIZE
+        wr_u16_le(dst, seg_start + 19, nrel)
 
-        committed_bytes += buf.length
-        batch.commit_ipv4(sin_addr, sin_port, chunk_segs > 1 ? DGRAM_MAX.to(u16) : 0)
-
+        // Patch nseg across all segments
         if segs > 1 {
             let nseg_u8 = segs.to(u8)
-            if chunk_idx == 0 {
-                let bv = buf.view(0, buf.length)
-                let s: uint = 0
-                while s < chunk_segs {
-                    bv[s * DGRAM_MAX + NSEG_AT] = nseg_u8
-                    s++
-                }
-            } else {
-                this.chunk_counts[chunk_idx] = chunk_segs
-                let ci: uint = 0
-                while ci <= chunk_idx {
-                    let cb = this.chunk_bufs[ci]
-                    if isset(cb) {
-                        let bv = cb.view(0, cb.length)
-                        let cnt = this.chunk_counts[ci]
-                        let s: uint = 0
-                        while s < cnt {
-                            bv[s * DGRAM_MAX + NSEG_AT] = nseg_u8
-                            s++
-                        }
-                    }
-                    ci++
-                }
-            }
-        }
-        return committed_bytes
-    }
-}
-
-// Helper: append a single grid index k into run-length (send_starts_v, send_lens_v), merging adjacent runs!
-fn push_run_one(send_starts_v: local mut &[u32], send_lens_v: local mut &[u32], n_runs: uint, k: u32) uint $inline {
-    if n_runs > 0 {
-        let prev = n_runs - 1
-        if send_starts_v[prev] + send_lens_v[prev] == k {
-            send_lens_v[prev] = send_lens_v[prev] + 1
-            return n_runs
-        }
-    }
-    send_starts_v[n_runs] = k
-    send_lens_v[n_runs] = 1
-    return n_runs + 1
-}
-
-// Helper: append a contiguous range [a..b) into run-length (send_starts_v, send_lens_v)
-fn push_run_span(send_starts_v: local mut &[u32], send_lens_v: local mut &[u32], n_runs: uint, a: u32, cnt: u32) uint $inline {
-    if n_runs > 0 {
-        let prev = n_runs - 1
-        if send_starts_v[prev] + send_lens_v[prev] == a {
-            send_lens_v[prev] = send_lens_v[prev] + cnt
-            return n_runs
-        }
-    }
-    send_starts_v[n_runs] = a
-    send_lens_v[n_runs] = cnt
-    return n_runs + 1
-}
-
-fn push_run_except_self(send_starts_v: local mut &[u32], send_lens_v: local mut &[u32], n_runs: uint, first: uint, stop: uint, own: uint) (uint, uint) $inline {
-    if own >= first && own < stop {
-        let nr = n_runs
-        if own > first : nr = push_run_span(send_starts_v, send_lens_v, nr, first.to(u32), (own - first).to(u32))
-        if own + 1 < stop : nr = push_run_span(send_starts_v, send_lens_v, nr, (own + 1).to(u32), (stop - own - 1).to(u32))
-        return (nr, stop - first - 1)
-    }
-    let cnt = stop - first
-    return (push_run_span(send_starts_v, send_lens_v, n_runs, first.to(u32), cnt.to(u32)), cnt)
-}
-
-// Tiny register-resident helper: scan a boundary cell range [a..b) for near-radius (r=50) neighbors!
-fn scan_near_cap(
-    a: uint,
-    b: uint,
-    own: uint,
-    vx: f32,
-    vy: f32,
-    r_sq: f32,
-    grid_px_v: local &[f32],
-    grid_py_v: local &[f32],
-    send_starts_v: local mut &[u32],
-    send_lens_v: local mut &[u32],
-    n_runs_in: uint,
-    total_sends_in: uint
-) (uint, uint) {
-    let n_runs = n_runs_in
-    let total_sends = total_sends_in
-    let k = a
-    while k < b {
-        if k != own {
-            let dx = grid_px_v[k] - vx
-            let dy = grid_py_v[k] - vy
-            if dx * dx + dy * dy <= r_sq {
-                n_runs = push_run_one(send_starts_v, send_lens_v, n_runs, k.to(u32))
-                total_sends += 1
-            }
-        }
-        k++
-    }
-    return (n_runs, total_sends)
-}
-
-// Lean 25% FULL AOI scanner (r=150/152) — only 9 slices, zero 720-byte stack push!
-fn scan_full_aoi(
-    v: uint,
-    vx: f32,
-    vy: f32,
-    was: u8,
-    kept: u8,
-    cell_start_v: local &[u32],
-    grid_slots_v: local &[u32],
-    grid_px_v: local &[f32],
-    grid_py_v: local &[f32],
-    stamp_v: local mut &[u8],
-    send_starts_v: local mut &[u32],
-    send_lens_v: local mut &[u32],
-    enters_v: local mut &[u32],
-    vis_scratch_v: local mut &[u16]
-) (uint, uint, uint, uint) {
-    let vcx = fan_cell_coord(vx)
-    let vcy = fan_cell_coord(vy)
-
-    let r_keep: f32 = AOI_KEEP
-    let r_keep_sq: f32 = AOI_KEEP * AOI_KEEP
-    let r_aoi_sq: f32 = AOI_DIST * AOI_DIST
-
-    let n_runs: uint = 0
-    let total_sends: uint = 0
-    let ne: uint = 0
-    let vn: uint = 0
-    let vu32 = v.to(u32)
-    let y0 = fan_cell_coord(vy - r_keep)
-    let y1 = fan_cell_coord(vy + r_keep)
-
-    let gy = y0
-    while gy <= y1 {
-        let top = gy.to(f32) * GRID_CELL
-        let bot = (gy + 1).to(f32) * GRID_CELL
-        let dy_near: f32 = 0.0
-        if vy < top : dy_near = top - vy
-        else if vy > bot : dy_near = vy - bot
-
-        if dy_near <= r_keep {
-            let w = dy_near == 0.0 ? (r_keep + 0.01) : (math.sqrt((r_keep_sq - dy_near * dy_near).to(f64)).to(f32) + 0.01)
-            let x0 = fan_cell_coord(vx - w)
-            let x1 = fan_cell_coord(vx + w)
-            let row = gy * GRID_DIM
-
-            // Compute exact interior x-span [ix0 .. ix1] where EVERY point in cell is strictly <= 150m!
-            let dfa = vy >= top ? (vy - top) : (top - vy)
-            let dfb = vy >= bot ? (vy - bot) : (bot - vy)
-            let dy_far = dfa > dfb ? dfa : dfb
-            let dy_far_sq = dy_far * dy_far
-
-            let has_in = false
-            let ix0: uint = 0
-            let ix1: uint = 0
-            if dy_far_sq < r_aoi_sq {
-                let w_in = math.sqrt((r_aoi_sq - dy_far_sq).to(f64)).to(f32) - 0.05
-                if w_in > GRID_CELL {
-                    let lx = vx - w_in
-                    ix0 = lx <= 0.0 ? 0 : ((lx / GRID_CELL).to(uint) + 1)
-                    let rx = vx + w_in
-                    if rx >= WORLD_SIZE {
-                        ix1 = GRID_DIM - 1
-                        has_in = true
-                    } else {
-                        let rc = (rx / GRID_CELL).to(uint)
-                        if rc > 0 {
-                            ix1 = rc - 1
-                            has_in = true
-                        }
-                    }
-                    if has_in {
-                        if ix0 < x0 : ix0 = x0
-                        if ix1 > x1 : ix1 = x1
-                        if ix0 > ix1 : has_in = false
-                    }
-                }
-            }
-
-            if has_in {
-                // 1. Left boundary cap [x0 .. ix0)
-                let la = cell_start_v[row + x0].to(uint)
-                let lb = cell_start_v[row + ix0].to(uint)
-                let k = la
-                while k < lb {
-                    let dx = grid_px_v[k] - vx
-                    let dy = grid_py_v[k] - vy
-                    let d2 = dx * dx + dy * dy
-                    if d2 <= r_keep_sq {
-                        let q = grid_slots_v[k]
-                        if q != vu32 {
-                            let qu = q.to(uint)
-                            let st = stamp_v[qu]
-                            let seen = st == was
-                            if seen || d2 <= r_aoi_sq {
-                                stamp_v[qu] = kept
-                                vis_scratch_v[vn] = q.to(u16)
-                                vn += 1
-                                if !seen {
-                                    enters_v[ne] = q
-                                    ne += 1
-                                }
-                                n_runs = push_run_one(send_starts_v, send_lens_v, n_runs, k.to(u32))
-                                total_sends += 1
-                            }
-                        }
-                    }
-                    k++
-                }
-
-                // 2. Interior span [ix0 .. ix1] — ZERO float math, register-resident stamp loop, BULK run memcpy!
-                if gy != vcy || vcx < ix0 || vcx > ix1 {
-                    let ia = cell_start_v[row + ix0].to(uint)
-                    let ib = cell_start_v[row + ix1 + 1].to(uint)
-                    if ib > ia {
-                        let cnt = ib - ia
-                        n_runs = push_run_span(send_starts_v, send_lens_v, n_runs, ia.to(u32), cnt.to(u32))
-                        total_sends += cnt
-                        let vn2, ne2 = stamp_interior_span(grid_slots_v, ia, ib, stamp_v, vis_scratch_v, enters_v, was, kept, vn, ne)
-                        vn = vn2
-                        ne = ne2
-                    }
-                } else {
-                    if vcx > ix0 {
-                        let ia = cell_start_v[row + ix0].to(uint)
-                        let ib = cell_start_v[row + vcx].to(uint)
-                        if ib > ia {
-                            let cnt = ib - ia
-                            n_runs = push_run_span(send_starts_v, send_lens_v, n_runs, ia.to(u32), cnt.to(u32))
-                            total_sends += cnt
-                            let vn2, ne2 = stamp_interior_span(grid_slots_v, ia, ib, stamp_v, vis_scratch_v, enters_v, was, kept, vn, ne)
-                            vn = vn2
-                            ne = ne2
-                        }
-                    }
-                    let ma = cell_start_v[row + vcx].to(uint)
-                    let mb = cell_start_v[row + vcx + 1].to(uint)
-                    let km = ma
-                    while km < mb {
-                        let q = grid_slots_v[km]
-                        if q != vu32 {
-                            let qu = q.to(uint)
-                            let st = stamp_v[qu]
-                            stamp_v[qu] = kept
-                            vis_scratch_v[vn] = q.to(u16)
-                            vn += 1
-                            if st != was {
-                                enters_v[ne] = q
-                                ne += 1
-                            }
-                            n_runs = push_run_one(send_starts_v, send_lens_v, n_runs, km.to(u32))
-                            total_sends += 1
-                        }
-                        km++
-                    }
-                    if vcx < ix1 {
-                        let ia = cell_start_v[row + vcx + 1].to(uint)
-                        let ib = cell_start_v[row + ix1 + 1].to(uint)
-                        if ib > ia {
-                            let cnt = ib - ia
-                            n_runs = push_run_span(send_starts_v, send_lens_v, n_runs, ia.to(u32), cnt.to(u32))
-                            total_sends += cnt
-                            let vn2, ne2 = stamp_interior_span(grid_slots_v, ia, ib, stamp_v, vis_scratch_v, enters_v, was, kept, vn, ne)
-                            vn = vn2
-                            ne = ne2
-                        }
-                    }
-                }
-
-                // 3. Right boundary cap (ix1 .. x1]
-                let ra = cell_start_v[row + ix1 + 1].to(uint)
-                let rb = cell_start_v[row + x1 + 1].to(uint)
-                k = ra
-                while k < rb {
-                    let dx = grid_px_v[k] - vx
-                    let dy = grid_py_v[k] - vy
-                    let d2 = dx * dx + dy * dy
-                    if d2 <= r_keep_sq {
-                        let q = grid_slots_v[k]
-                        if q != vu32 {
-                            let qu = q.to(uint)
-                            let st = stamp_v[qu]
-                            let seen = st == was
-                            if seen || d2 <= r_aoi_sq {
-                                stamp_v[qu] = kept
-                                vis_scratch_v[vn] = q.to(u16)
-                                vn += 1
-                                if !seen {
-                                    enters_v[ne] = q
-                                    ne += 1
-                                }
-                                n_runs = push_run_one(send_starts_v, send_lens_v, n_runs, k.to(u32))
-                                total_sends += 1
-                            }
-                        }
-                    }
-                    k++
-                }
-            } else {
-                // Entire row is boundary (top/bottom caps of the circle)
-                let a = cell_start_v[row + x0].to(uint)
-                let b = cell_start_v[row + x1 + 1].to(uint)
-                let k = a
-                while k < b {
-                    let dx = grid_px_v[k] - vx
-                    let dy = grid_py_v[k] - vy
-                    let d2 = dx * dx + dy * dy
-                    if d2 <= r_keep_sq {
-                        let q = grid_slots_v[k]
-                        if q != vu32 {
-                            let qu = q.to(uint)
-                            let st = stamp_v[qu]
-                            let seen = st == was
-                            if seen || d2 <= r_aoi_sq {
-                                stamp_v[qu] = kept
-                                vis_scratch_v[vn] = q.to(u16)
-                                vn += 1
-                                if !seen {
-                                    enters_v[ne] = q
-                                    ne += 1
-                                }
-                                n_runs = push_run_one(send_starts_v, send_lens_v, n_runs, k.to(u32))
-                                total_sends += 1
-                            }
-                        }
-                    }
-                    k++
-                }
-            }
-        }
-        gy++
-    }
-
-    return (n_runs, total_sends, vn, ne)
-}
-
-// Lean 75% NEAR-ONLY AOI scanner (r=50) — only 5 slices!
-fn scan_near_aoi(
-    own: uint,
-    vx: f32,
-    vy: f32,
-    cell_start_v: local &[u32],
-    grid_px_v: local &[f32],
-    grid_py_v: local &[f32],
-    send_starts_v: local mut &[u32],
-    send_lens_v: local mut &[u32]
-) (uint, uint) {
-    let r_near: f32 = NEAR_DIST
-    let r_near_sq: f32 = NEAR_DIST * NEAR_DIST
-    let n_runs: uint = 0
-    let total_sends: uint = 0
-
-    let y0 = fan_cell_coord(vy - r_near)
-    let y1 = fan_cell_coord(vy + r_near)
-    let gy = y0
-    while gy <= y1 {
-        let top = gy.to(f32) * GRID_CELL
-        let bot = (gy + 1).to(f32) * GRID_CELL
-        let dy_near: f32 = 0.0
-        if vy < top : dy_near = top - vy
-        else if vy > bot : dy_near = vy - bot
-
-        if dy_near <= r_near {
-            let w = dy_near == 0.0 ? (r_near + 0.01) : (math.sqrt((r_near_sq - dy_near * dy_near).to(f64)).to(f32) + 0.01)
-            let x0 = fan_cell_coord(vx - w)
-            let x1 = fan_cell_coord(vx + w)
-            let row = gy * GRID_DIM
-
-            let has_in = false
-            let ix0: uint = 0
-            let ix1: uint = 0
-            let dfa = vy >= top ? (vy - top) : (top - vy)
-            let dfb = vy >= bot ? (vy - bot) : (bot - vy)
-            let dy_far = dfa > dfb ? dfa : dfb
-            let dy_far_sq = dy_far * dy_far
-            if dy_far_sq < r_near_sq {
-                let w_in = math.sqrt((r_near_sq - dy_far_sq).to(f64)).to(f32) - 0.05
-                if w_in > GRID_CELL {
-                    let lx = vx - w_in
-                    ix0 = lx <= 0.0 ? 0 : ((lx / GRID_CELL).to(uint) + 1)
-                    let rx = vx + w_in
-                    if rx >= WORLD_SIZE {
-                        ix1 = GRID_DIM - 1
-                        has_in = true
-                    } else {
-                        let rc = (rx / GRID_CELL).to(uint)
-                        if rc > 0 {
-                            ix1 = rc - 1
-                            has_in = true
-                        }
-                    }
-                    if has_in {
-                        if ix0 < x0 : ix0 = x0
-                        if ix1 > x1 : ix1 = x1
-                        if ix0 > ix1 : has_in = false
-                    }
-                }
-            }
-
-            if has_in {
-                let la = cell_start_v[row + x0].to(uint)
-                let lb = cell_start_v[row + ix0].to(uint)
-                if lb > la {
-                    let nr, ts = scan_near_cap(la, lb, own, vx, vy, r_near_sq, grid_px_v, grid_py_v, send_starts_v, send_lens_v, n_runs, total_sends)
-                    n_runs = nr
-                    total_sends = ts
-                }
-                let ia = cell_start_v[row + ix0].to(uint)
-                let ib = cell_start_v[row + ix1 + 1].to(uint)
-                if ib > ia {
-                    let nr, added = push_run_except_self(send_starts_v, send_lens_v, n_runs, ia, ib, own)
-                    n_runs = nr
-                    total_sends += added
-                }
-                let ra = cell_start_v[row + ix1 + 1].to(uint)
-                let rb = cell_start_v[row + x1 + 1].to(uint)
-                if rb > ra {
-                    let nr, ts = scan_near_cap(ra, rb, own, vx, vy, r_near_sq, grid_px_v, grid_py_v, send_starts_v, send_lens_v, n_runs, total_sends)
-                    n_runs = nr
-                    total_sends = ts
-                }
-            } else {
-                let a = cell_start_v[row + x0].to(uint)
-                let b = cell_start_v[row + x1 + 1].to(uint)
-                if b > a {
-                    let nr, ts = scan_near_cap(a, b, own, vx, vy, r_near_sq, grid_px_v, grid_py_v, send_starts_v, send_lens_v, n_runs, total_sends)
-                    n_runs = nr
-                    total_sends = ts
-                }
-            }
-        }
-        gy++
-    }
-    return (n_runs, total_sends)
-}
-
-// Rare near-tick check for newly-joined players within 50m since viewer's last full tick
-fn scan_near_joins(
-    v: uint,
-    vx: f32,
-    vy: f32,
-    last_full: u32,
-    fresh_head_v: local &[u32],
-    fresh_next_v: local &[u32],
-    s_join_tick_v: local &[u32],
-    s_x_v: local &[f32],
-    s_y_v: local &[f32],
-    enters_v: local mut &[u32]
-) uint {
-    let r_near: f32 = NEAR_DIST
-    let r_near_sq: f32 = NEAR_DIST * NEAR_DIST
-    let ne: uint = 0
-    let y0 = fan_cell_coord(vy - r_near)
-    let y1 = fan_cell_coord(vy + r_near)
-    let x0 = fan_cell_coord(vx - r_near)
-    let x1 = fan_cell_coord(vx + r_near)
-    let gy = y0
-    while gy <= y1 {
-        let row = gy * GRID_DIM
-        let fgx = x0
-        while fgx <= x1 {
-            let flink = fresh_head_v[row + fgx]
-            while flink != 0 {
-                let q = (flink - 1).to(uint)
-                if q != v && s_join_tick_v[q] > last_full {
-                    let fdx = s_x_v[q] - vx
-                    let fdy = s_y_v[q] - vy
-                    if fdx * fdx + fdy * fdy <= r_near_sq {
-                        enters_v[ne] = q.to(u32)
-                        ne += 1
-                    }
-                }
-                flink = fresh_next_v[q]
-            }
-            fgx++
-        }
-        gy++
-    }
-    return ne
-}
-
-// Runs one worker's slice of the tick under a shared read-only `lock sl as snap`:
-// 100% plain non-atomic slice views + exclusive socket ownership + L2-hot byte-capped sendmmsg flushing!
-fn fan_worker_tick(sl: core.RwLock[FanSnapshot], wl: WorkerLocal, slot_kill: atomic Array[u8], any_kill: atomic Array[u8]) {
-    lock sl as snap {
-        let n = snap.n_slots
-        let total_alive = snap.total_alive
-        if n == 0 || total_alive == 0 : return
-
-        wl.ensure_scratch(n)
-
-        let bcast_slice = snap.bcast.view(0, snap.bcast_len)
-        wl.build_bcast_chunks_slice(bcast_slice)
-
-        let tick = snap.tick
-        let max_join_tick = snap.max_join_tick
-        let last_respawn_tick = snap.last_respawn_tick
-        let has_chats = snap.has_chats
-        let r_aoi_sq: f32 = AOI_DIST * AOI_DIST
-
-        let cell_start_v = snap.cell_start.view(0, GRID_TOTAL + 1)
-        let grid_slots_v = snap.grid_slots.view(0, total_alive)
-        let grid_px_v = snap.grid_px.view(0, total_alive)
-        let grid_py_v = snap.grid_py.view(0, total_alive)
-        let fresh_head_v = snap.fresh_head.view(0, GRID_TOTAL)
-        let fresh_next_v = snap.fresh_next.view(0, n)
-        let port_start_v = snap.port_start.view(0, NUM_PORTS + 1)
-        let port_slots_v = snap.port_slots.view(0, total_alive)
-        let recs_slice = snap.recs.view(0, total_alive * STATE_RECORD_SIZE)
-
-        let s_alive_v = snap.slot_alive.view(0, n)
-        let s_grid_idx_v = snap.slot_grid_idx.view(0, n)
-        let s_id_v = snap.slot_id.view(0, n)
-        let s_x_v = snap.slot_x.view(0, n)
-        let s_y_v = snap.slot_y.view(0, n)
-        let s_flags_v = snap.slot_flags.view(0, n)
-        let s_layer_v = snap.slot_layer.view(0, n)
-        let s_move_seq_v = snap.slot_move_seq.view(0, n)
-        let s_sock_v = snap.slot_sock.view(0, n)
-        let s_sid_v = snap.slot_sid.view(0, n)
-        let s_addr_v = snap.slot_addr.view(0, n)
-        let s_port_v = snap.slot_port.view(0, n)
-        let s_ack_v = snap.slot_ack.view(0, n)
-        let s_recv_next_v = snap.slot_recv_next.view(0, n)
-        let s_ev_off_v = snap.slot_ev_off.view(0, n)
-        let s_ev_len_v = snap.slot_ev_len.view(0, n)
-        let s_unrel_off_v = snap.slot_unrel_off.view(0, n)
-        let s_unrel_len_v = snap.slot_unrel_len.view(0, n)
-        let s_name_off_v = snap.slot_name_off.view(0, n)
-        let s_name_len_v = snap.slot_name_len.view(0, n)
-        let s_chat_off_v = snap.slot_chat_off.view(0, n)
-        let s_chat_len_v = snap.slot_chat_len.view(0, n)
-        let s_join_tick_v = snap.slot_join_tick.view(0, n)
-
-        let stamp_v = wl.stamp.view(0, n)
-        let send_starts_v = wl.send_starts.view(0, n)
-        let send_lens_v = wl.send_lens.view(0, n)
-        let enters_v = wl.enters_buf.view(0, n)
-        let vis_scratch_v = wl.vis_scratch.view(0, n)
-        let slot_hot_v = wl.slot_hot.view(0, n)
-        let has_bcast = wl.bcast_offs.length > 0
-
-        if wl.port_partitioned {
-            // EXCLUSIVE SOCKET OWNERSHIP: each worker owns ports p = wid, wid + num_workers, ...
-            // Viewers per port are in SPATIAL CELL ORDER; byte-capped flushing keeps sendmmsg reads in L2!
-            let p = wl.worker_id
-            let stride = wl.num_workers
-            let batch = wl.port_batch
-            while p < NUM_PORTS {
-                let sender = snap.senders.get(p) ! break
-                let pa = port_start_v[p].to(uint)
-                let pb = port_start_v[p + 1].to(uint)
-                let batch_bytes: uint = 0
-                let pi = pa
-                while pi < pb {
-                    let v = port_slots_v[pi].to(uint)
-                    let pid = s_id_v[v]
-                    let sh = slot_hot_v[v]
-                    let vx = s_x_v[v]
-                    let vy = s_y_v[v]
-                    let full_tick = sh.pid != pid
-                        || sh.last_full == NEVER_TICK
-                        || ((tick + v.to(u32)) & 3) == 0
-                        || has_chats
-                        || (last_respawn_tick != NEVER_TICK && last_respawn_tick > sh.last_full)
-                    if full_tick {
-                        let ws = wl.ensure_slot(v)
-                        if ws.player_id != pid {
-                            ws.reset(pid)
-                        }
-                        wl.view_out.clear()
-                        if wl.stamp_gen >= 252 {
-                            wl.stamp.set_all(0)
-                            wl.stamp_gen = 0
-                        }
-                        wl.stamp_gen += 2
-                        let was: u8 = wl.stamp_gen
-                        let kept: u8 = was + 1
-                        let vlen = ws.vis_len
-                        if vlen > 0 {
-                            prestamp_vis(ws.vis.view(0, vlen), stamp_v, was)
-                        }
-                        let n_runs, total_sends, vn, ne = scan_full_aoi(
-                            v, vx, vy, was, kept,
-                            cell_start_v, grid_slots_v, grid_px_v, grid_py_v,
-                            stamp_v, send_starts_v, send_lens_v, enters_v, vis_scratch_v
-                        )
-                        if ne > 0 {
-                            let ei: uint = 0
-                            while ei < ne {
-                                let qu = enters_v[ei].to(uint)
-                                let qid = s_id_v[qu]
-                                let noff = s_name_off_v[qu]
-                                let nlen = s_name_len_v[qu]
-                                let at = frame_begin(wl.view_out, S_INFO)
-                                wl.view_out.write_u32_le(qid)
-                                wl.view_out.write_byte(nlen.to(u8))
-                                wl.view_out.write(snap.all_names.view(noff, nlen))
-                                frame_end(wl.view_out, at)
-                                ei++
-                            }
-                        }
-                        if vlen > 0 {
-                            emit_vis_leaves(ws.vis.view(0, vlen), stamp_v, s_id_v, kept, tick, wl.view_out)
-                        }
-                        if has_chats {
-                            wl.chat_from.clear()
-                            let ci: uint = 0
-                            while ci < vn {
-                                let qu = vis_scratch_v[ci].to(uint)
-                                if s_chat_len_v[qu] > 0 {
-                                    let cdx = s_x_v[qu] - vx
-                                    let cdy = s_y_v[qu] - vy
-                                    if cdx * cdx + cdy * cdy <= r_aoi_sq {
-                                        wl.chat_from.append(qu.to(u32))
-                                    }
-                                }
-                                ci++
-                            }
-                            if s_chat_len_v[v] > 0 {
-                                wl.chat_from.append(v.to(u32))
-                            }
-                            ci = 0
-                            while ci < wl.chat_from.length {
-                                let qu = wl.chat_from[ci].to(uint)
-                                let clen = s_chat_len_v[qu]
-                                if clen > 0 {
-                                    let coff = s_chat_off_v[qu]
-                                    let qid = s_id_v[qu]
-                                    let at = frame_begin(wl.view_out, S_CHAT)
-                                    wl.view_out.write_u32_le(qid)
-                                    wl.view_out.write_byte(clen.to(u8))
-                                    wl.view_out.write(snap.all_chats.view(coff, clen))
-                                    frame_end(wl.view_out, at)
-                                }
-                                ci++
-                            }
-                        }
-                        ws.set_vis_from(vis_scratch_v, vn)
-                        ws.near_entered.clear()
-                        ws.last_full_tick = tick
-                        let ev_len = s_ev_len_v[v]
-                        let ev_slice = ev_len > 0 ? snap.all_events.view(s_ev_off_v[v], ev_len) : snap.all_events.view(0, 0)
-                        let ur_len = s_unrel_len_v[v]
-                        let unrel_slice = ur_len > 0 ? snap.all_unrel.view(s_unrel_off_v[v], ur_len) : snap.all_unrel.view(0, 0)
-                        batch_bytes += wl.pack_and_send(
-                            tick, v, ws, vx, vy,
-                            s_sid_v[v], s_ack_v[v], s_recv_next_v[v], s_addr_v[v], s_port_v[v],
-                            s_move_seq_v[v], s_flags_v[v], s_layer_v[v],
-                            ev_slice, unrel_slice, bcast_slice, recs_slice,
-                            send_starts_v, send_lens_v, n_runs, total_sends,
-                            batch, slot_kill, any_kill
-                        )
-                        slot_hot_v[v] = SlotHot { pid: pid, last_full: tick, next_seq: ws.next_seq, out_bytes: ws.out_bytes.to(u32) }
-                    } else {
-                        let own = s_grid_idx_v[v].to(uint)
-                        let last_full = sh.last_full
-                        let n_runs, total_sends = scan_near_aoi(
-                            own, vx, vy,
-                            cell_start_v, grid_px_v, grid_py_v,
-                            send_starts_v, send_lens_v
-                        )
-                        let ne: uint = 0
-                        if max_join_tick > last_full {
-                            ne = scan_near_joins(v, vx, vy, last_full, fresh_head_v, fresh_next_v, s_join_tick_v, s_x_v, s_y_v, enters_v)
-                        }
-                        let ev_len = s_ev_len_v[v]
-                        let ur_len = s_unrel_len_v[v]
-                        if ne == 0 && sh.out_bytes == 0 && ev_len == 0 && !has_bcast {
-                            if ur_len == 0 {
-                                batch_bytes += wl.pack_and_send_unrel_fast(
-                                    tick, vx, vy,
-                                    s_sid_v[v], s_recv_next_v[v], sh.next_seq,
-                                    s_addr_v[v], s_port_v[v], s_move_seq_v[v], s_flags_v[v], s_layer_v[v],
-                                    recs_slice, send_starts_v, send_lens_v, n_runs, total_sends, batch
-                                )
-                            } else {
-                                let unrel_slice = snap.all_unrel.view(s_unrel_off_v[v], ur_len)
-                                batch_bytes += wl.pack_and_send_unrel_ext(
-                                    tick, vx, vy,
-                                    s_sid_v[v], s_recv_next_v[v], sh.next_seq,
-                                    s_addr_v[v], s_port_v[v], s_move_seq_v[v], s_flags_v[v], s_layer_v[v],
-                                    unrel_slice, recs_slice, send_starts_v, send_lens_v, n_runs, total_sends, batch
-                                )
-                            }
-                        } else {
-                            let ws = wl.ensure_slot(v)
-                            wl.view_out.clear()
-                            if ne > 0 {
-                                let ei: uint = 0
-                                while ei < ne {
-                                    let q = enters_v[ei]
-                                    let already = false
-                                    let nj: uint = 0
-                                    while nj < ws.near_entered.length {
-                                        if ws.near_entered[nj] == q {
-                                            already = true
-                                            break
-                                        }
-                                        nj++
-                                    }
-                                    if !already {
-                                        ws.near_entered.append(q)
-                                        ws.push_vis_one(q.to(u16))
-                                        let qu = q.to(uint)
-                                        let qid = s_id_v[qu]
-                                        let noff = s_name_off_v[qu]
-                                        let nlen = s_name_len_v[qu]
-                                        let at = frame_begin(wl.view_out, S_INFO)
-                                        wl.view_out.write_u32_le(qid)
-                                        wl.view_out.write_byte(nlen.to(u8))
-                                        wl.view_out.write(snap.all_names.view(noff, nlen))
-                                        frame_end(wl.view_out, at)
-                                    }
-                                    ei++
-                                }
-                            }
-                            let ev_slice = ev_len > 0 ? snap.all_events.view(s_ev_off_v[v], ev_len) : snap.all_events.view(0, 0)
-                            let unrel_slice = ur_len > 0 ? snap.all_unrel.view(s_unrel_off_v[v], ur_len) : snap.all_unrel.view(0, 0)
-                            batch_bytes += wl.pack_and_send(
-                                tick, v, ws, vx, vy,
-                                s_sid_v[v], s_ack_v[v], s_recv_next_v[v], s_addr_v[v], s_port_v[v],
-                                s_move_seq_v[v], s_flags_v[v], s_layer_v[v],
-                                ev_slice, unrel_slice, bcast_slice, recs_slice,
-                                send_starts_v, send_lens_v, n_runs, total_sends,
-                                batch, slot_kill, any_kill
-                            )
-                            slot_hot_v[v] = SlotHot { pid: pid, last_full: last_full, next_seq: ws.next_seq, out_bytes: ws.out_bytes.to(u32) }
-                        }
-                    }
-                    if batch.count >= SEND_FLUSH_AT || batch_bytes >= SEND_FLUSH_BYTES {
-                        sender.send_batch(batch)
-                        batch_bytes = 0
-                    }
-                    pi++
-                }
-                if batch.count > 0 {
-                    sender.send_batch(batch)
-                }
-                p += stride
-            }
-        } else {
-            // Arbitrary non-divisor thread count: strided across live slots
-            let v = wl.worker_id
-            let stride = wl.num_workers
-            while v < n {
-                if s_alive_v[v] != 0 {
-                    let sock_idx = s_sock_v[v].to(uint)
-                    let sender = snap.senders.get(sock_idx) ! {
-                        v += stride
-                        continue
-                    }
-                    let batch = wl.batches.get(sock_idx) ! {
-                        v += stride
-                        continue
-                    }
-                    let pid = s_id_v[v]
-                    let sh = slot_hot_v[v]
-                    let vx = s_x_v[v]
-                    let vy = s_y_v[v]
-                    let full_tick = sh.pid != pid
-                        || sh.last_full == NEVER_TICK
-                        || ((tick + v.to(u32)) & 3) == 0
-                        || has_chats
-                        || (last_respawn_tick != NEVER_TICK && last_respawn_tick > sh.last_full)
-                    if full_tick {
-                        let ws = wl.ensure_slot(v)
-                        if ws.player_id != pid {
-                            ws.reset(pid)
-                        }
-                        wl.view_out.clear()
-                        if wl.stamp_gen >= 252 {
-                            wl.stamp.set_all(0)
-                            wl.stamp_gen = 0
-                        }
-                        wl.stamp_gen += 2
-                        let was: u8 = wl.stamp_gen
-                        let kept: u8 = was + 1
-                        let vlen = ws.vis_len
-                        if vlen > 0 {
-                            prestamp_vis(ws.vis.view(0, vlen), stamp_v, was)
-                        }
-                        let n_runs, total_sends, vn, ne = scan_full_aoi(
-                            v, vx, vy, was, kept,
-                            cell_start_v, grid_slots_v, grid_px_v, grid_py_v,
-                            stamp_v, send_starts_v, send_lens_v, enters_v, vis_scratch_v
-                        )
-                        if ne > 0 {
-                            let ei: uint = 0
-                            while ei < ne {
-                                let qu = enters_v[ei].to(uint)
-                                let qid = s_id_v[qu]
-                                let noff = s_name_off_v[qu]
-                                let nlen = s_name_len_v[qu]
-                                let at = frame_begin(wl.view_out, S_INFO)
-                                wl.view_out.write_u32_le(qid)
-                                wl.view_out.write_byte(nlen.to(u8))
-                                wl.view_out.write(snap.all_names.view(noff, nlen))
-                                frame_end(wl.view_out, at)
-                                ei++
-                            }
-                        }
-                        if vlen > 0 {
-                            emit_vis_leaves(ws.vis.view(0, vlen), stamp_v, s_id_v, kept, tick, wl.view_out)
-                        }
-                        if has_chats {
-                            wl.chat_from.clear()
-                            let ci: uint = 0
-                            while ci < vn {
-                                let qu = vis_scratch_v[ci].to(uint)
-                                if s_chat_len_v[qu] > 0 {
-                                    let cdx = s_x_v[qu] - vx
-                                    let cdy = s_y_v[qu] - vy
-                                    if cdx * cdx + cdy * cdy <= r_aoi_sq {
-                                        wl.chat_from.append(qu.to(u32))
-                                    }
-                                }
-                                ci++
-                            }
-                            if s_chat_len_v[v] > 0 {
-                                wl.chat_from.append(v.to(u32))
-                            }
-                            ci = 0
-                            while ci < wl.chat_from.length {
-                                let qu = wl.chat_from[ci].to(uint)
-                                let clen = s_chat_len_v[qu]
-                                if clen > 0 {
-                                    let coff = s_chat_off_v[qu]
-                                    let qid = s_id_v[qu]
-                                    let at = frame_begin(wl.view_out, S_CHAT)
-                                    wl.view_out.write_u32_le(qid)
-                                    wl.view_out.write_byte(clen.to(u8))
-                                    wl.view_out.write(snap.all_chats.view(coff, clen))
-                                    frame_end(wl.view_out, at)
-                                }
-                                ci++
-                            }
-                        }
-                        ws.set_vis_from(vis_scratch_v, vn)
-                        ws.near_entered.clear()
-                        ws.last_full_tick = tick
-                        let ev_len = s_ev_len_v[v]
-                        let ev_slice = ev_len > 0 ? snap.all_events.view(s_ev_off_v[v], ev_len) : snap.all_events.view(0, 0)
-                        let ur_len = s_unrel_len_v[v]
-                        let unrel_slice = ur_len > 0 ? snap.all_unrel.view(s_unrel_off_v[v], ur_len) : snap.all_unrel.view(0, 0)
-                        wl.pack_and_send(
-                            tick, v, ws, vx, vy,
-                            s_sid_v[v], s_ack_v[v], s_recv_next_v[v], s_addr_v[v], s_port_v[v],
-                            s_move_seq_v[v], s_flags_v[v], s_layer_v[v],
-                            ev_slice, unrel_slice, bcast_slice, recs_slice,
-                            send_starts_v, send_lens_v, n_runs, total_sends,
-                            batch, slot_kill, any_kill
-                        )
-                        slot_hot_v[v] = SlotHot { pid: pid, last_full: tick, next_seq: ws.next_seq, out_bytes: ws.out_bytes.to(u32) }
-                    } else {
-                        let own = s_grid_idx_v[v].to(uint)
-                        let last_full = sh.last_full
-                        let n_runs, total_sends = scan_near_aoi(
-                            own, vx, vy,
-                            cell_start_v, grid_px_v, grid_py_v,
-                            send_starts_v, send_lens_v
-                        )
-                        let ne: uint = 0
-                        if max_join_tick > last_full {
-                            ne = scan_near_joins(v, vx, vy, last_full, fresh_head_v, fresh_next_v, s_join_tick_v, s_x_v, s_y_v, enters_v)
-                        }
-                        let ev_len = s_ev_len_v[v]
-                        let ur_len = s_unrel_len_v[v]
-                        if ne == 0 && sh.out_bytes == 0 && ev_len == 0 && !has_bcast {
-                            if ur_len == 0 {
-                                wl.pack_and_send_unrel_fast(
-                                    tick, vx, vy,
-                                    s_sid_v[v], s_recv_next_v[v], sh.next_seq,
-                                    s_addr_v[v], s_port_v[v], s_move_seq_v[v], s_flags_v[v], s_layer_v[v],
-                                    recs_slice, send_starts_v, send_lens_v, n_runs, total_sends, batch
-                                )
-                            } else {
-                                let unrel_slice = snap.all_unrel.view(s_unrel_off_v[v], ur_len)
-                                wl.pack_and_send_unrel_ext(
-                                    tick, vx, vy,
-                                    s_sid_v[v], s_recv_next_v[v], sh.next_seq,
-                                    s_addr_v[v], s_port_v[v], s_move_seq_v[v], s_flags_v[v], s_layer_v[v],
-                                    unrel_slice, recs_slice, send_starts_v, send_lens_v, n_runs, total_sends, batch
-                                )
-                            }
-                        } else {
-                            let ws = wl.ensure_slot(v)
-                            wl.view_out.clear()
-                            if ne > 0 {
-                                let ei: uint = 0
-                                while ei < ne {
-                                    let q = enters_v[ei]
-                                    let already = false
-                                    let nj: uint = 0
-                                    while nj < ws.near_entered.length {
-                                        if ws.near_entered[nj] == q {
-                                            already = true
-                                            break
-                                        }
-                                        nj++
-                                    }
-                                    if !already {
-                                        ws.near_entered.append(q)
-                                        ws.push_vis_one(q.to(u16))
-                                        let qu = q.to(uint)
-                                        let qid = s_id_v[qu]
-                                        let noff = s_name_off_v[qu]
-                                        let nlen = s_name_len_v[qu]
-                                        let at = frame_begin(wl.view_out, S_INFO)
-                                        wl.view_out.write_u32_le(qid)
-                                        wl.view_out.write_byte(nlen.to(u8))
-                                        wl.view_out.write(snap.all_names.view(noff, nlen))
-                                        frame_end(wl.view_out, at)
-                                    }
-                                    ei++
-                                }
-                            }
-                            let ev_slice = ev_len > 0 ? snap.all_events.view(s_ev_off_v[v], ev_len) : snap.all_events.view(0, 0)
-                            let unrel_slice = ur_len > 0 ? snap.all_unrel.view(s_unrel_off_v[v], ur_len) : snap.all_unrel.view(0, 0)
-                            wl.pack_and_send(
-                                tick, v, ws, vx, vy,
-                                s_sid_v[v], s_ack_v[v], s_recv_next_v[v], s_addr_v[v], s_port_v[v],
-                                s_move_seq_v[v], s_flags_v[v], s_layer_v[v],
-                                ev_slice, unrel_slice, bcast_slice, recs_slice,
-                                send_starts_v, send_lens_v, n_runs, total_sends,
-                                batch, slot_kill, any_kill
-                            )
-                            slot_hot_v[v] = SlotHot { pid: pid, last_full: last_full, next_seq: ws.next_seq, out_bytes: ws.out_bytes.to(u32) }
-                        }
-                    }
-                    if batch.count >= SEND_FLUSH_AT {
-                        sender.send_batch(batch)
-                    }
-                }
-                v += stride
-            }
             let s: uint = 0
-            while s < NUM_PORTS {
-                let b = wl.batches.get(s) ! break
-                let snd = snap.senders.get(s) ! break
-                if b.count > 0 {
-                    snd.send_batch(b)
-                }
+            while s < segs {
+                dst[s * SEG_BYTES + NSEG_AT] = nseg_u8
                 s++
             }
         }
+
+        tx.out_used = base + cur_len
+        tx.push_msg(place, p.addr_be, p.port_be, segs > 1 ? SEG_BYTES.to(u16) : 0, base.to(u32), cur_len.to(u32))
     }
-}
 
-class FanPool {
-    num_workers: uint (1)
-    snap_lock: core.RwLock[FanSnapshot]
-    slot_kill: atomic Array[u8]
-    any_kill: atomic Array[u8]
-    start_bar: ?atomic sync.Barrier (null)
-    done_bar: ?atomic sync.Barrier (null)
-    main_local: WorkerLocal
+    fn serve_player(p: Player, pos: uint, rows_slice: local &[u8], bcast_slice: local &[u8], has_chats: bool) {
+        let tick = this.tick
 
-    static fn new(num_workers: uint, snap_lock: core.RwLock[FanSnapshot], slot_kill: atomic Array[u8], any_kill: atomic Array[u8]) FanPool {
-        if num_workers < 1 : num_workers = 1
-        let pool = FanPool {
-            num_workers: num_workers
-            snap_lock: snap_lock
-            slot_kill: slot_kill
-            any_kill: any_kill
-            main_local: WorkerLocal.new(0, num_workers)
-        }
-        if num_workers > 1 {
-            let sb: atomic sync.Barrier = sync.Barrier.new(num_workers) ! panic("start barrier init failed")
-            let db: atomic sync.Barrier = sync.Barrier.new(num_workers) ! panic("done barrier init failed")
-            pool.start_bar = sb
-            pool.done_bar = db
-
-            let w: uint = 1
-            while w < num_workers {
-                let wid = w
-                let nw = num_workers
-                let sl = snap_lock
-                let sk = slot_kill
-                let ak = any_kill
-                thread.start(fn() {
-                    let wl = WorkerLocal.new(wid, nw)
-                    while true {
-                        sb.wait() _
-                        fan_worker_tick(sl, wl, sk, ak)
-                        db.wait() _
-                    }
-                }) ! panic("Failed to spawn fanout worker")
-                w++
+        // 1. Free acknowledged reliable messages
+        if p.out_bytes > 0 {
+            let ack = p.last_ack
+            while p.rel_head < p.rel_metas.length {
+                let front = p.rel_metas[p.rel_head]
+                if front.seq >= ack : break
+                p.out_bytes -= front.len.to(uint)
+                p.rel_head += 1
+            }
+            if p.rel_head >= p.rel_metas.length {
+                p.rel_metas.clear()
+                p.rel_buf.clear()
+                p.rel_head = 0
+            } else if p.rel_head >= 32 && p.rel_buf.length > 4096 {
+                this.rel_compact.clear()
+                let src_len = p.rel_metas.length
+                let wi: uint = 0
+                let ri = p.rel_head
+                while ri < src_len {
+                    let m = p.rel_metas[ri]
+                    let new_off = this.rel_compact.length.to(u32)
+                    this.rel_compact.write(p.rel_buf.view(m.off.to(uint), m.len.to(uint)))
+                    p.rel_metas[wi] = RelMeta { seq: m.seq, off: new_off, len: m.len, sent_tick: m.sent_tick }
+                    wi++
+                    ri++
+                }
+                while p.rel_metas.length > wi : p.rel_metas.pop_last() _
+                p.rel_head = 0
+                p.rel_buf.clear()
+                p.rel_buf.write(this.rel_compact.view(0, this.rel_compact.length))
             }
         }
-        return pool
+
+        // 2. Run stateless history-based visibility selection
+        this.vis.select(pos, this.sel)
+
+        // 3. Queue any per-player events, broadcasts, INFO, LEAVE, and proximity S_CHAT frames
+        let need_reliable = p.out_bytes > 0
+            || p.events.length > 0
+            || this.bcast_offs.length > 0
+            || this.sel.n_enters > 0
+            || this.sel.n_leaves > 0
+            || has_chats
+
+        if need_reliable {
+            if p.events.length > 0 {
+                this.queue_reliable_slice(p, p.events.view(0, p.events.length))
+                p.events.clear()
+            }
+            let bi: uint = 0
+            while bi < this.bcast_offs.length {
+                this.push_rel_slice(p, bcast_slice.view(this.bcast_offs[bi].to(uint), this.bcast_lens[bi].to(uint)))
+                bi++
+            }
+            if this.sel.n_enters > 0 || this.sel.n_leaves > 0 || has_chats {
+                this.view_out.clear()
+                let ei: uint = 0
+                while ei < this.sel.n_enters {
+                    this.board.write_info_frame(this.view_out, this.sel.enter_ids[ei])
+                    ei++
+                }
+                let li: uint = 0
+                let ltot = this.sel.n_leaves
+                while li < ltot {
+                    let rem = ltot - li
+                    let take = rem > LEAVE_UDP_IDS ? LEAVE_UDP_IDS : rem
+                    let at = frame_begin(this.view_out, S_LEAVE)
+                    this.view_out.write_u32_le(tick)
+                    this.view_out.write_u16_le(take.to(u16))
+                    let j: uint = 0
+                    while j < take {
+                        this.view_out.write_u32_le(this.sel.leave_ids[li + j])
+                        j++
+                    }
+                    frame_end(this.view_out, at)
+                    li += take
+                }
+                if has_chats {
+                    let ci: uint = 0
+                    while ci < this.all_chats.length {
+                        let ch = this.all_chats[ci]
+                        let dx = ch.x - p.x
+                        let dy = ch.y - p.y
+                        if dx * dx + dy * dy <= VIS_SURVEY_R2 {
+                            let at = frame_begin(this.view_out, S_CHAT)
+                            this.view_out.write_u32_le(ch.sender_id)
+                            this.view_out.write_byte(ch.len.to(u8))
+                            this.view_out.write(this.all_chat_bytes.view(ch.off.to(uint), ch.len.to(uint)))
+                            frame_end(this.view_out, at)
+                        }
+                        ci++
+                    }
+                }
+                if this.view_out.length > 0 {
+                    this.queue_reliable_slice(p, this.view_out.view(0, this.view_out.length))
+                }
+            }
+            if p.out_bytes > MAX_BACKLOG {
+                this.close_session(p, true)
+                return
+            }
+        }
+
+        // 4. Pack directly into flat 64 KB slab (fast path when no reliable or unreliable extensions)
+        let loose_slice = this.sel.loose.view(0, this.sel.loose_count * STATE_RECORD_SIZE)
+        if p.out_bytes == 0 && p.unrel.length == 0 {
+            this.pack_unrel_fast_to_slab(p, rows_slice, loose_slice, this.sel.record_total)
+        } else {
+            this.pack_general_to_slab(p, rows_slice, loose_slice, this.sel.record_total)
+        }
     }
 
-    fn execute() {
-        let sb = this.start_bar
-        let db = this.done_bar
-        if isset(sb) && isset(db) {
-            sb.wait() _
-            fan_worker_tick(this.snap_lock, this.main_local, this.slot_kill, this.any_kill)
-            db.wait() _
-        } else {
-            fan_worker_tick(this.snap_lock, this.main_local, this.slot_kill, this.any_kill)
+    fn fan_out() {
+        let count = this.vis.row_count
+        if count == 0 : return
+
+        let rows_slice = this.vis.rows.view(0, count * STATE_RECORD_SIZE)
+        let bcast_slice = this.all_bcast.view(0, this.all_bcast.length)
+        let pos_v = this.vis.pos_by_slot.view(0, VIS_SLOT_CAP)
+        let has_chats = this.all_chats.length > 0
+
+        // Serve owned players in steady slot order per socket: cuts tick-arrival jitter and batches 64 KB flushes per socket
+        let nsocks = this.socks.length
+        let n = this.players.length
+        let place: uint = 0
+        while place < nsocks {
+            let i: uint = 0
+            while i < n {
+                let p = this.players[i]
+                if p.joined && p.sock_place.to(uint) == place {
+                    let gslot = this.first_slot + i
+                    let pos = pos_v[gslot].to(uint)
+                    this.serve_player(p, pos, rows_slice, bcast_slice, has_chats)
+                    if this.tx.out_used >= TX_FLUSH_BYTES || this.tx.q_lens[place] >= TX_SYSCALL_BATCH {
+                        this.tx.flush_all(this.socks)
+                    }
+                }
+                i++
+            }
+            this.tx.flush_all(this.socks)
+            place++
+        }
+    }
+
+    // ------------------------------------------------------------ Main per-worker tick loop
+
+    fn run_loop() {
+        // Synchronize startup so tick clock origin aligns cleanly across all workers
+        this.board.bar.wait()
+        if this.worker_id == 0 {
+            this.board.clock.start_now()
+        }
+        this.board.bar.wait()
+
+        let page: uint = 0
+        while true {
+            let next_tick = this.board.clock.wait_next(this.tick)
+            this.tick = next_tick
+
+            let t0 = time.mono_ns()
+            this.receive_all()
+            let t1 = time.mono_ns()
+
+            this.simulate_and_publish(page)
+            let t2 = time.mono_ns()
+
+            this.board.bar.wait()
+            let t3 = time.mono_ns()
+
+            this.collect_and_rebuild(page)
+            let t4 = time.mono_ns()
+
+            this.fan_out()
+            let t5 = time.mono_ns()
+
+            page = 1 - page
+
+            let rx_us = (t1 - t0) / 1000
+            let sim_us = (t2 - t1) / 1000
+            let bar_us = (t3 - t2) / 1000
+            let vis_us = (t4 - t3) / 1000
+            let fan_us = (t5 - t4) / 1000
+            let tot_us = (t5 - t0) / 1000
+            this.sum_rx_us += rx_us
+            this.sum_sim_us += sim_us
+            this.sum_bar_us += bar_us
+            this.sum_vis_us += vis_us
+            this.sum_fan_us += fan_us
+            if tot_us > this.max_tot_us : this.max_tot_us = tot_us
+
+            this.board.worker_online[this.worker_id] = this.online.to(u32)
+
+            if this.worker_id == 0 && this.tick >= this.last_log_tick + 200 {
+                let dticks = (this.tick - this.last_log_tick).to(uint)
+                if dticks == 0 : dticks = 1
+                let tot_online: uint = 0
+                let w: uint = 0
+                while w < this.num_workers {
+                    tot_online += this.board.worker_online[w].to(uint)
+                    w++
+                }
+                let avg_rx = (this.sum_rx_us / dticks) / 100
+                let avg_sim = (this.sum_sim_us / dticks) / 100
+                let avg_bar = (this.sum_bar_us / dticks) / 100
+                let avg_vis = (this.sum_vis_us / dticks) / 100
+                let avg_fan = (this.sum_fan_us / dticks) / 100
+                let max_ms10 = this.max_tot_us / 100
+                this.last_log_tick = this.tick
+                this.sum_rx_us = 0
+                this.sum_sim_us = 0
+                this.sum_bar_us = 0
+                this.sum_vis_us = 0
+                this.sum_fan_us = 0
+                this.max_tot_us = 0
+                println(
+                    "tick=" + this.tick
+                    + " online=" + tot_online
+                    + " rx=" + (avg_rx / 10) + "." + (avg_rx % 10) + "ms"
+                    + " sim=" + (avg_sim / 10) + "." + (avg_sim % 10) + "ms"
+                    + " bar=" + (avg_bar / 10) + "." + (avg_bar % 10) + "ms"
+                    + " vis=" + (avg_vis / 10) + "." + (avg_vis % 10) + "ms"
+                    + " fan=" + (avg_fan / 10) + "." + (avg_fan % 10) + "ms"
+                    + " max=" + (max_ms10 / 10) + "." + (max_ms10 % 10) + "ms"
+                )
+            }
         }
     }
 }
