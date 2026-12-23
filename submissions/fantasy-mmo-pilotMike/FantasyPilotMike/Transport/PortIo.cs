@@ -260,6 +260,7 @@ internal static partial class PortIo
     /// <summary>UDP GSO (<c>UDP_SEGMENT</c>): same-destination runs go out as one message. GSO=0 disables.</summary>
     private static volatile bool _gso = Environment.GetEnvironmentVariable("GSO") != "0";
     private static readonly int _padMax = int.TryParse(Environment.GetEnvironmentVariable("GSO_PAD"), out var pad) ? Math.Max(0, pad) : 0;
+    private static long _gsoRetryAt;
     private const int GsoMaxSegs = 64;
     private const int GsoMaxBytes = 65000;
 
@@ -288,6 +289,9 @@ internal static partial class PortIo
 
         while (from < datagrams.Count)
         {
+            // A refusal turns GSO off, but not for good: try again after 10 s (and log every flip).
+            if (!_gso && Environment.GetEnvironmentVariable("GSO") != "0" && Environment.TickCount64 >= Volatile.Read(ref _gsoRetryAt))
+                _gso = true;
             var gso = _gso;
             var built = BuildMessages(datagrams, from, vectors, gso, ref failures);
             if (built == 0)
@@ -316,6 +320,8 @@ internal static partial class PortIo
                         {
                             // Kernel or device refuses UDP_SEGMENT. Resume without it.
                             _gso = false;
+                            StdoutStats.NoteGsoOff(err);
+                            _gsoRetryAt = Environment.TickCount64 + 10_000;
                             from = vectors.First[offset];
                             retry = true;
                             break;

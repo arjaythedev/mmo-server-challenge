@@ -83,6 +83,7 @@ builder.Services.AddAkka("FantasyPilotMike", (akka, _) =>
     akka.WithActors((system, _) =>
     {
         EgressThreads.Start(telemetry, world.Pool, ProtocolConstants.PortCount);
+        StdoutStats.Start(() => world.Sessions.Count);
         var ingress = new IActorRef[ProtocolConstants.PortCount];
         var egress = new IActorRef[ProtocolConstants.PortCount];
 
