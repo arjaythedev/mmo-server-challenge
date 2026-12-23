@@ -154,3 +154,29 @@ A/B at 7,000 ns, start 13k, two rounds each (single ramps are noisy):
 | 2 | 14,500 | 14,000 |
 
 Merge adds about +500 to +1,000 players. `tide-bot --mode check` is CONFORMANT with the merge on. ENA does UDP segmentation in software, so GSO saves syscalls but not per-packet cost, and the PPS policer counts every datagram: datagram count is the lever.
+
+## Egress nice and ingress threads (2026-12-23, SEND_COST_NS=7000)
+
+`EGRESS_NICE=N` runs each egress thread at nice +N so the simulation wins CPU contention in a surge.
+
+Ramps from 14k (single ramps, two rounds):
+
+| Config | Round 1 | Round 2 |
+|---|---|---|
+| base (merge on) | 14,500 | 15,000 |
+| `EGRESS_NICE=10` | 14,500 | 16,000 |
+| `INGRESS_THREADS=1` | 14,500 | 15,000 |
+| both | 16,500 | 16,500 |
+
+5-minute holds at 14k (tick p95 / p99, missed ticks):
+
+| Config | Tick p95 / p99 | Missed |
+|---|---|---|
+| base | 108 / 622 ms | 5.4% |
+| `EGRESS_NICE=10` | 29 / 62 ms | 2.3% |
+| `INGRESS_THREADS=1` | 62 / 459 ms | 3.6% |
+| both | 24 / 54 ms | 1.5% |
+
+Nice is the effective change; one ingress thread alone does nothing. **`EGRESS_NICE` now defaults to 10**; `INGRESS_THREADS` stays 2.
+
+Open problem: every local hold at 7,000 ns fails the "dropped connections" mark (50-80%; the bot drops a bot that receives nothing for 1 s or does not log in within 5 s). The official 14k hold passed, so the local hold at this cost is harsher than the real box, or something in the join phase differs. Tick tails are the comparison that held up; the drop figures are not understood yet. Holds at 15-16k: base 16k collapses (tick 2,001 ms); both 15k fails (p95 62 ms, missed 7.9%).

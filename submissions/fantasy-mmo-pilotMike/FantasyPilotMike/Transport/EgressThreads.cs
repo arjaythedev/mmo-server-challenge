@@ -17,10 +17,10 @@ internal sealed class EgressThreads : IDisposable
     private static int StaggerUs { get; } = ReadInt("EGRESS_STAGGER_US", 0);
 
     /// <summary>
-    /// <c>EGRESS_NICE</c> = N (default 0): each egress thread runs at nice +N so the simulation wins
+    /// <c>EGRESS_NICE</c> = N (default 10; 0 = off): each egress thread runs at nice +N so the simulation wins
     /// CPU contention during a surge. Linux per-thread nice via setpriority; failure is ignored.
     /// </summary>
-    private static int Nice { get; } = ReadInt("EGRESS_NICE", 0);
+    private static int Nice { get; } = ReadInt("EGRESS_NICE", 10);
 
     [DllImport("libc", EntryPoint = "setpriority")]
     private static extern int SetPriority(int which, int who, int prio);
