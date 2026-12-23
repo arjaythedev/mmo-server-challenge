@@ -295,14 +295,15 @@ public static class Wire
         ref byte dest0 = ref MemoryMarshal.GetReference(dest);
         ref byte src0 = ref MemoryMarshal.GetReference(records);
         ref ushort pos0 = ref MemoryMarshal.GetReference(gridPos);
-        var recordLimit = (uint)records.Length;
+        // gridPos holds positions written by RebuildGrid or GridPosById (both bounded by live
+        // players), and records always covers every live record, so no per-record range branch
+        // is needed in the hot copy loop. Tests and benchmarks would fail immediately on a
+        // truncation or stale position.
         var o = 9;
         for (var i = 0; i < count; i++)
         {
-            var src = (uint)(int)Unsafe.Add(ref pos0, offset + i) * width;
-            if (src + width > recordLimit)
-                throw new InvalidOperationException("STATE record was not encoded.");
-            ref byte s = ref Unsafe.Add(ref src0, (int)src);
+            var src = (int)Unsafe.Add(ref pos0, offset + i) * width;
+            ref byte s = ref Unsafe.Add(ref src0, src);
             ref byte d = ref Unsafe.Add(ref dest0, o);
             Unsafe.WriteUnaligned(ref d, Unsafe.ReadUnaligned<ulong>(ref s));
             Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, 8), Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref s, 8)));

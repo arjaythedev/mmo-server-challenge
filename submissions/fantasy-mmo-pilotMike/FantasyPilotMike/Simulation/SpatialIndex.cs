@@ -102,7 +102,6 @@ internal sealed class SpatialIndex
             world.Soa.GridY[at] = y;
             world.Soa.GridId[at] = id;
             world.Soa.GridNarrow[at] = (ushort)id;
-            world.Soa.GridNarrow[at] = (ushort)id;
             ref var pos = ref posById[id];
             pos.X = x;
             pos.Y = y;
