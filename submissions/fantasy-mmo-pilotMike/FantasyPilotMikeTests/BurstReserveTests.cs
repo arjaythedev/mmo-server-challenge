@@ -219,7 +219,9 @@ public sealed class BurstReserveTests
         // This fixture covers the legacy pinned-slot equalisation path. The production train
         // path uses one contiguous buffer per port and allocates no slots.
         var previousTrainSend = SnapshotPacker.TrainSend;
+        var previousJoinReserve = World.JoinReserveEnabled;
         SnapshotPacker.TrainSend = false;
+        World.JoinReserveEnabled = true;
         try
         {
             const int players = 280;
@@ -270,6 +272,7 @@ public sealed class BurstReserveTests
         finally
         {
             SnapshotPacker.TrainSend = previousTrainSend;
+            World.JoinReserveEnabled = previousJoinReserve;
         }
     }
 

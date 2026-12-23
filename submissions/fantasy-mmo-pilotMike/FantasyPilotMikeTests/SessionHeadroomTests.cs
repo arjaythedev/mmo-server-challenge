@@ -88,43 +88,52 @@ public sealed class SessionHeadroomTests
     [Test]
     public void ClusteredStep_ReservesSlackWithoutDroppingNeighbors()
     {
-        const int players = 280;
-        var ctx = new WorldTestContext();
-        uint tick = 0;
-        for (var i = 0; i < players; i++)
-            ctx.Connect((uint)i);
-        ctx.Step(tick++);
-        for (var i = 0; i < players; i++)
-            ctx.GameHello((uint)i, "P" + i);
-        ctx.Step(tick++);
-        for (var i = 0; i < players; i++)
-            ctx.Ack((uint)i, ack: 2);
-        ctx.Step(tick++);
-
-        for (var i = 0; i < players; i++)
-            Assert.That(ctx.World.TrySetPosition((uint)i, 5000f, 5000f), Is.True);
-
-        var reserved = false;
-        for (var n = 0; n < 40 && !reserved; n++)
+        var previous = World.JoinReserveEnabled;
+        World.JoinReserveEnabled = true;
+        try
         {
+            const int players = 280;
+            var ctx = new WorldTestContext();
+            uint tick = 0;
+            for (var i = 0; i < players; i++)
+                ctx.Connect((uint)i);
             ctx.Step(tick++);
-            reserved = true;
-            for (var i = 0; i < ctx.World.Sessions.Count; i++)
-            {
-                var row = ctx.World.Sessions[i];
-                if (row.Phase != SessionPhase.Welcomed || row.Visible.Count < SessionRow.JoinSlackMinCount)
-                    continue;
-                var need = row.Visible.Count + SessionRow.JoinSlack;
-                if (row.Visible.Capacity < need
-                    || row.VisibleScratch.Capacity < need
-                    || row.StateGrid.Length < need)
-                    reserved = false;
-            }
-        }
+            for (var i = 0; i < players; i++)
+                ctx.GameHello((uint)i, "P" + i);
+            ctx.Step(tick++);
+            for (var i = 0; i < players; i++)
+                ctx.Ack((uint)i, ack: 2);
+            ctx.Step(tick++);
 
-        Assert.That(reserved, Is.True);
-        Assert.That(ctx.World.TryGetVisible(0, out var visible), Is.True);
-        Assert.That(visible, Has.Count.EqualTo(players - 1));
+            for (var i = 0; i < players; i++)
+                Assert.That(ctx.World.TrySetPosition((uint)i, 5000f, 5000f), Is.True);
+
+            var reserved = false;
+            for (var n = 0; n < 40 && !reserved; n++)
+            {
+                ctx.Step(tick++);
+                reserved = true;
+                for (var i = 0; i < ctx.World.Sessions.Count; i++)
+                {
+                    var row = ctx.World.Sessions[i];
+                    if (row.Phase != SessionPhase.Welcomed || row.Visible.Count < SessionRow.JoinSlackMinCount)
+                        continue;
+                    var need = row.Visible.Count + SessionRow.JoinSlack;
+                    if (row.Visible.Capacity < need
+                        || row.VisibleScratch.Capacity < need
+                        || row.StateGrid.Length < need)
+                        reserved = false;
+                }
+            }
+
+            Assert.That(reserved, Is.True);
+            Assert.That(ctx.World.TryGetVisible(0, out var visible), Is.True);
+            Assert.That(visible, Has.Count.EqualTo(players - 1));
+        }
+        finally
+        {
+            World.JoinReserveEnabled = previous;
+        }
     }
 
     [Test]

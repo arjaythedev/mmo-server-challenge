@@ -127,6 +127,20 @@ public sealed class World
     /// </summary>
     private const double JoinSlackMaxInterestMs = 28;
 
+    /// <summary>
+    /// Pre-join growth of visible and reliable buffers. Off by default: reserving 20 full reliable
+    /// chunks per welcomed session grew the GC heap to 1.8-2 GB and caused gen2 pauses during ramp
+    /// joins. JOIN_RESERVE=1 restores it; tests enable it directly when covering that path.
+    /// </summary>
+    internal static bool JoinReserveEnabled =
+        Environment.GetEnvironmentVariable("JOIN_RESERVE") == "1";
+
+    /// <summary>RELIABLE_RESERVE_PER_SESSION overrides the 20 full-chunk bodies kept per welcomed session.</summary>
+    private static readonly int ReserveChunksPerSession =
+        int.TryParse(Environment.GetEnvironmentVariable("RELIABLE_RESERVE_PER_SESSION"), out var reserve)
+            ? Math.Max(0, reserve)
+            : SessionRow.ReliableReserveChunksPerSession;
+
     // Hot SoA — index matches session slots. Struct bag: no container null check.
     internal HotSoA Soa = HotSoA.Create(InitialCapacity);
 
@@ -1117,7 +1131,7 @@ public sealed class World
         // the reliable bodies and the pinned slots. Pay that on ticks that still have
         // interest budget, one megabyte at a time, so the dense second rents what it copies.
         var interestMs = Stats.InterestTicks * 1000.0 / Stopwatch.Frequency;
-        if (interestMs < JoinSlackMaxInterestMs)
+        if (JoinReserveEnabled && interestMs < JoinSlackMaxInterestMs)
             ReserveJoinSlack();
         return Packer.Packed;
     }
@@ -1209,7 +1223,7 @@ public sealed class World
             var port = start + k;
             if (port >= ports)
                 port -= ports;
-            var target = welcomed[port] * SessionRow.ReliableReserveChunksPerSession;
+            var target = welcomed[port] * ReserveChunksPerSession;
             if (Packer.TopUpReliableReserve(port, target, ref budget))
                 continue;
             _reservePortCursor = port;

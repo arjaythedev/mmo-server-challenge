@@ -7,13 +7,14 @@ namespace FantasyPilotMike.Transport;
 /// <summary>
 /// Dedicated egress threads. Thread <c>t</c> owns ports <c>p</c> where <c>p % N == t</c> and sends
 /// them in port order. The tick thread signals with <see cref="Signal"/>; nothing allocates and no
-/// mailbox sits in between. <c>EGRESS_THREADS</c> = N (default 8; 0 keeps the Akka egress actors).
+/// mailbox sits in between. <c>EGRESS_THREADS</c> = N (default 4, four threads fit the four physical
+/// cores beside the simulation; 0 keeps the Akka egress actors).
 /// <c>EGRESS_STAGGER_US</c> delays thread t's flush by t * that many microseconds after the tick
 /// ends, so the ports do not hit the NIC in one burst.
 /// </summary>
 internal sealed class EgressThreads : IDisposable
 {
-    public static int ConfiguredThreads { get; } = ReadInt("EGRESS_THREADS", 8);
+    public static int ConfiguredThreads { get; } = ReadInt("EGRESS_THREADS", 4);
     private static int StaggerUs { get; } = ReadInt("EGRESS_STAGGER_US", 0);
 
     /// <summary>
