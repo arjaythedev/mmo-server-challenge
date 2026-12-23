@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using FantasyPilotMike.Hosting;
 
 namespace FantasyPilotMike.Transport;
@@ -14,6 +15,18 @@ internal sealed class EgressThreads : IDisposable
 {
     public static int ConfiguredThreads { get; } = ReadInt("EGRESS_THREADS", 8);
     private static int StaggerUs { get; } = ReadInt("EGRESS_STAGGER_US", 0);
+
+    /// <summary>
+    /// <c>EGRESS_NICE</c> = N (default 0): each egress thread runs at nice +N so the simulation wins
+    /// CPU contention during a surge. Linux per-thread nice via setpriority; failure is ignored.
+    /// </summary>
+    private static int Nice { get; } = ReadInt("EGRESS_NICE", 0);
+
+    [DllImport("libc", EntryPoint = "setpriority")]
+    private static extern int SetPriority(int which, int who, int prio);
+
+    [DllImport("libc", EntryPoint = "syscall")]
+    private static extern long Syscall(long number);
 
     /// <summary>The running instance, set by <see cref="Start"/>; null while actors do the sending.</summary>
     public static EgressThreads? Active { get; private set; }
@@ -45,7 +58,7 @@ internal sealed class EgressThreads : IDisposable
         Active = instance;
         foreach (var worker in instance._workers)
             worker.Begin();
-        Console.WriteLine($"egress threads={threads} stagger_us={StaggerUs}");
+        Console.WriteLine($"egress threads={threads} stagger_us={StaggerUs} nice={Nice}");
         return instance;
     }
 
@@ -101,6 +114,17 @@ internal sealed class EgressThreads : IDisposable
 
         private void Run()
         {
+            if (Nice > 0 && OperatingSystem.IsLinux())
+            {
+                try
+                {
+                    SetPriority(0, (int)Syscall(186), Nice); // PRIO_PROCESS, gettid
+                }
+                catch (Exception)
+                {
+                }
+            }
+
             while (true)
             {
                 _wake.Wait();
