@@ -646,6 +646,7 @@ internal static partial class PortIo
         fixed (Mmsghdr* msgBase = vectors.Msgs)
         {
             var i = from;
+            Span<int> order = stackalloc int[GsoMaxSegs];
             while (i < datagrams.Count)
             {
                 var d = datagrams[i];
@@ -680,7 +681,6 @@ internal static partial class PortIo
                     continue;
                 }
 
-                Span<int> order = stackalloc int[GsoMaxSegs];
                 for (var k = 0; k < group; k++)
                     order[k] = i + k;
                 for (var k = 1; k < group; k++) // stable insertion sort, longest first
