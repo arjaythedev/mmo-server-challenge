@@ -171,6 +171,7 @@ The server logs two kinds of line to stderr. Every 5 s, a stats line: players, t
 - Each tick has three phases with barriers: ingest (all workers), apply (worker 0 alone: joins, movement, paint, throws and hits, the Chiller Queen rules, scores, rounds, the grid), then send (all workers). All player-state writes are single-threaded in the apply phase.
 - Each client is sent as soon as its packet is built. There are no paced send slots.
 - Grid buckets keep their members in Morton order of 16-unit subcells, so neighbours in a crowd sit close in memory. Each socket gets a fixed transmit hash, so its packets stay on one NIC queue. Near the end of a heavy tick, workers other than worker 0 may hold their last chunk and flush it during the next apply phase, which only worker 0 runs; the hold is skipped when it would not finish well inside that phase (`SML_NO_HOLD=1` turns it off).
+- With `SML_CLOCK=<ms>` set, when the tick clock falls more than that many ms behind wall time, the server resumes it at the current wall-clock tick instead of running the late ticks back to back: the tick numbers in between are never sent, and the game advances one step. A resume moves the clock at most 100 ticks and never past the next multiple of 600, so every hotspot period's first and 600th tick still run. Unset, late ticks run back to back until the clock catches up.
 - **Measured.** Official benchmark (c6in.2xlarge server, c6in.8xlarge load generator):
 
   | Commit | Date | Score | Note |

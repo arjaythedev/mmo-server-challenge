@@ -117,6 +117,9 @@ pub(crate) struct Game {
     near: Vec<usize>,
     /// Extension bytes queued in phase 2 (GAME_HELLO), for the stats.
     pub ext_bytes: u64,
+    /// Wire tick minus the internal tick: grows when SML_CLOCK resumes the clock at wall time. The game advances
+    /// one step per tick run; only numbers sent to clients and the hotspot schedule use the wire tick.
+    pub off: u32,
     /// The hotspot period of each team's last stray hand-off (u32::MAX: none yet).
     handed: [u32; TEAMS],
     pub(crate) tokens: Tokens,
@@ -160,6 +163,7 @@ impl Game {
             tele: Tele::default(),
             near: Vec::new(),
             ext_bytes: 0,
+            off: 0,
             handed: [u32::MAX; TEAMS],
             tokens: Tokens::new(n),
             pings: Vec::new(),
@@ -170,7 +174,7 @@ impl Game {
     fn game_hello(&mut self, out: &mut Vec<u8>, team: u8) {
         let at = out.len();
         let r = self.round;
-        ext::game_hello(out, self.seed, r.end - r.start, r.start, team);
+        ext::game_hello(out, self.seed, r.end - r.start, r.start.wrapping_add(self.off), team);
         self.ext_bytes += (out.len() - at) as u64;
     }
 
@@ -239,10 +243,10 @@ impl Game {
     fn conscript(&mut self, tick: u32) {
         // A conscript who is not out and has strayed from the ring once the chasers are there hands the crown on,
         // at most once per team per hotspot period, so a sparse team's crown doesn't churn.
-        let (every, mut strayed) = (core().hotspot.every_ticks, [None::<usize>; TEAMS]);
-        if tick % every >= 600 {
+        let (every, mut strayed, wt) = (core().hotspot.every_ticks, [None::<usize>; TEAMS], tick.wrapping_add(self.off));
+        if wt % every >= 600 {
             for t in 0..TEAMS as u8 {
-                if self.handed[t as usize] == tick / every {
+                if self.handed[t as usize] == wt / every {
                     continue;
                 }
                 let Some(s) = self.queen_of(t).filter(|&s| self.royal.queen[t as usize].is_some_and(|q| !q.volunteer) && !self.players.is_out(s, tick)) else { continue };
@@ -272,7 +276,7 @@ impl Game {
         // a hand-off counts only when the crown moved: a lone stray takes it straight back
         for t in 0..TEAMS {
             if strayed[t].is_some_and(|s| self.queen_of(t as u8) != Some(s)) {
-                (self.handed[t], self.tele.recrown) = (tick / every, self.tele.recrown + 1);
+                (self.handed[t], self.tele.recrown) = (wt / every, self.tele.recrown + 1);
             }
         }
     }
@@ -287,13 +291,13 @@ impl Game {
     }
 
     fn hotspot(&self, out: &mut Vec<u8>, tick: u32) {
-        wire::hotspot(out, tick, self.hot.x as f32, self.hot.y as f32, core().hotspot.radius as f32);
+        wire::hotspot(out, tick.wrapping_add(self.off), self.hot.x as f32, self.hot.y as f32, core().hotspot.radius as f32);
     }
 
     /// The player's own TICK_END: position, flags and terrain layer after this tick.
     fn tick_end(&self, out: &mut Vec<u8>, slot: usize, tick: u32) {
         let p = &self.players;
-        wire::tick_end(out, tick, p.move_seq[slot], p.x[slot], p.y[slot], p.flags(slot, tick), p.layer[slot]);
+        wire::tick_end(out, tick.wrapping_add(self.off), p.move_seq[slot], p.x[slot], p.y[slot], p.flags(slot, tick), p.layer[slot]);
     }
 
     /// One client message, at the tick boundary; replies go to `out`. False refuses the session: its HELLO
@@ -314,7 +318,7 @@ impl Game {
                 self.team_n[team as usize] += 1;
                 *slot = Some(s);
                 self.ranks[s] = 0; // unranked until the next ranking, not the slot's last occupant's rank
-                wire::welcome(out, id, tick, x, y, &self.names[s]);
+                wire::welcome(out, id, tick.wrapping_add(self.off), x, y, &self.names[s]);
                 self.game_hello(out, team);
                 self.hotspot(out, tick);
                 self.tokens.issue(s);
@@ -400,14 +404,14 @@ impl Game {
         if tick % CONSCRIPT_EVERY == 0 {
             self.conscript(tick);
         }
-        let every = core().hotspot.every_ticks;
-        let jump = tick % every == 0 && tick > 0;
+        let (every, wt) = (core().hotspot.every_ticks, tick.wrapping_add(self.off));
+        let jump = wt % every == 0 && wt > 0;
         if jump {
             // the pass moves first, so this tick's suits use the new one; `self.zone` is still the ring left
             self.royal.on_jump(self.zone.centre(), (self.hot.x, self.hot.y));
             self.tele.refill(tick);
         }
-        if tick % every == PASS_REFILL_AT && self.royal.pass.is_some() {
+        if wt % every == PASS_REFILL_AT && self.royal.pass.is_some() {
             self.royal.suits = PASS_SUITS; // a second dozen for whoever walks over after the stampede (design 14.11)
             self.tele.refill(tick);
         }
@@ -454,7 +458,7 @@ impl Game {
                 // 3 in a row: a load for one team zeroes every rival's streak
                 self.royal.loads = [0; 4];
                 self.royal.loads[team as usize] = prev[team as usize] + 1;
-                self.push_royal(tick, Event { id: tick / every - 1, kind: SLEIGH, team, x: old.0 as u16, y: old.1 as u16 });
+                self.push_royal(tick, Event { id: wt / every - 1, kind: SLEIGH, team, x: old.0 as u16, y: old.1 as u16 });
                 self.check_win(tick, team, 0, None, SLEIGH_RIDE);
             }
         }
@@ -691,7 +695,7 @@ impl Game {
 /// the PING relays from this tick's positions; and every 100 ticks the `[game]` line, handed to the stats
 /// thread to print.
 pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32, stats: &Stats) {
-    g.hot.seek((tick / core().hotspot.every_ticks) as u64, &g.map);
+    g.hot.seek((tick.wrapping_add(g.off) / core().hotspot.every_ticks) as u64, &g.map);
     let mut out = Vec::new();
     for (w, sess) in workers.iter_mut().enumerate() {
         for s in sess.iter_mut() {
@@ -768,12 +772,13 @@ pub(crate) fn send<'a>(net: &mut Net, g: &Game, sess: impl Iterator<Item = &'a m
     // skipped sessions and a closed client's frames count toward the next client's view
     let mut t = now_ns();
     let (defer, deferred) = (x.defer_ext, x.deferred_ext);
+    let wt = tick.wrapping_add(g.off);
     for s in sess {
         let Some(slot) = s.slot.filter(|_| s.st == St::Open) else { continue };
         debug_assert!(slot - w * SLOTS_PER_WORKER < SLOTS_PER_WORKER);
         let joined_now = p.joined[slot] == tick;
         x.frames.clear();
-        if tick % core().hotspot.every_ticks == 0 && !joined_now {
+        if wt % core().hotspot.every_ticks == 0 && !joined_now {
             g.hotspot(&mut x.frames, tick); // joiners already got this period's in their WELCOME bundle
         }
         view(tick, slot, p, &g.grid, &mut x.view);
@@ -783,7 +788,7 @@ pub(crate) fn send<'a>(net: &mut Net, g: &Game, sess: impl Iterator<Item = &'a m
         sp.spans += x.view.spans.len() as u64;
         let at = x.frames.len();
         for ids in x.view.leaves.chunks(LEAVE_IDS) {
-            wire::leave(&mut x.frames, tick, ids);
+            wire::leave(&mut x.frames, wt, ids);
         }
         let leave_end = x.frames.len();
         for &o in &x.view.info {
@@ -808,7 +813,7 @@ pub(crate) fn send<'a>(net: &mut Net, g: &Game, sess: impl Iterator<Item = &'a m
             let team = p.team[slot];
             let r = &g.royal;
             let f = ext::ScoresFrame {
-                tick,
+                tick: wt,
                 territory: &g.scores.team,
                 players: &g.team_n,
                 stocking: &r.stocking,
@@ -824,12 +829,12 @@ pub(crate) fn send<'a>(net: &mut Net, g: &Game, sess: impl Iterator<Item = &'a m
         }
         if ext_due(PAINT_WINDOW).is_some() {
             let (cx, cy) = ext::window_origin(p.x[slot], p.y[slot]);
-            ext::paint_window(&mut x.frames, tick, &g.paint, cx, cy);
+            ext::paint_window(&mut x.frames, wt, &g.paint, cx, cy);
         }
         if ext_due(MINIMAP).is_some() {
             if x.minimap_tick != Some(tick) {
                 x.minimap.clear();
-                ext::minimap(&mut x.minimap, tick, &g.paint);
+                ext::minimap(&mut x.minimap, wt, &g.paint);
                 x.minimap_tick = Some(tick);
             }
             x.frames.extend_from_slice(&x.minimap);
@@ -851,7 +856,7 @@ pub(crate) fn send<'a>(net: &mut Net, g: &Game, sess: impl Iterator<Item = &'a m
         s.max_sent = x.due.last().map_or(s.max_sent, |d| d.0.max(s.max_sent));
         x.tick_end.clear();
         g.tick_end(&mut x.tick_end, slot, tick);
-        let hdr = Hdr { session: s.sid, ack: s.inp.ack(), tick, rel_next: s.out.rel_next() };
+        let hdr = Hdr { session: s.sid, ack: s.inp.ack(), tick: wt, rel_next: s.out.rel_next() };
         let pk = net.batches[s.sock].push_packed(&s.name, |b| pack_tick(b, &hdr, &x.due, s.out.bodies(), g.grid.recs(), &x.view.spans, x.view.nrec, &x.tick_end));
         bytes += pk.len as u64;
         pkts += pk.nseg as u64;
@@ -2405,6 +2410,31 @@ mod tests {
             assert_eq!((f(7), f(11)), (want.x as f32, want.y as f32), "period {k}");
             assert!(map.hot_at(want.x, want.y), "period {k} off the pads: ({}, {})", want.x, want.y);
         }
+    }
+
+    /// With an offset the hotspot and Yeti Pass follow the wire tick (internal + off), and so do the tick
+    /// numbers in TICK_END, HOTSPOT and WELCOME.
+    #[test]
+    fn hotspot_and_numbers_follow_the_wire_tick() {
+        let (mut a, mut b) = (game(), game());
+        b.off = 7;
+        run(&mut a, 1195..1201);
+        run(&mut b, 1188..1194);
+        assert_eq!((b.hot.x, b.hot.y), (a.hot.x, a.hot.y));
+        assert_eq!((b.royal.pass, b.royal.suits), (a.royal.pass, a.royal.suits));
+        assert!(b.royal.pass.is_some() && b.royal.suits == PASS_SUITS, "refilled on the jump");
+        let mut out = Vec::new();
+        let mut slot = None;
+        b.handle(0, &mut slot, Msg::Hello(b"t".to_vec()), 1194, &mut out);
+        // u16 len, u8 op, then the tick (WELCOME: after its u32 id)
+        let wire_tick = |out: &[u8]| u32::from_le_bytes(out[3..7].try_into().unwrap());
+        assert_eq!(wire_tick(&out[4..]), 1201, "WELCOME");
+        out.clear();
+        b.tick_end(&mut out, slot.unwrap(), 1194);
+        assert_eq!(wire_tick(&out), 1201, "TICK_END");
+        out.clear();
+        b.hotspot(&mut out, 1194);
+        assert_eq!(wire_tick(&out), 1201, "HOTSPOT");
     }
 
     /// On the shipped map LAYER 1 is accepted on a rooftop pad (TICK_END then says layer 1, and the player

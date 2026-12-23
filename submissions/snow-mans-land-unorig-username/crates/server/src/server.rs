@@ -1,5 +1,5 @@
 //! The running server (spec 6.2, 6.3, 6.6): 16 sockets, pinned workers, a 20 Hz tick on absolute
-//! deadlines. Each tick runs three phases with a barrier after the first two:
+//! deadlines (with SML_CLOCK, resumed at wall time when the clock falls more than that far behind). Each tick runs three phases with a barrier after the first two:
 //! 1. ingest, every worker on its own sockets and sessions: handshakes, acks, strict frame parsing;
 //! 2. apply, worker 0 alone: joins, client messages, leaves, movement, rounds, paint and throws, scores
 //!    and roles, hotspot, spatial grid;
@@ -27,7 +27,7 @@ use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::{AcqRel, Acquire, Relaxed, Release}};
 use std::sync::Barrier;
 use tide::rng::SplitMix64;
 use tide::udp::{parse_data, HELLO_MIN, K_BYE, K_CONNECT, K_DATA, K_HELLO};
@@ -223,6 +223,39 @@ pub(crate) fn hold_after(now: u64, est: u64, deadline: u64, margin: u64) -> u64 
     }
 }
 
+/// Most ticks one resume moves the clock: the bot rejects a TICK_END more than 200 past the last.
+const RESUME_MAX: u32 = 100;
+/// Wire ticks that must run so the hotspot period's equality checks fire (jump at 0, Yeti Pass refill at 600).
+const RESUME_ALIGN: u32 = 600;
+
+/// The offset for internal tick `tick` given the last one `off`: unchanged while its wire tick's deadline is at
+/// most `behind` ns past at `now`, else moved so it runs as the newest wire tick whose deadline has passed, by at
+/// most RESUME_MAX and never past the next multiple of RESUME_ALIGN.
+pub(crate) fn clock_off(tick: u32, off: u32, start: u32, t0: u64, now: u64, behind: u64) -> u32 {
+    let w = tick.wrapping_add(off);
+    if now <= t0 + w.wrapping_sub(start) as u64 * tick::TICK_NS + behind {
+        return off;
+    }
+    // now is past w's deadline, so wall >= w; align > w - 1, so align >= w
+    let wall = start.wrapping_add(((now - t0) / tick::TICK_NS) as u32);
+    let align = (w.wrapping_sub(1) / RESUME_ALIGN + 1) * RESUME_ALIGN;
+    off.wrapping_add(wall.min(w + RESUME_MAX).min(align) - w)
+}
+
+/// The offset for `tick`: the first worker there picks it with `pick(last offset)`, the rest take its answer.
+/// No worker reaches tick + 1 before every worker has read tick's value (`after_ingest`).
+pub(crate) fn agree_off(clock: &AtomicU64, tick: u32, pick: impl FnOnce(u32) -> u32) -> u32 {
+    let v = clock.load(Acquire);
+    if (v >> 32) as u32 == tick {
+        return v as u32;
+    }
+    let off = pick(v as u32);
+    match clock.compare_exchange(v, (tick as u64) << 32 | off as u64, AcqRel, Acquire) {
+        Ok(_) => off,
+        Err(won) => won as u32,
+    }
+}
+
 /// Phase 3 for worker `me`: its own table's chunks in order, then what is left of every other worker's,
 /// from `me + 1` on, each on that worker's sockets through `nets[v]` (clones; `nets[me]` is its own). The
 /// split is summed over every chunk it sent, with the count it took from other tables.
@@ -295,6 +328,11 @@ struct Shared {
     ext_defer: Option<u64>,
     /// The last tick whose extension pushes waited, set by worker 0 in phase 2.
     ext_late: AtomicU32,
+    /// SML_CLOCK=<ms>: when the tick clock is more than this far behind wall time, it resumes at the wall-clock
+    /// tick (`clock_off`); unset, late ticks run back to back until the clock catches up.
+    clock_behind: Option<u64>,
+    /// The tick the workers last agreed an offset for (high 32 bits) and that offset (low 32): wire tick = tick + offset.
+    clock: AtomicU64,
     cookies: Cookies,
     stats: Stats,
     t0: u64,
@@ -462,7 +500,8 @@ fn worker(w: usize, sh: &Shared, socks: Vec<Vec<UdpSocket>>) {
     let mut send_est = 0;
     let mut tick = sh.start_tick;
     loop {
-        let deadline = sh.t0 + (tick - sh.start_tick) as u64 * tick::TICK_NS;
+        let off = sh.clock_behind.map_or(0, |b| agree_off(&sh.clock, tick, |o| clock_off(tick, o, sh.start_tick, sh.t0, tick::now_ns(), b)));
+        let deadline = sh.t0 + tick.wrapping_add(off).wrapping_sub(sh.start_tick) as u64 * tick::TICK_NS;
         tick::sleep_until(deadline);
         let t = tick::now_ns();
         let late = t.saturating_sub(deadline);
@@ -491,6 +530,7 @@ fn worker(w: usize, sh: &Shared, socks: Vec<Vec<UdpSocket>>) {
             // SAFETY: phase 2: worker 0 alone; every other worker waits at `after_apply`, and none
             // touches the game or any session table until then.
             let (g, mut all) = unsafe { (sh.game.get_mut(), sh.sessions.iter().map(|s| s.get_mut()).collect::<Vec<_>>()) };
+            g.off = off;
             tick::apply(g, &mut all, tick, &sh.stats);
             for (t, s) in sh.tables.iter().zip(all) {
                 t.open(s);
@@ -547,6 +587,8 @@ pub(crate) fn run(cfg: Config) -> io::Result<()> {
         ext_defer: std::env::var("SML_EXTDEFER").ok().map(|m| m.parse::<u64>().unwrap_or(0) * 1_000_000),
         // not a tick and not the one before the first: no push waits before worker 0 says so
         ext_late: AtomicU32::new(cfg.start_tick.wrapping_sub(2)),
+        clock_behind: std::env::var("SML_CLOCK").ok().map(|m| m.parse::<u64>().unwrap_or(0) * 1_000_000),
+        clock: AtomicU64::new((cfg.start_tick.wrapping_sub(1) as u64) << 32),
         cookies: Cookies::new(),
         stats: Stats::default(),
         t0: tick::now_ns(),
@@ -614,6 +656,33 @@ pub(crate) mod tests {
         assert_eq!(hold_after(dl + 5 * ms, 46 * ms, dl, 0), 0, "ends 1 ms late");
         assert_eq!(hold_after(dl + 5 * ms, 43 * ms, dl, 3 * ms), 0, "within the margin");
         assert_eq!(hold_after(dl, 0, dl, 0), next, "no estimate yet");
+    }
+
+    #[test]
+    fn clock_off_resumes_at_wall_time() {
+        let (start, t0, ms, n) = (0, 5 * tick::TICK_NS, 1_000_000, tick::TICK_NS);
+        let dl = |w: u32| t0 + w as u64 * n; // wire tick w's deadline
+        let b = 50 * ms;
+        assert_eq!(clock_off(1000, 0, start, t0, dl(1000), b), 0, "on time");
+        assert_eq!(clock_off(1000, 0, start, t0, dl(1000) + b, b), 0, "exactly behind");
+        let now = dl(1000) + b + 1;
+        let w = 1000 + clock_off(1000, 0, start, t0, now, b);
+        assert_eq!(w, start + ((now - t0) / n) as u32);
+        assert!(dl(w) <= now && dl(w) > now - b, "resumed tick's deadline is 0-50 ms past");
+        assert_eq!(1195 + clock_off(1195, 0, start, t0, dl(1250), b), 1200, "stops at the period boundary");
+        assert_eq!(clock_off(1200, 0, start, t0, dl(1250), b), 0, "the boundary tick runs");
+        assert_eq!(clock_off(1801, 0, start, t0, dl(1801 + 400), b), 100, "at most RESUME_MAX");
+        assert_eq!(clock_off(990, 10, start, t0, dl(1030), b), 10 + 30, "adds to the last offset");
+        assert_eq!(clock_off(1000, 0, start, t0, dl(1000) + 1, 0), 0, "1 ns late: still the next tick");
+        assert_eq!(clock_off(1000, 3, 7, t0, t0 + 1050 * n, b), 1057 - 1000, "non-zero start tick");
+    }
+
+    #[test]
+    fn agree_off_one_answer_per_tick() {
+        let c = AtomicU64::new(9u64.wrapping_sub(1) << 32);
+        assert_eq!(agree_off(&c, 9, |o| o + 5), 5);
+        assert_eq!(agree_off(&c, 9, |_| 9), 5, "the first answer stands");
+        assert_eq!(agree_off(&c, 10, |o| o), 5, "the next tick sees the last offset");
     }
 
     #[test]
