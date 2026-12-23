@@ -103,3 +103,14 @@ Fallback: `fantasy-pilotMike` at `80a51a3` (14.5k to 16k locally on the old harn
 Give each agent this preamble plus its WP section:
 
 > You are working in /home/michael-dileo/source/mmo-server-challenge, entry submissions/fantasy-mmo-pilotMike (Akka.NET, .NET 11 UDP game server). Read AGENTS.md, docs/CORE.md, docs/PROTOCOL.md and docs/threading-rework-plan.md sections 0-3 first. The scoring box is a c6in.2xlarge: 4 physical cores with SMT (8 vCPUs), not 8 cores. Do not touch terrain, spawn, wire or rules; near state every tick, far state at least every 4th tick, datagrams <= 1,400 B; setup.sh stays sysctl-only. Use the harness in the scratchpad `run.sh` under the lock from WP0; never run two ramps at once and never stop processes you did not start. Work on your own branch off `fantasy-pilotMike`, commit per conceptual step with the Co-Authored-By trailer, do not push unless asked. Report results as: what changed, A/B table (two rounds per arm), conformance and hold results, and what you could not verify.
+
+## WP0 result (2026-12-23): harness validated
+
+Harness: server pinned to 4 E-cores (`taskset -c 4-7`, about 726/1024 capacity each), bot on CPUs 0-3 and 8-15, `SEND_COST_NS` unset (0), `flock /tmp/claude-1000/ramp.lock` in `run.sh`, published binaries built from scratch worktrees.
+
+| Commit | Official ramp | Local round 1 | Local round 2 | Local failing steps |
+|---|---|---|---|---|
+| `822b476` | 12,000 | 12,000 | 12,000 | 13,000, 12,500 |
+| `b5b9acf` | 14,000 (fail 15,000, 14,500) | 14,000 | 14,000 | 15,000, 14,500 |
+
+Tie-break bytes/player/s: local 41,275 and 39,358 against official 41,018. The proxy `SEND_COST_NS` is no longer needed; with 4 slower cores the real loopback syscalls reproduce the official cliff. Use this pin (`SERVER_CPUS=4-7 BOT_CPUS=0-3,8-15`, the `run.sh` defaults) for every later A/B. Results from the old 8-core pin plus `SEND_COST_NS=7000` (nice, ingress=1, merge) need re-checking here.
