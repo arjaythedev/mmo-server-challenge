@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace FantasyPilotMike.Hosting;
@@ -9,7 +10,7 @@ namespace FantasyPilotMike.Hosting;
 /// the server's stdout, so this is how a run explains itself. Everything here is read-only and cheap:
 /// the tick thread only adds two numbers per tick; the rest runs on a timer thread.
 /// </summary>
-internal static class StdoutStats
+internal static unsafe class StdoutStats
 {
     private static readonly bool Enabled = Environment.GetEnvironmentVariable("STDOUT_STATS") != "0";
     private static readonly object Gate = new();
@@ -98,8 +99,10 @@ internal static class StdoutStats
 
             if (OperatingSystem.IsLinux())
             {
+                AppendMemory(sb);
                 AppendThreads(sb, secs);
                 AppendHost(sb, secs);
+                AppendNic(sb);
             }
 
             Console.WriteLine(sb.ToString());
@@ -231,5 +234,171 @@ internal static class StdoutStats
         if (_softNetTx != 0)
             sb.Append(ci, $" softirq_tx/s={(tx - _softNetTx) / secs:F0} rx/s={(rx - _softNetRx) / secs:F0}");
         (_softNetTx, _softNetRx) = (tx, rx);
+    }
+
+    // Process and host memory: RSS and its peak, the GC heap, and what the host still has free.
+    private static void AppendMemory(StringBuilder sb)
+    {
+        long rss = 0, hwm = 0, avail = 0;
+        foreach (var line in File.ReadLines("/proc/self/status"))
+        {
+            if (line.StartsWith("VmRSS:", StringComparison.Ordinal)) rss = Kb(line);
+            else if (line.StartsWith("VmHWM:", StringComparison.Ordinal)) hwm = Kb(line);
+        }
+
+        foreach (var line in File.ReadLines("/proc/meminfo"))
+        {
+            if (!line.StartsWith("MemAvailable:", StringComparison.Ordinal))
+                continue;
+            avail = Kb(line);
+            break;
+        }
+
+        var heap = GC.GetGCMemoryInfo().HeapSizeBytes;
+        sb.Append(CultureInfo.InvariantCulture,
+            $" rss_mb={rss / 1024} hwm_mb={hwm / 1024} heap_mb={heap >> 20} mem_avail_mb={avail / 1024}");
+    }
+
+    private static long Kb(string line)
+    {
+        var f = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return f.Length > 1 && long.TryParse(f[1], out var v) ? v : 0;
+    }
+
+    // NIC counters through SIOCETHTOOL, the same ioctl `ethtool -S` uses. No binary, no root.
+    // On ENA the *_allowance_exceeded counters say whether the instance is being throttled.
+    [DllImport("libc", SetLastError = true)] private static extern int socket(int domain, int type, int protocol);
+    [DllImport("libc", SetLastError = true)] private static extern int ioctl(int fd, nuint request, nint arg);
+
+    private static bool _nicInit, _nicPrimed;
+    private static int _nicFd = -1;
+    private static string _nicDev = "";
+    private static string[] _nicNames = [];
+    private static int[] _allowIdx = [];
+    private static int[] _stopIdx = [];
+    private static ulong[] _nicPrev = [];
+
+    private static bool Ethtool(byte[] buf)
+    {
+        var ifr = stackalloc byte[40];
+        new Span<byte>(ifr, 40).Clear();
+        var name = Encoding.ASCII.GetBytes(_nicDev);
+        for (var i = 0; i < Math.Min(15, name.Length); i++)
+            ifr[i] = name[i];
+        fixed (byte* b = buf)
+        {
+            *(nint*)(ifr + 16) = (nint)b;
+            return ioctl(_nicFd, 0x8946, (nint)ifr) == 0;
+        }
+    }
+
+    private static void InitNic()
+    {
+        _nicInit = true;
+        try
+        {
+            foreach (var line in File.ReadLines("/proc/net/route").Skip(1))
+            {
+                var f = line.Split('\t', StringSplitOptions.RemoveEmptyEntries);
+                if (f.Length > 1 && f[1] == "00000000")
+                {
+                    _nicDev = f[0];
+                    break;
+                }
+            }
+
+            if (_nicDev.Length == 0)
+                return;
+            _nicFd = socket(2, 2, 0);
+            if (_nicFd < 0)
+                return;
+
+            var drv = new byte[196];
+            BitConverter.TryWriteBytes(drv, 0x03u); // ETHTOOL_GDRVINFO
+            if (!Ethtool(drv))
+                return;
+            var driver = Encoding.ASCII.GetString(drv, 4, 32).TrimEnd('\0');
+            var n = BitConverter.ToInt32(drv, 180);
+            if (n <= 0 || n > 4096)
+            {
+                Console.WriteLine($"nic dev={_nicDev} driver={driver} stats=0");
+                return;
+            }
+
+            var str = new byte[12 + n * 32];
+            BitConverter.TryWriteBytes(str, 0x1bu); // ETHTOOL_GSTRINGS
+            BitConverter.TryWriteBytes(str.AsSpan(4), 1u); // ETH_SS_STATS
+            BitConverter.TryWriteBytes(str.AsSpan(8), (uint)n);
+            if (!Ethtool(str))
+                return;
+            _nicNames = new string[n];
+            var allow = new List<int>();
+            var stop = new List<int>();
+            for (var i = 0; i < n; i++)
+            {
+                _nicNames[i] = Encoding.ASCII.GetString(str, 12 + i * 32, 32).TrimEnd('\0');
+                if (_nicNames[i].EndsWith("allowance_exceeded", StringComparison.Ordinal))
+                    allow.Add(i);
+                else if (_nicNames[i].EndsWith("queue_stop", StringComparison.Ordinal))
+                    stop.Add(i);
+            }
+
+            _allowIdx = allow.ToArray();
+            _stopIdx = stop.ToArray();
+            _nicPrev = new ulong[n];
+            Console.WriteLine(
+                $"nic dev={_nicDev} driver={driver} stats={n} allowance_counters={_allowIdx.Length} tx_queues_stop={_stopIdx.Length}");
+        }
+        catch (Exception)
+        {
+            _nicNames = [];
+        }
+    }
+
+    private static void AppendNic(StringBuilder sb)
+    {
+        if (!_nicInit)
+            InitNic();
+        var n = _nicNames.Length;
+        if (n == 0)
+            return;
+        var buf = new byte[8 + n * 8];
+        BitConverter.TryWriteBytes(buf, 0x1du); // ETHTOOL_GSTATS
+        BitConverter.TryWriteBytes(buf.AsSpan(4), (uint)n);
+        if (!Ethtool(buf))
+            return;
+        var cur = new ulong[n];
+        for (var i = 0; i < n; i++)
+            cur[i] = BitConverter.ToUInt64(buf, 8 + i * 8);
+        if (!_nicPrimed)
+        {
+            _nicPrimed = true; // first read: counters are totals since boot, not a delta
+            _nicPrev = cur;
+            return;
+        }
+
+        if (_allowIdx.Length > 0)
+        {
+            sb.Append(" nic_throttled[");
+            for (var k = 0; k < _allowIdx.Length; k++)
+            {
+                var i = _allowIdx[k];
+                var label = _nicNames[i].Replace("_allowance_exceeded", "", StringComparison.Ordinal);
+                if (k > 0) sb.Append(' ');
+                sb.Append(CultureInfo.InvariantCulture, $"{label}={cur[i] - _nicPrev[i]}");
+            }
+
+            sb.Append(']');
+        }
+
+        if (_stopIdx.Length > 0)
+        {
+            ulong stops = 0;
+            foreach (var i in _stopIdx)
+                stops += cur[i] - _nicPrev[i];
+            sb.Append(CultureInfo.InvariantCulture, $" txq_stop={stops}");
+        }
+
+        _nicPrev = cur;
     }
 }

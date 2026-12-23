@@ -180,3 +180,7 @@ Ramps from 14k (single ramps, two rounds):
 Nice is the effective change; one ingress thread alone does nothing. **`EGRESS_NICE` now defaults to 10**; `INGRESS_THREADS` stays 2.
 
 Open problem: every local hold at 7,000 ns fails the "dropped connections" mark (50-80%; the bot drops a bot that receives nothing for 1 s or does not log in within 5 s). The official 14k hold passed, so the local hold at this cost is harsher than the real box, or something in the join phase differs. Tick tails are the comparison that held up; the drop figures are not understood yet. Holds at 15-16k: base 16k collapses (tick 2,001 ms); both 15k fails (p95 62 ms, missed 7.9%).
+
+## Stats line additions (2026-12-23)
+
+Memory at 7,000 ns: the server peaked at 1.9 GB (14k hold) and 3.0 GB (16k collapse); it grows steadily with time and load, with no spike at a collapse. The 5 s stats line now also prints `rss_mb`, `hwm_mb`, `heap_mb`, `mem_avail_mb`, and NIC counters read with the SIOCETHTOOL ioctl (no ethtool binary, no root): `nic_throttled[pps=.. bw_in=.. bw_out=.. conntrack=.. linklocal=..]` (ENA `*_allowance_exceeded` deltas) and `txq_stop` (TX queue stops). A `nic dev=.. driver=.. stats=..` line prints once at start. On the local Wi-Fi NIC there are no allowance counters, so the ENA path is untested until an official run.
