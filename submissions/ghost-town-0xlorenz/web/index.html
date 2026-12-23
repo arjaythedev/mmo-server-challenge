@@ -4,7 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>Ghost Town — Haunted Frontier MMO</title>
-  <link rel="stylesheet" href="./style.css?v=9" />
+  <link rel="preload" href="./fonts/barlow-condensed-600.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="./fonts/rye.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="./style.css?v=10" />
 </head>
 <body>
   <canvas id="scene"></canvas>
@@ -13,12 +15,12 @@
   <!-- Join Overlay -->
   <div id="join-overlay" class="overlay">
     <div class="join-card">
-      <div class="logo-badge">VALK MMO • 100% SAFE</div>
-      <h1>GHOST TOWN</h1>
+      <div class="logo-badge">Haunted frontier MMO</div>
+      <h1>Ghost Town</h1>
       <p class="subtitle">Start in the Southern Safe Havens hunting Wisps. Head NORTH into deadlier canyons, catacombs &amp; 3× Hell-Rifts — buy upgrades anywhere with [B], auto-bank plasma in Safe Zones, and team up at the Northern Crown Citadel to slay The Phantom Emperor and earn your Crown!</p>
       <form id="join-form">
         <input id="name-input" type="text" maxlength="16" placeholder="Ghostbuster name..." autocomplete="off" required />
-        <button type="submit" class="btn-primary">ENTER GHOST TOWN</button>
+        <button type="submit" class="btn-primary">Enter Ghost Town</button>
       </form>
       <div class="controls-grid">
         <div><kbd>WASD</kbd> Move &amp; Dodge</div>
@@ -38,22 +40,22 @@
   <div id="hud-left" class="hud hidden">
     <div class="stat-row">
       <div class="cash-pill">
-        <span class="label">VAULT</span>
+        <span class="label">Vault</span>
         <span id="cash-val" class="val">0 P</span>
       </div>
       <div class="online-pill">
         <span class="dot"></span>
         <span id="nearby-val">0</span>
       </div>
-      <button id="mute-btn" class="icon-btn" title="Toggle Audio">🔊</button>
+      <button id="mute-btn" class="icon-btn" title="Toggle audio" aria-label="Toggle audio"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="waves" d="M16.500 8.500a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12"/><path class="cross" d="M16 9l6 6M22 9l-6 6"/></svg></button>
     </div>
 
-    <div id="zone-pill" class="zone-pill sanctuary">SAFE ZONE • SOUTH HAVEN</div>
+    <div id="zone-pill" class="zone-pill sanctuary">South haven</div>
 
     <div class="rifts-card">
       <div class="rifts-head">
-        <span>ACTIVE HELL-RIFTS</span>
-        <span class="badge-2x">3× ECTOPLASM</span>
+        <span>Hell-Rifts</span>
+        <span class="badge-2x">3× ecto</span>
       </div>
       <div id="rifts-list" class="rifts-list"></div>
     </div>
@@ -62,7 +64,7 @@
   <!-- Top-Right HUD: Minimap & World Feed -->
   <div id="hud-right" class="hud hidden">
     <div class="minimap-wrap">
-      <canvas id="minimap" width="204" height="204"></canvas>
+      <canvas id="minimap" width="408" height="408"></canvas>
       <div class="minimap-coords" id="coords-val">4850, 4920</div>
     </div>
     <div id="feed-log" class="feed-log"></div>
@@ -72,29 +74,33 @@
   <div id="hud-chat" class="hud hidden">
     <div id="chat-log" class="chat-log"></div>
     <form id="chat-form" class="chat-form">
-      <input id="chat-input" type="text" maxlength="120" placeholder="Enter to chat nearby..." autocomplete="off" />
+      <input id="chat-input" type="text" maxlength="120" placeholder="Enter to chat nearby" autocomplete="off" />
     </form>
   </div>
 
   <!-- Bottom-Center: Action Dock -->
   <div id="hud-dock" class="hud hidden">
     <button id="btn-trap" class="dock-btn dock-trap" disabled>
-      <span class="dock-key">SPACE</span>
-      <span id="trap-btn-label" class="dock-label">🪤 TRAP</span>
+      <span class="dock-key">Space</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c2-6 16-6 18 0M3 14l3 5 3-4 3 5 3-5 3 4 3-5"/><circle cx="12" cy="12" r="1.600"/></svg>
+      <span id="trap-btn-label" class="dock-label">Trap</span>
       <div id="trap-cd-bar" class="cd-bar"></div>
     </button>
     <button id="btn-radar" class="dock-btn dock-radar">
       <span class="dock-key">F</span>
-      <span class="dock-label">📡 RADAR</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v-7M8.500 9.500a5 5 0 0 1 7 0M5.500 6.500a9 9 0 0 1 13 0M8 20h8"/><circle cx="12" cy="12.500" r="1.400"/></svg>
+      <span class="dock-label">Radar</span>
       <div id="cd-bar" class="cd-bar"></div>
     </button>
     <button id="btn-shop" class="dock-btn dock-shop">
       <span class="dock-key">B</span>
-      <span class="dock-label">⚒️ UPGRADES</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20l8-9M10 5l4-2 6 6-2 3-2-1-3 1-3-3 1-2z"/></svg>
+      <span class="dock-label">Upgrades</span>
     </button>
     <button id="btn-layer" class="dock-btn dock-layer hidden">
       <span class="dock-key">Q</span>
-      <span id="layer-btn-label" class="dock-label">ENTER</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V10a7 7 0 0 1 14 0v11zM9 21v-9a3 3 0 0 1 6 0v9"/></svg>
+      <span id="layer-btn-label" class="dock-label">Enter</span>
     </button>
   </div>
 
@@ -102,8 +108,8 @@
   <div id="hud-plasma" class="hud hidden">
     <div class="plasma-panel" id="plasma-panel">
       <div class="plasma-top">
-        <span class="plasma-tag" id="plasma-tag">ECTOPLASM</span>
-        <span class="plasma-bonus hidden" id="plasma-bonus">FULL +20%!</span>
+        <span class="plasma-tag" id="plasma-tag">Ectoplasm</span>
+        <span class="plasma-bonus hidden" id="plasma-bonus">Full, +20%</span>
       </div>
       <div class="plasma-numbers">
         <span id="plasma-cur" class="plasma-cur">0</span>
@@ -120,7 +126,7 @@
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <h2>⚒️ GEAR UPGRADES</h2>
+          <h2>Gear upgrades</h2>
           <p id="shop-portal-name" class="modal-sub">Upgrade your rig anywhere in Ghost Town</p>
         </div>
         <div class="shop-head-right">
@@ -141,6 +147,6 @@
   <!-- Toast Banner -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="./app.js?v=24"></script>
+  <script type="module" src="./app.js?v=28"></script>
 </body>
 </html>

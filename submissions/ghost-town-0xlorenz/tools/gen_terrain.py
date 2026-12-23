@@ -12,7 +12,7 @@ Layers:
   Layer 2 (free, hotspot): 16 Spectral Convergence Sites on a 3,000-unit 4x4 grid
 
 Cell hex masks:
-  0 = solid canyon rock / obsidian outcrop (blocked for all)
+  0 = solid canyon rock / obsidian outcrop / cemetery fence (blocked for all)
   1 = open Ghost Town Frontier (layer 0)
   2 = deep Cursed Catacomb (layer 1 only)
   3 = Crypt Gate / entrance (layer 0 + layer 1)
@@ -55,6 +55,18 @@ ROCK_OUTCROPS = [
     (3550.0, 2150.0, 60.0),
     (6650.0, 2200.0, 60.0),
 ]
+
+# 4 fenced cemeteries (same centres as the server landmarks). Each is a 9x9-cell iron fence with a
+# 3-cell gate in the middle of the south side, so the inside stays reachable for players and bots.
+# web/app.js (fenceRing) draws the fence on exactly these cells: keep the two in sync.
+CEMETERIES = [
+    (1890.0, 8580.0),  # Willow Creek Cemetery
+    (3890.0, 8430.0),  # Boot Hill Cemetery
+    (6540.0, 8600.0),  # Redrock Graveyard
+    (8200.0, 8360.0),  # Dry Gulch Graves
+]
+FENCE_HALF_CELLS = 4
+GATE_HALF_CELLS = 1
 
 # 16 Spectral Convergence Sites on an axis-aligned 4x4 grid (3,000-unit spacing)
 CONVERGENCE_COORDS = (500, 3500, 6500, 9500)
@@ -105,6 +117,17 @@ def generate():
                     if math.hypot(cx - bx, cy - by) + 12.0 * math.sin(cx * 0.04) * math.cos(cy * 0.04) < br:
                         grid[r][c] = 0
                         break
+
+    # Solid cemetery fences, open at the south gate
+    for gx, gy in CEMETERIES:
+        gc, gr = int(gx // CELL), int(gy // CELL)
+        n = FENCE_HALF_CELLS
+        for dr in range(-n, n + 1):
+            for dc in range(-n, n + 1):
+                on_ring = max(abs(dr), abs(dc)) == n
+                in_gate = dr == n and abs(dc) <= GATE_HALF_CELLS
+                if on_ring and not in_gate:
+                    grid[gr + dr][gc + dc] = 0
 
     # Mark 16 Spectral Convergence Sites (Layer 0 + Layer 2 = mask 5)
     for sy in CONVERGENCE_COORDS:

@@ -2,6 +2,8 @@
 // South-to-North progression (no swamps), Safe Zones (no portals), buy upgrades anywhere,
 // plasma drop & coin vacuum visual flair, dangerous Banshees, giant Rifts & Beam Distance upgrade.
 
+import { createScene } from './scene.js?v=4';
+
 // ------------------------------------------------------------ Protocol
 const C = {
   HELLO: 0x01,
@@ -84,10 +86,10 @@ const DIRT_ROADS = [
   [[4150, 8820], [5280, 9060], [6350, 8980]],
   [[6350, 8980], [7400, 8980], [8350, 8750]],
   // Climbing North from starter towns -> Mid camps
-  [[1850, 8950], [2250, 7200], [3150, 5650]],
+  [[1850, 8950], [2950, 7900], [3150, 5650]],
   [[4150, 8820], [3850, 7150], [3150, 5650]],
   [[6350, 8980], [6520, 7100], [7050, 5450]],
-  [[8350, 8750], [7950, 6950], [7050, 5450]],
+  [[8350, 8750], [8600, 6950], [7050, 5450]],
   // Mid lateral pass
   [[3150, 5650], [5100, 5880], [7050, 5450]],
   // Climbing deep North -> Frostwatch Shelter & Northern Abyss
@@ -109,52 +111,65 @@ const CATACOMBS = [
   { name: 'Brimstone Crypt',   x: 8450, y: 1220, r: 580 },
 ];
 
+// Line icons (24x24 stroke paths)
+const svgIcon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICONS = {
+  stream: svgIcon('<path d="M13 2 5 13h6l-1 9 9-12h-6z"/>'),
+  reach: svgIcon('<path d="M3 12h15M14 7l5 5-5 5M3 8v8"/>'),
+  cooler: svgIcon('<path d="M12 2v20M3.500 7l17 10M20.500 7l-17 10M9 3.500l3 2.500 3-2.500M9 20.500l3-2.500 3 2.500"/>'),
+  tank: svgIcon('<path d="M9 3h6M10 3v5l-5 10a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3L14 8V3M7.500 14h9"/>'),
+  armor: svgIcon('<path d="M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6z"/>'),
+  trap: svgIcon('<path d="M3 14c2-6 16-6 18 0M3 14l3 5 3-4 3 5 3-5 3 4 3-5"/><circle cx="12" cy="12" r="1.600"/>'),
+  cloak: svgIcon('<path d="M12 3c-4 0-6 3-6 7l-2 11h16l-2-11c0-4-2-7-6-7zM9 10c1-2 5-2 6 0l-3 4z"/>'),
+  regen: svgIcon('<path d="M12 20C5 14 3 11 3 8a4.500 4.500 0 0 1 9-1 4.500 4.500 0 0 1 9 1c0 3-2 6-9 12zM12 9v6M9 12h6"/>'),
+};
+
 // 7 Distinct Icon-Driven Upgrades (buyable ANYWHERE!)
 const UPGRADES = [
   {
-    id: 0, icon: '⚡', name: 'Proton Stream',
+    id: 0, icon: ICONS.stream, name: 'Proton Stream',
     shortVals: ['Base', 'Banshees', 'Revenants', 'Lords', '+80% Spd', 'MAX Spd'],
     vals: ['Base speed • Wisps/Shades', '+22% spd • +Banshees', '+44% spd • +Revenants', '+66% spd • +Lords', '+88% capture speed', '+110% MAX speed'],
     desc: 'Pulls ghosts faster and unlocks stronger tiers (Lv1 Banshee, Lv2 Revenant, Lv3 Abyssal Lord).',
     costs: [80, 280, 900, 2800, 8000],
   },
   {
-    id: 1, icon: '📡', name: 'Beam Distance',
+    id: 1, icon: ICONS.reach, name: 'Beam Distance',
     shortVals: ['100m', '130m', '160m', '195m', '235m', '280m'],
     vals: ['100m reach', '130m reach', '160m reach', '195m reach', '235m reach', '280m MAX reach'],
     desc: 'Extends Proton Tether distance so you can wrangle dangerous Banshees, Revenants, and Lords from safer range.',
     costs: [60, 210, 680, 2100, 5800],
   },
   {
-    id: 2, icon: '❄️', name: 'Cryo-Cooler',
+    id: 2, icon: ICONS.cooler, name: 'Cryo-Cooler',
     shortVals: ['Base', '-18%', '-32%', '-45%', '-56%', '-66%'],
     vals: ['Base heat', '-18% heat', '-32% heat', '-45% heat', '-56% heat', '-66% heat'],
     desc: 'Slows Proton Pack heat buildup and cools faster so you can chain-capture without overheating.',
     costs: [60, 220, 700, 2200, 6000],
   },
   {
-    id: 3, icon: '🧪', name: 'Ecto Tank',
+    id: 3, icon: ICONS.tank, name: 'Ecto Tank',
     shortVals: ['300p', '800p', '2k', '5k', '12k', '30k'],
     vals: ['300 plasma', '800 plasma', '2,000 plasma', '5,000 plasma', '12,000 plasma', '30,000 plasma'],
     desc: 'Increases carry capacity. Banking at 100% full in a Safe Zone gives a +20% Vault Plasma Bonus!',
     costs: [80, 240, 700, 2000, 5500],
   },
   {
-    id: 4, icon: '🛡️', name: 'Ecto-Armor',
+    id: 4, icon: ICONS.armor, name: 'Ecto-Armor',
     shortVals: ['3 ♥', '4 ♥', '5 ♥', '6 ♥', '7 ♥', '8 ♥'],
     vals: ['3 Lives', '4 Lives', '5 Lives', '6 Lives', '7 Lives', '8 Lives'],
     desc: 'Adds extra Shield Lives (up to 8) and longer invulnerability after taking a hit. Dying respawns you at a Safe Zone with 0 plasma.',
     costs: [75, 260, 800, 2400, 6500],
   },
   {
-    id: 5, icon: '🪤', name: 'Electro-Trap',
+    id: 5, icon: ICONS.trap, name: 'Electro-Trap',
     shortVals: ['Locked', '12s CD', '9s CD', '6s CD'],
     vals: ['Locked', '12s CD • 85m', '9s CD • 115m', '6s CD • 145m'],
     desc: 'Press [Space] to drop a shock snare that stuns & pulls nearby ghosts, doubles capture speed, and grants +25% bonus plasma.',
     costs: [120, 600, 2200],
   },
   {
-    id: 6, icon: '🧥', name: 'Crypt Cloak',
+    id: 6, icon: ICONS.cloak, name: 'Crypt Cloak',
     shortVals: ['Locked', 'Owned'],
     vals: ['Locked', 'Catacombs Open'],
     desc: 'Unlocks Layer 1: Northern Cursed Catacombs (+100% plasma, Revenants & Abyssal Lords). Stand on a Crypt Gate and press [Q].',
@@ -162,7 +177,7 @@ const UPGRADES = [
     layerBit: 2,
   },
   {
-    id: 7, icon: '❤️‍🩹', name: 'Life Regen',
+    id: 7, icon: ICONS.regen, name: 'Life Regen',
     shortVals: ['Off', '1 / 20s', '1 / 10s', '1 / 5s'],
     vals: ['Off', '+1 ♥ every 20s', '+1 ♥ every 10s', '+1 ♥ every 5s'],
     desc: 'Endgame vitality core that automatically regenerates 1 lost Shield Life anywhere on the map (Lv1: 20s, Lv2: 10s, Lv3: 5s).',
@@ -180,7 +195,6 @@ const DIR8 = [
 ];
 
 // Custom handcrafted South -> North towns, cemeteries, mines, canyons, ruins & campfires
-const TOWN_BUILDINGS = [];
 const LANDMARKS = [];
 const LANTERNS = [];
 const CAMPFIRES = [];
@@ -190,77 +204,42 @@ const CAMPFIRES = [];
     // 0: Willow Creek (SW starter town)
     {
       idx: 0,
-      buildings: [
-        [-242, -98, 86, 46, 'SAWMILL', '#3a2a20'],
-        [156, -124, 72, 44, 'STORE', '#32262c'],
-        [-210, 118, 76, 44, 'CHAPEL', '#262538'],
-        [168,  102, 54, 52, 'WATER TWR', '#2a303c'],
-      ],
       fires: [[-110, 68], [116, -42]],
       cemetery: [40, -370, 'Willow Creek Cemetery'],
     },
     // 1: Deadman's Haven (Main South starter town)
     {
       idx: 1,
-      buildings: [
-        [-248, -110, 88, 48, 'SALOON', '#3b242c'],
-        [152,  -132, 78, 44, 'BANK', '#2d2838'],
-        [-252,   96, 70, 42, 'SHERIFF', '#322b26'],
-        [166,    88, 82, 46, 'UNDERTAKER', '#242230'],
-        [-50,  -244, 96, 40, 'CLOCKTOWER', '#37282b'],
-      ],
       fires: [[-126, 76], [130, -56]],
       cemetery: [-260, -390, 'Boot Hill Cemetery'],
     },
     // 2: Redrock Crossing (SE-mid starter town)
     {
       idx: 2,
-      buildings: [
-        [-246, -92, 92, 46, 'RAIL DEPOT', '#3b2424'],
-        [160, -126, 76, 44, 'CANTINA', '#442b24'],
-        [158,  104, 74, 44, 'SHERIFF', '#332724'],
-      ],
       fires: [[108, -32], [-118, 86]],
       cemetery: [190, -380, 'Redrock Graveyard'],
     },
     // 3: Dusty Outpost (SE starter town)
     {
       idx: 3,
-      buildings: [
-        [-234, -138, 80, 46, 'ASSAY OFF.', '#422823'],
-        [166,   -62, 82, 46, 'SMELTER', '#3a2222'],
-        [-226,  106, 74, 44, 'STABLES', '#382a20'],
-      ],
       fires: [[-105, -75], [115, 88]],
       cemetery: [-150, -390, 'Dry Gulch Graves'],
     },
     // 4: Lantern Camp (Mid-West forward Safe Camp)
     {
       idx: 4,
-      buildings: [
-        [-222, -96, 72, 42, 'OUTPOST', '#34272a'],
-        [156,  -88, 66, 42, 'BUNKER', '#2b2d3c'],
-      ],
       fires: [[-95, 54], [98, -44]],
       cemetery: null,
     },
     // 5: Iron Rail Camp (Mid-East forward Safe Camp)
     {
       idx: 5,
-      buildings: [
-        [-228, -94, 84, 42, 'RAIL SHED', '#342428'],
-        [158,   86, 68, 42, 'SIGNAL TWR', '#2c2b3a'],
-      ],
       fires: [[92, -60], [-104, 62]],
       cemetery: null,
     },
     // 6: Frostwatch Shelter (Northern forward Safe Shelter)
     {
       idx: 6,
-      buildings: [
-        [-224, -104, 78, 44, 'WATCHHOUSE', '#24293d'],
-        [152,  -100, 72, 44, 'ARMORY', '#2d2438'],
-      ],
       fires: [[-92, 62], [96, 58]],
       cemetery: null,
     },
@@ -268,9 +247,6 @@ const CAMPFIRES = [];
 
   for (const ts of townSpecs) {
     const p = SAFE_ZONES[ts.idx];
-    for (const [ox, oy, w, h, label, roof] of ts.buildings) {
-      TOWN_BUILDINGS.push({ x: p.x + ox, y: p.y + oy, w, h, label, roof, seed: ts.idx * 47 + ox });
-    }
     for (const [fx, fy] of ts.fires) CAMPFIRES.push({ x: p.x + fx, y: p.y + fy });
     if (ts.cemetery) {
       const [cx, cy, cname] = ts.cemetery;
@@ -326,6 +302,17 @@ const CAMPFIRES = [];
     lm.chestReward = idx < 4 ? 100 : idx < 8 ? 250 : idx < 13 ? 600 : idx < 17 ? 1500 : 3500;
   });
 })();
+
+// Cemetery fences are solid: these are the exact blocked cells tools/gen_terrain.py writes to terrain.txt
+const FENCE_CELLS = new Set();
+for (const lm of LANDMARKS) {
+  if (lm.kind !== 'graveyard') continue;
+  const c = Math.floor(lm.x / TERRAIN_CELL), r = Math.floor(lm.y / TERRAIN_CELL);
+  lm.fence = { x: (c + 0.5) * TERRAIN_CELL, y: (r + 0.5) * TERRAIN_CELL };   // centre of the 9x9-cell ring
+  for (let dr = -4; dr <= 4; dr++) for (let dc = -4; dc <= 4; dc++) {
+    if (Math.max(Math.abs(dr), Math.abs(dc)) === 4 && !(dr === 4 && Math.abs(dc) <= 1)) FENCE_CELLS.add((r + dr) * TERRAIN_GRID + c + dc);
+  }
+}
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -650,14 +637,17 @@ async function loadTerrain() {
     }
     terrainCells = cells;
     const mc = document.createElement('canvas');
-    mc.width = 204; mc.height = 204;
+    mc.width = 408; mc.height = 408;
     const m = mc.getContext('2d');
+    m.scale(2, 2);
     // Subtle South -> North difficulty gradient on minimap!
     const grad = m.createLinearGradient(0, 0, 0, 204);
-    grad.addColorStop(0.0, '#1f0d18');  // Abyssal North
-    grad.addColorStop(0.32, '#17101f'); // Shadowlands
-    grad.addColorStop(0.65, '#12121d'); // Central Wilds
-    grad.addColorStop(1.0, '#0e1718');  // Southern Safe Frontier
+    grad.addColorStop(0.0, '#4a2030');  // Ash north
+    grad.addColorStop(0.33, '#43263c');
+    grad.addColorStop(0.36, '#3c2c4a'); // Canyon
+    grad.addColorStop(0.63, '#34304a');
+    grad.addColorStop(0.67, '#1f4642'); // Southern pines
+    grad.addColorStop(1.0, '#1c4a42');
     m.fillStyle = grad;
     m.fillRect(0, 0, 204, 204);
 
@@ -673,7 +663,7 @@ async function loadTerrain() {
           // Spectral Convergence Site (Layer 2)
           m.fillStyle = 'rgba(120, 235, 215, 0.36)';
           m.fillRect(c * sc, r * sc, sc * 2.2, sc * 2.2);
-        } else if (mask === 0) {
+        } else if (mask === 0 && !FENCE_CELLS.has(r * TERRAIN_GRID + c)) {
           m.fillStyle = 'rgba(175, 145, 135, 0.55)';
           m.fillRect(c * sc, r * sc, sc * 2.2, sc * 2.2);
         }
@@ -682,15 +672,16 @@ async function loadTerrain() {
     // Bake static roads, railroad, landmarks & Safe Zones ONCE onto minimap canvas!
     const msx = (x) => (x / WORLD_SIZE) * 204;
     const msy = (y) => (y / WORLD_SIZE) * 204;
-    m.strokeStyle = 'rgba(215, 165, 115, 0.24)';
-    m.lineWidth = 1.2;
+    m.strokeStyle = '#c67642';
+    m.lineWidth = 1.5;
     for (const [p0, pc, p1] of DIRT_ROADS) {
       m.beginPath();
       m.moveTo(msx(p0[0]), msy(p0[1]));
       m.quadraticCurveTo(msx(pc[0]), msy(pc[1]), msx(p1[0]), msy(p1[1]));
       m.stroke();
     }
-    m.strokeStyle = 'rgba(180, 195, 225, 0.24)';
+    m.lineWidth = 1;
+    m.strokeStyle = 'rgba(200, 214, 240, 0.5)';
     m.setLineDash([3, 3]);
     m.beginPath();
     RAIL_PATH.forEach(([x, y], i) => i === 0 ? m.moveTo(msx(x), msy(y)) : m.lineTo(msx(x), msy(y)));
@@ -707,13 +698,22 @@ async function loadTerrain() {
     minimapTerrainCanvas = mc;
   } catch (_) {}
 }
-loadTerrain();
+const terrainReady = loadTerrain();
 
 function terrainMaskAt(x, y) {
   if (!terrainCells) return 1;
   const c = Math.max(0, Math.min(TERRAIN_GRID - 1, Math.floor(x / TERRAIN_CELL)));
   const r = Math.max(0, Math.min(TERRAIN_GRID - 1, Math.floor(y / TERRAIN_CELL)));
   return terrainCells[r * TERRAIN_GRID + c];
+}
+
+// Same wall sliding as the server's step_terrain, so prediction never pushes into a fence or boulder
+function slideStep(x, y, dx, dy) {
+  const open = (px, py) => ((terrainMaskAt(px, py) >> me.layer) & 1) === 1;
+  if (!open(x, y) || open(x + dx, y + dy)) return [x + dx, y + dy];
+  if (dx !== 0 && open(x + dx, y)) return [x + dx, y];
+  if (dy !== 0 && open(x, y + dy)) return [x, y + dy];
+  return [x, y];
 }
 
 function nearestSafeZone(x, y) {
@@ -1598,8 +1598,8 @@ function handleFrame(op, r) {
       sfxChest();
       spawnParticles(me.rx, me.ry, '#ffd452', 36, 150);
       spawnParticles(me.rx, me.ry, '#ff3b5c', 20, 120);
-      addPopup(me.rx, me.ry - 34, `👑 CROWN EARNED! +${fmtNum(delta)} P`, '#ffd452');
-      showToast(`👑 THE PHANTOM EMPEROR DEFEATED! You earned the Sovereign Crown + ${fmtNum(delta)} Vault Plasma!`);
+      addPopup(me.rx, me.ry - 34, `Crown earned! +${fmtNum(delta)} P`, '#ffd452');
+      showToast(`The Phantom Emperor is defeated! You earned the Sovereign Crown + ${fmtNum(delta)} Vault Plasma!`);
     } else if (reason === 11) {
       overheatUntil = performance.now() + delta * 50;
       heat = 100;
@@ -1682,12 +1682,12 @@ function handleFrame(op, r) {
     const name = r.str();
     const extra = r.u16();
     const msg = kind === 1
-      ? `⚡ ${name} captured an ABYSSAL LORD!`
+      ? `${name} captured an Abyssal Lord!`
       : kind === 3
-        ? `👑 ${name} slew THE PHANTOM EMPEROR! (${extra} Crown${extra === 1 ? '' : 's'} awarded)`
+        ? `${name} slew the Phantom Emperor! (${extra} Crown${extra === 1 ? '' : 's'} awarded)`
         : kind === 4
-          ? `👑 THE PHANTOM EMPEROR has awakened at the Northern Citadel!`
-          : `🔥 ${name} maxed ${UPGRADES[extra]?.name || 'gear'}!`;
+          ? `The Phantom Emperor has awakened at the Northern Citadel!`
+          : `${name} maxed ${UPGRADES[extra]?.name || 'gear'}!`;
     const log = $('#feed-log');
     const div = document.createElement('div');
     div.className = 'feed-item';
@@ -1734,7 +1734,8 @@ function renderRiftsHud() {
     const expiring = leftTicks < 400;
     const rname = riftLabels[i] || `Rift #${i + 1}`;
     html += `<div class="rift-row${inside ? ' near' : ''}${expiring ? ' expiring' : ''}">
-      <span class="r-left"><span class="r-dot"></span>${rname} • ${inside ? 'INSIDE!' : `${Math.round(d)}m ${dir}`}</span>
+      <span class="r-left"><span class="r-dot"></span>${rname}</span>
+      <span class="r-dist">${inside ? 'inside' : `${Math.round(d)}m ${dir}`}</span>
       <span class="r-timer">${fmtTimeLeft(leftTicks)}</span>
     </div>`;
   }
@@ -1759,35 +1760,35 @@ function updateProximityButtons() {
   const trapLbl = $('#trap-btn-label');
   if (prof.trap === 0) {
     trapBtn.disabled = true;
-    trapLbl.textContent = '🪤 LOCKED';
+    trapLbl.textContent = 'Locked';
   } else {
     trapBtn.disabled = now < trapReadyAt;
-    trapLbl.textContent = now < trapReadyAt ? `🪤 ${Math.ceil((trapReadyAt - now) / 1000)}s` : '🪤 TRAP';
+    trapLbl.textContent = now < trapReadyAt ? `${Math.ceil((trapReadyAt - now) / 1000)}s` : 'Trap';
   }
 
   // South-to-North Progression Zone Pill
   const zp = $('#zone-pill');
+  const setZone = (name, hint, cls) => {
+    const key = name + hint;
+    if (zp.dataset.key === key) return;
+    zp.dataset.key = key;
+    zp.innerHTML = `<span>${esc(name)}</span><em>${esc(hint)}</em>`;
+    zp.className = `zone-pill ${cls}`;
+  };
   if (inSafe) {
-    zp.textContent = `SAFE ZONE • ${ns.zone.name.toUpperCase()}`;
-    zp.className = 'zone-pill sanctuary';
+    setZone(ns.zone.name, 'safe zone', 'sanctuary');
   } else if (me.layer === 1) {
-    zp.textContent = 'NORTH CATACOMB • +100% • BOSSES';
-    zp.className = 'zone-pill catacomb';
+    setZone('North Catacomb', '+100% plasma', 'catacomb');
   } else if (me.y <= 1800) {
-    zp.textContent = 'ABYSSAL NORTH • LORDS & REVENANTS';
-    zp.className = 'zone-pill badlands';
+    setZone('Abyssal North', 'lords, revenants', 'badlands');
   } else if (me.y <= 3500) {
-    zp.textContent = 'SHADOWLANDS • REVENANTS & BANSHEES';
-    zp.className = 'zone-pill catacomb';
+    setZone('Shadowlands', 'revenants', 'catacomb');
   } else if (me.y <= 5600) {
-    zp.textContent = 'CENTRAL WILDS • BANSHEES (DANGER!)';
-    zp.className = 'zone-pill swamp';
+    setZone('Central Wilds', 'banshees', 'swamp');
   } else if (me.y <= 7600) {
-    zp.textContent = 'MID-SOUTH FRONTIER • SHADES';
-    zp.className = 'zone-pill midwilds';
+    setZone('Mid-South Frontier', 'shades', 'midwilds');
   } else {
-    zp.textContent = 'SOUTH OUTSKIRTS • WISPS (HEAD NORTH ↑)';
-    zp.className = 'zone-pill outskirts';
+    setZone('South Outskirts', 'head north', 'outskirts');
   }
 
   const mask = terrainMaskAt(me.x, me.y);
@@ -1795,7 +1796,7 @@ function updateProximityButtons() {
   const lblL = $('#layer-btn-label');
   if ((mask & 3) === 3) {
     btnL.classList.remove('hidden');
-    lblL.textContent = me.layer === 1 ? 'EXIT CRYPT' : 'ENTER CRYPT';
+    lblL.textContent = me.layer === 1 ? 'Exit crypt' : 'Enter crypt';
   } else {
     btnL.classList.add('hidden');
   }
@@ -1806,7 +1807,7 @@ function showForgeTooltip(u, lv, anchorEl) {
   const maxed = lv >= u.costs.length;
   const prog = maxed ? `MAX (${u.vals[lv]})` : `${u.vals[lv]} → ${u.vals[lv + 1]}`;
   tooltipEl.innerHTML = `
-    <div class="tt-title">${u.icon} ${u.name} (Lv ${lv}/${u.costs.length})</div>
+    <div class="tt-title">${u.name} (Lv ${lv}/${u.costs.length})</div>
     <div>${u.desc}</div>
     <div class="tt-next">${prog}</div>
   `;
@@ -1861,7 +1862,7 @@ function renderShop() {
       <div class="forge-mid">
         <div class="forge-name-row">
           <span class="forge-name">${u.name}</span>
-          <span class="info-icon" aria-label="Info">i</span>
+          <span class="info-icon" aria-label="Info">?</span>
         </div>
         <div class="forge-pips">${pipsHtml}</div>
         <div class="forge-stat">${u.shortVals[lv]}${maxed ? '' : ` → ${u.shortVals[lv + 1]}`}</div>
@@ -1967,7 +1968,7 @@ $('#btn-radar').onclick = () => { ensureAudio(); tryRadar(); };
 $('#btn-shop').onclick = () => { ensureAudio(); shopOpen ? closeShop() : openShop(); };
 $('#btn-layer').onclick = () => { ensureAudio(); tryToggleLayer(); };
 $('#shop-close').onclick = closeShop;
-$('#mute-btn').onclick = () => { muted = !muted; $('#mute-btn').textContent = muted ? '🔇' : '🔊'; };
+$('#mute-btn').onclick = () => { muted = !muted; $('#mute-btn').classList.toggle('muted', muted); };
 
 $('#chat-input').addEventListener('focus', () => { chatFocused = true; keys.clear(); sendMoveIfChanged(); });
 $('#chat-input').addEventListener('blur', () => { chatFocused = false; });
@@ -2024,429 +2025,160 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-function drawBuilding(b, t) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.48)';
-  ctx.fillRect(b.x + 5, b.y + 6, b.w, b.h);
-  ctx.fillStyle = '#241b1e';
-  ctx.fillRect(b.x - 3, b.y + b.h - 4, b.w + 6, 8);
-  ctx.fillStyle = '#211921';
-  ctx.fillRect(b.x, b.y, b.w, b.h);
-  ctx.fillStyle = b.roof || '#33252d';
-  ctx.fillRect(b.x + 3, b.y + 3, b.w - 6, b.h - 6);
-  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(b.x + 3, b.y + b.h / 2);
-  ctx.lineTo(b.x + b.w - 3, b.y + b.h / 2);
-  ctx.stroke();
-  ctx.strokeStyle = '#5c4445';
-  ctx.strokeRect(b.x, b.y, b.w, b.h);
+// ------------------------------------------------------------ World art (sprites + ground come from scene.js / art-worker.js)
+const SPECTRAL_GEAR = GEAR_COLORS.length;            // extra hunter palette used while knocked out
+const scene = createScene([...GEAR_COLORS, '#7ef9ff']);
+const GHOST_GLOW = ['cyan', 'blue', 'green', 'gold', 'red'];
+const FONT = '"Barlow Condensed", "Arial Narrow", sans-serif';
+const SIGN_FONT = 'Rye, "Barlow Condensed", serif';
+const HEART = new Path2D('M0 4.6C-4.2 1.4-5.2-.4-5.2-2A2.6 2.6 0 0 1 0-3 2.6 2.6 0 0 1 5.2-2C5.2-.4 4.2 1.4 0 4.6z');
 
-  const glow = 0.5 + 0.3 * Math.sin(t * 3.5 + b.seed);
-  ctx.fillStyle = `rgba(255, 195, 95, ${glow * 0.7})`;
-  ctx.fillRect(b.x + 11, b.y + b.h - 4, 10, 4);
-  ctx.fillRect(b.x + b.w - 21, b.y + b.h - 4, 10, 4);
-
-  ctx.font = '800 7px Inter, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(242, 212, 185, 0.8)';
-  ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 2.5);
-  ctx.restore();
-}
-
-function drawLandmark(lm) {
-  ctx.save();
-  ctx.translate(lm.x, lm.y);
-  if (lm.kind === 'graveyard') {
-    ctx.fillStyle = 'rgba(65, 145, 130, 0.08)';
-    ctx.beginPath(); ctx.arc(0, 0, lm.r, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(65, 145, 130, 0.09)';
-    ctx.beginPath(); ctx.arc(0, 0, lm.r * 0.55, 0, Math.PI * 2); ctx.fill();
-
-    ctx.strokeStyle = 'rgba(135, 160, 180, 0.34)';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([6, 4]);
-    ctx.strokeRect(-lm.r * 0.62, -lm.r * 0.52, lm.r * 1.24, lm.r * 1.04);
-    ctx.setLineDash([]);
-
-    ctx.fillStyle = '#3b4052';
-    ctx.fillRect(-16, -54, 32, 22);
-    ctx.strokeStyle = '#6c748c';
-    ctx.strokeRect(-16, -54, 32, 22);
-    ctx.fillStyle = '#5e667a';
-    for (let r = -1; r <= 2; r++) {
-      for (let c = -3; c <= 3; c++) {
-        if ((r + c) % 2 !== 0) continue;
-        const gx = c * 26 + ((r * 7) % 5), gy = r * 24;
-        ctx.fillRect(gx - 5, gy - 7, 10, 13);
-      }
-    }
-  } else if (lm.kind === 'mine') {
-    ctx.fillStyle = 'rgba(75, 130, 215, 0.09)';
-    ctx.beginPath(); ctx.arc(0, 0, lm.r * 0.85, 0, Math.PI * 2); ctx.fill();
-
-    ctx.strokeStyle = '#745e4d';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-72, -6); ctx.lineTo(72, -6);
-    ctx.moveTo(-72, 6); ctx.lineTo(72, 6);
-    for (let tx = -64; tx <= 64; tx += 14) {
-      ctx.moveTo(tx, -9); ctx.lineTo(tx, 9);
-    }
-    ctx.stroke();
-    ctx.fillStyle = '#120f1a';
-    ctx.strokeStyle = '#82644e';
-    ctx.beginPath(); ctx.arc(0, 0, 23, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  } else if (lm.kind === 'ruin') {
-    ctx.fillStyle = 'rgba(175, 75, 110, 0.09)';
-    ctx.beginPath(); ctx.arc(0, 0, lm.r * 0.85, 0, Math.PI * 2); ctx.fill();
-
-    ctx.fillStyle = '#363144';
-    ctx.strokeStyle = '#605875';
-    ctx.lineWidth = 1.4;
-    for (const [rx, ry, rw, rh] of [[-52, -38, 42, 10], [18, -32, 10, 44], [-40, 28, 56, 10]]) {
-      ctx.fillRect(rx, ry, rw, rh);
-      ctx.strokeRect(rx, ry, rw, rh);
-    }
+function layoutScene() { scene.resize(CW, CH, DPR, ZOOM); }
+function initScene() {
+  buildPersistentHaunts();
+  const seen = new Set(), clearings = [];
+  for (const s of HAUNT_SLOTS) {
+    const key = `${s.homeX},${s.homeY}`;
+    if (s.kind !== 'haunt' || seen.has(key)) continue;
+    seen.add(key); clearings.push([s.homeX, s.homeY, s.homeR * 0.72]);
   }
+  scene.setWorld({ zones: SAFE_ZONES, zoneR: SAFE_ZONE_R, landmarks: LANDMARKS, lanterns: LANTERNS, fires: CAMPFIRES, roads: DIRT_ROADS, rail: RAIL_PATH, boss: BOSS_HOME, cells: terrainCells && terrainCells.map((m, i) => (FENCE_CELLS.has(i) ? 1 : m)), clearings });
+}
+terrainReady.then(initScene);
+layoutScene();
+window.addEventListener('resize', layoutScene);
 
-  // Landmark Haunted Treasure Chest (puts Vault Plasma straight into your Safe Bank!)
-  const opened = isChestOpened(lm.chestIdx);
-  const wrongLayer = lm.layer > 0 && me.layer < lm.layer;
-  ctx.save();
-  if (wrongLayer) ctx.globalAlpha = 0.32;
-  if (!opened) {
-    // Soft golden-green chest aura
-    ctx.fillStyle = 'rgba(255, 212, 82, 0.18)';
-    ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill();
-    // Closed treasure chest body & golden latch
-    ctx.fillStyle = '#4f301b';
-    ctx.strokeStyle = '#ffd452';
-    ctx.lineWidth = 1.6;
-    ctx.fillRect(-10, -7, 20, 14);
-    ctx.strokeRect(-10, -7, 20, 14);
-    ctx.fillStyle = '#6c4223';
-    ctx.fillRect(-10, -7, 20, 5);
-    ctx.fillStyle = '#39ff9c';
-    ctx.fillRect(-2.5, -2.5, 5, 5);
-    // Prompt when player approaches
-    const dPlayer = Math.hypot(lm.x - me.rx, lm.y - me.ry);
-    ctx.font = '800 7px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    if (wrongLayer) {
-      ctx.fillStyle = '#d59bff';
-      ctx.fillText(`CHEST (+${fmtNum(lm.chestReward)} P) • CRYPT [Q]`, 0, 18);
-    } else if (dPlayer <= 105) {
-      ctx.fillStyle = '#ffd452';
-      ctx.fillText(`[E] OPEN CHEST (+${fmtNum(lm.chestReward)} P)`, 0, 18);
-    } else {
-      ctx.fillStyle = 'rgba(255, 224, 130, 0.85)';
-      ctx.fillText(`CHEST +${fmtNum(lm.chestReward)} P`, 0, 18);
-    }
-  } else {
-    // Opened / looted chest (dark & empty)
-    ctx.fillStyle = '#251a14';
-    ctx.strokeStyle = 'rgba(130, 110, 95, 0.5)';
-    ctx.lineWidth = 1.1;
-    ctx.fillRect(-9, -4, 18, 10);
-    ctx.strokeRect(-9, -4, 18, 10);
-    ctx.fillStyle = '#140e0b';
-    ctx.fillRect(-9, -9, 18, 5);
+// Crisp outlined label in world units
+function label(text, x, y, size, color, { weight = 600, font = FONT, align = 'center' } = {}) {
+  ctx.font = `${weight} ${size}px ${font}`;
+  ctx.textAlign = align;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(11, 10, 20, 0.88)';
+  ctx.lineWidth = size * 0.26;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+function bar(x, y, w, h, pct, color) {
+  ctx.fillStyle = '#0d0b16';
+  ctx.fillRect(x - w / 2, y, w, h);
+  ctx.fillStyle = color;
+  ctx.fillRect(x - w / 2 + 1, y + 1, (w - 2) * Math.max(0, Math.min(1, pct)), h - 2);
+}
+const onScreen = (x, y, pad = 60) => Math.abs(x - me.rx) < CW / ZOOM / 2 + pad && Math.abs(y - me.ry) < CH / ZOOM / 2 + pad;
+
+function labelLandmark(lm) {
+  if (!isChestOpened(lm.chestIdx)) {
+    const reward = `+${fmtNum(lm.chestReward)} P`;
+    if (lm.layer > 0 && me.layer < lm.layer) label(`Chest ${reward}, crypt only`, lm.x, lm.y + 19, 8.5, '#d9a8ff');
+    else if (Math.hypot(lm.x - me.rx, lm.y - me.ry) <= 105) label(`[E] Open chest ${reward}`, lm.x, lm.y + 20, 9.5, '#ffdc8f', { weight: 700 });
+    else label(`Chest ${reward}`, lm.x, lm.y + 19, 8.5, '#ffdc8f');
   }
-  ctx.restore();
-
-  ctx.font = '700 8px Inter, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = lm.kind === 'catacomb' ? 'rgba(225,180,255,0.72)' : 'rgba(205,220,235,0.62)';
-  ctx.fillText(lm.name.toUpperCase(), 0, -lm.r * 0.64 - 6);
-  ctx.restore();
+  const top = lm.kind === 'graveyard' ? 122 : 118;
+  label(lm.name, lm.x, lm.y - top, 11, lm.kind === 'catacomb' ? '#e2b8ff' : '#dfe6f0', { font: SIGN_FONT, weight: 400 });
 }
 
-// Cozy Safe Zone Sanctuary (no radial gradients!)
-function drawSafeZone(x, y, name, t) {
-  ctx.save();
-  ctx.translate(x, y);
-
-  ctx.fillStyle = 'rgba(255, 200, 115, 0.06)';
-  ctx.beginPath(); ctx.arc(0, 0, SAFE_ZONE_R, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(255, 205, 120, 0.06)';
-  ctx.beginPath(); ctx.arc(0, 0, SAFE_ZONE_R * 0.55, 0, Math.PI * 2); ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(0, 0, SAFE_ZONE_R, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(255, 205, 120, 0.36)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([10, 7]);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  ctx.fillStyle = 'rgba(42, 38, 48, 0.65)';
-  ctx.strokeStyle = 'rgba(130, 120, 145, 0.35)';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath(); ctx.arc(0, 0, 36, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-
-  const pulse = 0.85 + 0.15 * Math.sin(t * 4);
-  ctx.fillStyle = 'rgba(57, 255, 156, 0.16)';
-  ctx.beginPath(); ctx.arc(0, 0, 26 * pulse, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(255, 232, 130, 0.28)';
-  ctx.beginPath(); ctx.arc(0, 0, 17 * pulse, 0, Math.PI * 2); ctx.fill();
-
-  ctx.fillStyle = '#2b2733';
-  ctx.strokeStyle = '#d6a45c';
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-
-  ctx.fillStyle = '#7dffba';
-  ctx.beginPath(); ctx.arc(0, 0, 5.5 * pulse, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-
-  ctx.font = '800 9.5px Inter, system-ui, sans-serif';
+function labelSafeZone(z) {
+  // Town name painted on the hanging sign
+  ctx.font = `400 8px ${SIGN_FONT}`;
+  const size = Math.min(6.4, 8 * 36 / ctx.measureText(z.name).width);
+  ctx.font = `400 ${size}px ${SIGN_FONT}`;
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffd9a0';
-  ctx.fillText(name.toUpperCase(), x, y - 44);
-  ctx.font = '700 7.5px Inter, sans-serif';
-  ctx.fillStyle = 'rgba(165, 255, 205, 0.72)';
-  ctx.fillText('SAFE ZONE • AUTO-BANK', x, y + 48);
+  ctx.fillStyle = '#ffe2a8';
+  ctx.fillText(z.name, z.x + 0.5, z.y - 98 - 17.2 + size * 0.36);
+  label('Safe zone, auto-bank', z.x, z.y + 50, 8, '#a6ffd0');
 }
 
-// Giant Staggered Hell-Rift (fast nested glow rings, zero gradients!)
-function drawGiantRift(x, y, name, t, zoneR, subLabel) {
-  ctx.save();
-  ctx.translate(x, y);
-
-  ctx.fillStyle = 'rgba(155, 65, 240, 0.08)';
-  ctx.beginPath(); ctx.arc(0, 0, zoneR, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(185, 107, 255, 0.11)';
-  ctx.beginPath(); ctx.arc(0, 0, zoneR * 0.52, 0, Math.PI * 2); ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(0, 0, zoneR, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(200, 125, 255, 0.52)';
-  ctx.lineWidth = 3.2;
-  ctx.setLineDash([12, 8]);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  const coreR = 82;
-  ctx.fillStyle = 'rgba(185, 107, 255, 0.22)';
-  ctx.beginPath(); ctx.arc(0, 0, coreR * 1.25, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(235, 195, 255, 0.35)';
-  ctx.beginPath(); ctx.arc(0, 0, coreR * 0.72, 0, Math.PI * 2); ctx.fill();
-
-  ctx.rotate(t * -1.4);
-  ctx.lineWidth = 3.0;
-  for (let i = 0; i < 8; i++) {
-    ctx.rotate(Math.PI / 4);
-    ctx.beginPath();
-    ctx.arc(coreR * 0.34, 0, coreR * 0.34, 0, Math.PI * 1.15);
-    ctx.strokeStyle = i % 2 === 0 ? '#f3d1ff' : '#b96bff';
-    ctx.stroke();
-  }
-  ctx.beginPath(); ctx.arc(0, 0, coreR * 0.34, 0, Math.PI * 2); ctx.fillStyle = '#090612'; ctx.fill();
-  ctx.restore();
-
-  ctx.font = '900 11px Inter, system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#efd2ff';
-  ctx.fillText(name.toUpperCase(), x, y - 92);
-  ctx.font = '800 8.5px Inter, sans-serif';
-  ctx.fillStyle = 'rgba(240, 210, 255, 0.9)';
-  ctx.fillText(subLabel, x, y + 98);
+function drawRiftGround(rf, t) {
+  scene.area(rf.x, rf.y, rf.r, '#8a3fd1', 0.1);
+  scene.ring(rf.x, rf.y, rf.r, '#c98aff', 0.7, 2, [18, 12], -t * 14);
+  scene.glow('purple', rf.x, rf.y, 3.4, 0.9);
+  scene.ground(`rift${Math.floor(t * 10) % 8}`, rf.x, rf.y);
 }
 
-function drawGhost(g, t, now) {
+function drawTrapGround(tr, t) {
+  scene.area(tr.x, tr.y, tr.r, '#ffcf5a', 0.12);
+  scene.ring(tr.x, tr.y, tr.r, '#ffcf5a', 0.85, 2, [9, 6], -t * 40);
+  scene.sprite('trap', tr.x, tr.y);
+  scene.glow('gold', tr.x, tr.y, 0.9 + Math.sin(t * 20) * 0.08);
+}
+
+function queueGhost(g, t, now) {
   const spec = GHOST_TYPES[g.tier];
   const bob = Math.sin(t * 4.5 + g.phase) * 3;
-  const stunned = now < g.stunUntil;
   const wrongLayer = g.layer !== me.layer;
-  const locked = prof.stream < spec.minStream;
-  const isTeth = tetheredGhost === g;
-
-  ctx.save();
-  ctx.translate(g.x, g.y + bob);
-
+  const stunned = now < g.stunUntil;
+  const sa = g.spawnAnim !== undefined ? g.spawnAnim : 1;
+  const foot = g.y + spec.r * 1.5;
+  scene.shadow(g.x, foot, spec.r * 1.05, (wrongLayer ? 0.12 : 0.42) * sa);
+  if (!wrongLayer) scene.glow(stunned ? 'gold' : GHOST_GLOW[g.tier], g.x, foot - 2, spec.r / (tetheredGhost === g ? 14 : 19), 0.75 * sa);
+  // Rising mist ring when a captured ghost respawns at its haunt
+  if (sa < 1) scene.ring(g.x, foot, spec.r * (1.7 - sa * 0.5), spec.color, (1 - sa) * 0.7, 2);
   if (g.telegraph > 0 && !wrongLayer) {
     const ang = Math.atan2(me.ry - g.y, me.rx - g.x);
-    ctx.strokeStyle = 'rgba(255, 36, 66, 0.95)';
-    ctx.lineWidth = 3.0;
-    ctx.setLineDash([6, 4]);
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(ang) * 125, Math.sin(ang) * 125);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    scene.line(g.x, g.y, g.x + Math.cos(ang) * 125, g.y + Math.sin(ang) * 125, '#ff3b52', 3, [8, 5]);
   }
-
-  const col = stunned ? '#ffe58f' : spec.color;
-  const r = spec.r;
-  const sa = g.spawnAnim !== undefined ? g.spawnAnim : 1;
-
-  // Spectral rising mist ring when a captured ghost naturally respawns at its haunt!
-  if (sa < 1) {
-    ctx.strokeStyle = col;
-    ctx.globalAlpha = (1 - sa) * 0.7;
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.ellipse(0, r * 0.65, r * (1.5 - sa * 0.5), r * 0.55, 0, 0, Math.PI * 2); ctx.stroke();
-    ctx.scale(0.4 + sa * 0.6, 0.35 + sa * 0.65);
-    ctx.translate(0, (1 - sa) * 14);
-  }
-
-  // Fast soft aura halo (replaces expensive shadowBlur!)
-  if (!wrongLayer) {
-    ctx.globalAlpha = (isTeth ? 0.32 : 0.18) * sa;
-    ctx.fillStyle = col;
-    ctx.beginPath(); ctx.arc(0, 0, r * (isTeth ? 1.55 : 1.32), 0, Math.PI * 2); ctx.fill();
-  }
-
-  ctx.fillStyle = col;
-  ctx.globalAlpha = (wrongLayer ? 0.25 : (locked ? 0.55 : 0.92)) * sa;
-  ctx.beginPath();
-  ctx.arc(0, -r * 0.2, r, Math.PI, 0);
-  ctx.lineTo(r, r * 0.8);
-  ctx.lineTo(r * 0.45, r * 0.45);
-  ctx.lineTo(0, r * 0.9);
-  ctx.lineTo(-r * 0.45, r * 0.45);
-  ctx.lineTo(-r, r * 0.8);
-  ctx.closePath();
-  ctx.fill();
-
-  if (g.tier >= 3) {
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.65, -r * 0.85);
-    ctx.lineTo(-r * 0.95, -r * 1.45);
-    ctx.lineTo(-r * 0.25, -r * 1.05);
-    ctx.moveTo(r * 0.65, -r * 0.85);
-    ctx.lineTo(r * 0.95, -r * 1.45);
-    ctx.lineTo(r * 0.25, -r * 1.05);
-    ctx.fill();
-  }
-
-  ctx.fillStyle = g.tier >= 3 ? '#fff' : '#090a12';
-  ctx.beginPath();
-  ctx.arc(-r * 0.32, -r * 0.25, r * 0.2, 0, Math.PI * 2);
-  ctx.arc(r * 0.32, -r * 0.25, r * 0.2, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.globalAlpha = 1;
-  if (g.progress > 0 || isTeth) {
-    const bw = Math.max(26, r * 2.2);
-    ctx.fillStyle = 'rgba(0,0,0,0.75)';
-    ctx.fillRect(-bw / 2, -r - 12, bw, 4.5);
-    ctx.fillStyle = '#39ff9c';
-    ctx.fillRect(-bw / 2, -r - 12, bw * g.progress, 4.5);
-  }
-
-  ctx.font = '800 7px Inter, sans-serif';
-  ctx.textAlign = 'center';
-  if (wrongLayer) {
-    ctx.globalAlpha = 0.65;
-    ctx.fillStyle = '#d59bff';
-    ctx.fillText('CRYPT [Q]', 0, r + 11);
-  } else if (locked) {
-    ctx.fillStyle = '#ff8a9e';
-    ctx.fillText(`🔒 STREAM LV${spec.minStream}`, 0, r + 11);
-  } else if (isTeth || g.tier >= 2) {
-    ctx.fillStyle = spec.color;
-    ctx.fillText(`${spec.name} • ${spec.plasma}p`, 0, r + 11);
-  }
-  ctx.restore();
+  const shiver = stunned ? Math.sin(t * 60) * 1.2 : 0;
+  scene.sprite(`ghost${g.tier}${Math.floor(t * 6 + g.phase) & 3}`, g.x + shiver, g.y + bob - (1 - sa) * 4, foot, (wrongLayer ? 0.28 : prof.stream < spec.minStream ? 0.72 : 1) * sa);
 }
 
-// Diegetic On-Character HUD (Zero shadowBlur!)
-function drawSelfVitals(now, t) {
+function labelGhost(g, now) {
+  const spec = GHOST_TYPES[g.tier];
+  const isTeth = tetheredGhost === g;
+  const below = g.y + spec.r * 1.5 + 13;
+  if (g.progress > 0 || isTeth) bar(g.x, g.y - spec.r * 1.35 - 11, Math.max(28, spec.r * 2.2), 5, g.progress, '#4dffa4');
+  if (g.layer !== me.layer) { ctx.globalAlpha = 0.65; label('Crypt [Q]', g.x, below, 8, '#d9a8ff'); ctx.globalAlpha = 1; }
+  else if (prof.stream < spec.minStream) label(`${spec.name}, needs Stream Lv ${spec.minStream}`, g.x, below, 8.5, '#ffdc8f');
+  else if (now < g.stunUntil) label('Stunned', g.x, below, 8.5, '#ffcf5a');
+  else if (isTeth || g.tier >= 2) label(`${spec.name} ${spec.plasma} P`, g.x, below, 8.5, spec.color);
+}
+
+// Hearts, tank meter and heat gauge around the player
+function drawSelfVitals(now, t, x, y) {
   const isOver = now < overheatUntil;
-  const hitPulse = now < hitFlashUntil ? 1.25 : 1.0;
-
   ctx.save();
-  const maxH = prof.maxHp;
-  const curH = prof.hp;
-  const perRow = maxH > 5 ? Math.ceil(maxH / 2) : maxH;
-  const spacing = 8.4;
-  ctx.font = `900 ${Math.round(9.5 * hitPulse)}px Inter, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
+  ctx.translate(x, y);
+  const maxH = prof.maxHp, perRow = maxH > 5 ? Math.ceil(maxH / 2) : maxH;
+  const beat = now < hitFlashUntil ? 1.25 : 1;
   for (let i = 0; i < maxH; i++) {
-    const row = Math.floor(i / perRow);
-    const col = i % perRow;
-    const colsInRow = Math.min(perRow, maxH - row * perRow);
-    const hx = (col - (colsInRow - 1) / 2) * spacing;
-    const hy = -23 - row * 8.5;
-    ctx.fillStyle = i < curH ? '#ff3b5c' : 'rgba(255, 255, 255, 0.22)';
-    ctx.fillText('♥', hx, hy);
+    const row = Math.floor(i / perRow), cols = Math.min(perRow, maxH - row * perRow);
+    ctx.save();
+    ctx.translate(((i % perRow) - (cols - 1) / 2) * 10.6, -45 - row * 10);
+    ctx.scale(0.86 * beat, 0.86 * beat);
+    ctx.lineWidth = 2; ctx.strokeStyle = '#0b0a16'; ctx.stroke(HEART);
+    ctx.fillStyle = i < prof.hp ? '#ff4a62' : '#4a3550'; ctx.fill(HEART);
+    ctx.restore();
   }
-  ctx.restore();
 
   const isFull = prof.cap > 0 && prof.plasma >= prof.cap;
   const meterRem = tankMeterShowUntil - now;
   if (isFull || meterRem > 0) {
-    const alpha = isFull ? 1.0 : Math.min(1.0, meterRem / 500);
-    const fillPct = prof.cap > 0 ? Math.min(1, prof.plasma / prof.cap) : 0;
-    const mx = -30, my = -13, mw = 5, mh = 24;
-
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = 'rgba(8, 12, 20, 0.88)';
-    ctx.strokeStyle = isFull ? '#ffd452' : 'rgba(57, 255, 156, 0.72)';
-    ctx.lineWidth = 1.1;
-    ctx.fillRect(mx, my, mw, mh);
-    ctx.strokeRect(mx, my, mw, mh);
-
-    const fh = Math.max(0, (mh - 2) * fillPct);
-    if (fh > 0.2) {
-      ctx.fillStyle = isFull ? ((Math.floor(t * 8) % 2 === 0) ? '#ffd452' : '#ff7b3a') : '#39ff9c';
-      ctx.fillRect(mx + 1, my + mh - 1 - fh, mw - 2, fh);
-    }
-
-    if (isFull) {
-      ctx.font = '900 6px Inter, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#ffd452';
-      ctx.fillText('FULL', mx + mw / 2, my + mh + 7);
-    }
-    ctx.restore();
+    ctx.globalAlpha = isFull ? 1 : Math.min(1, meterRem / 500);
+    const mx = -24, mh = 26, fill = (mh - 2) * (prof.cap > 0 ? Math.min(1, prof.plasma / prof.cap) : 0);
+    ctx.fillStyle = '#0d0b16'; ctx.fillRect(mx, -32, 5, mh);
+    ctx.fillStyle = isFull ? (Math.floor(t * 8) % 2 === 0 ? '#ffcf5a' : '#ff8a3c') : '#4dffa4';
+    ctx.fillRect(mx + 1, -7 - fill, 3, fill);
+    if (isFull) label('Full', mx + 2.5, 2, 7.5, '#ffcf5a', { weight: 700 });
+    ctx.globalAlpha = 1;
   }
 
   if (heat > 1 || isOver) {
     const pct = isOver ? 1 : Math.min(1, heat / 100);
-    const arcR = 20;
-    const startA = Math.PI * 0.16;
-    const endA = Math.PI * 0.84;
-    const span = endA - startA;
-
-    ctx.save();
-    ctx.beginPath(); ctx.arc(0, 0, arcR, startA, endA);
-    ctx.strokeStyle = 'rgba(8, 10, 18, 0.82)';
-    ctx.lineWidth = 5.4; ctx.lineCap = 'round'; ctx.stroke();
-
-    let hCol = '#3ee8ff';
-    if (isOver) hCol = (Math.floor(t * 14) % 2 === 0) ? '#ff2a4b' : '#ffd452';
-    else if (heat > 78) hCol = '#ff3b5c';
-    else if (heat > 50) hCol = '#ffd452';
-
-    ctx.beginPath(); ctx.arc(0, 0, arcR, startA, startA + span * pct);
-    ctx.strokeStyle = hCol;
-    ctx.lineWidth = 3.4; ctx.lineCap = 'round'; ctx.stroke();
-
-    if (isOver) {
-      const rem = Math.max(0.1, (overheatUntil - now) / 1000).toFixed(1);
-      ctx.font = '900 7.5px Inter, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#ff526d';
-      ctx.fillText(`OVERHEAT ${rem}s`, 0, arcR + 10);
-    }
-    ctx.restore();
+    const col = isOver ? (Math.floor(t * 14) % 2 === 0 ? '#ff3b52' : '#ffcf5a') : heat > 78 ? '#ff4a62' : heat > 50 ? '#ffcf5a' : '#7ef0ff';
+    bar(0, 7, 34, 4.6, pct, col);
+    if (isOver) label(`Overheat ${Math.max(0.1, (overheatUntil - now) / 1000).toFixed(1)}s`, 0, 21, 8.5, '#ff7a86', { weight: 700 });
   }
+  ctx.restore();
 }
 
 function drawCrownIcon(cx, cy, sc = 1.0) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(sc, sc);
-  ctx.fillStyle = '#ffd452';
-  ctx.strokeStyle = '#6b3e00';
-  ctx.lineWidth = 1.2;
+  ctx.fillStyle = '#ffcf5a';
+  ctx.strokeStyle = '#0b0a16';
+  ctx.lineWidth = 1.6;
+  ctx.lineJoin = 'round';
   ctx.beginPath();
   ctx.moveTo(-7, 4);
   ctx.lineTo(-8, -4);
@@ -2456,347 +2188,156 @@ function drawCrownIcon(cx, cy, sc = 1.0) {
   ctx.lineTo(8, -4);
   ctx.lineTo(7, 4);
   ctx.closePath();
-  ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = '#ff3b5c';
-  ctx.beginPath(); ctx.arc(0, 1.1, 1.35, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#fff5cc';
-  ctx.beginPath(); ctx.arc(0, -6.5, 1.1, 0, Math.PI * 2); ctx.fill();
+  ctx.fill();
+  ctx.fillStyle = '#ff4a62';
+  ctx.fillRect(-1.3, 0, 2.6, 2.4);
   ctx.restore();
 }
 
-function drawBossArena(t, now) {
+const respawnClock = (now) => {
+  const s = Math.max(0, Math.ceil((boss.respawnEndAt - now) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+function queueWorldBoss(t) {
   const { x, y, r } = BOSS_HOME;
-  ctx.save();
-  ctx.translate(x, y);
-  // Dark obsidian floor aura
-  ctx.fillStyle = 'rgba(34, 8, 20, 0.56)';
-  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(255, 59, 92, 0.08)';
-  ctx.beginPath(); ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2); ctx.fill();
-
-  // Outer golden-crimson citadel ring
-  ctx.strokeStyle = boss.alive ? 'rgba(255, 212, 82, 0.62)' : 'rgba(150, 140, 170, 0.35)';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
-
-  // Rotating arcane sigil ring
-  ctx.save();
-  ctx.rotate(t * 0.22);
-  ctx.strokeStyle = boss.alive ? 'rgba(255, 59, 92, 0.42)' : 'rgba(130, 125, 150, 0.22)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([14, 10]);
-  ctx.beginPath(); ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2); ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.restore();
-
-  // Center altar + respawn status when defeated
-  ctx.strokeStyle = 'rgba(255, 212, 82, 0.35)';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath(); ctx.arc(0, 0, 44, 0, Math.PI * 2); ctx.stroke();
-  if (!boss.alive) {
-    const remSec = Math.max(0, Math.ceil((boss.respawnEndAt - now) / 1000));
-    const m = Math.floor(remSec / 60), s = remSec % 60;
-    ctx.font = '800 10px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffd452';
-    ctx.fillText('CROWN CITADEL • BOSS DEFEATED', 0, -8);
-    ctx.fillStyle = '#c8d2ec';
-    ctx.fillText(`RESPAWNS IN ${m}:${s < 10 ? '0' : ''}${s}`, 0, 9);
-  } else {
-    ctx.font = '800 8.5px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255, 212, 82, 0.72)';
-    ctx.fillText('CROWN CITADEL', 0, r - 14);
-  }
-  ctx.restore();
-}
-
-function drawWorldBoss(t) {
+  if (boss.alive) scene.ring(x, y, r * 0.8, '#ff4a62', 0.5, 2, [21, 15], t * 24);
   if (!boss.alive) return;
   const bob = Math.sin(t * 3.1) * 5;
-  ctx.save();
-  ctx.translate(boss.rx, boss.ry + bob);
+  scene.shadow(boss.rx, boss.ry + 56, 46, 0.5);
+  scene.glow('red', boss.rx, boss.ry + 30, 2.6, 0.9);
+  scene.sprite(`ghost5${Math.floor(t * 5) & 3}`, boss.rx, boss.ry + bob, boss.ry + 56);
+}
 
-  // Outer crimson-gold aura
-  ctx.fillStyle = 'rgba(255, 42, 78, 0.16)';
-  ctx.beginPath(); ctx.arc(0, 0, 56, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(255, 212, 82, 0.14)';
-  ctx.beginPath(); ctx.arc(0, 0, 44, 0, Math.PI * 2); ctx.fill();
-
-  // Rotating spectral crown halo
-  ctx.save();
-  ctx.rotate(-t * 1.15);
-  ctx.strokeStyle = '#ffd452';
-  ctx.lineWidth = 2.4;
-  ctx.setLineDash([10, 7]);
-  ctx.beginPath(); ctx.arc(0, 0, 42, 0, Math.PI * 2); ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.restore();
-
-  // Spectral monarch cloak & body
-  const r = 34;
-  ctx.fillStyle = '#240814';
-  ctx.strokeStyle = '#ff3b5c';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.arc(0, -4, r, Math.PI, 0);
-  ctx.lineTo(r + 4, r * 0.85);
-  ctx.lineTo(r * 0.55, r * 0.45);
-  ctx.lineTo(r * 0.18, r * 0.98);
-  ctx.lineTo(-r * 0.18, r * 0.52);
-  ctx.lineTo(-r * 0.55, r * 0.92);
-  ctx.lineTo(-r - 4, r * 0.85);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Inner fiery core
-  ctx.fillStyle = '#ff2442';
-  ctx.beginPath(); ctx.arc(0, -4, 21, 0, Math.PI * 2); ctx.fill();
-
-  // Menacing glowing gold eyes
-  ctx.fillStyle = '#fff5b8';
-  ctx.beginPath();
-  ctx.ellipse(-9, -8, 4.6, 3.2, 0.25, 0, Math.PI * 2);
-  ctx.ellipse(9, -8, 4.6, 3.2, -0.25, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Giant Sovereign Crown floating above boss
-  drawCrownIcon(0, -44 + Math.sin(t * 4.5) * 2.5, 2.0);
-
-  // World-space nameplate & compact HP bar above Boss
-  ctx.font = '900 10px Inter, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffd452';
-  ctx.fillText('THE PHANTOM EMPEROR', 0, -64);
-
-  const bw = 92, bh = 7;
-  const pct = boss.maxHp > 0 ? Math.max(0, Math.min(1, boss.hp / boss.maxHp)) : 0;
-  ctx.fillStyle = 'rgba(8, 6, 14, 0.9)';
-  ctx.fillRect(-bw / 2, -59, bw, bh);
-  ctx.fillStyle = '#ff2442';
-  ctx.fillRect(-bw / 2 + 1, -58, (bw - 2) * pct, bh - 2);
-  ctx.strokeStyle = '#ffd452';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(-bw / 2, -59, bw, bh);
-  ctx.restore();
+function labelWorldBoss(now) {
+  const { x, y, r } = BOSS_HOME;
+  if (boss.alive) {
+    label('The Phantom Emperor', boss.rx, boss.ry - 80, 13, '#ffcf5a', { font: SIGN_FONT, weight: 400 });
+    bar(boss.rx, boss.ry - 75, 104, 7, boss.maxHp > 0 ? boss.hp / boss.maxHp : 0, '#ff4a62');
+    label('Crown Citadel', x, y + r - 22, 11, '#ffdc8f', { font: SIGN_FONT, weight: 400 });
+  } else {
+    label('Crown Citadel', x, y - 4, 14, '#ffcf5a', { font: SIGN_FONT, weight: 400 });
+    label(`The Emperor returns in ${respawnClock(now)}`, x, y + 11, 10, '#dfe6f0');
+  }
 }
 
 function drawBossHudBar(now) {
   if (Math.hypot(me.rx - BOSS_HOME.x, me.ry - BOSS_HOME.y) > 640) return;
-  const bw = Math.min(420, CW - 80), bh = 18;
+  const bw = Math.min(420, CW - 80);
   const x = (CW - bw) / 2, y = 18;
   ctx.save();
-  ctx.fillStyle = 'rgba(14, 8, 20, 0.88)';
-  ctx.strokeStyle = boss.alive ? '#ffd452' : 'rgba(160, 155, 185, 0.45)';
-  ctx.lineWidth = 1.6;
-  ctx.fillRect(x - 10, y - 4, bw + 20, 44);
-  ctx.strokeRect(x - 10, y - 4, bw + 20, 44);
-
-  ctx.font = '900 11px Inter, sans-serif';
+  ctx.fillStyle = '#0d0b1c'; ctx.fillRect(x - 14, y - 6, bw + 28, 56);
+  ctx.fillStyle = '#8a6a52'; ctx.fillRect(x - 10, y - 2, bw + 20, 48);
+  ctx.fillStyle = '#221d3d'; ctx.fillRect(x - 8, y, bw + 16, 44);
+  ctx.font = `400 16px ${SIGN_FONT}`;
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#ffd452';
-  ctx.fillText('👑 THE PHANTOM EMPEROR', x, y + 11);
-
+  ctx.fillStyle = '#ffcf5a';
+  ctx.fillText('The Phantom Emperor', x, y + 18);
+  ctx.font = `600 16px ${FONT}`;
   ctx.textAlign = 'right';
-  if (boss.alive) {
-    ctx.fillStyle = '#ffccd5';
-    ctx.fillText(`${fmtNum(boss.hp)} / ${fmtNum(boss.maxHp)} HP`, x + bw, y + 11);
-  } else {
-    const remSec = Math.max(0, Math.ceil((boss.respawnEndAt - now) / 1000));
-    const m = Math.floor(remSec / 60), s = remSec % 60;
-    ctx.fillStyle = '#c8d2ec';
-    ctx.fillText(`RESPAWNS IN ${m}:${s < 10 ? '0' : ''}${s}`, x + bw, y + 11);
-  }
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-  ctx.fillRect(x, y + 18, bw, bh - 4);
-  if (boss.alive) {
-    const pct = boss.maxHp > 0 ? Math.max(0, Math.min(1, boss.hp / boss.maxHp)) : 0;
-    ctx.fillStyle = '#ff2442';
-    ctx.fillRect(x, y + 18, bw * pct, bh - 4);
-    ctx.fillStyle = 'rgba(255, 212, 82, 0.55)';
-    ctx.fillRect(x, y + 18, bw * pct, 3);
-  }
+  ctx.fillStyle = '#fff6e2';
+  ctx.fillText(boss.alive ? `${fmtNum(boss.hp)} / ${fmtNum(boss.maxHp)}` : `Returns in ${respawnClock(now)}`, x + bw, y + 18);
+  bar(x + bw / 2, y + 25, bw, 13, boss.alive && boss.maxHp > 0 ? boss.hp / boss.maxHp : 0, '#ff4a62');
   ctx.restore();
 }
 
-function drawPlayer(x, y, name, flags, isMe, t, chatText, now) {
+// Everything about how one hunter looks this frame, shared by the sprite pass and the label pass
+function playerPose(p, x, y, flags, isMe, now) {
   const tier = flags & 7;
-  const spectral = isMe ? (now < knockoutUntil || tier === 7) : (tier === 7);
-  const firing = spectral ? false : (isMe ? (mouse.down && !shopOpen && !chatFocused && now >= overheatUntil && !inSanctuary(me.rx, me.ry)) : ((flags & 0x08) !== 0));
-  const hasCrown = (flags & 0x10) !== 0;
-  const full = isMe ? (prof.plasma >= prof.cap) : false;
+  const spectral = tier === 7 || (isMe && now < knockoutUntil);
+  const firing = spectral ? false : (isMe ? (mouse.down && !shopOpen && !chatFocused && now >= overheatUntil && !inSanctuary(me.rx, me.ry)) : (flags & 0x08) !== 0);
   const d8 = (flags >> 5) & 7;
-  const accent = spectral ? '#7ef9ff' : (GEAR_COLORS[tier] || GEAR_COLORS[0]);
   const aim = isMe ? me.aimAngle : Math.atan2(DIR8[d8][1], DIR8[d8][0]);
-
-  ctx.save();
-  ctx.translate(x, y);
-
-  const otherBeamingBoss = !isMe && firing && boss.alive && Math.hypot(x - boss.rx, y - boss.ry) <= 350;
-  const beamTarget = (isMe && tetheredBoss && boss.alive) ? { x: boss.rx, y: boss.ry, isBoss: true }
-    : (isMe && tetheredGhost) ? { x: tetheredGhost.x, y: tetheredGhost.y, isBoss: false }
-    : otherBeamingBoss ? { x: boss.rx, y: boss.ry, isBoss: true }
-    : null;
-
-  if (beamTarget) {
-    const dx = beamTarget.x - x, dy = beamTarget.y - y;
-    const dist = Math.hypot(dx, dy);
-    const ang = Math.atan2(dy, dx);
-    const col = beamTarget.isBoss ? '#ffd452' : (isMe && heat > 75 ? '#ff5b2e' : accent);
-    ctx.save();
-    ctx.rotate(ang);
-    ctx.beginPath();
-    ctx.moveTo(10, 0);
-    for (let s = 1; s <= 10; s++) {
-      const px = 10 + (dist - 10) * (s / 10);
-      const py = s < 10 ? Math.sin(t * 48 + s * 2.6) * 5.5 : 0;
-      ctx.lineTo(px, py);
-    }
-    // Fast double-stroke glow (replaces shadowBlur!)
-    ctx.strokeStyle = col;
-    ctx.globalAlpha = 0.28;
-    ctx.lineWidth = 8.5;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    ctx.lineWidth = 2.8;
-    ctx.stroke();
-    ctx.restore();
-  } else if (firing) {
-    const beamLen = isMe ? beamRange() * 0.72 : 58;
-    ctx.save();
-    ctx.rotate(aim);
-    ctx.beginPath();
-    ctx.moveTo(10, 0);
-    for (let s = 1; s <= 6; s++) {
-      const px = 10 + (beamLen - 10) * (s / 6);
-      const py = Math.sin(t * 36 + s * 2.2) * (2.5 + s * 0.7);
-      ctx.lineTo(px, py);
-    }
-    ctx.strokeStyle = accent;
-    ctx.globalAlpha = 0.22;
-    ctx.lineWidth = 6.5;
-    ctx.stroke();
-    ctx.globalAlpha = 0.8;
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  if (spectral) {
-    ctx.globalAlpha = 0.34 + Math.sin(t * 6) * 0.06;
-  } else if (isMe && now < invulnUntil && Math.floor(now / 70) % 2 === 0) {
-    ctx.globalAlpha = 0.45;
-  }
-
-  ctx.beginPath();
-  ctx.ellipse(0, 10, 10, 4.5, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(0,0,0,0.48)';
-  ctx.fill();
-
-  ctx.save();
-  ctx.rotate(aim);
-  ctx.fillStyle = full ? '#ff5b2e' : '#252c44';
-  ctx.strokeStyle = full ? '#ffd452' : accent;
-  ctx.lineWidth = 1.4;
-  ctx.fillRect(-13, -6, 6, 12);
-  ctx.strokeRect(-13, -6, 6, 12);
-
-  ctx.beginPath(); ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
-  ctx.fillStyle = isMe ? '#1a253a' : '#181c2e'; ctx.fill();
-  ctx.lineWidth = isMe ? 2.4 : 1.8;
-  ctx.strokeStyle = isMe ? '#ffffff' : accent; ctx.stroke();
-
-  ctx.fillStyle = accent;
-  ctx.beginPath(); ctx.arc(4.5, 0, 3.2, -1.1, 1.1); ctx.fill();
-  ctx.fillStyle = '#a0aec8';
-  ctx.fillRect(6, 2.5, 8, 2.6);
-  ctx.restore();
-
-  ctx.globalAlpha = 1;
-  const selfHeartRows = isMe && prof.maxHp > 5 ? 2 : 1;
-  if (isMe) {
-    drawSelfVitals(now, t);
-    if (spectral && now < knockoutUntil) {
-      const remS = Math.ceil((knockoutUntil - now) / 1000);
-      ctx.font = '800 7.5px Inter, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#7ef9ff';
-      ctx.fillText(`SPECTRAL ${remS}s`, 0, 21);
-    }
-    if (hasCrown) {
-      const crownBaseY = selfHeartRows > 1 ? -46 : -36;
-      drawCrownIcon(0, crownBaseY + Math.sin(t * 4) * 1.4, 1.05);
-    }
-  } else {
-    ctx.font = '600 8px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = hasCrown ? '#ffd452' : 'rgba(220,230,255,0.78)';
-    ctx.fillText(name, 0, -15);
-    if (hasCrown) drawCrownIcon(0, -29 + Math.sin(t * 4) * 1.4, 1.0);
-  }
-
-  if (chatText) {
-    const cy = isMe
-      ? (hasCrown ? (selfHeartRows > 1 ? -68 : -58) : (selfHeartRows > 1 ? -53 : -44))
-      : (hasCrown ? -48 : -37);
-    ctx.font = '600 8.5px Inter, sans-serif';
-    const tw = Math.min(140, ctx.measureText(chatText).width + 12);
-    ctx.fillStyle = 'rgba(12,14,24,0.92)';
-    ctx.strokeStyle = 'rgba(62,232,255,0.6)';
-    ctx.lineWidth = 1;
-    ctx.fillRect(-tw / 2, cy, tw, 16);
-    ctx.strokeRect(-tw / 2, cy, tw, 16);
-    ctx.fillStyle = '#eef2ff';
-    ctx.textAlign = 'center';
-    ctx.fillText(chatText.slice(0, 32), 0, cy + 11);
-  }
-  ctx.restore();
+  const moved = Math.hypot(x - (p.lastX ?? x), y - (p.lastY ?? y));
+  p.lastX = x; p.lastY = y;
+  if (moved > 0.12 && moved < 60) { p.stride = (p.stride || 0) + moved / 8.5; p.movedAt = now; }
+  const walking = now - (p.movedAt || -1e9) < 90;
+  // Keep facing steady when aiming straight up or down
+  if (Math.abs(Math.cos(aim)) > 0.12) p.right = Math.cos(aim) > 0;
+  return { tier, spectral, firing, aim, frame: walking ? 1 + (Math.floor(p.stride) & 3) : 0, right: !!p.right, crown: (flags & 0x10) !== 0 };
 }
 
-function drawCompassArrow(targetX, targetY, color, label, scale = 1.0, sub = '') {
+function queuePlayer(p, x, y, flags, isMe, t, now) {
+  const o = playerPose(p, x, y, flags, isMe, now);
+  const gear = o.spectral ? SPECTRAL_GEAR : Math.min(o.tier, GEAR_COLORS.length - 1);
+  let alpha = 1;
+  if (o.spectral) alpha = 0.42 + Math.sin(t * 6) * 0.08;
+  else if (isMe && now < invulnUntil && Math.floor(now / 70) % 2 === 0) alpha = 0.45;
+  scene.shadow(x, y + 0.5, 11, 0.5 * alpha);
+  if (isMe && prof.plasma >= prof.cap && !o.spectral) scene.glow('gold', x, y - 8, 0.6, 0.6);
+  const hx = x + (o.right ? 1 : -1) * 0.8, hy = y - 11, dir = ((Math.round(o.aim / (Math.PI / 8)) % 16) + 16) % 16;
+  const behind = Math.sin(o.aim) < -0.5;
+  scene.sprite(`hunter${gear}${o.right ? 'R' : 'L'}${o.frame}`, x, y, y, alpha);
+  scene.sprite(`thrower${gear}_${dir}`, hx, hy, y + (behind ? -0.02 : 0.02), alpha);
+  if (!o.firing) return;
+
+  const atBoss = boss.alive && (isMe ? tetheredBoss : Math.hypot(x - boss.rx, y - boss.ry) <= 350);
+  const target = atBoss ? [boss.rx, boss.ry] : isMe && tetheredGhost ? [tetheredGhost.x, tetheredGhost.y] : null;
+  if (target) {                                      // stop at the body's edge so the face stays visible
+    const d = Math.hypot(target[0] - hx, target[1] - hy) || 1, edge = Math.min(d * 0.5, atBoss ? 36 : tetheredGhost.r * 0.95);
+    target[0] -= (target[0] - hx) / d * edge; target[1] -= (target[1] - hy) / d * edge;
+  }
+  const reach = isMe ? beamRange() * 0.72 : 58;
+  const [tx, ty] = target || [x + Math.cos(o.aim) * reach, hy + Math.sin(o.aim) * reach];
+  const a = Math.atan2(ty - hy, tx - hx);
+  const color = atBoss ? '#ffcf5a' : isMe && heat > 75 ? '#ff8a3c' : GEAR_COLORS[gear] || '#7ef0ff';
+  beams.push([hx + Math.cos(a) * 14, hy + Math.sin(a) * 14, tx, ty, color, isMe && !!target]);
+}
+
+function labelPlayer(p, x, y, name, isMe, t, chatText, now) {
+  const crown = ((isMe ? me.flags : p.flags) & 0x10) !== 0;
+  const rows = isMe && prof.maxHp > 5 ? 2 : 1;
+  let top = -39;
+  if (isMe) {
+    drawSelfVitals(now, t, x, y);
+    if (now < knockoutUntil) label(`Spectral ${Math.ceil((knockoutUntil - now) / 1000)}s`, x, y + 14, 9, '#8df0ff', { weight: 700 });
+    top = rows > 1 ? -62 : -52;
+  } else label(name, x, y + 12, 9, crown ? '#ffcf5a' : '#fff6e2');
+  if (crown) { drawCrownIcon(x, y + top - 5 + Math.sin(t * 4) * 1.2, 1.05); top -= 14; }
+  if (chatText) {
+    ctx.font = `600 9px ${FONT}`;
+    const text = chatText.slice(0, 40), tw = ctx.measureText(text).width + 12;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)'; ctx.fillRect(x - tw / 2, y + top - 14.5, tw, 16);
+    ctx.fillStyle = '#fff1d3'; ctx.fillRect(x - tw / 2, y + top - 16, tw, 16);
+    ctx.fillStyle = '#2a1b17'; ctx.textAlign = 'center'; ctx.fillText(text, x, y + top - 5);
+  }
+}
+const beams = [];
+
+function drawCompassArrow(targetX, targetY, color, text, scale = 1.0, sub = '') {
   const dx = targetX - me.rx, dy = targetY - me.ry;
   const dist = Math.hypot(dx, dy);
   if (dist < (scale > 1.3 ? 390 : 185)) return;
   const ang = Math.atan2(dy, dx);
-  const r = Math.min(CW, CH) * (scale > 1.3 ? 0.37 : 0.33);
+  const r = Math.min(CW, CH) * (scale > 1.3 ? 0.33 : 0.28);
   const sx = CW / 2 + Math.cos(ang) * r;
   const sy = CH / 2 + Math.sin(ang) * r;
 
   ctx.save();
   ctx.translate(sx, sy); ctx.rotate(ang);
   ctx.scale(scale, scale);
-  // Soft outer glow circle (no shadowBlur!)
-  ctx.fillStyle = 'rgba(200, 120, 255, 0.22)';
-  ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = color;
   ctx.beginPath();
   ctx.moveTo(14, 0); ctx.lineTo(-9, -8.5); ctx.lineTo(-4, 0); ctx.lineTo(-9, 8.5);
-  ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 1.2;
+  ctx.closePath();
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#0d0b1c';
+  ctx.lineWidth = 4;
   ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.fill();
   ctx.restore();
 
-  ctx.font = `900 ${Math.round(10 + scale * 2.2)}px Inter, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(0,0,0,0.8)';
-  ctx.fillText(`${label} ${Math.round(dist)}m`, sx + 1, sy + 18 * scale + 1);
-  ctx.fillStyle = color;
-  ctx.fillText(`${label} ${Math.round(dist)}m`, sx, sy + 18 * scale);
-  if (sub) {
-    ctx.font = '800 10px ui-monospace, monospace';
-    ctx.fillStyle = '#f2d9ff';
-    ctx.fillText(sub, sx, sy + 18 * scale + 13);
-  }
+  const size = 13 + scale * 3;
+  label(`${text} ${Math.round(dist)}m`, sx, sy + 18 * scale + 4, size, color, { weight: 700 });
+  if (sub) label(sub, sx, sy + 18 * scale + 4 + size, size * 0.86, '#fff6e2');
 }
 
 // Fast 10 Hz minimap (static terrain, roads, rail, landmarks & safe zones pre-baked once!)
 function drawMinimap() {
-  const W = mini.width, H = mini.height;
-  if (minimapTerrainCanvas) mctx.drawImage(minimapTerrainCanvas, 0, 0);
+  const W = mini.width / 2, H = mini.height / 2;
+  mctx.setTransform(2, 0, 0, 2, 0, 0);
+  if (minimapTerrainCanvas) mctx.drawImage(minimapTerrainCanvas, 0, 0, W, H);
   else { mctx.fillStyle = '#0c0e18'; mctx.fillRect(0, 0, W, H); }
 
   const sx = (x) => (x / WORLD_SIZE) * W;
@@ -2913,8 +2454,7 @@ function loop(now) {
   // Smooth local player prediction + authoritative server reconciliation
   if (joined && (me.dirX !== 0 || me.dirY !== 0)) {
     const dl = Math.hypot(me.dirX, me.dirY) || 1;
-    const predX = me.rx + (me.dirX / dl) * 100 * dt;
-    const predY = me.ry + (me.dirY / dl) * 100 * dt;
+    const [predX, predY] = slideStep(me.rx, me.ry, (me.dirX / dl) * 100 * dt, (me.dirY / dl) * 100 * dt);
     if (Math.hypot(predX - me.x, predY - me.y) < 35) {
       me.rx = predX;
       me.ry = predY;
@@ -2945,346 +2485,90 @@ function loop(now) {
   const syOff = shakeMag > 0.1 ? (Math.random() - 0.5) * shakeMag * 2 : 0;
   shakeMag *= Math.pow(0.04, dt);
 
-  // Smooth South -> North biome ground atmosphere!
-  ctx.fillStyle = me.ry <= 2200 ? '#160b14' : me.ry <= 4500 ? '#150f19' : me.ry <= 7200 ? '#131018' : '#0f1318';
-  ctx.fillRect(0, 0, CW, CH);
+  const cam = scene.begin(me.rx + sxOff / ZOOM, me.ry + syOff / ZOOM, t);
+  beams.length = 0;
 
-  ctx.save();
-  ctx.translate(CW / 2 + sxOff, CH / 2 + syOff);
-  ctx.scale(ZOOM, ZOOM);
-  ctx.translate(-me.rx, -me.ry);
-
-  const viewW = CW / ZOOM / 2 + 190;
-  const viewH = CH / ZOOM / 2 + 190;
-
-  // Regional South -> North natural scenery (South=pines/plains, Mid=red canyon/cacti, North=ash/bones/fissures)
-  const gx0 = Math.max(0, Math.floor((me.rx - viewW) / 130) * 130);
-  const gx1 = Math.min(WORLD_SIZE, Math.ceil((me.rx + viewW) / 130) * 130);
-  const gy0 = Math.max(0, Math.floor((me.ry - viewH) / 130) * 130);
-  const gy1 = Math.min(WORLD_SIZE, Math.ceil((me.ry + viewH) / 130) * 130);
-  for (let gy = gy0; gy <= gy1; gy += 130) {
-    for (let gx = gx0; gx <= gx1; gx += 130) {
-      const h = ((gx * 73856093) ^ (gy * 19349663)) >>> 0;
-      const px = gx + (h % 95);
-      const py = gy + ((h >> 8) % 95);
-      if (inSanctuary(px, py)) continue;
-      if ((terrainMaskAt(px, py) & 1) === 0) continue;
-
-      if ((h & 7) === 0) {
-        if (py <= 3400) {
-          // Northern Shadowlands & Abyss: cracked crimson earth & bone ribs
-          ctx.fillStyle = 'rgba(85, 22, 36, 0.34)';
-          ctx.beginPath(); ctx.ellipse(px, py, 24, 14, h % 3, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = 'rgba(210, 198, 185, 0.38)';
-          ctx.lineWidth = 1.4;
-          ctx.beginPath(); ctx.arc(px, py, 7, 0.2, 2.3); ctx.stroke();
-        } else if (py <= 6500) {
-          // Central Haunted Canyons: sandstone mesas & saguaro
-          ctx.fillStyle = 'rgba(72, 38, 34, 0.4)';
-          ctx.beginPath(); ctx.ellipse(px, py, 22, 13, (h % 4) * 0.6, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = 'rgba(64, 115, 76, 0.55)';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(px, py + 4); ctx.lineTo(px, py - 8);
-          ctx.moveTo(px, py - 2); ctx.lineTo(px + 4, py - 2); ctx.lineTo(px + 4, py - 6);
-          ctx.stroke();
-        } else {
-          // Southern Frontier: pine trees & grassy scrub
-          ctx.fillStyle = 'rgba(14, 34, 30, 0.72)';
-          ctx.beginPath(); ctx.arc(px, py, 12, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = 'rgba(28, 62, 52, 0.65)';
-          ctx.beginPath(); ctx.arc(px - 2, py - 2, 7.5, 0, Math.PI * 2); ctx.fill();
-        }
-      } else if ((h & 15) === 3) {
-        ctx.fillStyle = 'rgba(46, 36, 44, 0.25)';
-        ctx.beginPath(); ctx.ellipse(px, py, 26, 15, h % 3, 0, Math.PI * 2); ctx.fill();
-      }
-    }
-  }
-
-  // Winding Curved Dirt Trails (culled by viewport bounds!)
-  const vx0 = me.rx - viewW - 60, vx1 = me.rx + viewW + 60;
-  const vy0 = me.ry - viewH - 60, vy1 = me.ry + viewH + 60;
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = 'rgba(72, 54, 42, 0.44)';
-  ctx.lineWidth = 34;
-  ctx.beginPath();
-  for (const [p0, pc, p1] of DIRT_ROADS) {
-    const rx0 = Math.min(p0[0], pc[0], p1[0]), rx1 = Math.max(p0[0], pc[0], p1[0]);
-    const ry0 = Math.min(p0[1], pc[1], p1[1]), ry1 = Math.max(p0[1], pc[1], p1[1]);
-    if (rx1 < vx0 || rx0 > vx1 || ry1 < vy0 || ry0 > vy1) continue;
-    ctx.moveTo(p0[0], p0[1]); ctx.quadraticCurveTo(pc[0], pc[1], p1[0], p1[1]);
-  }
-  ctx.stroke();
-
-  // Abandoned Railroad Track
-  ctx.strokeStyle = 'rgba(82, 62, 48, 0.55)';
-  ctx.lineWidth = 14;
-  ctx.setLineDash([3, 8]);
-  ctx.beginPath();
-  RAIL_PATH.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.strokeStyle = 'rgba(155, 165, 185, 0.35)';
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  RAIL_PATH.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
-  ctx.stroke();
-
-  // Terrain Cells (Northern Cursed Catacombs Layer 1, Crypt Gates, Canyon Boulders — NO SWAMPS!)
-  if (terrainCells) {
-    const c0 = Math.max(0, Math.floor((me.rx - viewW) / TERRAIN_CELL));
-    const c1 = Math.min(TERRAIN_GRID - 1, Math.ceil((me.rx + viewW) / TERRAIN_CELL));
-    const r0 = Math.max(0, Math.floor((me.ry - viewH) / TERRAIN_CELL));
-    const r1 = Math.min(TERRAIN_GRID - 1, Math.ceil((me.ry + viewH) / TERRAIN_CELL));
-    for (let r = r0; r <= r1; r++) {
-      const y = r * TERRAIN_CELL;
-      const base = r * TERRAIN_GRID;
-      for (let c = c0; c <= c1; c++) {
-        const m = terrainCells[base + c];
-        if (m === 1) continue;
-        const x = c * TERRAIN_CELL;
-        if (m === 2) {
-          // Deep Northern Cursed Catacomb
-          ctx.fillStyle = 'rgba(66, 20, 114, 0.62)';
-          ctx.fillRect(x, y, TERRAIN_CELL + 0.5, TERRAIN_CELL + 0.5);
-          if (((r * 11 + c * 17) & 15) === 0) {
-            ctx.strokeStyle = 'rgba(255, 70, 95, 0.38)';
-            ctx.lineWidth = 1;
-            ctx.beginPath(); ctx.moveTo(x + 4, y + 4); ctx.lineTo(x + 20, y + 20); ctx.stroke();
-          }
-        } else if (m === 3) {
-          // Crypt Gate entrance tiles
-          ctx.fillStyle = '#38264e';
-          ctx.fillRect(x, y, TERRAIN_CELL + 0.5, TERRAIN_CELL + 0.5);
-          ctx.strokeStyle = 'rgba(215, 160, 255, 0.52)';
-          ctx.lineWidth = 1.2;
-          ctx.strokeRect(x + 1, y + 1, TERRAIN_CELL - 2, TERRAIN_CELL - 2);
-        } else if (m === 0) {
-          ctx.fillStyle = '#3c2e33';
-          ctx.fillRect(x + 1, y + 1, TERRAIN_CELL - 2, TERRAIN_CELL - 2);
-          ctx.strokeStyle = '#6b5358';
-          ctx.lineWidth = 1.4;
-          ctx.strokeRect(x + 1.5, y + 1.5, TERRAIN_CELL - 3, TERRAIN_CELL - 3);
-        }
-      }
-    }
-  }
-
-  // World Border
-  ctx.strokeStyle = 'rgba(255, 75, 75, 0.55)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(0, 0, WORLD_SIZE, WORLD_SIZE);
-
-  // Landmarks
-  for (const lm of LANDMARKS) {
-    if (Math.abs(lm.x - me.rx) < viewW + lm.r && Math.abs(lm.y - me.ry) < viewH + lm.r) {
-      drawLandmark(lm, t);
-    }
-  }
-
-  // Handcrafted Town Buildings
-  for (const b of TOWN_BUILDINGS) {
-    if (Math.abs(b.x - me.rx) < viewW + 110 && Math.abs(b.y - me.ry) < viewH + 110) {
-      drawBuilding(b, t);
-    }
-  }
-
-  // Campfires (fast translucent circles — zero radial gradients!)
-  for (const cf of CAMPFIRES) {
-    if (Math.abs(cf.x - me.rx) < viewW && Math.abs(cf.y - me.ry) < viewH) {
-      const fl = 0.85 + 0.15 * Math.sin(t * 11 + cf.x);
-      ctx.fillStyle = 'rgba(255, 130, 40, 0.16)';
-      ctx.beginPath(); ctx.arc(cf.x, cf.y, 32 * fl, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(255, 165, 65, 0.28)';
-      ctx.beginPath(); ctx.arc(cf.x, cf.y, 15 * fl, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#ffd452';
-      ctx.beginPath(); ctx.arc(cf.x, cf.y, 3.8 * fl, 0, Math.PI * 2); ctx.fill();
-    }
-  }
-
-  // Lanterns (fast translucent circles — zero radial gradients!)
-  for (const l of LANTERNS) {
-    if (Math.abs(l.x - me.rx) < viewW && Math.abs(l.y - me.ry) < viewH) {
-      const flick = 0.85 + 0.15 * Math.sin(t * 7 + l.x);
-      ctx.fillStyle = 'rgba(255, 195, 95, 0.14)';
-      ctx.beginPath(); ctx.arc(l.x, l.y, 20 * flick, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#ffd478';
-      ctx.beginPath(); ctx.arc(l.x, l.y, 2.2, 0, Math.PI * 2); ctx.fill();
-    }
-  }
-
-  // 7 Safe Zones (NO portals!)
-  for (const sz of SAFE_ZONES) {
-    if (Math.abs(sz.x - me.rx) < viewW + 220 && Math.abs(sz.y - me.ry) < viewH + 220) {
-      drawSafeZone(sz.x, sz.y, sz.name, t);
-    }
-  }
-
-  // 3 GIANT Active Staggered Hell-Rifts!
+  // ---- Ground effects (under every sprite)
   const rifts = getAllRifts();
-  for (let i = 0; i < rifts.length; i++) {
-    const rf = rifts[i];
-    if (Math.abs(rf.x - me.rx) < viewW + rf.r + 120 && Math.abs(rf.y - me.ry) < viewH + rf.r + 120) {
-      const left = fmtTimeLeft(rf.expiresTick - me.tick);
-      drawGiantRift(rf.x, rf.y, `GIANT HELL-RIFT #${i + 1}`, t, rf.r, `3× ECTOPLASM • CLOSES IN ${left}`);
-    }
-  }
-
-  // Deployed Electro-Traps
-  for (const tr of traps) {
-    ctx.save();
-    ctx.translate(tr.x, tr.y);
-    ctx.beginPath(); ctx.arc(0, 0, tr.r, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 212, 82, 0.12)'; ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 212, 82, 0.78)'; ctx.lineWidth = 2;
-    ctx.setLineDash([6, 4]); ctx.rotate(t * 3.2); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = '#ffd452'; ctx.fillRect(-5, -5, 10, 10);
-    ctx.restore();
-  }
-
-  // Ground Hazards
+  for (const rf of rifts) if (onScreen(rf.x, rf.y, rf.r + 40)) drawRiftGround(rf, t);
+  for (const tr of traps) drawTrapGround(tr, t);
   for (const h of hazards) {
-    const pct = Math.min(1, h.age / h.telegraph);
-    ctx.save();
-    ctx.translate(h.x, h.y);
-    ctx.beginPath(); ctx.arc(0, 0, h.r, 0, Math.PI * 2);
-    ctx.strokeStyle = h.color; ctx.lineWidth = h.triggered ? 3.5 : 1.6; ctx.stroke();
-    ctx.beginPath(); ctx.arc(0, 0, h.r * pct, 0, Math.PI * 2);
-    ctx.fillStyle = h.color; ctx.globalAlpha = h.triggered ? 0.55 : 0.18; ctx.fill();
-    ctx.restore();
+    scene.area(h.x, h.y, h.r * Math.min(1, h.age / h.telegraph), h.color, h.triggered ? 0.5 : 0.2);
+    scene.ring(h.x, h.y, h.r, h.color, 1, h.triggered ? 4 : 2);
   }
+  for (const rr of radarRings) scene.ring(rr.x, rr.y, rr.r, '#7ef0ff', rr.alpha, 3);
 
-  // Radar Rings
-  for (const rr of radarRings) {
-    ctx.save();
-    ctx.beginPath(); ctx.arc(rr.x, rr.y, rr.r, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(62, 232, 255, ${rr.alpha})`; ctx.lineWidth = 2.5; ctx.stroke();
-    ctx.restore();
-  }
+  // ---- Depth-sorted world
+  const seenGhosts = ghosts.filter((g) => onScreen(g.x, g.y));
+  scene.scenery([{ x: me.rx, y: me.ry }, ...seenGhosts], rifts, (lm) => isChestOpened(lm.chestIdx), (lm) => lm.layer > 0 && me.layer < lm.layer);
+  const nearBoss = onScreen(BOSS_HOME.x, BOSS_HOME.y, 320);
+  if (nearBoss) queueWorldBoss(t);
+  for (const g of seenGhosts) queueGhost(g, t, now);
+  const seenPlayers = [...ents.values()].filter((e) => onScreen(e.rx, e.ry));
+  for (const e of seenPlayers) queuePlayer(e, e.rx, e.ry, e.flags, false, t, now);
+  if (joined) queuePlayer(me, me.rx, me.ry, me.flags, true, t, now);
+  scene.flush();
 
-  // Shared World Boss Arena & THE PHANTOM EMPEROR (Top-Center Crown Citadel!)
-  if (Math.abs(BOSS_HOME.x - me.rx) < viewW + 300 && Math.abs(BOSS_HOME.y - me.ry) < viewH + 300) {
-    drawBossArena(t, now);
-    drawWorldBoss(t);
-  }
-
-  // Haunted Ghosts (viewport-culled!)
-  for (const g of ghosts) {
-    if (Math.abs(g.x - me.rx) < viewW && Math.abs(g.y - me.ry) < viewH) {
-      drawGhost(g, t, now);
-    }
-  }
-
-  // Other Players
-  for (const e of ents.values()) {
-    drawPlayer(e.rx, e.ry, e.name, e.flags, false, t, e.chatUntil > now ? e.chat : '', now);
-  }
-
-  // Self
-  if (joined) {
-    drawPlayer(me.rx, me.ry, me.name, me.flags, true, t, me.chatUntil > now ? me.chat : '', now);
-  }
-
-  // Hostile Bolts (fiery crimson-red danger orbs + comet tail, zero shadowBlur/gradients!)
+  // ---- Effects above the sprites
+  for (const b of beams) { scene.beam(...b); if (b[5]) scene.glow('cyan', b[2], b[3], 0.32, 0.6); }
   for (const b of bolts) {
-    const ang = Math.atan2(b.vy, b.vx);
-    ctx.save();
-    ctx.translate(b.x, b.y);
-    ctx.rotate(ang);
-    ctx.fillStyle = 'rgba(255, 36, 66, 0.45)';
-    ctx.beginPath();
-    ctx.moveTo(0, -b.r * 0.75);
-    ctx.lineTo(-20, 0);
-    ctx.lineTo(0, b.r * 0.75);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = 'rgba(10, 4, 14, 0.92)';
-    ctx.beginPath(); ctx.arc(0, 0, b.r + 3.4, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ff2442';
-    ctx.beginPath(); ctx.arc(0, 0, b.r + 1.0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fff3f5';
-    ctx.beginPath(); ctx.arc(0, 0, b.r * 0.52, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
+    const l = Math.hypot(b.vx, b.vy) || 1;
+    for (let i = 5; i > 0; i--) scene.disc(b.x - (b.vx / l) * i * 4, b.y - (b.vy / l) * i * 4, b.r * (1 - i * 0.15), '#ff2442', 0.45 - i * 0.06);
+    scene.disc(b.x, b.y, b.r + 2.6, '#1a0812');
+    scene.disc(b.x, b.y, b.r + 1, '#ff3b52');
+    scene.disc(b.x, b.y, b.r * 0.5, '#fff3f5');
   }
-
-  // Ghost Capture Flair: Dropped Ectoplasm Orbs vacuuming into player (zero shadowBlur!)
   for (const pd of plasmaDrops) {
-    ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-    const sh = Math.max(0.4, 1 - pd.z / 75);
-    ctx.beginPath(); ctx.ellipse(pd.x, pd.y + 2, pd.r * sh, pd.r * 0.45 * sh, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.translate(pd.x, pd.y - pd.z * 0.55);
-    ctx.fillStyle = 'rgba(57, 255, 156, 0.24)';
-    ctx.beginPath(); ctx.arc(0, 0, pd.r * 1.65, 0, Math.PI * 2); ctx.fill();
-    ctx.rotate(pd.spin);
-    ctx.fillStyle = '#39ff9c';
-    ctx.beginPath();
-    ctx.moveTo(0, -pd.r * 1.25);
-    ctx.lineTo(pd.r * 0.9, 0);
-    ctx.lineTo(0, pd.r * 1.25);
-    ctx.lineTo(-pd.r * 0.9, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#dcffed';
-    ctx.beginPath(); ctx.arc(0, 0, pd.r * 0.4, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
+    scene.shadow(pd.x, pd.y + 2, pd.r * Math.max(0.4, 1 - pd.z / 75), 0.4);
+    const oy = pd.y - pd.z * 0.55;
+    scene.glow('green', pd.x, oy, pd.r / 16, 0.8);
+    scene.disc(pd.x, oy, pd.r, '#1fb574');
+    scene.disc(pd.x, oy, pd.r * 0.7, '#4dffa4');
+    scene.disc(pd.x - pd.r * 0.25, oy - pd.r * 0.3, pd.r * 0.28, '#eafff4');
   }
-
-  // Banking Flair: Plasma Spirits transferring like ghosts into Safe Zone brazier/rift (zero shadowBlur!)
   for (const sp of bankSpirits) {
     if (sp.delay > 0) continue;
-    const r = sp.r;
-    const wob = Math.sin(t * 14 + sp.phase) * 1.4;
-    ctx.save();
-    ctx.translate(sp.x, sp.y + wob);
-    ctx.fillStyle = 'rgba(57, 255, 156, 0.25)';
-    ctx.beginPath(); ctx.arc(0, 0, r * 1.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#5bffb2'; ctx.globalAlpha = 0.92;
-    ctx.beginPath();
-    ctx.arc(0, -r * 0.15, r, Math.PI, 0);
-    ctx.lineTo(r, r * 0.75);
-    ctx.lineTo(r * 0.35, r * 0.4);
-    ctx.lineTo(0, r * 0.85);
-    ctx.lineTo(-r * 0.35, r * 0.4);
-    ctx.lineTo(-r, r * 0.75);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#091812';
-    ctx.beginPath();
-    ctx.arc(-r * 0.3, -r * 0.2, r * 0.18, 0, Math.PI * 2);
-    ctx.arc(r * 0.3, -r * 0.2, r * 0.18, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    const y = sp.y + Math.sin(t * 14 + sp.phase) * 1.4, r = sp.r;
+    scene.glow('green', sp.x, y, r / 14, 0.7);
+    scene.disc(sp.x, y + r * 0.5, r * 0.8, '#1fb574');
+    scene.disc(sp.x, y, r, '#8dffc8');
+    scene.disc(sp.x - r * 0.35, y - r * 0.1, 0.6, '#10101f');
+    scene.disc(sp.x + r * 0.35, y - r * 0.1, 0.6, '#10101f');
   }
-
-  // Particles
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
     const age = (now - p.born) / p.dur;
     if (age >= 1) { particles.splice(i, 1); continue; }
     p.x += p.vx * dt; p.y += p.vy * dt;
     p.vx *= 0.94; p.vy *= 0.94;
-    ctx.globalAlpha = 1 - age;
-    ctx.fillStyle = p.color;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1 - age * 0.5), 0, Math.PI * 2); ctx.fill();
+    scene.disc(p.x, p.y, p.r * (1 - age * 0.5) * 0.7, p.color, 1 - age);
   }
-  ctx.globalAlpha = 1;
+  scene.present(ctx, CW, CH);
 
-  // Floating Popups
+  // ---- Crisp full-resolution text and gauges
+  ctx.save();
+  ctx.translate(CW / 2, CH / 2);
+  ctx.scale(ZOOM, ZOOM);
+  ctx.translate(-cam.x, -cam.y);
+  for (const lm of LANDMARKS) if (onScreen(lm.x, lm.y, 130)) labelLandmark(lm);
+  for (const sz of SAFE_ZONES) if (onScreen(sz.x, sz.y, 130)) labelSafeZone(sz);
+  rifts.forEach((rf, i) => {
+    if (!onScreen(rf.x, rf.y, 120)) return;
+    label(`Hell-Rift ${i + 1}`, rf.x, rf.y - 62, 15, '#efd2ff', { font: SIGN_FONT, weight: 400 });
+    label(`3× ectoplasm, closes in ${fmtTimeLeft(rf.expiresTick - me.tick)}`, rf.x, rf.y + 66, 10, '#e2b8ff');
+  });
+  if (nearBoss) labelWorldBoss(now);
+  for (const g of seenGhosts) labelGhost(g, now);
+  for (const e of seenPlayers) labelPlayer(e, e.rx, e.ry, e.name, false, t, e.chatUntil > now ? e.chat : '', now);
+  if (joined) labelPlayer(me, me.rx, me.ry, me.name, true, t, me.chatUntil > now ? me.chat : '', now);
   for (let i = popups.length - 1; i >= 0; i--) {
     const pop = popups[i];
     const age = (now - pop.born) / pop.dur;
     if (age >= 1) { popups.splice(i, 1); continue; }
-    ctx.save();
-    ctx.globalAlpha = 1 - age;
-    ctx.font = '800 9.5px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = pop.color;
-    ctx.fillText(pop.text, pop.x, pop.y - age * 28);
-    ctx.restore();
+    ctx.globalAlpha = Math.min(1, (1 - age) * 1.6);
+    label(pop.text, pop.x, pop.y - 26 - age * 28, 11, pop.color, { weight: 700 });
+    ctx.globalAlpha = 1;
   }
-
   ctx.restore();
 
   // BIG Compass Arrow toward the closest Giant Rift + [F] Radar Directional Arrow + Safe Zone arrow
@@ -3292,14 +2576,14 @@ function loop(now) {
     drawBossHudBar(now);
     const nr = nearestRift(me.rx, me.ry);
     const left = fmtTimeLeft(nr.rift.expiresTick - me.tick);
-    drawCompassArrow(nr.rift.x, nr.rift.y, '#d284ff', `RIFT #${nr.idx + 1}`, 1.85, `CLOSES ${left}`);
+    drawCompassArrow(nr.rift.x, nr.rift.y, '#d284ff', `Rift ${nr.idx + 1}`, 1.5, `closes in ${left}`);
     if (radarTarget && now < radarTarget.until) {
-      const rSub = radarTarget.hasChest ? `+${fmtNum(radarTarget.reward)} P CHEST` : radarTarget.name.toUpperCase();
-      drawCompassArrow(radarTarget.x, radarTarget.y, '#3ee8ff', 'RADAR', 1.35, rSub);
+      const rSub = radarTarget.hasChest ? `chest +${fmtNum(radarTarget.reward)} P` : radarTarget.name;
+      drawCompassArrow(radarTarget.x, radarTarget.y, '#3ee8ff', 'Radar', 1.35, rSub);
     }
     if (prof.plasma >= prof.cap || prof.hp <= 1) {
       const ns = nearestSafeZone(me.rx, me.ry);
-      drawCompassArrow(ns.zone.x, ns.zone.y, '#ffd452', prof.hp <= 1 ? 'HEAL' : 'BANK', 1.1);
+      drawCompassArrow(ns.zone.x, ns.zone.y, '#ffd452', prof.hp <= 1 ? 'Heal' : 'Bank', 1.1);
     }
     // Throttle minimap redraws to 10 Hz (every 100ms)
     if (now - lastMinimapAt >= 100) {
