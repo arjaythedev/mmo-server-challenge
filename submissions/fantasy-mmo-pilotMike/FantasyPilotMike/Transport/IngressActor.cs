@@ -161,7 +161,7 @@ public sealed class IngressActor : UntypedActor
             lock (_pauseLock)
             {
                 while (_router.Paused && Volatile.Read(ref _running) != 0)
-                    Monitor.Wait(_pauseLock, TimeSpan.FromMilliseconds(200));
+                    Monitor.Wait(_pauseLock, TimeSpan.FromMilliseconds(2));
             }
         }
     }
@@ -204,7 +204,7 @@ public sealed class IngressActor : UntypedActor
                 lock (_pauseLock)
                 {
                     while (_router.Paused && Volatile.Read(ref _running) != 0)
-                        Monitor.Wait(_pauseLock, TimeSpan.FromMilliseconds(200));
+                        Monitor.Wait(_pauseLock, TimeSpan.FromMilliseconds(2));
                 }
             }
         }

@@ -36,8 +36,23 @@ internal sealed class IngressRouter
     }
 
     private volatile bool _paused;
+    private int _pausedEpoch;
 
-    public bool Paused => _paused;
+    public bool Paused
+    {
+        get
+        {
+            if (!_paused)
+                return false;
+            if (Volatile.Read(ref _pausedEpoch) != IngressResume.Epoch)
+            {
+                _paused = false;
+                return false;
+            }
+
+            return true;
+        }
+    }
 
     public void Resume() => _paused = false;
 
@@ -305,6 +320,7 @@ internal sealed class IngressRouter
     {
         if (_reliable.TryWrite(input))
             return true;
+        Volatile.Write(ref _pausedEpoch, IngressResume.Epoch);
         _paused = true;
         _stats.NoteReliablePause();
         GameMetrics.NoteReliablePause();

@@ -144,6 +144,54 @@ public class SendPathTests
     }
 
     [Test]
+    public void IngressResume_Epoch_ResumesPausedRouterAndKeepsQueuedReliable()
+    {
+        using var server = BindLoopback();
+        using var client = BindLoopback();
+        var moves = Create<MoveInput>(8);
+        var reliable = Channel.CreateBounded<ReliableInput>(new BoundedChannelOptions(3)
+        {
+            SingleReader = true,
+            SingleWriter = true,
+            FullMode = BoundedChannelFullMode.Wait,
+        });
+        var jar = new CookieJar();
+        var router = new IngressRouter(0, jar, moves.Writer, reliable.Writer, new LaneStats());
+        var endpoint = (IPEndPoint)client.LocalEndPoint!;
+        var id = EndpointId.From(endpoint);
+        var sessionId = Connect(router, jar, id, endpoint, server, client);
+
+        Span<byte> packet = stackalloc byte[64];
+        var length = PackMove(packet, sessionId, moveSeq: 1, dx: 0f, dy: 1f);
+        var copy = packet[..length].ToArray();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(router.Handle(copy, id, null, server), Is.False);
+            Assert.That(router.Paused, Is.True);
+        }
+
+        IngressResume.Advance();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(router.Paused, Is.False);
+            Assert.That(reliable.Reader.TryRead(out var connect), Is.True);
+            Assert.That(connect.Kind, Is.EqualTo(ReliableKind.Connect));
+            Assert.That(reliable.Reader.TryRead(out var ack), Is.True);
+            Assert.That(ack.Kind, Is.EqualTo(ReliableKind.Ack));
+            Assert.That(reliable.Reader.TryRead(out var advance), Is.True);
+            Assert.That(advance.Kind, Is.EqualTo(ReliableKind.RecvAdvance));
+            Assert.That(router.Handle(copy, id, null, server), Is.True);
+            Assert.That(reliable.Reader.TryRead(out var ack2), Is.True);
+            Assert.That(ack2.Kind, Is.EqualTo(ReliableKind.Ack));
+            Assert.That(reliable.Reader.TryRead(out var advance2), Is.True);
+            Assert.That(advance2.Kind, Is.EqualTo(ReliableKind.RecvAdvance));
+            Assert.That(reliable.Reader.TryRead(out var commit), Is.True);
+            Assert.That(commit.Kind, Is.EqualTo(ReliableKind.ChunkCommit));
+        }
+    }
+
+    [Test]
     public void PortIo_Send_DeliversDatagramsAndDoesNotAllocate()
     {
         using var source = BindLoopback();
