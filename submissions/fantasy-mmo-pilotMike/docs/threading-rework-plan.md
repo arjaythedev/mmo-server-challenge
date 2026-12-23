@@ -207,25 +207,23 @@ As of 2026-12-23 19:43 UTC no Official benchmark run exists for `80a51a3` (only 
 Check, success at 16:21 UTC). The latest artifact remains `b5b9acf` at 14,000. Read the stdout
 `stats` lines when the run lands.
 
-### 18,000 hold result (with early-claim egress fix)
+### Hold results and local ceiling (early-claim egress fix)
 
-Full 300 s hold at 18,000 (churn 1%/min, ramp warmup): **FAIL** — tick p50/p95/p99 14/125/159 ms,
-input p95 200, missed ticks 12.06%, visibility 100%, tie-break 47,320 B/player/s. `gc_pause_ms=0`
-through the run. The failure is periodic: during hotspot transit and the join/churn wave the box is
-CPU-saturated (`egress 1.5-1.8 + pool 1.2-1.6 + tick 0.5-0.7 + ingress 0.1` = ~3.9-4.0 cores) and
-far STATE rises to ~1.4M/s; steady stretches recover to `step_ms=28/41/43` and `late99=2`. The ramp
-pass at 18.5k was a 45 s window, not a sustained hold. Local hold ceiling with the current build is
-17,500; the next CPU reduction must come from interest (~38% of CPU) and send (~50%).
+The sustained 5-minute hold is much harsher than a ramp step because the hotspot crowd arrives
+and stays; the ramp pass at 18.5k was a 45 s window, not a sustained hold.
 
-### 18,000 hold result (with early-claim egress fix)
+| Hold | Result | tick p50/p95/p99 | input p95 | missed | notes |
+|---|---|---:|---:|---:|---|
+| 18,000, 300 s | FAIL | 14/125/159 ms | 200 | 12.06% | peak crowd: `dgram/s` 1.29M, state 1.28M; steady `step_ms=28/41/43`, `late99=2` |
+| 17,500, 300 s | FAIL | ~14/120/157 ms | 192 | 8.9-11% | same periodic peak-crowd saturation |
+| 16,000, 120 s (abbreviated, warmup from 14k) | FAIL | 4/54/125 ms | 144 | 1.62% | only the hotspot peak fails; steady `step_ms=23/38/51` |
+| 16,000, 120 s, `DOTNET_PROCESSOR_COUNT=4` | FAIL | 4/58/124 ms | 142 | 1.59% | no effect; thread count is not the local limiter |
 
-Full 300 s hold at 18,000 (churn 1%/min, ramp warmup): **FAIL** — tick p50/p95/p99 14/125/159 ms,
-input p95 200, missed ticks 12.06%, visibility 100%, tie-break 47,320 B/player/s. `gc_pause_ms=0`
-through the run. The failure is periodic: during hotspot transit and the join/churn wave the box is
-CPU-saturated (`egress 1.5-1.8 + pool 1.2-1.6 + tick 0.5-0.7 + ingress 0.1` = ~3.9-4.0 cores) and
-far STATE rises to ~1.4M/s; steady stretches recover to `step_ms=28/41/43` and `late99=2`. The ramp
-pass at 18.5k was a 45 s window, not a sustained hold. Local hold ceiling with the current build is
-17,500; the next CPU reduction must come from interest (~38% of CPU) and send (~50%).
+`gc_pause_ms` stays 0 in steady stretches (1-3 ms at a join collection). At the peak the four
+E-cores are saturated (`egress 1.5-1.8 + pool 1.2-1.6 + tick 0.5-0.7 + ingress 0.1` = 3.9-4.0
+cores). The official c6in.2xlarge has 4 physical cores with 2 SMT threads each, so its peak kernel
+throughput should be higher than this single-thread 4-E-core harness; an official run is needed to
+measure the gap. The next CPU reduction must come from interest (~38-45% of CPU) and send (~50%).
 
 ### WP4: interest compute (A/B only; no win landed)
 
