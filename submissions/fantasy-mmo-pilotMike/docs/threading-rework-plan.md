@@ -216,3 +216,13 @@ CPU-saturated (`egress 1.5-1.8 + pool 1.2-1.6 + tick 0.5-0.7 + ingress 0.1` = ~3
 far STATE rises to ~1.4M/s; steady stretches recover to `step_ms=28/41/43` and `late99=2`. The ramp
 pass at 18.5k was a 45 s window, not a sustained hold. Local hold ceiling with the current build is
 17,500; the next CPU reduction must come from interest (~38% of CPU) and send (~50%).
+
+### 18,000 hold result (with early-claim egress fix)
+
+Full 300 s hold at 18,000 (churn 1%/min, ramp warmup): **FAIL** — tick p50/p95/p99 14/125/159 ms,
+input p95 200, missed ticks 12.06%, visibility 100%, tie-break 47,320 B/player/s. `gc_pause_ms=0`
+through the run. The failure is periodic: during hotspot transit and the join/churn wave the box is
+CPU-saturated (`egress 1.5-1.8 + pool 1.2-1.6 + tick 0.5-0.7 + ingress 0.1` = ~3.9-4.0 cores) and
+far STATE rises to ~1.4M/s; steady stretches recover to `step_ms=28/41/43` and `late99=2`. The ramp
+pass at 18.5k was a 45 s window, not a sustained hold. Local hold ceiling with the current build is
+17,500; the next CPU reduction must come from interest (~38% of CPU) and send (~50%).
