@@ -216,8 +216,7 @@ and stays; the ramp pass at 18.5k was a 45 s window, not a sustained hold.
 |---|---|---:|---:|---:|---|
 | 18,000, 300 s | FAIL | 14/125/159 ms | 200 | 12.06% | peak crowd: `dgram/s` 1.29M, state 1.28M; steady `step_ms=28/41/43`, `late99=2` |
 | 17,500, 300 s | FAIL | ~14/120/157 ms | 192 | 8.9-11% | same periodic peak-crowd saturation |
-| 16,000, 120 s (abbreviated, warmup from 14k) | FAIL | 4/54/125 ms | 144 | 1.62% | only the hotspot peak fails; steady `step_ms=23/38/51` |
-| 16,000, 120 s, `DOTNET_PROCESSOR_COUNT=4` | FAIL | 4/58/124 ms | 142 | 1.59% | no effect; thread count is not the local limiter |
+| 15,000-16,000, 120 s abbreviated (`--start` skips warmup steps) | FAIL | 3-4/22-58/108-125 ms | 119-144 | 0.82-1.62% | not comparable to official holds: the bot connects the starting count all at once, unlike the 1k-step warmup |
 
 `gc_pause_ms` stays 0 in steady stretches (1-3 ms at a join collection). At the peak the four
 E-cores are saturated (`egress 1.5-1.8 + pool 1.2-1.6 + tick 0.5-0.7 + ingress 0.1` = 3.9-4.0
