@@ -85,7 +85,7 @@ static SENDERS: OnceLock<Vec<std::sync::mpsc::Sender<Vec<Out>>>> = OnceLock::new
 /// Buffers coming back from sender threads, for the fan-out workers to reuse.
 static RETURNED: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
 
-pub fn start(bind: &str, ports: std::ops::Range<u16>, senders: usize, stats: Arc<NetStats>) -> std::io::Result<Vec<Arc<IoHandle>>> {
+pub fn start(bind: &str, ports: std::ops::Range<u16>, io_threads: usize, senders: usize, stats: Arc<NetStats>) -> std::io::Result<Vec<Arc<IoHandle>>> {
     if senders > 0 {
         let mut txs = Vec::new();
         for i in 0..senders {
@@ -119,18 +119,27 @@ pub fn start(bind: &str, ports: std::ops::Range<u16>, senders: usize, stats: Arc
     let clones: Vec<UdpSocket> = socks.iter().map(|s| s.try_clone()).collect::<Result<_, _>>()?;
     SOCKETS.set(socks).map_err(|_| std::io::Error::other("udp already started"))?;
     let secret = RandomState::new();
-    let mut handles = Vec::new();
+    // Each receive thread serves several ports (round-robin), so fewer threads
+    // wake up, each wakeup drains more, and they compete less with the fan-out
+    // workers and the kernel's own network work for the cores.
+    let nthreads = io_threads.clamp(1, clones.len().max(1));
+    let mut groups: Vec<Vec<(usize, UdpSocket)>> = (0..nthreads).map(|_| Vec::new()).collect();
     for (i, s) in clones.into_iter().enumerate() {
+        groups[i % nthreads].push((i, s));
+    }
+    let mut handles = Vec::new();
+    for (t, group) in groups.into_iter().enumerate() {
         let poll = Poll::new()?;
         let waker = Waker::new(poll.registry(), Token(usize::MAX))?;
-        let mut sock = MioUdp::from_std(s);
-        poll.registry().register(&mut sock, Token(0), Interest::READABLE)?;
         let h = Arc::new(IoHandle::new(waker));
         handles.push(h.clone());
-        let (st, secret) = (stats.clone(), secret.clone());
-        std::thread::Builder::new()
-            .name(format!("udp-{i}"))
-            .spawn(move || IoThread::new(i, sock, h, st, secret).run(poll))?;
+        let mut ports = Vec::new();
+        for (k, (i, s)) in group.into_iter().enumerate() {
+            let mut sock = MioUdp::from_std(s);
+            poll.registry().register(&mut sock, Token(k), Interest::READABLE)?;
+            ports.push(IoThread::new(i, sock, stats.clone(), secret.clone()));
+        }
+        std::thread::Builder::new().name(format!("udp-{t}")).spawn(move || run_ports(ports, poll, h))?;
     }
     Ok(handles)
 }
@@ -157,6 +166,129 @@ fn set_buffers(s: &UdpSocket) {
 
 // ------------------------------------------------------------ receive side
 
+/// A receive thread's loop over its ports.
+fn run_ports(mut ports: Vec<IoThread>, mut poll: Poll, h: Arc<IoHandle>) {
+    let mut events = Events::with_capacity(64);
+    let mut rx = Rx::new();
+    let mut last_sweep = Instant::now();
+    loop {
+        let _ = poll.poll(&mut events, Some(Duration::from_millis(20)));
+        // one clock read per wakeup, shared by every datagram in this batch
+        let now = Instant::now();
+        let flush = h.take_flush();
+        // Drain every port, not only those with an event: the sockets are
+        // edge-triggered, and an empty port costs one call that returns at once.
+        for p in ports.iter_mut() {
+            p.now = now;
+            if flush {
+                // a new tick: new rate-limit window
+                for l in p.sessions.values_mut() {
+                    l.msgs = 0;
+                    l.bytes = 0;
+                }
+            }
+            p.drain(&mut rx);
+        }
+        let now = Instant::now();
+        if now - last_sweep >= Duration::from_millis(50) {
+            last_sweep = now;
+            for p in ports.iter_mut() {
+                p.sweep(now);
+            }
+        }
+        if ports.iter().any(|p| !p.inbox.is_empty()) {
+            let mut inbox = h.inbox.lock().unwrap();
+            for p in ports.iter_mut() {
+                inbox.append(&mut p.inbox);
+            }
+        }
+    }
+}
+
+/// Datagrams per receive call.
+const RX_BATCH: usize = 32;
+/// Client datagrams are at most 1,400 bytes; anything longer is dropped.
+const RX_BUF: usize = 2048;
+
+/// Receive buffers: one `recvmmsg` fills up to RX_BATCH datagrams (Linux).
+struct Rx {
+    bufs: Vec<u8>,
+    lens: [usize; RX_BATCH],
+    addrs: [Option<SocketAddr>; RX_BATCH],
+}
+
+impl Rx {
+    fn new() -> Self {
+        Rx { bufs: vec![0u8; RX_BATCH * RX_BUF], lens: [0; RX_BATCH], addrs: [None; RX_BATCH] }
+    }
+    fn get(&self, k: usize) -> (&[u8], Option<SocketAddr>) {
+        (&self.bufs[k * RX_BUF..k * RX_BUF + self.lens[k]], self.addrs[k])
+    }
+
+    /// Datagrams received (0 = none waiting).
+    #[cfg(target_os = "linux")]
+    fn recv(&mut self, sock: &MioUdp) -> std::io::Result<usize> {
+        use std::os::fd::AsRawFd;
+        let mut names: [libc::sockaddr_storage; RX_BATCH] = unsafe { std::mem::zeroed() };
+        let mut iovs: [libc::iovec; RX_BATCH] = unsafe { std::mem::zeroed() };
+        let mut msgs: [libc::mmsghdr; RX_BATCH] = unsafe { std::mem::zeroed() };
+        for k in 0..RX_BATCH {
+            iovs[k] = libc::iovec { iov_base: self.bufs[k * RX_BUF..].as_mut_ptr() as *mut _, iov_len: RX_BUF };
+            msgs[k].msg_hdr.msg_name = &mut names[k] as *mut _ as *mut _;
+            msgs[k].msg_hdr.msg_namelen = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+            msgs[k].msg_hdr.msg_iov = &mut iovs[k];
+            msgs[k].msg_hdr.msg_iovlen = 1;
+        }
+        let r = unsafe { libc::recvmmsg(sock.as_raw_fd(), msgs.as_mut_ptr(), RX_BATCH as u32, libc::MSG_DONTWAIT, std::ptr::null_mut()) };
+        if r < 0 {
+            let e = std::io::Error::last_os_error();
+            return if e.kind() == ErrorKind::WouldBlock { Ok(0) } else { Err(e) };
+        }
+        let n = r as usize;
+        for k in 0..n {
+            let h = &msgs[k].msg_hdr;
+            let truncated = h.msg_flags & libc::MSG_TRUNC != 0;
+            self.lens[k] = if truncated { 0 } else { msgs[k].msg_len as usize };
+            self.addrs[k] = if truncated { None } else { sockaddr_to(&names[k]) };
+        }
+        Ok(n)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn recv(&mut self, sock: &MioUdp) -> std::io::Result<usize> {
+        let mut n = 0;
+        while n < RX_BATCH {
+            match sock.recv_from(&mut self.bufs[n * RX_BUF..(n + 1) * RX_BUF]) {
+                Ok((len, addr)) => {
+                    self.lens[n] = len;
+                    self.addrs[n] = Some(addr);
+                    n += 1;
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(e) if n == 0 => return Err(e),
+                Err(_) => break,
+            }
+        }
+        Ok(n)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn sockaddr_to(s: &libc::sockaddr_storage) -> Option<SocketAddr> {
+    match s.ss_family as libc::c_int {
+        libc::AF_INET => {
+            let a = unsafe { &*(s as *const _ as *const libc::sockaddr_in) };
+            let ip = std::net::Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr));
+            Some(SocketAddr::from((ip, u16::from_be(a.sin_port))))
+        }
+        libc::AF_INET6 => {
+            let a = unsafe { &*(s as *const _ as *const libc::sockaddr_in6) };
+            Some(SocketAddr::from((std::net::Ipv6Addr::from(a.sin6_addr.s6_addr), u16::from_be(a.sin6_port))))
+        }
+        _ => None,
+    }
+}
+
 struct Local {
     s: Arc<Session>,
     conn: u32,
@@ -166,10 +298,10 @@ struct Local {
     bytes: usize,
 }
 
+/// One port's receive state; a receive thread runs several (see `run_ports`).
 struct IoThread {
     idx: usize,
     sock: MioUdp,
-    h: Arc<IoHandle>,
     stats: Arc<NetStats>,
     secret: RandomState,
     sessions: HashMap<SocketAddr, Local>,
@@ -180,8 +312,8 @@ struct IoThread {
 }
 
 impl IoThread {
-    fn new(idx: usize, sock: MioUdp, h: Arc<IoHandle>, stats: Arc<NetStats>, secret: RandomState) -> Self {
-        IoThread { idx, sock, h, stats, secret, sessions: HashMap::new(), inbox: Vec::new(), t0: Instant::now(), now: Instant::now() }
+    fn new(idx: usize, sock: MioUdp, stats: Arc<NetStats>, secret: RandomState) -> Self {
+        IoThread { idx, sock, stats, secret, sessions: HashMap::new(), inbox: Vec::new(), t0: Instant::now(), now: Instant::now() }
     }
 
     fn cookie(&self, addr: SocketAddr, nonce: u64, epoch: u64) -> u64 {
@@ -198,48 +330,39 @@ impl IoThread {
         let _ = self.sock.send_to(d, addr);
     }
 
-    fn run(mut self, mut poll: Poll) {
-        let mut events = Events::with_capacity(64);
-        let mut buf = vec![0u8; 65536];
-        let mut last_sweep = Instant::now();
+    /// Read every datagram waiting on this port.
+    fn drain(&mut self, rx: &mut Rx) {
         loop {
-            let _ = poll.poll(&mut events, Some(Duration::from_millis(20)));
-            // one clock read per wakeup, shared by every datagram in this batch
-            self.now = Instant::now();
-            if self.h.take_flush() {
-                // a new tick: new rate-limit window
-                for l in self.sessions.values_mut() {
-                    l.msgs = 0;
-                    l.bytes = 0;
-                }
-            }
-            loop {
-                match self.sock.recv_from(&mut buf) {
-                    Ok((n, addr)) => {
-                        self.stats.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
-                        self.on_datagram(&buf[..n], addr);
+            match rx.recv(&self.sock) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let mut bytes = 0u64;
+                    for k in 0..n {
+                        let (d, addr) = rx.get(k);
+                        let Some(addr) = addr else { continue };
+                        bytes += d.len() as u64;
+                        self.on_datagram(d, addr);
                     }
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                    Err(_) => break, // e.g. ICMP unreachable reported on a later recv
+                    self.stats.bytes_in.fetch_add(bytes, Ordering::Relaxed);
+                    if n < RX_BATCH {
+                        break; // the queue is empty: skip the extra empty call
+                    }
                 }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => break, // WouldBlock, or e.g. ICMP unreachable reported on a later recv
             }
-            let now = Instant::now();
-            if now - last_sweep >= Duration::from_millis(50) {
-                last_sweep = now;
-                let dead: Vec<SocketAddr> = self
-                    .sessions
-                    .iter()
-                    .filter(|(_, l)| l.s.kill.load(Ordering::Relaxed) || now - l.last_rx > IDLE_TIMEOUT)
-                    .map(|(a, _)| *a)
-                    .collect();
-                for a in dead {
-                    self.close(a, true);
-                }
-            }
-            if !self.inbox.is_empty() {
-                self.h.inbox.lock().unwrap().append(&mut self.inbox);
-            }
+        }
+    }
+
+    fn sweep(&mut self, now: Instant) {
+        let dead: Vec<SocketAddr> = self
+            .sessions
+            .iter()
+            .filter(|(_, l)| l.s.kill.load(Ordering::Relaxed) || now - l.last_rx > IDLE_TIMEOUT)
+            .map(|(a, _)| *a)
+            .collect();
+        for a in dead {
+            self.close(a, true);
         }
     }
 
@@ -403,7 +526,17 @@ struct Tx {
 
 /// Clients per sendmmsg. Smaller batches keep the packed bytes in cache
 /// until the kernel copies them.
-const BATCH: usize = 32;
+const BATCH_DEFAULT: usize = 32;
+static BATCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(BATCH_DEFAULT);
+
+/// Clients per sendmmsg (`--batch`): smaller batches hand the network card
+/// smaller bursts, for more system calls.
+pub fn set_batch(n: usize) {
+    BATCH.store(n.clamp(1, 256), Ordering::Relaxed);
+}
+fn batch() -> usize {
+    BATCH.load(Ordering::Relaxed)
+}
 /// UDP GSO allows at most 64 segments (and 64 KB) per message.
 const MAX_SEGS: usize = 40;
 
@@ -412,7 +545,7 @@ impl Tx {
         if self.pool.is_empty() && SENDERS.get().is_some() {
             // refill from what the sender threads have finished with
             let mut r = RETURNED.lock().unwrap();
-            let n = r.len().min(BATCH);
+            let n = r.len().min(batch());
             let at = r.len() - n;
             self.pool.extend(r.drain(at..));
         }
@@ -425,7 +558,7 @@ impl Tx {
             self.queues.resize_with(sock + 1, Vec::new);
         }
         self.queues[sock].push(out);
-        if self.queues[sock].len() >= BATCH {
+        if self.queues[sock].len() >= batch() {
             self.flush_one(sock, stats);
         }
     }
@@ -434,7 +567,7 @@ impl Tx {
             return;
         }
         if let Some(senders) = SENDERS.get() {
-            let q = std::mem::replace(&mut self.queues[sock], Vec::with_capacity(BATCH));
+            let q = std::mem::replace(&mut self.queues[sock], Vec::with_capacity(batch()));
             let _ = senders[sock % senders.len()].send(q);
             return;
         }
@@ -456,6 +589,11 @@ impl Tx {
             self.flush_one(s, stats);
         }
     }
+}
+
+/// Send what this thread has batched.
+pub fn flush_local(stats: &NetStats) {
+    TX.with(|tx| tx.borrow_mut().flush_all(stats));
 }
 
 /// Send what's batched on every fan-out worker (call after the fan-out).

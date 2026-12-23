@@ -11,4 +11,7 @@ while [ ! -f "$ROOT/crates/server/Cargo.toml" ]; do
   ROOT="$(dirname "$ROOT")"
 done
 cd "$ROOT"
+# Compile for this machine's CPU (build.sh runs on the box that runs the
+# server): Ice Lake gets AVX2/AVX-512 and BMI2 instead of the generic x86-64 baseline.
+export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=native"
 cargo build --release -p tide-server

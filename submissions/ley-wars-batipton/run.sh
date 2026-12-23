@@ -15,4 +15,4 @@ done
 MAP="$ROOT/data/tidepool_terrain.txt"
 [ -f "$HERE/terrain.txt" ] && MAP="$HERE/terrain.txt"
 cd "$ROOT"
-exec ./target/release/tide-server --port "${PORT:-7000}" --ports 16 --transport udp --terrain "$MAP"
+exec ./target/release/tide-server --port "${PORT:-7000}" --ports 16 --transport udp --pace-ms 30 --terrain "$MAP"

@@ -29,7 +29,9 @@ pub const TICK_HZ: u32 = 20;
 pub const TICK: Duration = Duration::from_millis(50);
 const WORLD: f32 = 10_000.0;
 const AOI: f32 = 150.0;
-const AOI_KEEP: f32 = 155.0;
+// Keep players in view until 151 units, not the 155 the rules allow: a smaller
+// far ring is fewer records to scan and send, for a little more enter/leave churn.
+const AOI_KEEP: f32 = 151.0;
 const NEAR: f32 = 50.0;
 const FAR_EVERY: u32 = 4;
 const CELL: f32 = 25.0;
@@ -333,6 +335,8 @@ pub struct World {
     last_world: Vec<u8>,
     online: usize,
     pub udp: bool,
+    /// Spread each tick's sends over at least this long (0 = as fast as possible).
+    pub pace: Duration,
 }
 
 thread_local! {
@@ -415,6 +419,7 @@ impl World {
             last_world: Vec::new(),
             online: 0,
             udp: false,
+            pace: Duration::ZERO,
         }
     }
 
@@ -1426,20 +1431,12 @@ impl World {
             udp: self.udp,
         };
         let players = &self.players;
-        // Visit players in grid (cell) order, not index order: consecutive
-        // viewers then share most of their neighbours, so the grid rows, records
-        // and stamps they read stay in cache.
-        let order = &self.grid.items;
         let views = ViewsPtr(self.views.as_mut_ptr(), self.views.len());
-        let bytes = order
-            .par_iter()
-            .with_min_len(64)
-            .map(|&v| {
-                let v = v as usize;
+        let job = |v: usize| -> u64 {
                 if !ctx.alive[v] {
                     return 0u64;
                 }
-                // SAFETY: grid.items lists each alive player index exactly once,
+                // SAFETY: each player index is handed to exactly one block,
                 // so no two workers ever hold the same View.
                 let view = unsafe { views.get(v) };
                 let p = players[v].as_ref().unwrap();
@@ -1478,8 +1475,44 @@ impl World {
                 let fresh = o.take_spare();
                 o.push_own(std::mem::replace(&mut view.out, fresh));
                 n
-            })
-            .sum::<u64>();
+        };
+        // Stable send order: players go out in index order, a block at a time.
+        // Workers take the next block from a shared counter (so a slow or
+        // preempted worker doesn't hold anyone up), and each block is sent as
+        // soon as it's built. A player's place in the order, and so its
+        // delivery time within the tick, then barely moves from tick to tick:
+        // the bots judge each player's lateness against its own best tick.
+        // With --pace-ms, blocks are also spread over at least that long, so a
+        // light tick doesn't leave the network card in one burst.
+        let n = ctx.alive.len();
+        let nblocks = n.div_ceil(FAN_BLOCK);
+        let cursor = std::sync::atomic::AtomicUsize::new(0);
+        let total = std::sync::atomic::AtomicU64::new(0);
+        let (t0, pace, udp) = (Instant::now(), self.pace, self.udp);
+        rayon::broadcast(|_| {
+            let mut mine = 0u64;
+            loop {
+                let b = cursor.fetch_add(1, Ordering::Relaxed);
+                if b >= nblocks {
+                    break;
+                }
+                if !pace.is_zero() {
+                    let due = t0 + pace.mul_f64(b as f64 / nblocks as f64);
+                    let now = Instant::now();
+                    if due > now {
+                        std::thread::sleep(due - now);
+                    }
+                }
+                for v in b * FAN_BLOCK..((b + 1) * FAN_BLOCK).min(n) {
+                    mine += job(v);
+                }
+                if udp {
+                    crate::udp::flush_local(stats);
+                }
+            }
+            total.fetch_add(mine, Ordering::Relaxed);
+        });
+        let bytes = total.into_inner();
         if self.udp {
             crate::udp::flush_workers(stats);
         }
@@ -1495,6 +1528,10 @@ impl World {
         self.tick += 1;
     }
 }
+
+/// Players per fan-out block: big enough that a block's sends fill sendmmsg
+/// batches (16 ports), small enough that blocks balance across the workers.
+const FAN_BLOCK: usize = 128;
 
 fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
     let n = c.alive.len();

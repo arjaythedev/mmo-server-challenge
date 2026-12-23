@@ -5,10 +5,13 @@
 //!   --bind ADDR   default 0.0.0.0
 //!   --port N      first port, default 7000 (listens on N..N+16)
 //!   --ports K     how many ports, default 16
-//!   --io N        IO threads, default = 2 x cores (more threads sending in
-//!                 parallel shortens the time to reach the last client)
+//!   --io N        TCP: IO threads, default = 2 x cores. UDP: receive threads,
+//!                 default = cores / 2, each serving several ports
 //!   --workers N   fan-out threads, default = cores
-//!   --transport T udp (default, as in official runs; see tide::udp) or tcp; UDP uses one IO thread per port
+//!   --transport T udp (default, as in official runs; see tide::udp) or tcp
+//!   --pin         pin fan-out worker i to vCPU i (Linux; default off)
+//!   --batch N     clients per sendmmsg call (default 32)
+//!   --pace-ms M   spread each tick's sends over at least M ms (default 0 = off)
 //!   --senders N   UDP only: N threads do the sendmmsg calls (0 = fan-out workers send inline)
 //!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default data/tidepool_terrain.txt;
 //!                 `none` = the open map. Pass the same file to tide-bot --terrain.
@@ -35,25 +38,40 @@ fn main() {
     let workers: usize = arg("--workers").and_then(|s| s.parse().ok()).unwrap_or(cores);
     let udp = arg("--transport").as_deref() != Some("tcp");
     let senders: usize = arg("--senders").and_then(|s| s.parse().ok()).unwrap_or(0);
+    // UDP receive threads: half the cores by default (each serves several ports),
+    // leaving the rest of the machine to the fan-out workers and the kernel.
+    let udp_io: usize = arg("--io").and_then(|s| s.parse().ok()).unwrap_or((cores / 2).max(1)).clamp(1, nports as usize);
 
+    // --pin: fan-out worker i stays on vCPU i, so its caches stay warm and its
+    // sends keep using the same network queue (off by default).
+    let pin = std::env::args().any(|a| a == "--pin");
+    if let Some(b) = arg("--batch").and_then(|s| s.parse().ok()) {
+        udp::set_batch(b);
+    }
     raise_fd_limit();
     rayon::ThreadPoolBuilder::new()
         .num_threads(workers)
         .thread_name(|i| format!("fan-{i}"))
+        .start_handler(move |i| {
+            if pin {
+                pin_to_cpu(i % cores);
+            }
+        })
         .build_global()
         .expect("rayon pool");
 
     let stats = Arc::new(net::NetStats::default());
     let ios = if udp {
-        udp::start(&bind, port..port + nports, senders, stats.clone()).expect("failed to bind")
+        udp::start(&bind, port..port + nports, udp_io, senders, stats.clone()).expect("failed to bind")
     } else {
         net::start(&bind, port..port + nports, io, stats.clone()).expect("failed to listen")
     };
     eprintln!(
-        "ley wars server on {bind}:{port}-{} ({}) | io threads {} | fan-out threads {workers} | nexus seed {seed}",
+        "ley wars server on {bind}:{port}-{} ({}) | io threads {} | fan-out threads {workers}{} | nexus seed {seed}",
         port + nports - 1,
         if udp { "udp" } else { "tcp" },
-        if udp { nports as usize } else { io }
+        if udp { udp_io } else { io },
+        if pin { " (pinned)" } else { "" }
     );
     let terrain = arg("--terrain").unwrap_or_else(|| "terrain.txt".into());
     let map = if terrain == "none" {
@@ -76,7 +94,20 @@ fn main() {
     }
     let mut world = game::World::new(seed, map);
     world.udp = udp;
+    world.pace = std::time::Duration::from_millis(arg("--pace-ms").and_then(|s| s.parse().ok()).unwrap_or(0));
     game::run(world, ios, stats);
+}
+
+/// Pin the calling thread to one CPU (Linux; a no-op elsewhere).
+fn pin_to_cpu(cpu: usize) {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        libc::CPU_SET(cpu, &mut set);
+        libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cpu;
 }
 
 /// Raise the soft fd limit to the hard limit (the setup script raises the hard limit to 1M).
