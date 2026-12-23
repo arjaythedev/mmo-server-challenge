@@ -17,6 +17,9 @@ internal sealed class SendVectors
     public byte[] Control = new byte[64 * 24];
     public int[] First = new int[64];
     public int[] Segs = new int[64];
+    /// <summary>Train index and first segment of each built train message (for retry after a GSO fallback).</summary>
+    public int[] TrainIndex = new int[64];
+    public int[] SegStart = new int[64];
 
     public void Ensure(int count)
     {
@@ -33,6 +36,8 @@ internal sealed class SendVectors
         Control = new byte[n * 24];
         First = new int[n];
         Segs = new int[n];
+        TrainIndex = new int[n];
+        SegStart = new int[n];
     }
 }
 
@@ -71,7 +76,19 @@ internal static partial class PortIo
     private const int Eintr = 4;
     private const int Ebadf = 9;
     private const int Eagain = 11;
+    private const int Eio = 5;
+    private const int Einval = 22;
+    private const int Enoprotoopt = 92;
+    private const int Eopnotsupp = 95;
+    private const int Enobufs = 105;
     private const int MsgDontWait = 0x40;
+    private const short PollOut = 4;
+    private static readonly int TrainSendBatch = ReadPositive("TRAIN_BATCH", 64);
+    private static readonly int TrainFlushBytes = ReadPositive("TRAIN_FLUSH_BYTES", 64 * 1024);
+    private const int TrainMaxGsoSegments = 64;
+
+    private static int ReadPositive(string name, int fallback) =>
+        int.TryParse(Environment.GetEnvironmentVariable(name), out var v) && v > 0 ? v : fallback;
     private const int MaxMmsg = 1024;
     /// <summary>
     /// <c>MSG_WAITFORONE</c> (Linux): a blocking <c>recvmmsg</c> without it waits until
@@ -209,7 +226,7 @@ internal static partial class PortIo
 
     public static SendReport Send(Socket socket, PortBatch batch, SendVectors vectors)
     {
-        if (batch.Datagrams.Count == 0)
+        if (batch.Datagrams.Count == 0 && batch.Trains.Count == 0)
             return default;
 
         int fd;
@@ -219,13 +236,269 @@ internal static partial class PortIo
         }
         catch (ObjectDisposedException)
         {
-            return new SendReport(0, 0, batch.Datagrams.Count);
+            var failed = batch.Trains.Count > 0 ? TrainDatagramCount(batch) : batch.Datagrams.Count;
+            return new SendReport(0, 0, failed);
+        }
+
+        if (batch.Trains.Count > 0)
+        {
+            if (OperatingSystem.IsLinux())
+                return SendTrainMmsg(fd, batch, vectors);
+            return SendTrainsEach(fd, batch);
         }
 
         if (OperatingSystem.IsLinux())
             return SendMmsg(fd, batch.Datagrams, vectors);
         return SendEach(fd, batch.Datagrams);
     }
+
+    private static int TrainDatagramCount(PortBatch batch)
+    {
+        var n = 0;
+        for (var i = 0; i < batch.Trains.Count; i++)
+            n += batch.Trains[i].Segments;
+        return n;
+    }
+
+    /// <summary>One sendmmsg entry per viewer train chunk: a single iovec over contiguous segments with UDP_SEGMENT.</summary>
+    private static unsafe SendReport SendTrainMmsg(int fd, PortBatch batch, SendVectors vectors)
+    {
+        var trains = batch.Trains;
+        var sent = 0;
+        var sentMessages = 0;
+        var calls = 0;
+        var failures = 0;
+        var waits = 0;
+        var gso = GsoNow();
+        var trainIndex = 0;
+        var segStart = 0;
+        vectors.Ensure(TrainSendBatch);
+        var trainBuffer = batch.TrainBuffer;
+
+        fixed (byte* dataBase = trainBuffer)
+        fixed (byte* nameBase = vectors.Names)
+        fixed (byte* ctlBase = vectors.Control)
+        fixed (Iovec* iovBase = vectors.Iovs)
+        fixed (Mmsghdr* msgBase = vectors.Msgs)
+        {
+            while (trainIndex < trains.Count)
+            {
+                var built = 0;
+                var builtBytes = 0;
+                var scanTrain = trainIndex;
+                var scanSeg = segStart;
+                var gsoNow = gso;
+                while (built < TrainSendBatch && scanTrain < trains.Count)
+                {
+                    var tr = trains[scanTrain];
+                    var maxSegs = Math.Min(TrainMaxGsoSegments, GsoMaxBytes / tr.SegmentBytes);
+                    if (maxSegs < 1)
+                        maxSegs = 1;
+                    var remaining = tr.Segments - scanSeg;
+                    var segs = gsoNow ? Math.Min(maxSegs, remaining) : 1;
+                    var byteOffset = tr.Offset + scanSeg * tr.SegmentBytes;
+                    var chunkLength = scanSeg + segs == tr.Segments
+                        ? tr.Length - scanSeg * tr.SegmentBytes
+                        : segs * tr.SegmentBytes;
+                    if (built > 0 && builtBytes + chunkLength > TrainFlushBytes)
+                        break;
+
+                    var name = nameBase + built * 16;
+                    if (!WriteLinuxSockaddr(name, tr.Endpoint))
+                    {
+                        failures += segs;
+                        scanSeg += segs;
+                        if (scanSeg >= tr.Segments)
+                        {
+                            scanTrain++;
+                            scanSeg = 0;
+                        }
+                        continue;
+                    }
+
+                    iovBase[built] = new Iovec
+                    {
+                        Base = (nint)(dataBase + byteOffset),
+                        Len = (nuint)chunkLength,
+                    };
+                    var msg = new Msghdr
+                    {
+                        Name = (nint)name,
+                        NameLen = 16,
+                        Iov = (nint)(iovBase + built),
+                        IovLen = 1,
+                    };
+                    if (segs > 1 && gsoNow)
+                    {
+                        var ctl = ctlBase + built * 24;
+                        *(nuint*)ctl = 18;
+                        *(int*)(ctl + 8) = 17;
+                        *(int*)(ctl + 12) = 103;
+                        *(ushort*)(ctl + 16) = (ushort)tr.SegmentBytes;
+                        msg.Control = (nint)ctl;
+                        msg.ControlLen = 24;
+                    }
+
+                    msgBase[built] = new Mmsghdr { Header = msg };
+                    vectors.Segs[built] = segs;
+                    vectors.TrainIndex[built] = scanTrain;
+                    vectors.SegStart[built] = scanSeg;
+                    built++;
+                    builtBytes += chunkLength;
+                    scanSeg += segs;
+                    if (scanSeg >= tr.Segments)
+                    {
+                        scanTrain++;
+                        scanSeg = 0;
+                    }
+                }
+
+                if (built == 0)
+                    break;
+
+                var offset = 0;
+                var retry = false;
+                while (offset < built)
+                {
+                    var count = Math.Min(built - offset, MaxMmsg);
+                    calls++;
+                    var rc = sendmmsg(fd, msgBase + offset, (uint)count, MsgDontWait);
+                    if (rc < 0)
+                    {
+                        var err = Marshal.GetLastPInvokeError();
+                        if (err == Eintr)
+                        {
+                            calls--;
+                            continue;
+                        }
+
+                        if (gsoNow && (err == Eio || err == Einval || err == Enoprotoopt || err == Eopnotsupp))
+                        {
+                            gso = false;
+                            _gso = false;
+                            StdoutStats.NoteGsoOff(err);
+                            _gsoRetryAt = Environment.TickCount64 + 10_000;
+                            trainIndex = vectors.TrainIndex[offset];
+                            segStart = vectors.SegStart[offset];
+                            retry = true;
+                            break;
+                        }
+
+                        if (err == Eagain || err == Enobufs)
+                        {
+                            waits++;
+                            if (waits <= 4)
+                            {
+                                WaitWritable(fd);
+                                continue;
+                            }
+
+                            for (var m = offset; m < built; m++)
+                                failures += vectors.Segs[m];
+                            trainIndex = scanTrain;
+                            segStart = scanSeg;
+                            retry = true;
+                            break;
+                        }
+
+                        for (var m = offset; m < built; m++)
+                            failures += vectors.Segs[m];
+                        trainIndex = scanTrain;
+                        segStart = scanSeg;
+                        retry = true;
+                        break;
+                    }
+
+                    if (rc == 0)
+                    {
+                        for (var m = offset; m < built; m++)
+                            failures += vectors.Segs[m];
+                        trainIndex = scanTrain;
+                        segStart = scanSeg;
+                        retry = true;
+                        break;
+                    }
+
+                    for (var m = offset; m < offset + rc; m++)
+                        sent += vectors.Segs[m];
+                    sentMessages += rc;
+                    offset += rc;
+                }
+
+                if (!retry)
+                {
+                    trainIndex = scanTrain;
+                    segStart = scanSeg;
+                }
+            }
+        }
+
+        if (StatTimer is not null)
+        {
+            Interlocked.Add(ref _statDatagrams, sent);
+            Interlocked.Add(ref _statMessages, sentMessages);
+        }
+
+        if (failures > 0)
+            GameMetrics.NoteUdpSendFailed(failures);
+        return new SendReport(sent, calls, failures);
+    }
+
+    private static unsafe SendReport SendTrainsEach(int fd, PortBatch batch)
+    {
+        var sent = 0;
+        var calls = 0;
+        var failures = 0;
+        var trainBuffer = batch.TrainBuffer;
+        fixed (byte* dataBase = trainBuffer)
+        {
+            for (var t = 0; t < batch.Trains.Count; t++)
+            {
+                var tr = batch.Trains[t];
+                for (var seg = 0; seg < tr.Segments; seg++)
+                {
+                    var offset = tr.Offset + seg * tr.SegmentBytes;
+                    var length = seg == tr.Segments - 1
+                        ? tr.Length - seg * tr.SegmentBytes
+                        : tr.SegmentBytes;
+                    calls++;
+                    var rc = SendTo(fd, dataBase + offset, length, tr.Endpoint);
+                    if (rc == length)
+                        sent++;
+                    else
+                        failures++;
+                }
+            }
+        }
+
+        if (failures > 0)
+            GameMetrics.NoteUdpSendFailed(failures);
+        return new SendReport(sent, calls, failures);
+    }
+
+    private static bool GsoNow()
+    {
+        if (!_gso && Environment.GetEnvironmentVariable("GSO") != "0" && Environment.TickCount64 >= Volatile.Read(ref _gsoRetryAt))
+            _gso = true;
+        return _gso;
+    }
+
+    private static unsafe void WaitWritable(int fd)
+    {
+        var pollFd = new PollFd { Fd = fd, Events = PollOut };
+        poll(&pollFd, 1, 1);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PollFd
+    {
+        public int Fd;
+        public short Events;
+        public short Revents;
+    }
+
+    [LibraryImport("libc", SetLastError = true, EntryPoint = "poll")]
+    private static unsafe partial int poll(PollFd* fds, nuint nfds, int timeout);
 
     private static unsafe SendReport SendEach(int fd, List<OutboundDatagram> datagrams)
     {

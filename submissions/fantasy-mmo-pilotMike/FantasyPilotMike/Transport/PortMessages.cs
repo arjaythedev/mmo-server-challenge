@@ -28,17 +28,21 @@ public sealed class FlushSignal
 /// <summary>One finished datagram for a remote endpoint. The body is a batch-retained MTU slot.</summary>
 public readonly struct OutboundDatagram
 {
-    public OutboundDatagram(IPEndPoint endpoint, byte[] buffer, int length, IntPtr pinned = default)
+    public OutboundDatagram(IPEndPoint endpoint, byte[] buffer, int length, IntPtr pinned = default, int offset = 0)
     {
         Endpoint = endpoint;
         Buffer = buffer;
         Length = length;
         Pinned = pinned;
+        Offset = offset;
     }
 
     public IPEndPoint Endpoint { get; }
     public byte[] Buffer { get; }
     public int Length { get; }
+
+    /// <summary>Start of this datagram inside <see cref="Buffer"/>. Train segments share one batch buffer.</summary>
+    public int Offset { get; }
 
     /// <summary>
     /// Stable address of <see cref="Buffer"/>, which lives on the pinned object heap.
@@ -46,8 +50,20 @@ public readonly struct OutboundDatagram
     /// </summary>
     public IntPtr Pinned { get; }
 
-    public ReadOnlySpan<byte> Span => Buffer.AsSpan(0, Length);
+    public ReadOnlySpan<byte> Span => Buffer.AsSpan(Offset, Length);
 }
+
+/// <summary>
+/// One viewer's tick as a contiguous train of equal-size segments in the batch's train buffer.
+/// The first <see cref="Segments"/> - 1 segments are <see cref="SegmentBytes"/> long; the last may be shorter.
+/// A train over 46 segments is sent as several GSO messages, still one train.
+/// </summary>
+public readonly record struct OutboundTrain(
+    IPEndPoint Endpoint,
+    int Offset,
+    int Length,
+    int Segments,
+    int SegmentBytes);
 
 /// <summary>
 /// One port's finished snapshot for this tick.
@@ -56,7 +72,11 @@ public readonly struct OutboundDatagram
 /// </summary>
 public sealed class PortBatch
 {
+    /// <summary>Segment size of a train: DATA header 21 + STATE frame header 9 + 105 × 13 records.</summary>
+    public const int TrainSegmentBytes = 1_395;
+
     private readonly List<byte[]> _slots = new(64);
+    private byte[] _trainBuffer = Array.Empty<byte>();
     private readonly PortBatchPool? _pool;
     private int _slotCursor;
     private int _armed;
@@ -84,6 +104,47 @@ public sealed class PortBatch
     public int LayerRejectFrames { get; set; }
 
     public List<OutboundDatagram> Datagrams { get; } = new(64);
+
+    /// <summary>Per-viewer trains packed into <see cref="TrainBuffer"/> this tick. Empty on the legacy slot path.</summary>
+    public List<OutboundTrain> Trains { get; } = new(64);
+
+    /// <summary>Contiguous send buffer reused every tick; grows to high-water and stays.</summary>
+    internal byte[] TrainBuffer => _trainBuffer;
+
+    /// <summary>Used bytes in <see cref="TrainBuffer"/>.</summary>
+    internal int TrainLength { get; set; }
+
+    /// <summary>Grow the train buffer so <paramref name="required"/> bytes fit, preserving packed bytes.</summary>
+    internal byte[] EnsureTrainCapacity(int required)
+    {
+        if (_trainBuffer.Length >= required)
+            return _trainBuffer;
+        var cap = _trainBuffer.Length == 0 ? 64 * 1024 : _trainBuffer.Length;
+        while (cap < required)
+            cap *= 2;
+        var next = new byte[cap];
+        Array.Copy(_trainBuffer, next, _trainBuffer.Length);
+        _trainBuffer = next;
+        return _trainBuffer;
+    }
+
+    /// <summary>Publish one segment view per train datagram for fixtures, metrics and legacy readers.</summary>
+    internal void FinishTrains()
+    {
+        var buf = _trainBuffer;
+        for (var t = 0; t < Trains.Count; t++)
+        {
+            var train = Trains[t];
+            for (var seg = 0; seg < train.Segments; seg++)
+            {
+                var offset = train.Offset + seg * train.SegmentBytes;
+                var length = seg == train.Segments - 1
+                    ? train.Length - seg * train.SegmentBytes
+                    : train.SegmentBytes;
+                Datagrams.Add(new OutboundDatagram(train.Endpoint, buf, length, offset: offset));
+            }
+        }
+    }
 
     /// <summary>Retained MTU buffers. <see cref="TakeSlot"/> does not allocate while the cursor is inside this.</summary>
     internal int SlotCount => _slots.Count;
@@ -130,6 +191,8 @@ public sealed class PortBatch
     public void Clear()
     {
         Datagrams.Clear();
+        Trains.Clear();
+        TrainLength = 0;
         _slotCursor = 0;
         LayerRejectFrames = 0;
     }

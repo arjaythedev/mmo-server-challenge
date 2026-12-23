@@ -216,49 +216,60 @@ public sealed class BurstReserveTests
     [Test]
     public void JoinedCrowd_FillsBodiesThenRentsTheInfoWave()
     {
-        const int players = 280;
-        const int wave = 43;
-        var ctx = new WorldTestContext();
-        uint tick = 0;
-        WelcomeCluster(ctx, players, ref tick);
-
-        var target = players * SessionRow.ReliableReserveChunksPerSession;
-        var filled = false;
-        for (var n = 0; n < 80 && !filled; n++)
+        // This fixture covers the legacy pinned-slot equalisation path. The production train
+        // path uses one contiguous buffer per port and allocates no slots.
+        var previousTrainSend = SnapshotPacker.TrainSend;
+        SnapshotPacker.TrainSend = false;
+        try
         {
-            ctx.Step(tick++);
-            filled = FullChunkBuffers(ctx.World, 0) >= target;
+            const int players = 280;
+            const int wave = 43;
+            var ctx = new WorldTestContext();
+            uint tick = 0;
+            WelcomeCluster(ctx, players, ref tick);
+
+            var target = players * SessionRow.ReliableReserveChunksPerSession;
+            var filled = false;
+            for (var n = 0; n < 80 && !filled; n++)
+            {
+                ctx.Step(tick++);
+                filled = FullChunkBuffers(ctx.World, 0) >= target;
+            }
+
+            Assert.That(filled, Is.True);
+            var equal = false;
+            for (var n = 0; n < 24 && !equal; n++)
+            {
+                ctx.Step(tick++);
+                equal = SlotsEqual(ctx.World, 0);
+            }
+
+            Assert.That(equal, Is.True);
+            var fullBodies = CountFullBodies(ctx.World);
+
+            var misses = 0;
+            var reliable = 0;
+            for (var i = 0; i < wave; i++)
+                ctx.Connect((uint)(players + i));
+            Note(ctx, ref tick, ref misses, ref reliable);
+            for (var i = 0; i < wave; i++)
+                ctx.GameHello((uint)(players + i), LongName);
+            Note(ctx, ref tick, ref misses, ref reliable);
+            for (var i = 0; i < wave; i++)
+                Assert.That(ctx.World.TrySetPosition((uint)(players + i), 5000f, 5000f), Is.True);
+            Note(ctx, ref tick, ref misses, ref reliable);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(misses, Is.Zero);
+                Assert.That(reliable, Is.GreaterThan(200_000));
+                Assert.That(CountFullBodies(ctx.World), Is.GreaterThan(fullBodies));
+                Assert.That(FullChunkBuffers(ctx.World, 1), Is.Zero);
+            }
         }
-
-        Assert.That(filled, Is.True);
-        var equal = false;
-        for (var n = 0; n < 24 && !equal; n++)
+        finally
         {
-            ctx.Step(tick++);
-            equal = SlotsEqual(ctx.World, 0);
-        }
-
-        Assert.That(equal, Is.True);
-        var fullBodies = CountFullBodies(ctx.World);
-
-        var misses = 0;
-        var reliable = 0;
-        for (var i = 0; i < wave; i++)
-            ctx.Connect((uint)(players + i));
-        Note(ctx, ref tick, ref misses, ref reliable);
-        for (var i = 0; i < wave; i++)
-            ctx.GameHello((uint)(players + i), LongName);
-        Note(ctx, ref tick, ref misses, ref reliable);
-        for (var i = 0; i < wave; i++)
-            Assert.That(ctx.World.TrySetPosition((uint)(players + i), 5000f, 5000f), Is.True);
-        Note(ctx, ref tick, ref misses, ref reliable);
-
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That(misses, Is.Zero);
-            Assert.That(reliable, Is.GreaterThan(200_000));
-            Assert.That(CountFullBodies(ctx.World), Is.GreaterThan(fullBodies));
-            Assert.That(FullChunkBuffers(ctx.World, 1), Is.Zero);
+            SnapshotPacker.TrainSend = previousTrainSend;
         }
     }
 

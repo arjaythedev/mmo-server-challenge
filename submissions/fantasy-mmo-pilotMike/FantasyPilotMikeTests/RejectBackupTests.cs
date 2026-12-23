@@ -215,35 +215,38 @@ public sealed class RejectBackupTests
         {
             if (datagram.Endpoint.Port != port)
                 continue;
-            if (!TryReadReliable(datagram.Span, out var seq, out var body))
+            if (!TryReadReliableAll(datagram.Span, list))
                 continue;
-            var copy = body.ToArray();
+        }
+
+        return list;
+    }
+
+    private static bool TryReadReliableAll(ReadOnlySpan<byte> datagram, List<RelMsg> into)
+    {
+        if (!Wire.TryParseDataHeader(
+                datagram, out _, out _, out _, out _, out _, out _, out var nrel, out var offset))
+            return false;
+        for (var i = 0; i < nrel; i++)
+        {
+            if (offset + 6 > datagram.Length)
+                return false;
+            var seq = BinaryPrimitives.ReadUInt32LittleEndian(datagram.Slice(offset));
+            var len = BinaryPrimitives.ReadUInt16LittleEndian(datagram.Slice(offset + 4));
+            offset += 6;
+            if (offset + len > datagram.Length)
+                return false;
+            var copy = datagram.Slice(offset, len).ToArray();
+            offset += len;
             var frames = new List<Frame>();
             Wire.ForEachFrame(copy, (op, payload) =>
             {
                 frames.Add(new Frame(op, payload.ToArray()));
                 return true;
             });
-            list.Add(new RelMsg(seq, copy, frames));
+            into.Add(new RelMsg(seq, copy, frames));
         }
 
-        return list;
-    }
-
-    private static bool TryReadReliable(ReadOnlySpan<byte> datagram, out uint seq, out ReadOnlySpan<byte> body)
-    {
-        seq = 0;
-        body = default;
-        if (!Wire.TryParseDataHeader(
-                datagram, out _, out _, out _, out _, out _, out _, out var nrel, out var offset))
-            return false;
-        if (nrel == 0 || offset + 6 > datagram.Length)
-            return false;
-        seq = BinaryPrimitives.ReadUInt32LittleEndian(datagram.Slice(offset));
-        var len = BinaryPrimitives.ReadUInt16LittleEndian(datagram.Slice(offset + 4));
-        if (offset + 6 + len > datagram.Length)
-            return false;
-        body = datagram.Slice(offset + 6, len);
         return true;
     }
 

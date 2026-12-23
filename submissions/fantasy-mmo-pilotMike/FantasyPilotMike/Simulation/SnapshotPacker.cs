@@ -1,4 +1,5 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using FantasyPilotMike.Contracts;
 using FantasyPilotMike.Game;
 using FantasyPilotMike.Hosting;
@@ -114,6 +115,239 @@ internal sealed class SnapshotPacker
     /// <summary>MERGE_REL=0 keeps STATE out of reliable datagrams (A/B switch).</summary>
     internal static bool MergeReliable { get; set; } =
         Environment.GetEnvironmentVariable("MERGE_REL") != "0";
+
+    /// <summary>TRAIN_SEND=0 keeps the legacy per-datagram pinned slots (A/B and rollback switch).</summary>
+    internal static bool TrainSend { get; set; } =
+        Environment.GetEnvironmentVariable("TRAIN_SEND") != "0";
+
+    private struct TrainCursor
+    {
+        public int TrainStart;
+        public int SegStart;
+        public int Cursor;
+        public int SegCount;
+    }
+
+    private const byte TrainKindReliable = 1;
+    private const byte TrainKindState = 2;
+    private const byte TrainKindTail = 3;
+
+    private static int TrainSegmentSize => PortBatch.TrainSegmentBytes;
+
+    private static void OpenTrainSegment(
+        PortBatch batch,
+        ref TrainCursor cur,
+        Span<int> segStarts,
+        SessionRow row,
+        uint tick,
+        uint relNext)
+    {
+        var segSize = TrainSegmentSize;
+        int segStart;
+        if (cur.SegCount > 0)
+            segStart = segStarts[cur.SegCount - 1] + segSize;
+        else
+        {
+            cur.TrainStart = batch.TrainLength;
+            segStart = cur.TrainStart;
+        }
+
+        batch.EnsureTrainCapacity(segStart + segSize);
+        if (cur.SegCount > 0 && cur.Cursor < segStart)
+            batch.TrainBuffer.AsSpan(cur.Cursor, segStart - cur.Cursor).Clear();
+
+        cur.SegStart = segStart;
+        segStarts[cur.SegCount++] = segStart;
+        cur.Cursor = segStart + ProtocolConstants.DataHeaderBytes;
+        Wire.WriteDataHeader(
+            batch.TrainBuffer.AsSpan(segStart, ProtocolConstants.DataHeaderBytes),
+            row.SessionId,
+            row.RecvNext,
+            tick,
+            relNext,
+            0,
+            0,
+            0);
+    }
+
+    /// <summary>
+    /// One viewer's tick as contiguous equal-size GSO segments: reliable chunks at the front,
+    /// STATE records copied from grid order, TICK_END last. Only non-final segments are zero-padded.
+    /// </summary>
+    internal void EmitTrain(
+        World world,
+        PortBatch batch,
+        SessionRow row,
+        uint tick,
+        uint relNext,
+        PortScratch scratch,
+        int tailExtra,
+        in BossSim boss)
+    {
+        var cap = ProtocolConstants.MaxDatagramsPerTick;
+        var dueCount = scratch.Due.Count;
+        var stateCount = row.StateCount;
+        var nearCount = row.StateNearCount;
+        var stateSegs = SegmentsFor(stateCount, tailExtra);
+        if (dueCount + stateSegs > cap)
+        {
+            var room = Math.Max(0, cap - dueCount);
+            var fitted = FitStateRecords(nearCount, stateCount, room, tailExtra);
+            if (fitted < stateCount)
+                scratch.Counts.SnapshotOmit = 1;
+            stateCount = fitted;
+        }
+
+        if (stateCount > nearCount && row.FarPackedGeneration != batch.Generation)
+        {
+            row.FarPriorGeneration = row.FarPackedGeneration;
+            row.FarPackedGeneration = batch.Generation;
+        }
+
+        var reliableToPack = Math.Min(dueCount, cap);
+        if (dueCount > reliableToPack)
+        {
+            scratch.Counts.NsegTruncated++;
+            scratch.Counts.AgedSkipped += dueCount - reliableToPack;
+        }
+        if (dueCount > scratch.MaxReliable)
+            scratch.MaxReliable = dueCount;
+
+        Span<int> segStarts = stackalloc int[ProtocolConstants.MaxDatagramsPerTick + 2];
+        Span<byte> segKinds = stackalloc byte[ProtocolConstants.MaxDatagramsPerTick + 2];
+        segKinds.Clear();
+        var cur = default(TrainCursor);
+
+        // Reliable chunks go at the front of the train. A chunk never straddles a segment.
+        for (var i = 0; i < reliableToPack; i++)
+        {
+            var index = scratch.Due[i];
+            var queued = row.Outbound[index];
+            var need = 6 + queued.Length;
+            if (cur.SegCount == 0
+                || cur.Cursor + need > cur.SegStart + TrainSegmentSize)
+            {
+                if (cur.SegCount == 0 || cur.Cursor > cur.SegStart + ProtocolConstants.DataHeaderBytes)
+                    OpenTrainSegment(batch, ref cur, segStarts, row, tick, relNext);
+            }
+
+            if (cur.Cursor + need > cur.SegStart + TrainSegmentSize)
+                throw new InvalidOperationException("Reliable chunk does not fit one train segment.");
+
+            var seg = cur.SegCount - 1;
+            var buf = batch.TrainBuffer;
+            var at = cur.Cursor;
+            Wire.WriteU32(buf.AsSpan(at), queued.Seq);
+            Wire.WriteU16(buf.AsSpan(at + 4), (ushort)queued.Length);
+            queued.Body.AsSpan(0, queued.Length).CopyTo(buf.AsSpan(at + 6));
+            cur.Cursor = at + need;
+            var nrel = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(cur.SegStart + 19, 2));
+            BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(cur.SegStart + 19, 2), (ushort)(nrel + 1));
+            if (segKinds[seg] == 0)
+                segKinds[seg] = TrainKindReliable;
+            if (queued.LayerRejectFrames > 0)
+                batch.LayerRejectFrames += queued.LayerRejectFrames;
+            NotePacked(row, index, tick, batch.Generation, scratch);
+        }
+
+        // STATE records fill the remaining room after any reliable prefix, then fresh segments.
+        var gridIds = row.StateGrid;
+        var records = world.Spatial.Records;
+        var recordOffset = 0;
+        while (recordOffset < stateCount)
+        {
+            if (cur.SegCount == 0)
+            {
+                OpenTrainSegment(batch, ref cur, segStarts, row, tick, relNext);
+            }
+            else if (!MergeReliable && cur.Cursor > cur.SegStart + ProtocolConstants.DataHeaderBytes
+                && segKinds[cur.SegCount - 1] == TrainKindReliable)
+            {
+                OpenTrainSegment(batch, ref cur, segStarts, row, tick, relNext);
+            }
+
+            var room = cur.SegStart + TrainSegmentSize - cur.Cursor;
+            var maxRecords = (room - 9) / ProtocolConstants.StateRecordBytes;
+            if (maxRecords <= 0)
+            {
+                OpenTrainSegment(batch, ref cur, segStarts, row, tick, relNext);
+                room = cur.SegStart + TrainSegmentSize - cur.Cursor;
+                maxRecords = (room - 9) / ProtocolConstants.StateRecordBytes;
+            }
+
+            var take = Math.Min(maxRecords, stateCount - recordOffset);
+            if (take <= 0)
+                throw new InvalidOperationException("STATE record does not fit one train segment.");
+
+            var written = Wire.WriteStateFrame(
+                batch.TrainBuffer.AsSpan(cur.Cursor, 9 + take * ProtocolConstants.StateRecordBytes),
+                tick,
+                gridIds.AsSpan(0, stateCount),
+                records,
+                recordOffset,
+                take);
+            cur.Cursor += written;
+            recordOffset += take;
+            var stateSeg = cur.SegCount - 1;
+            if (segKinds[stateSeg] == 0)
+                segKinds[stateSeg] = TrainKindState;
+        }
+
+        // TICK_END (and the boss tail reservation) follows everything else.
+        scratch.Unreliable.Clear();
+        AppendBossTail(scratch, tailExtra, boss);
+        AppendTickEndScratch(scratch);
+        var tail = CollectionsMarshal.AsSpan(scratch.Unreliable);
+        if (cur.SegCount == 0)
+            OpenTrainSegment(batch, ref cur, segStarts, row, tick, relNext);
+        else if (cur.Cursor + tail.Length > cur.SegStart + TrainSegmentSize)
+            OpenTrainSegment(batch, ref cur, segStarts, row, tick, relNext);
+
+        tail.CopyTo(batch.TrainBuffer.AsSpan(cur.Cursor));
+        cur.Cursor += tail.Length;
+        var tailSeg = cur.SegCount - 1;
+        if (segKinds[tailSeg] == 0)
+            segKinds[tailSeg] = TrainKindTail;
+
+        var nseg = cur.SegCount;
+        if (nseg > cap)
+            throw new InvalidOperationException($"Train segments {nseg} exceed {cap}.");
+        var finalBuffer = batch.TrainBuffer;
+        for (var i = 0; i < nseg; i++)
+        {
+            var start = segStarts[i];
+            finalBuffer[start + 17] = (byte)i;
+            finalBuffer[start + 18] = (byte)nseg;
+            var segLen = i == nseg - 1 ? cur.Cursor - start : TrainSegmentSize;
+            if (segKinds[i] == TrainKindReliable)
+            {
+                scratch.Counts.ReliableDatagrams++;
+                scratch.Counts.ReliableBytes += segLen;
+            }
+            else if (segKinds[i] == TrainKindState)
+            {
+                scratch.Counts.StateDatagrams++;
+                scratch.Counts.StateBytes += segLen;
+            }
+            else
+            {
+                scratch.Counts.TickEndDatagrams++;
+                scratch.Counts.TickEndBytes += segLen;
+            }
+        }
+
+        scratch.LastPackedNseg = nseg;
+        if (nseg > scratch.MaxNseg)
+            scratch.MaxNseg = nseg;
+        var trainLength = cur.Cursor - cur.TrainStart;
+        batch.Trains.Add(new OutboundTrain(
+            row.Endpoint,
+            cur.TrainStart,
+            trainLength,
+            nseg,
+            TrainSegmentSize));
+        batch.TrainLength = cur.Cursor;
+    }
 
     internal static int MaxStateRecords(int unreliableBudget)
     {
@@ -865,15 +1099,37 @@ internal sealed class SnapshotPacker
             scratch.Due.Add(i);
         }
 
-        EmitSnapshotDatagrams(
-            world,
-            batch,
-            row,
-            tick,
-            row.SendNext,
-            scratch,
-            inRange ? Wire.BossFrameBytes : 0,
-            world.Boss);
+        if (TrainSend)
+        {
+            EmitTrain(
+                world,
+                batch,
+                row,
+                tick,
+                row.SendNext,
+                scratch,
+                inRange ? Wire.BossFrameBytes : 0,
+                world.Boss);
+        }
+        else
+        {
+            EmitSnapshotDatagrams(
+                world,
+                batch,
+                row,
+                tick,
+                row.SendNext,
+                scratch,
+                inRange ? Wire.BossFrameBytes : 0,
+                world.Boss);
+        }
+    }
+
+    /// <summary>Publish segment views for fixtures after every session on the port is packed.</summary>
+    internal void FinishPort(PortBatch batch)
+    {
+        if (batch.Trains.Count > 0)
+            batch.FinishTrains();
     }
 
     private static void AppendBossTail(PortScratch scratch, int tailExtra, in BossSim boss)

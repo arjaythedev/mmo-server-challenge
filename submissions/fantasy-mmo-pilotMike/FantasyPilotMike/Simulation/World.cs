@@ -1069,6 +1069,8 @@ public sealed class World
                     tick,
                     (tick & 3) == (session.PlayerId & 3));
             }
+
+            Packer.FinishPort(batch);
         });
 
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
