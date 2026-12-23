@@ -184,3 +184,15 @@ Open problem: every local hold at 7,000 ns fails the "dropped connections" mark 
 ## Stats line additions (2026-12-23)
 
 Memory at 7,000 ns: the server peaked at 1.9 GB (14k hold) and 3.0 GB (16k collapse); it grows steadily with time and load, with no spike at a collapse. The 5 s stats line now also prints `rss_mb`, `hwm_mb`, `heap_mb`, `mem_avail_mb`, and NIC counters read with the SIOCETHTOOL ioctl (no ethtool binary, no root): `nic_throttled[pps=.. bw_in=.. bw_out=.. conntrack=.. linklocal=..]` (ENA `*_allowance_exceeded` deltas) and `txq_stop` (TX queue stops). A `nic dev=.. driver=.. stats=..` line prints once at start. On the local Wi-Fi NIC there are no allowance counters, so the ENA path is untested until an official run.
+
+## Threading/send rework results (2026-12-23, `perf/rework`)
+
+See `docs/threading-rework-plan.md` for the full A/B. Summary: `TICK_CATCHUP=1` (skip to elapsed
+tick beyond one whole interval), contiguous GSO trains per viewer, `JOIN_RESERVE` off by default
+(heap down from 1.8-2 GB to < 1.2 GB at 18k; join gen2 pauses 21-30 ms removed from steady
+runs), and `EGRESS_THREADS=4` moved the local harness ramps from 16,000 to **18,500** (18.5k pass
+p50/p95/p99 5/15/26 ms, input p95 93; 19k fails p95 79 / missed 1.33%). Claiming every signaled
+egress port before sending any batch removed far-STATE repayment feedback (18k hold before that fix
+failed with 16% missed ticks and 1.4M state datagrams/s; steady 18.5k now runs ~0.85M/s). Full local suite
+216/216 and `tide-bot --mode check` CONFORMANT. `AOI_MODE=history` remains opt-in and is the next
+compute lever for interest.

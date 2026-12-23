@@ -140,3 +140,69 @@ Inline send lowers input latency but makes the step 45-55 ms even at 15-16k, so 
 Where the CPU goes (stats-line `thr[...]`, baseline arm, 17k surge, 4 pinned cores): egress x8 189% run + 560% run-queue wait; pool x5 127% + 93%; tick 69% + 29%; ingress 12% + 59%. About 4.0 cores of runnable work on 4 cores. At steady 16k: egress 1.8, pool 1.05, tick 0.5, ingress 0.1 (about 3.5 cores). Real send (kernel + managed) is about 45% of all CPU, simulation (interest + pack + tick) about 45%. Per player-tick that is about 5.6 us send and 4.8 us sim. A different thread arrangement cannot create the missing CPU; only fewer cycles per player, a smaller datagram count, or a catch-up policy that stops one overrun from snowballing can.
 
 Revised priorities: (1) `TICK_CATCHUP` prototype (changes the failure shape, needs D2); (2) cut send CPU: fewer datagrams per player (GSO trains, WP3) and cheaper per-datagram work; (3) cut sim CPU (interest, WP5); (4) cheap env sweeps first: `EGRESS_THREADS` 2/4, `INGRESS_THREADS`, Workstation vs Server GC.
+
+## WP0-WP5 execution (2026-12-23, `perf/rework` worktree `/home/michael-dileo/source/mmo-wt-rework`)
+
+Worktree `perf/rework` was created at `68b1aab`. Baseline `dotnet test` was 210/210; the final binary
+passes `tide-bot --mode check` (CONFORMANT) and `dotnet test` 216/216. All measurements used
+`/tmp/claude-1000/s/871196801537/scratchpad/run.sh` under `/tmp/claude-1000/ramp.lock` with the
+server pinned to CPUs 4-7 and the bots to 0-3,8-15.
+
+### WP1: catch-up policy (landed)
+
+`TICK_CATCHUP=K` (default 1; `0` disables) jumps the next tick index to the elapsed tick when a
+step leaves the clock more than K whole 50 ms intervals past its deadline. Skipped ticks are
+counted in the `tick_skip=` field of the 5 s stats line. `Plan.md` ADR-005, `AGENTS.md`, and
+`docs/server-overview.md` record the policy.
+
+On the old 8-egress/no-train binary, K=3 passed 17,000 in one of two ramps (K=0 failed 17,000 in
+both; missed ticks 5.2%). With the train + egress changes below, K=1 pass rates are in the ramp
+table.
+
+### WP2: one contiguous GSO train per viewer (landed)
+
+`SnapshotPacker.EmitTrain` packs each viewer tick as contiguous 1,395-byte segments in one reused
+per-batch buffer: reliable chunks at the front, grid-ordered STATE records next, `TICK_END`
+last, zero-filled non-final segments. `PortIo.SendTrainMmsg` emits one `UDP_SEGMENT` message per
+train chunk (up to 64 segments / 64 KB), 64 messages or 64 KB (`TRAIN_FLUSH_BYTES`) per
+`sendmmsg`, `MSG_DONTWAIT` with a short bounded poll then drop. `TRAIN_SEND=0` keeps the legacy
+per-datagram pinned slots. Tests: `TrainPackingTests` (contiguous equal segments, frame order,
+47-segment loopback split); `RejectBackupTests` now reads every reliable message in a segment.
+
+### WP3: join reserve, GC, and egress threads (landed)
+
+The old defaults kept 20 full 1,300-byte reliable bodies per welcomed session and pre-grew visible
+arrays; the GC heap grew to 1.8-2.0 GB and `gc_pause_ms` reached 21-30 ms during the 18,000 ramp
+join. `JOIN_RESERVE` now defaults off (`JOIN_RESERVE=1` restores the old reservation; its tests
+enable it explicitly). `EGRESS_THREADS` defaults to 4; 8 egress threads were waiting 150-490% of a
+core at 17-18k while four used 1.4-1.8 cores with under 10% wait. Workstation GC, ingress=1 and
+egress=2/4 on the pre-train binary all scored 16,000; egress=2 was worse. `EGRESS_NICE=10` had no
+measurable effect there.
+
+### WP5: ingress resume epoch (landed)
+
+`IngressResume.Advance()` once per tick replaces the 16 per-tick `DrainCredit` tells; a paused
+router resumes when it observes a newer epoch. Blocking receive waits poll every 2 ms instead of
+200 ms. `SendPathTests.IngressResume_Epoch_ResumesPausedRouterAndKeepsQueuedReliable` covers it;
+the full suite is 216/216 and conformance is CONFORMANT.
+
+### Ramp A/B (start 16-17k, max 19k, machine harness)
+
+| Arm | Score | Notes |
+|---|---:|---|
+| head `80a51a3` defaults | 16,000 | baseline on this harness |
+| K=1 + trains, 8 egress, join reserve on | 17,500 | 18k fail p95 70 / input 117 / missed 1.25% |
+| K=1 + trains, 8 egress, join reserve off | 17,500 | 18k fail p95 62 / input 105 / missed 0.84%, heap < 700 MB |
+| K=1 + trains, 8 egress, reserve 4/session | 17,500 | 18k fail p95 86 / missed 1.64% |
+| K=1 + trains, 256 KB flush | 17,500 | lower sendmmsg/s, 18k p95 96; 64 KB default kept |
+| K=1 + trains, 4 egress, join reserve off | **18,000** | 18k pass p95 27 / p99 56 / input 91, no missed ticks; 18.5k/19k fail |
+| + claim every signaled port before sending | **18,500** | 18k pass 15/29/35; 18.5k pass 5/15/26 (p50/p95/p99), input 93; 19k fail p95 79 / input 124 / missed 1.33%. The earlier 18k 300 s hold failed with 16% missed ticks because far STATE was repaid whenever egress was still sending an earlier port; this fix removes that feedback (steady 18.5k state datagrams drop from 1.4M/s to ~0.85M/s). |
+
+`AOI_MODE=history` was not re-run after the train/egress changes; it remains opt-in and is still
+the candidate for the next CPU reduction (interest is about 38% of CPU at 18k; send about 51%).
+
+### WP6: official telemetry
+
+As of 2026-12-23 19:43 UTC no Official benchmark run exists for `80a51a3` (only its Conformance
+Check, success at 16:21 UTC). The latest artifact remains `b5b9acf` at 14,000. Read the stdout
+`stats` lines when the run lands.
