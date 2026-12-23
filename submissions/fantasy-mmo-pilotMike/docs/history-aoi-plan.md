@@ -137,3 +137,20 @@ ramp (pass 15,000, fail 16,000 at 2001 ms). Current build, same costs:
 | 8 | 19,000 (cap) | 16,000 | 23,000 |
 
 With a per-packet cost the send work is several cores, so the thread count caps egress. Default is now 8.
+
+## Official 14k result, recalibrated proxy, reliable+STATE merge (2026-12-23)
+
+Official run of `b5b9acf`: **14,000** (ramp 14k pass at tick p95 16 ms, 14.5k fail 130 ms, 15k fail 180 ms; hold at 14k passed with p99 99 ms; 41,018 B/player/s). The local proxy at `SEND_COST_NS=2500` had predicted 19k, so it was too cheap.
+
+Recalibration (old behaviour, `MERGE_REL=0`, 8 egress threads, loopback, 8-core pin): 5,000 ns scores 16k; 7,500 ns scores 13.5k; 10,000 ns scores 12.5k. **7,000 ns is the calibrated cost** (14k-14.5k, matching the official 14k). Use it for local A/B runs.
+
+The 18k hold counters showed 16% of datagrams were reliable-only (avg 58 B) while STATE datagrams averaged 1,150 B, so the low 885 B average came from the tiny reliable datagrams, not from under-filled STATE. The last reliable datagram of a tick now also carries the first STATE records that fit (`MERGE_REL=0` disables it).
+
+A/B at 7,000 ns, start 13k, two rounds each (single ramps are noisy):
+
+| Run | merge on | merge off |
+|---|---|---|
+| 1 | 15,000 | 14,500 |
+| 2 | 14,500 | 14,000 |
+
+Merge adds about +500 to +1,000 players. `tide-bot --mode check` is CONFORMANT with the merge on. ENA does UDP segmentation in software, so GSO saves syscalls but not per-packet cost, and the PPS policer counts every datagram: datagram count is the lever.
