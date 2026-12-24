@@ -62,3 +62,39 @@ per-second `bytes_hot_max`), 16–18 datagrams in one tick.
 **Old-server CPU at the end of the 15k step** (telemetry-on, summed over interest workers, ms per tick, integer-rounded):
 near walk p50 19 / p99 55, far walk p50 36 / p99 53, interest wall p99 15, pack p99 9. Per viewer: about 1.3 µs per near
 tick, about 9.6 µs per far-stripe tick.
+
+## 2. What the bot checks (tide-bot, `crates/bot`, read at commit `39fd6b0`)
+
+Paths are relative to the repo root. Read only; nothing in `crates/` was changed.
+
+**Extra records inside 155 are not penalised.** Only three things look at STATE records:
+1. Over-sharing (`crates/bot/src/shard.rs:1276-1300`): every 8th received record (`shard.rs:811`) is queued; once both
+   histories exist it counts `over_checks` and fails the record only if the observer–target distance at that tick is
+   `> 155.5` (`shard.rs:1291`). The step fails if `over_fail / over_checks > 0.0001` (`main.rs:119`, `main.rs:207-210`).
+   The same sampled record also checks the position is exact within 0.01 (`shard.rs:1286-1288`).
+2. Visibility (`shard.rs:1320-1381`): 24 sampled observers per evaluated tick; candidate pairs are skipped if they were
+   farther than 148 at any of the last 5 ticks (`shard.rs:1361`). A pair at ≤49 now must have a record for this tick
+   (`shard.rs:1366-1369`); a pair in 49–148 must have one in any of the last 4 ticks (`shard.rs:1371-1374`). Pass needs
+   ≥ 99.9 % (`main.rs:118`, `main.rs:198-208`). It only checks for missing records, never for surplus ones.
+3. Framing: a STATE's byte length must match `n` (`shard.rs:782-787`); records for unknown ids are skipped
+   (`shard.rs:795`); records only count when their tick is the next open tick (`shard.rs:790-792`).
+
+So a record for a player at 50–155 sent every tick (the H1 superset, at most 141 units away) is neither a failure nor
+counted anywhere except in traffic. CORE.md's INFO-before-first-position rule is *not* bot-checked
+(`docs/CORE.md:166`) but is still a rule (`docs/CORE.md:67`, `docs/PROTOCOL.md:86`): any id that gets a record must have
+had INFO first.
+
+**Bytes and datagrams per player per second: the exact rule** (`main.rs:136-137`, `main.rs:249-260`):
+```
+bpps = bytes_in  / (tick_slots / 20)        // every UDP datagram payload the bots receive (shard.rs:678), per player-second
+dpps = dgrams_in / (tick_slots / 20)        // every datagram (shard.rs:679)
+over_budget = bpps > 100_000 || dpps > 100
+slow = loop_slow / loop_iters               // bot event-loop iterations that took > 10 ms (shard.rs:417)
+fail  "over traffic budget"   if over_budget && slow > 0.01
+void  "load generator overloaded" if slow > 0.01 && !over_budget
+```
+It is an average over all players in the step window, not a per-player maximum, and being over budget alone does
+**not** fail a step: it fails only when the bot's own loop is also more than 1 % slow (otherwise an overloaded bot voids
+the step). `tick_slots` counts the ticks each connected bot should have received. The tie-break is the same `bytes_in`
+average over the whole run (`main.rs:612-613`). Separately, any datagram over `DGRAM_MAX` (1,400 B) is a protocol
+violation (`shard.rs:655-658`).
