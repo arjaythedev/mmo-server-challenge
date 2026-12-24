@@ -74,7 +74,7 @@ internal sealed class EgressPort
             var socket = Socket;
             if (socket is null)
             {
-                GameMetrics.NoteUdpSendFailed(batch.Datagrams.Count);
+                GameMetrics.NoteUdpSendFailed(batch.DatagramCount());
                 return;
             }
 

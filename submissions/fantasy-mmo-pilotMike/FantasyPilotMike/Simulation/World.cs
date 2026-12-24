@@ -483,8 +483,32 @@ public sealed class World
             ApplyParkedTeleport(row, i);
         }
 
-        // 3. Apply parked MOVE directions (newer payload sequence only).
-        for (var i = 0; i < Sessions.Count; i++)
+        // 3+4. Apply parked MOVE directions, then one clamped step for every welcomed player.
+        // Slots are independent, so large populations split into chunks (PAR_MOVE=0 keeps it serial).
+        var count = Sessions.Count;
+        if (ParallelMove && count >= ParallelMoveMin)
+        {
+            const int chunk = 1024;
+            var chunks = (count + chunk - 1) / chunk;
+            Parallel.For(0, chunks, PoolOptions, c =>
+            {
+                var lo = c * chunk;
+                MoveRange(lo, Math.Min(count, lo + chunk));
+            });
+        }
+        else
+        {
+            MoveRange(0, count);
+        }
+    }
+
+    private static readonly bool ParallelMove =
+        Environment.GetEnvironmentVariable("PAR_MOVE") != "0";
+    private const int ParallelMoveMin = 4096;
+
+    private void MoveRange(int lo, int hi)
+    {
+        for (var i = lo; i < hi; i++)
         {
             var row = Sessions[i];
             if (row.Phase != SessionPhase.Welcomed)
@@ -495,26 +519,19 @@ public sealed class World
                 continue;
             }
 
-            if (!Soa.HasParkedMove[i])
-                continue;
-
-            var seq = Soa.ParkedMoveSeq[i];
-            if (seq > Soa.LastMoveSeq[i])
+            if (Soa.HasParkedMove[i])
             {
-                var (ndx, ndy) = Movement.UnitDir(Soa.ParkedDx[i], Soa.ParkedDy[i]);
-                Soa.Dx[i] = ndx;
-                Soa.Dy[i] = ndy;
-                Soa.LastMoveSeq[i] = seq;
+                var seq = Soa.ParkedMoveSeq[i];
+                if (seq > Soa.LastMoveSeq[i])
+                {
+                    var (ndx, ndy) = Movement.UnitDir(Soa.ParkedDx[i], Soa.ParkedDy[i]);
+                    Soa.Dx[i] = ndx;
+                    Soa.Dy[i] = ndy;
+                    Soa.LastMoveSeq[i] = seq;
+                }
+
+                Soa.HasParkedMove[i] = false;
             }
-
-            Soa.HasParkedMove[i] = false;
-        }
-
-        // 4. One clamped step for every welcomed player.
-        for (var i = 0; i < Sessions.Count; i++)
-        {
-            if (Sessions[i].Phase != SessionPhase.Welcomed)
-                continue;
 
             var (nx, ny) = _terrain is null
                 ? Movement.StepPos(Soa.X[i], Soa.Y[i], Soa.Dx[i], Soa.Dy[i])
@@ -916,6 +933,47 @@ public sealed class World
         return false;
     }
 
+    /// <summary>
+    /// <c>POOL_DOP=N</c> caps how many pool threads the interest and pack passes use at once
+    /// (default: <see cref="Environment.ProcessorCount"/>). The tick thread joins in, and egress and ingress
+    /// threads need CPU too, so on an SMT box fewer than the reported CPUs can wait less.
+    /// </summary>
+    private static readonly ParallelOptions PoolOptions = new()
+    {
+        MaxDegreeOfParallelism =
+            int.TryParse(Environment.GetEnvironmentVariable("POOL_DOP"), out var dop) && dop > 0
+                ? dop
+                : Math.Max(1, Environment.ProcessorCount),
+    };
+
+    /// <summary>
+    /// <c>EARLY_PUBLISH=1</c>: each pack task publishes its port's batch and calls <see cref="PortReady"/>
+    /// the moment the port is packed, so egress starts while other ports are still packing. Off by default;
+    /// tests and fixtures publish by hand after <c>Step</c>.
+    /// </summary>
+    internal static bool EarlyPublish { get; set; } = Environment.GetEnvironmentVariable("EARLY_PUBLISH") == "1";
+
+    /// <summary>Called from the pack worker after an early publish. Arms and signals that port's egress.</summary>
+    internal Action<int>? PortReady { get; set; }
+
+    /// <summary>
+    /// Per-observer histogram probes (bucket scans, per-session stopwatch, probe clears) feed only
+    /// the 1-second telemetry line. Tests and benchmarks keep them on; Production runs with
+    /// <c>LogTickTelemetry=false</c> turn them off.
+    /// </summary>
+    internal bool CollectObserverProbes { get; set; } = true;
+
+    /// <summary>
+    /// Materialize one <see cref="OutboundDatagram"/> view per train segment for tests, fixtures and
+    /// legacy readers. Production sends from <see cref="OutboundTrain"/> and only needs the counts.
+    /// </summary>
+    internal bool MaterializeDatagrams { get; set; } = true;
+
+    /// <summary>Per-port datagram and byte counts for this tick; set before any early publish.</summary>
+    internal readonly int[] PortDatagrams = new int[ProtocolConstants.PortCount];
+
+    internal readonly long[] PortBytes = new long[ProtocolConstants.PortCount];
+
     private PortBatch[] SnapshotAndPack(uint tick, long drainTicks, long gridTicks)
     {
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
@@ -961,13 +1019,15 @@ public sealed class World
         var bossX = bossAnchor.X;
         var bossY = bossAnchor.Y;
         var workers = Packer.InterestWorkers;
+        var probes = CollectObserverProbes;
         var cursor = 0;
-        Parallel.For(0, workers.Length, worker =>
+        Parallel.For(0, workers.Length, PoolOptions, worker =>
         {
             var scratch = workers[worker];
             scratch.Pairs = 0;
             scratch.Records = 0;
-            scratch.BeginInterestProbe();
+            if (probes)
+                scratch.BeginInterestProbe();
             while (true)
             {
                 var start = Interlocked.Add(ref cursor, SnapshotPacker.InterestChunk) - SnapshotPacker.InterestChunk;
@@ -978,7 +1038,7 @@ public sealed class World
                 {
                     var slot = slots[i];
                     var session = Sessions[slot];
-                    var callStart = Stopwatch.GetTimestamp();
+                    var callStart = probes ? Stopwatch.GetTimestamp() : 0;
                     if (history is not null)
                     {
                         var viewer = Spatial.GridPos[slot];
@@ -988,12 +1048,14 @@ public sealed class World
                             history.BuildSurvey(viewer, session, scratch.Hist);
                             if (session.StateCount > session.StateNearCount)
                                 session.FarOwed = true;
-                            scratch.FarTicks += Stopwatch.GetTimestamp() - callStart;
+                            if (probes)
+                                scratch.FarTicks += Stopwatch.GetTimestamp() - callStart;
                         }
                         else
                         {
                             history.BuildNear(viewer, session, scratch.Hist, NearNeedsExact(history, id, viewer));
-                            scratch.NearTicks += Stopwatch.GetTimestamp() - callStart;
+                            if (probes)
+                                scratch.NearTicks += Stopwatch.GetTimestamp() - callStart;
                         }
 
                         if (session.PendingInfoIds.Count > 0 && session.PendingLeaveIds.Count > 0)
@@ -1003,27 +1065,33 @@ public sealed class World
                     else if ((tick & 3) == (session.PlayerId & 3))
                     {
                         _interest.BuildInterest(this, slot, session, scratch);
-                        scratch.FarTicks += Stopwatch.GetTimestamp() - callStart;
+                        if (probes)
+                            scratch.FarTicks += Stopwatch.GetTimestamp() - callStart;
                     }
                     else
                     {
                         _interest.BuildNearInterest(this, slot, session, scratch, nearSteady);
-                        scratch.NearTicks += Stopwatch.GetTimestamp() - callStart;
+                        if (probes)
+                            scratch.NearTicks += Stopwatch.GetTimestamp() - callStart;
                     }
 
-                    var dx = Soa.X[slot] - hotX;
-                    var dy = Soa.Y[slot] - hotY;
-                    var stripe = (tick & 3) == (session.PlayerId & 3);
-                    var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], bossX, bossY);
-                    scratch.NoteVisible(
-                        dx * dx + dy * dy <= hotR2,
-                        engaged,
-                        history is null ? session.Visible.Count : session.StateCount,
-                        session.StateNearCount,
-                        tick,
-                        stripe);
-                    if (session.StateCount > scratch.StateMax)
-                        scratch.StateMax = session.StateCount;
+                    if (probes)
+                    {
+                        var dx = Soa.X[slot] - hotX;
+                        var dy = Soa.Y[slot] - hotY;
+                        var stripe = (tick & 3) == (session.PlayerId & 3);
+                        var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], bossX, bossY);
+                        scratch.NoteVisible(
+                            dx * dx + dy * dy <= hotR2,
+                            engaged,
+                            history is null ? session.Visible.Count : session.StateCount,
+                            session.StateNearCount,
+                            tick,
+                            stripe);
+                        if (session.StateCount > scratch.StateMax)
+                            scratch.StateMax = session.StateCount;
+                    }
+
                     scratch.Records += session.StateCount;
                 }
             }
@@ -1055,36 +1123,72 @@ public sealed class World
 
         var packStart = Stopwatch.GetTimestamp();
 
-        Parallel.For(0, ProtocolConstants.PortCount, port =>
+        Parallel.For(0, ProtocolConstants.PortCount, PoolOptions, port =>
         {
             var scratch = Packer.Scratch[port];
-            scratch.BeginInterestProbe();
             scratch.Counts = default;
             scratch.MaxNseg = 0;
             scratch.MaxReliable = 0;
-            scratch.BeginPackProbe();
+            if (probes)
+            {
+                scratch.BeginInterestProbe();
+                scratch.BeginPackProbe();
+            }
             var batch = Packer.Packed[port];
             var slots = Packer.PortSlots[port];
             for (int si = 0; si < slots.Count; si++)
             {
                 var slot = slots[si];
                 var session = Sessions[slot];
-                var before = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes;
+                var before = probes
+                    ? scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes
+                    : 0;
                 Packer.PackSession(this, batch, slot, session, tick, scratch);
-                var packed = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes - before;
-                var dx = Soa.X[slot] - hotX;
-                var dy = Soa.Y[slot] - hotY;
-                var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], bossX, bossY);
-                scratch.NotePacked(
-                    dx * dx + dy * dy <= hotR2,
-                    engaged,
-                    packed,
-                    scratch.LastPackedNseg,
-                    tick,
-                    (tick & 3) == (session.PlayerId & 3));
+                if (probes)
+                {
+                    var packed = scratch.Counts.ReliableBytes + scratch.Counts.StateBytes + scratch.Counts.TickEndBytes - before;
+                    var dx = Soa.X[slot] - hotX;
+                    var dy = Soa.Y[slot] - hotY;
+                    var engaged = CastGeometry.InRange(Soa.X[slot], Soa.Y[slot], bossX, bossY);
+                    scratch.NotePacked(
+                        dx * dx + dy * dy <= hotR2,
+                        engaged,
+                        packed,
+                        scratch.LastPackedNseg,
+                        tick,
+                        (tick & 3) == (session.PlayerId & 3));
+                }
             }
 
-            Packer.FinishPort(batch);
+            if (MaterializeDatagrams)
+                Packer.FinishPort(batch);
+            var datagrams = 0;
+            long portBytes = 0;
+            if (batch.Trains.Count > 0)
+            {
+                for (var t = 0; t < batch.Trains.Count; t++)
+                {
+                    var train = batch.Trains[t];
+                    datagrams += train.Segments;
+                    portBytes += train.Length;
+                }
+            }
+            else
+            {
+                for (var d = 0; d < batch.Datagrams.Count; d++)
+                {
+                    datagrams++;
+                    portBytes += batch.Datagrams[d].Length;
+                }
+            }
+
+            PortDatagrams[port] = datagrams;
+            PortBytes[port] = portBytes;
+            if (EarlyPublish && PortReady is { } ready)
+            {
+                batch.Publish();
+                ready(port);
+            }
         });
 
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
@@ -1122,10 +1226,13 @@ public sealed class World
         Stats.GridTicks = gridTicks;
         Stats.InterestTicks = packStart - interestStart;
         Stats.PackTicks = Stopwatch.GetTimestamp() - packStart;
-        for (var worker = 0; worker < workers.Length; worker++)
-            Stats.AbsorbProbe(workers[worker]);
-        for (var port = 0; port < ProtocolConstants.PortCount; port++)
-            Stats.AbsorbProbe(Packer.Scratch[port]);
+        if (probes)
+        {
+            for (var worker = 0; worker < workers.Length; worker++)
+                Stats.AbsorbProbe(workers[worker]);
+            for (var port = 0; port < ProtocolConstants.PortCount; port++)
+                Stats.AbsorbProbe(Packer.Scratch[port]);
+        }
 
         // The cohort's first dense second doubles crowded visible lists and then allocates
         // the reliable bodies and the pinned slots. Pay that on ticks that still have

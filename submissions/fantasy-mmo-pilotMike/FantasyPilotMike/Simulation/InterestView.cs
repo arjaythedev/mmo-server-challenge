@@ -24,7 +24,9 @@ internal sealed class InterestView
     }
 
     internal const float EnterR2 = ProtocolConstants.EnterRadius * ProtocolConstants.EnterRadius;
-    internal const float KeepR2 = ProtocolConstants.KeepRadius * ProtocolConstants.KeepRadius;
+    /// <summary>Keep radius in units. <c>KEEP_RADIUS</c> overrides the protocol's 155 hysteresis (e.g. 150).</summary>
+    internal static readonly float KeepRadius = ReadKeepRadius();
+    internal static readonly float KeepR2 = KeepRadius * KeepRadius;
     internal const float NearR2 = ProtocolConstants.NearRadius * ProtocolConstants.NearRadius;
 
     /// <summary>
@@ -36,7 +38,18 @@ internal sealed class InterestView
     private const int BandHops = 3;
     internal const float BandSep = (ProtocolConstants.StepUnits + StepSlack) * 2f * BandHops;
     internal const float StampR2 = (ProtocolConstants.NearRadius + BandSep) * (ProtocolConstants.NearRadius + BandSep);
-    internal const float CoreR2 = (ProtocolConstants.KeepRadius - BandSep) * (ProtocolConstants.KeepRadius - BandSep);
+    internal static readonly float CoreR2 = (KeepRadius - BandSep) * (KeepRadius - BandSep);
+
+    private static float ReadKeepRadius()
+    {
+        var raw = Environment.GetEnvironmentVariable("KEEP_RADIUS");
+        if (float.TryParse(raw, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var value)
+            && value >= ProtocolConstants.EnterRadius
+            && value <= 300f)
+            return value;
+        return ProtocolConstants.KeepRadius;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void EnsureStateGridCapacity(SessionRow row, int needed)

@@ -69,6 +69,28 @@ public sealed class WireGoldenTests
     }
 
     [Test]
+    public void WriteTickEndAndBossFrame_MatchFieldAppend()
+    {
+        var tickEnd = new List<byte>();
+        Wire.AppendTickEnd(tickEnd, tick: 99, lastMoveSeq: 1234, x: -12.5f, y: 9999.25f, flags: 7, layer: 2);
+        Span<byte> tickEndSpan = stackalloc byte[21];
+        var tickEndWritten = Wire.WriteTickEnd(tickEndSpan, 99, 1234, -12.5f, 9999.25f, 7, 2);
+
+        var boss = new List<byte>();
+        Wire.AppendBossFrame(boss, periodIndex: 3, phase: 1, castId: 9, aim: -4096, ticksLeft: 777, hpBand: 200);
+        Span<byte> bossSpan = stackalloc byte[11];
+        var bossWritten = Wire.WriteBossFrame(bossSpan, 3, 1, 9, -4096, 777, 200);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(tickEndWritten, Is.EqualTo(tickEnd.Count));
+            Assert.That(tickEndSpan.ToArray(), Is.EqualTo(tickEnd));
+            Assert.That(bossWritten, Is.EqualTo(boss.Count));
+            Assert.That(bossSpan.ToArray(), Is.EqualTo(boss));
+        }
+    }
+
+    [Test]
     public void WriteStateFrame_MatchesFieldAppend_ForALaterSegment()
     {
         var ids = new ushort[] { 4, 1, 40, 7 };

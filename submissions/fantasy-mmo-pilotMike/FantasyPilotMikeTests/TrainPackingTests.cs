@@ -151,6 +151,61 @@ public sealed class TrainPackingTests
         }
     }
 
+    [Test]
+    public void ProductionMode_SkipsSegmentViewsAndProbes_ButCountsTrains()
+    {
+        var ctx = new WorldTestContext();
+        uint tick = 0;
+        ctx.Connect(50);
+        ctx.Connect(51);
+        ctx.Step(tick++);
+        ctx.GameHello(50, "Obs");
+        ctx.GameHello(51, "Tgt");
+        ctx.Step(tick++);
+        ctx.Ack(50, ack: 2);
+        ctx.Ack(51, ack: 2);
+        ctx.Step(tick++);
+        Assert.That(ctx.World.TrySetPosition(50, 5000f, 5000f), Is.True);
+        Assert.That(ctx.World.TrySetPosition(51, 5010f, 5000f), Is.True);
+        ctx.Step(tick++);
+        ctx.World.AckAllForBench(tick);
+        ctx.Step(tick++);
+
+        ctx.World.CollectObserverProbes = false;
+        ctx.World.MaterializeDatagrams = false;
+        var batches = ctx.Step(tick);
+
+        var totalDatagrams = 0;
+        var totalBytes = 0L;
+        var portDatagrams = 0;
+        var portBytes = 0L;
+        for (var port = 0; port < batches.Length; port++)
+        {
+            var batch = batches[port];
+            if (batch.Trains.Count > 0)
+                Assert.That(batch.Datagrams, Is.Empty, $"port {port} materialized segment views");
+            foreach (var train in batch.Trains)
+            {
+                totalDatagrams += train.Segments;
+                totalBytes += train.Length;
+            }
+
+            portDatagrams += ctx.World.PortDatagrams[port];
+            portBytes += ctx.World.PortBytes[port];
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(totalDatagrams, Is.GreaterThan(0));
+            Assert.That(portDatagrams, Is.EqualTo(totalDatagrams));
+            Assert.That(portBytes, Is.EqualTo(totalBytes));
+            Assert.That(ctx.World.LastStep.VisiblePairs, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.StateRecords, Is.GreaterThan(0));
+            Assert.That(ctx.World.LastStep.VisHotCount, Is.Zero);
+            Assert.That(ctx.World.LastStep.BytesHotCount, Is.Zero);
+        }
+    }
+
     private static Socket BindLoopback()
     {
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);

@@ -12,6 +12,9 @@ if [ ! -x "$BIN" ]; then
 fi
 export PORT="${PORT:-7000}"
 export HOTSPOT_SEED="${HOTSPOT_SEED:-1}"
+# Keep hysteresis at the enter radius: the 150-155 band is not sent, saving ~6% of far
+# STATE records while staying inside CORE's 155 visibility ceiling. Conformance passes.
+export KEEP_RADIUS="${KEEP_RADIUS:-150}"
 
 # Scoring/Production run mode: no tick telemetry, no stdout stats lines, no OTLP export, no runtime
 # diagnostics listener, and no config-file reload watcher.

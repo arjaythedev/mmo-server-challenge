@@ -582,7 +582,7 @@ internal sealed class DistanceScanner<TKernel> : DistanceScanner
             var top = r * SpatialGrid.CellSize;
             var bot = top + SpatialGrid.CellSize;
             var rowDy = sy < top ? top - sy : sy > bot ? sy - bot : 0f;
-            if (rowDy > ProtocolConstants.KeepRadius + pruneSlack)
+            if (rowDy > InterestView.KeepRadius + pruneSlack)
                 continue;
             var rem = keepR2 - rowDy * rowDy;
             var half = MathF.Sqrt(MathF.Max(0f, rem)) + pruneSlack;
