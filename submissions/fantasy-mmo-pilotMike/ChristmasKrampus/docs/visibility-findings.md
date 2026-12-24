@@ -195,3 +195,8 @@ Overall: vis 100%, odds PASS, score 16,000, tie-break 31,292 B/player/s, 0 skipp
 Against the old server at 15k (§1: 32,202 B and 38.4 datagrams per player per second), Krampus sends about the same bytes
 (+3%) but about 38% more datagrams. The record count is the same as v0 and the old rule, so this comes from the send path
 (segmenting of the reliable prefix, STATE and TICK_END per train), not from visibility. Left for K4 and not changed here.
+
+**Correction (K4, 2026-12-24):** the 38% figure is wrong. The two numbers were taken at different points in the hotspot
+clustering, and the per-player datagram rate rises with elapsed run time. The bot-side counters in the ramp JSON are equal
+for both servers at the same step (15000: 52.5 against 51.9; 16000: 48.4 against 46.7 datagrams per player per second).
+See `docs/PROGRESS.md`, K4 row.
