@@ -916,6 +916,34 @@ public sealed class World
         return false;
     }
 
+    /// <summary>
+    /// <c>POOL_DOP=N</c> caps how many pool threads the interest and pack passes use at once
+    /// (default: <see cref="Environment.ProcessorCount"/>). The tick thread joins in, and egress and ingress
+    /// threads need CPU too, so on an SMT box fewer than the reported CPUs can wait less.
+    /// </summary>
+    private static readonly ParallelOptions PoolOptions = new()
+    {
+        MaxDegreeOfParallelism =
+            int.TryParse(Environment.GetEnvironmentVariable("POOL_DOP"), out var dop) && dop > 0
+                ? dop
+                : Math.Max(1, Environment.ProcessorCount),
+    };
+
+    /// <summary>
+    /// <c>EARLY_PUBLISH=1</c>: each pack task publishes its port's batch and calls <see cref="PortReady"/>
+    /// the moment the port is packed, so egress starts while other ports are still packing. Off by default;
+    /// tests and fixtures publish by hand after <c>Step</c>.
+    /// </summary>
+    internal static bool EarlyPublish { get; set; } = Environment.GetEnvironmentVariable("EARLY_PUBLISH") == "1";
+
+    /// <summary>Called from the pack worker after an early publish. Arms and signals that port's egress.</summary>
+    internal Action<int>? PortReady { get; set; }
+
+    /// <summary>Datagram and byte counts per port, captured before an early publish (egress may clear the batch).</summary>
+    internal readonly int[] PortDatagrams = new int[ProtocolConstants.PortCount];
+
+    internal readonly long[] PortBytes = new long[ProtocolConstants.PortCount];
+
     private PortBatch[] SnapshotAndPack(uint tick, long drainTicks, long gridTicks)
     {
         for (var port = 0; port < ProtocolConstants.PortCount; port++)
@@ -962,7 +990,7 @@ public sealed class World
         var bossY = bossAnchor.Y;
         var workers = Packer.InterestWorkers;
         var cursor = 0;
-        Parallel.For(0, workers.Length, worker =>
+        Parallel.For(0, workers.Length, PoolOptions, worker =>
         {
             var scratch = workers[worker];
             scratch.Pairs = 0;
@@ -1055,7 +1083,7 @@ public sealed class World
 
         var packStart = Stopwatch.GetTimestamp();
 
-        Parallel.For(0, ProtocolConstants.PortCount, port =>
+        Parallel.For(0, ProtocolConstants.PortCount, PoolOptions, port =>
         {
             var scratch = Packer.Scratch[port];
             scratch.BeginInterestProbe();
@@ -1085,6 +1113,16 @@ public sealed class World
             }
 
             Packer.FinishPort(batch);
+            if (EarlyPublish && PortReady is { } ready)
+            {
+                long portBytes = 0;
+                for (var d = 0; d < batch.Datagrams.Count; d++)
+                    portBytes += batch.Datagrams[d].Length;
+                PortDatagrams[port] = batch.Datagrams.Count;
+                PortBytes[port] = portBytes;
+                batch.Publish();
+                ready(port);
+            }
         });
 
         for (var port = 0; port < ProtocolConstants.PortCount; port++)

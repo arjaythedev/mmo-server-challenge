@@ -31,6 +31,11 @@ public sealed class ServerRuntime
         _telemetry = telemetry;
         _laneStats = laneStats;
         _osTickSchedule = osTickSchedule;
+        if (SimWorld.EarlyPublish)
+        {
+            world.PortReady = port => SignalEgress(port, Stopwatch.GetTimestamp());
+            Console.WriteLine("early publish on");
+        }
     }
 
     public SimWorld World { get; }
@@ -66,6 +71,16 @@ public sealed class ServerRuntime
         int.TryParse(Environment.GetEnvironmentVariable("TICK_CATCHUP"), out var k) && k >= 0 ? k : 1;
 
     private long _skippedTicks;
+
+    private void SignalEgress(int port, long enqueuedAt)
+    {
+        if (!World.Pool.TryArmFlush(port, enqueuedAt))
+            return;
+        if (EgressThreads.Active is { } threads)
+            threads.Signal(port);
+        else
+            Egress[port].Tell(FlushSignal.Instance);
+    }
 
     private void ClockLoop()
     {
@@ -110,21 +125,24 @@ public sealed class ServerRuntime
 
             var datagrams = 0;
             long bytes = 0;
+            var early = SimWorld.EarlyPublish;
             for (var i = 0; i < batches.Length; i++)
             {
+                if (early)
+                {
+                    // Already published (and signalled) by the pack task; egress may own the batch now.
+                    datagrams += World.PortDatagrams[i];
+                    bytes += World.PortBytes[i];
+                    continue;
+                }
+
                 var batch = batches[i];
                 datagrams += batch.Datagrams.Count;
                 for (var d = 0; d < batch.Datagrams.Count; d++)
                     bytes += batch.Datagrams[d].Length;
 
                 batch.Publish();
-                if (World.Pool.TryArmFlush(i, stepEnd))
-                {
-                    if (EgressThreads.Active is { } threads)
-                        threads.Signal(i);
-                    else
-                        Egress[i].Tell(FlushSignal.Instance);
-                }
+                SignalEgress(i, stepEnd);
             }
 
             IngressResume.Advance();
