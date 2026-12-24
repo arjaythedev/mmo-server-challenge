@@ -223,7 +223,7 @@ public class BossCastTests
     }
 
     [Test]
-    public void ResolveHitStunsPlayerInTheTelegraphAndBlocksMove()
+    public void ResolveInsideTheTelegraphNeverBlocksServerMovement()
     {
         var (h, c, slot) = Welcome();
         var anchor = BossAnchors.ForPeriod(0);
@@ -246,41 +246,13 @@ public class BossCastTests
         }
 
         Assert.That(h.World.Boss.CastPhase, Is.EqualTo(BossCastPhase.Resolve));
-        Assert.That(h.World.Sessions[slot]!.StunUntilTick, Is.GreaterThan(h.Tick - 1));
 
+        // The stun is client-side only: the challenge bots predict every position from their MOVEs,
+        // so the server must apply a MOVE on the resolve tick exactly as on any other tick.
         var xBefore = h.World.Players.X[slot];
-        var yBefore = h.World.Players.Y[slot];
         c.Send(TestClient.MoveFrame(1, 1f, 0f));
         h.Step();
-        Assert.That(h.World.Players.X[slot], Is.EqualTo(xBefore));
-        Assert.That(h.World.Players.Y[slot], Is.EqualTo(yBefore));
-    }
-
-    [Test]
-    public void ResolveMissesPlayerOutsideTheTelegraph()
-    {
-        var (h, c, slot) = Welcome();
-        var anchor = BossAnchors.ForPeriod(0);
-        Place(h, slot, anchor.X - 80f, anchor.Y);
-
-        for (var i = 0; i < 80 && h.World.Boss.CastPhase != BossCastPhase.Telegraph; i++)
-        {
-            c.Data();
-            h.Step();
-        }
-
-        Assert.That(h.World.Boss.CastPhase, Is.EqualTo(BossCastPhase.Telegraph));
-        var (ax, ay) = CastGeometry.AimUnit(h.World.Boss.Aim);
-        Place(h, slot, anchor.X - ax * 80f, anchor.Y - ay * 80f);
-
-        for (var i = 0; i < 40 && h.World.Boss.CastPhase != BossCastPhase.Resolve; i++)
-        {
-            c.Data();
-            h.Step();
-        }
-
-        Assert.That(h.World.Boss.CastPhase, Is.EqualTo(BossCastPhase.Resolve));
-        Assert.That(h.World.Sessions[slot]!.StunUntilTick, Is.EqualTo(0u));
+        Assert.That(h.World.Players.X[slot], Is.GreaterThan(xBefore));
     }
 
     [Test]
@@ -311,7 +283,7 @@ public class BossCastTests
     }
 
     [Test]
-    public void KrampusTelegraphPicksAPatternFromTheTickAndStunsThatShape()
+    public void KrampusTelegraphPicksAPatternFromTheTick()
     {
         var (h, c, slot) = Welcome();
         for (var i = 0; i < 4; i++)
@@ -359,6 +331,7 @@ public class BossCastTests
         }
 
         Assert.That(h.World.Boss.CastPhase, Is.EqualTo(BossCastPhase.Resolve));
-        Assert.That(h.World.Sessions[slot]!.StunUntilTick, Is.GreaterThan(h.Tick - 1));
+        Assert.That(BossOffense.Hits(h.World.Boss.CastId, anchor.X, anchor.Y, h.World.Boss.Aim,
+            h.World.Players.X[slot], h.World.Players.Y[slot], pattern), Is.True);
     }
 }

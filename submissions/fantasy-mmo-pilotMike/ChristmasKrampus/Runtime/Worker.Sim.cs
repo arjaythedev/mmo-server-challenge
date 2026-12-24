@@ -186,15 +186,6 @@ public sealed partial class Worker
     private void ApplyMove(Session s, int slot, uint tick)
     {
         var p = _players;
-        if (s.StunUntilTick != 0 && tick <= s.StunUntilTick)
-        {
-            if (s.HasMove && s.MoveSeq > p.LastMoveSeq[slot])
-                p.LastMoveSeq[slot] = s.MoveSeq;
-            s.HasMove = false;
-            p.Dx[slot] = 0f;
-            p.Dy[slot] = 0f;
-            return;
-        }
 
         if (s.HasMove)
         {

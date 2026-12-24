@@ -19,8 +19,6 @@ internal static class BossRoster
     internal const uint MaxHp = 1_000;
     /// <summary>Damage from one accepted player bolt. Balance stays USE-only.</summary>
     internal const uint PlayerHitDamage = 100;
-    /// <summary>Ticks a player stays stunned after a boss resolve hit (~1 s).</summary>
-    internal const ushort StunTicks = 20;
     /// <summary>Distinct trophy pieces (periods 0–3) needed to summon Santa (ADR-018).</summary>
     internal const byte PiecesToSummonSanta = 3;
     /// <summary>Trophy bosses occupy periods 0–3; Santa/Krampus is period 4.</summary>

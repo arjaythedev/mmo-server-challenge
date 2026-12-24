@@ -90,11 +90,14 @@ public sealed class World
         HotspotChanged = Hotspot.Period != before;
     }
 
-    /// <summary>P2: advance the boss and mark welcomed sessions for STORY when identity, pieces, or defeat changes.</summary>
+    /// <summary>
+    /// P2: advance the boss and mark welcomed sessions for STORY when identity, pieces, or defeat changes.
+    /// Boss attacks never touch server movement: the stun is client-side only (web/app.js <c>maybeStruckByBoss</c>),
+    /// so a MOVE is always applied exactly as the challenge's movement rule requires.
+    /// </summary>
     internal void SyncBoss(uint tick)
     {
         Boss.Sync(tick);
-        ApplyBossHits(tick);
         if (Boss.StateVersion == LastStoryVersion)
             return;
         LastStoryVersion = Boss.StateVersion;
@@ -103,26 +106,6 @@ public sealed class World
         {
             if (Players.State[slot] == SlotState.Welcomed)
                 Sessions[slot]!.NeedsStory = true;
-        }
-    }
-
-    /// <summary>On the resolve tick, stun every welcomed player standing in the live telegraph.</summary>
-    private void ApplyBossHits(uint tick)
-    {
-        if (!Boss.Spawned || Boss.Defeated || Boss.CastPhase != BossCastPhase.Resolve)
-            return;
-
-        var anchor = BossAnchors.ForPeriod(Boss.PeriodIndex);
-        var high = HighWater;
-        for (var slot = 0; slot < high; slot++)
-        {
-            if (Players.State[slot] != SlotState.Welcomed)
-                continue;
-            if (!BossOffense.Hits(Boss.CastId, anchor.X, anchor.Y, Boss.Aim, Players.X[slot], Players.Y[slot], Boss.CastPattern))
-                continue;
-            Sessions[slot]!.StunUntilTick = tick + BossRoster.StunTicks;
-            Players.Dx[slot] = 0f;
-            Players.Dy[slot] = 0f;
         }
     }
 

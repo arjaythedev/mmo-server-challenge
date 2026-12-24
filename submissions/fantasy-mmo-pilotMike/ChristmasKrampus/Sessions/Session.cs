@@ -69,8 +69,6 @@ internal sealed class Session
     public ulong Balance;
     public uint NextUseTick;
     public uint NextCastTick;
-    /// <summary>Inclusive tick through which movement is ignored after a boss hit. 0 = not stunned.</summary>
-    public uint StunUntilTick;
 
     /// <summary>Reset for a new connection on this slot. Buffers are kept.</summary>
     public void Reset(ChunkPool pool)
@@ -106,6 +104,5 @@ internal sealed class Session
         Balance = 0;
         NextUseTick = 0;
         NextCastTick = 0;
-        StunUntilTick = 0;
     }
 }
