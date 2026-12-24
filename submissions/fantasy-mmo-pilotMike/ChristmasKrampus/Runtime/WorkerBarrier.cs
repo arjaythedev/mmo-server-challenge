@@ -9,22 +9,27 @@ namespace ChristmasKrampus.Runtime;
 /// and then re-reads the phase; the releaser publishes the phase with an interlocked exchange and then
 /// reads the sleeper count. Both are full fences, so either the waiter sees the new phase or the releaser
 /// sees the sleeper and pulses under the lock.
+/// When the team has more workers than CPUs (<paramref name="yieldWhileSpinning"/>, e.g. 8 workers on the
+/// harness's 4 CPUs), the spin window yields the CPU instead of burning it, so a co-pinned worker that is
+/// still in its phase runs.
 /// </summary>
 public sealed class WorkerBarrier
 {
     private static readonly long SpinTicks = Math.Max(1, Stopwatch.Frequency / 50_000); // ~20 µs
 
     private readonly int _participants;
+    private readonly bool _yield;
     private readonly object _lock = new();
     private int _remaining;
     private int _phase;
     private int _sleepers;
 
-    public WorkerBarrier(int participants)
+    public WorkerBarrier(int participants, bool yieldWhileSpinning = false)
     {
         if (participants < 1)
             throw new ArgumentOutOfRangeException(nameof(participants));
         _participants = participants;
+        _yield = yieldWhileSpinning;
         _remaining = participants;
     }
 
@@ -58,7 +63,10 @@ public sealed class WorkerBarrier
         {
             if (Stopwatch.GetTimestamp() - start < SpinTicks)
             {
-                Thread.SpinWait(Math.Min(64, 1 << Math.Min(spins++, 6)));
+                if (_yield)
+                    Thread.Yield();
+                else
+                    Thread.SpinWait(Math.Min(64, 1 << Math.Min(spins++, 6)));
                 continue;
             }
 
