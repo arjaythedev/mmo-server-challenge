@@ -8,7 +8,14 @@ namespace ChristmasKrampus.Sessions;
 /// </summary>
 internal sealed class Session
 {
-    public Session(int slot) => Slot = slot;
+    public Session(int slot, int knownWords)
+    {
+        Slot = slot;
+        View.Known = new ulong[knownWords];
+    }
+
+    /// <summary>Visibility state of this session as a viewer (the known-slot bitset).</summary>
+    public Visibility.ViewerState View;
 
     public readonly int Slot;
 

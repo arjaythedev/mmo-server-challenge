@@ -75,6 +75,7 @@ public sealed class Team
                 highWater = w.SlotHighWater;
         }
 
+        World.HighWater = highWater;
         World.AdvanceHotspot(tick);
         World.Grid.Build(World.Players, highWater);
         Phase2?.Invoke(tick);

@@ -22,7 +22,7 @@ public sealed class World
         // Every session row (and its buffers) exists from startup: a join never allocates one.
         Sessions = new Session?[config.SlotCap];
         for (var slot = 0; slot < config.SlotCap; slot++)
-            Sessions[slot] = new Session(slot);
+            Sessions[slot] = new Session(slot, Visibility.GridVisibility.Words(config.SlotCap));
         Hotspot = new HotspotPath(config.HotspotSeed, terrain);
         SpawnRng = new SplitMix64(config.HotspotSeed ^ SpawnSeedXor);
         Grid = new GridIndex(config.SlotCap);
@@ -33,6 +33,9 @@ public sealed class World
 
     /// <summary>Spawn generator. Used only in P2 (worker 0, serial).</summary>
     internal SplitMix64 SpawnRng;
+
+    /// <summary>One past the highest slot any worker has used; set in P2.</summary>
+    public int HighWater;
 
     /// <summary>Next wire player id. Assigned in P2 only (monotonic, never reused).</summary>
     public uint NextPlayerId = 1;

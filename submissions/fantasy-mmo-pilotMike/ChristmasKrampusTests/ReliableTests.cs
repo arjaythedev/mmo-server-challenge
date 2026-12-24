@@ -145,7 +145,7 @@ public class ReliableTests
 
         var bytes = frames.ToArray();
         var pool = new ChunkPool();
-        var s = new Session(0);
+        var s = new Session(0, 1);
         Assert.That(ReliableChunks.Enqueue(s, bytes, pool), Is.True);
         Assert.That(s.Out.Count, Is.EqualTo(2));
         var total = 0;
@@ -167,7 +167,7 @@ public class ReliableTests
     public void BacklogPast512KbIsReported()
     {
         var pool = new ChunkPool();
-        var s = new Session(0);
+        var s = new Session(0, 1);
         var frame = TestClient.Frame(Opcodes.Info, new byte[1296]); // 1,299 B: one full chunk each
         var ok = true;
         for (var i = 0; i < 600 && ok; i++)
@@ -183,7 +183,7 @@ public class ReliableTests
     public void AFullChunkRingReportsADrop()
     {
         var pool = new ChunkPool();
-        var s = new Session(0);
+        var s = new Session(0, 1);
         var frame = TestClient.Frame(Opcodes.Reject, 3, 15);
         for (var i = 0; i < OutQueue.MaxChunks; i++)
             Assert.That(ReliableChunks.Enqueue(s, frame, pool), Is.True);
