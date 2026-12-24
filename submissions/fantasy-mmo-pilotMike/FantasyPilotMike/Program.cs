@@ -43,6 +43,11 @@ var reliableLanes = PortChannels.CreateReliableLanes();
 var laneStats = new LaneStats();
 var telemetry = new TickTelemetry(logTickTelemetry);
 var world = new SimWorld(seed, moveLanes, reliableLanes, terrain);
+// Production runs do not need the per-observer histogram probes or a materialized
+// OutboundDatagram view per train segment: egress sends from OutboundTrain directly and
+// StdoutStats uses process counters. A telemetry-enabled diagnostic run keeps the probes.
+world.CollectObserverProbes = logTickTelemetry;
+world.MaterializeDatagrams = false;
 TickWarmup.Run(terrain);
 var cookies = new CookieJar();
 

@@ -114,6 +114,17 @@ public sealed class PortBatch
     /// <summary>Used bytes in <see cref="TrainBuffer"/>.</summary>
     internal int TrainLength { get; set; }
 
+    /// <summary>Datagrams this batch describes, whether or not segment views were materialized.</summary>
+    internal int DatagramCount()
+    {
+        if (Trains.Count == 0)
+            return Datagrams.Count;
+        var n = 0;
+        for (var i = 0; i < Trains.Count; i++)
+            n += Trains[i].Segments;
+        return n;
+    }
+
     /// <summary>Grow the train buffer so <paramref name="required"/> bytes fit, preserving packed bytes.</summary>
     internal byte[] EnsureTrainCapacity(int required)
     {

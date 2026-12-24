@@ -231,3 +231,42 @@ measure the gap. The next CPU reduction must come from interest (~38-45% of CPU)
 scored 18,500 on the same harness, so History AOI does not win; it stays opt-in. Whole-cell run
 copies and SIMD edge-mask changes remain the next candidates if time allows: interest plus pack is
 about 45% of CPU (send about 50%), and the local hold wall is transit + churn at 18k.
+
+## Phases worktree (2026-12-23 evening, `perf/phases` at `/home/michael-dileo/source/mmo-wt-phases`)
+
+Started from `perf/burst-fixes` (`4d08d53`: train segment scratch reuse, STATE run copies, `POOL_DOP`
+and `EARLY_PUBLISH` knobs) and carried over the pending `PAR_MOVE` change that merges the parked-MOVE
+and step passes into one `MoveRange` (parallel over 1024-slot chunks when `count >= 4096`; `PAR_MOVE=0`
+keeps it serial). `ab2` on the 4-E-core/procs=8 harness: serial scored 17,000 in both rounds (17.5k
+fail p95 129/134); parallel scored 17,500 in round 1 (17.5k pass p95 20) and 17,000 in round 2 (17.5k
+fail p95 129). The parallel path is kept; it is close to noise.
+
+Changes in this worktree:
+- `EGRESS_NICE` default is 0 (was 10). Nice 10 gave egress 34-39% run-queue wait at the 14-15k burst
+  and roughly doubled input p95 and missed ticks vs nice 0 in the `ab1` procs=8 pair.
+- Production work gating (`Program.cs`): with `Features__LogTickTelemetry=false` the world skips the
+  per-observer histogram probes (bucket scans, per-session stopwatch, probe clears) and does not
+  materialize `OutboundDatagram` segment views (`MaterializeDatagrams=false`). `ServerRuntime` and
+  `PortBytes`/`PortDatagrams` use the train counts directly; `EgressPort` null-socket failures use
+  `PortBatch.DatagramCount()`. Tests keep probes/views on by default; a new `TrainPackingTests` case
+  covers the production flags.
+- `EmitTrain` writes the BOSS/TICK_END tail straight into the train buffer with new
+  `Wire.WriteTickEnd`/`Wire.WriteBossFrame` span writers (golden-tested against the List appenders).
+- `KEEP_RADIUS` env knob (`InterestView.KeepR2`/`CoreR2` are static readonly now); default stays
+  `ProtocolConstants.KeepRadius` 155 for tests, and `run.sh` exports `KEEP_RADIUS=150` so production
+  omits the 150-155 band. Conformance with `KEEP_RADIUS=150` is CONFORMANT.
+- No BenchmarkDotNet project was needed; the existing conformance/ramp harness covered every change.
+
+Abbreviated runs (`run2.sh`, seed 111111 / botseed 222222, `PROCCOUNT=8`, pin 4-7, `--start 15000
+--max 18000`):
+
+| Run | Score | 17.5k verdict | 18k verdict |
+|---|---:|---|---|
+| phases, `LogTickTelemetry=true` (probes on, keep 155) | 17,500 | pass p95 20 / input 97 | fail p95 100, input 154, missed 9.89% |
+| phases, Production (before tail write, keep 155) | 17,000 | fail p95 75 | fail p95 110, missed 16.3% |
+| phases final, `KEEP_RADIUS=150` | 17,500 | pass p95 22 / input 94 | fail p95 98, input 152, missed 8.67% |
+| phases final, default keep 155 | 17,500 | pass p95 30 / input 98 | fail p95 100, input 155, missed 9.89% |
+
+All runs 100% visibility and odds PASS. `KEEP_RADIUS=150` sent ~1.5% fewer state datagrams at 17.5k
+(766k vs 778k) and had the better p95; `run.sh` uses it. Tests 220/220; conformance check CONFORMANT
+(default and with `KEEP_RADIUS=150`). Nothing pushed; worktree is clean after commit.

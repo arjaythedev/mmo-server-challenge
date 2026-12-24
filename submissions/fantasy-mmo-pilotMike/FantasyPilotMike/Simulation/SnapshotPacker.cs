@@ -181,8 +181,8 @@ internal sealed class SnapshotPacker
         uint tick,
         uint relNext,
         PortScratch scratch,
-        int tailExtra,
-        in BossSim boss)
+        ReadOnlySpan<byte> tail,
+        int tailExtra)
     {
         var cap = ProtocolConstants.MaxDatagramsPerTick;
         var dueCount = scratch.Due.Count;
@@ -295,10 +295,6 @@ internal sealed class SnapshotPacker
         }
 
         // TICK_END (and the boss tail reservation) follows everything else.
-        scratch.Unreliable.Clear();
-        AppendBossTail(scratch, tailExtra, boss);
-        AppendTickEndScratch(scratch);
-        var tail = CollectionsMarshal.AsSpan(scratch.Unreliable);
         if (cur.SegCount == 0)
             OpenTrainSegment(batch, ref cur, segStarts, row, tick, relNext);
         else if (cur.Cursor + tail.Length > cur.SegStart + TrainSegmentSize)
@@ -1079,19 +1075,76 @@ internal sealed class SnapshotPacker
         if (inRange)
             flags |= PlayerFlags.Engaged;
 
-        scratch.TickEnd.Clear();
-        Wire.AppendTickEnd(
-            scratch.TickEnd,
-            tick,
-            world.Soa.LastMoveSeq[slot],
-            x,
-            y,
-            flags,
-            world.Soa.Layer[slot]);
+        if (TrainSend)
+        {
+            Span<byte> tail = stackalloc byte[Wire.BossFrameBytes + TickEndFrameBytes];
+            var tailExtra = inRange ? Wire.BossFrameBytes : 0;
+            var tailLength = 0;
+            if (inRange)
+            {
+                tailLength += Wire.WriteBossFrame(
+                    tail,
+                    world.Boss.PeriodIndex,
+                    world.Boss.Phase,
+                    world.Boss.CastId,
+                    world.Boss.Aim,
+                    world.Boss.TicksLeft,
+                    world.Boss.HpBand);
+            }
 
-        EnqueueReliableScratch(row, tick, scratch);
-        NoteStaleLayerRejects(row, tick);
+            tailLength += Wire.WriteTickEnd(
+                tail.Slice(tailLength),
+                tick,
+                world.Soa.LastMoveSeq[slot],
+                x,
+                y,
+                flags,
+                world.Soa.Layer[slot]);
 
+            EnqueueReliableScratch(row, tick, scratch);
+            NoteStaleLayerRejects(row, tick);
+            CollectDue(row, tick, scratch);
+
+            EmitTrain(
+                world,
+                batch,
+                row,
+                tick,
+                row.SendNext,
+                scratch,
+                tail.Slice(0, tailLength),
+                tailExtra);
+        }
+        else
+        {
+            scratch.TickEnd.Clear();
+            Wire.AppendTickEnd(
+                scratch.TickEnd,
+                tick,
+                world.Soa.LastMoveSeq[slot],
+                x,
+                y,
+                flags,
+                world.Soa.Layer[slot]);
+
+            EnqueueReliableScratch(row, tick, scratch);
+            NoteStaleLayerRejects(row, tick);
+            CollectDue(row, tick, scratch);
+
+            EmitSnapshotDatagrams(
+                world,
+                batch,
+                row,
+                tick,
+                row.SendNext,
+                scratch,
+                inRange ? Wire.BossFrameBytes : 0,
+                world.Boss);
+        }
+    }
+
+    private void CollectDue(SessionRow row, uint tick, PortScratch scratch)
+    {
         // Due chunks ride this snapshot, oldest first. A chunk stays due until the
         // batch that copied it is claimed. An aged resend waits 5 ticks after that claim.
         scratch.Due.Clear();
@@ -1103,31 +1156,6 @@ internal sealed class SnapshotPacker
             if (!queued.Due && !aged)
                 continue;
             scratch.Due.Add(i);
-        }
-
-        if (TrainSend)
-        {
-            EmitTrain(
-                world,
-                batch,
-                row,
-                tick,
-                row.SendNext,
-                scratch,
-                inRange ? Wire.BossFrameBytes : 0,
-                world.Boss);
-        }
-        else
-        {
-            EmitSnapshotDatagrams(
-                world,
-                batch,
-                row,
-                tick,
-                row.SendNext,
-                scratch,
-                inRange ? Wire.BossFrameBytes : 0,
-                world.Boss);
         }
     }
 

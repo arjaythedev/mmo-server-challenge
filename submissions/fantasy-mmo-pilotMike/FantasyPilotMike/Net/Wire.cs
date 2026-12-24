@@ -121,6 +121,41 @@ public static class Wire
         EndFrame(buf, at);
     }
 
+    /// <summary>Write a TICK_END frame into <paramref name="dest"/> (21 bytes). Returns 21.</summary>
+    public static int WriteTickEnd(Span<byte> dest, uint tick, uint lastMoveSeq, float x, float y, byte flags, byte layer)
+    {
+        WriteU16(dest, 19); // frame length: opcode + 18 payload bytes
+        dest[2] = Opcodes.TickEnd;
+        WriteU32(dest.Slice(3), tick);
+        WriteU32(dest.Slice(7), lastMoveSeq);
+        WriteF32(dest.Slice(11), x);
+        WriteF32(dest.Slice(15), y);
+        dest[19] = flags;
+        dest[20] = layer;
+        return 21;
+    }
+
+    /// <summary>Write an 11-byte BOSS frame into <paramref name="dest"/>. Returns 11.</summary>
+    public static int WriteBossFrame(
+        Span<byte> dest,
+        byte periodIndex,
+        byte phase,
+        byte castId,
+        short aim,
+        ushort ticksLeft,
+        byte hpBand)
+    {
+        WriteU16(dest, 9); // frame length: opcode + 8 payload bytes
+        dest[2] = Opcodes.Boss;
+        dest[3] = periodIndex;
+        dest[4] = phase;
+        dest[5] = castId;
+        WriteU16(dest.Slice(6), unchecked((ushort)aim));
+        WriteU16(dest.Slice(8), ticksLeft);
+        dest[10] = hpBand;
+        return 11;
+    }
+
     public static void AppendLeave(List<byte> buf, uint tick, ReadOnlySpan<ushort> ids)
     {
         var max = ProtocolConstants.LeaveMaxIds;

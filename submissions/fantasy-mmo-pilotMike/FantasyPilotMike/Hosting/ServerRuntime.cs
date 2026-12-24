@@ -128,21 +128,14 @@ public sealed class ServerRuntime
             var early = SimWorld.EarlyPublish;
             for (var i = 0; i < batches.Length; i++)
             {
-                if (early)
+                if (!early)
                 {
-                    // Already published (and signalled) by the pack task; egress may own the batch now.
-                    datagrams += World.PortDatagrams[i];
-                    bytes += World.PortBytes[i];
-                    continue;
+                    batches[i].Publish();
+                    SignalEgress(i, stepEnd);
                 }
 
-                var batch = batches[i];
-                datagrams += batch.Datagrams.Count;
-                for (var d = 0; d < batch.Datagrams.Count; d++)
-                    bytes += batch.Datagrams[d].Length;
-
-                batch.Publish();
-                SignalEgress(i, stepEnd);
+                datagrams += World.PortDatagrams[i];
+                bytes += World.PortBytes[i];
             }
 
             IngressResume.Advance();
