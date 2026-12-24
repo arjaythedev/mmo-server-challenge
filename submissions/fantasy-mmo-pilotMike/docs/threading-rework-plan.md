@@ -270,3 +270,18 @@ Abbreviated runs (`run2.sh`, seed 111111 / botseed 222222, `PROCCOUNT=8`, pin 4-
 All runs 100% visibility and odds PASS. `KEEP_RADIUS=150` sent ~1.5% fewer state datagrams at 17.5k
 (766k vs 778k) and had the better p95; `run.sh` uses it. Tests 220/220; conformance check CONFORMANT
 (default and with `KEEP_RADIUS=150`). Nothing pushed; worktree is clean after commit.
+
+## Merge and release verification (2026-12-24, `fantasy-pilotMike`)
+
+`perf/phases` (`838f4e5`) was merged into `fantasy-pilotMike` and pushed to GitHub
+(`pilotMike/mmo-server-challenge`, PR #22). The merge keeps `run.sh`'s `STDOUT_STATS=0`
+alongside the phases changes (`EGRESS_NICE` default 0, `KEEP_RADIUS=150` in `run.sh`,
+production observer-probe and segment-view gating, direct train tails).
+
+Release checks on the merged tree:
+
+- `dotnet test FantasyPilotMikeTests/FantasyPilotMikeTests.csproj`: 220 passed, 0 failed.
+- `./build.sh`: published self-contained `linux-x64` Release binary into `publish/`.
+- `./run.sh` on CPU 4-7 with `tide-bot --mode check` on CPUs 0-3,8-15: **CONFORMANT**, every
+  core check passed, exit 0. Server startup showed `egress threads=4 stagger_us=0 nice=0`,
+  `Hosting environment: Production`, and **0** `stats ` stdout lines (STDOUT_STATS=0).

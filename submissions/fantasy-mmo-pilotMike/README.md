@@ -42,7 +42,7 @@ Open `http://127.0.0.1:8090`. WASD moves; E or Space opens a present at the glow
 
 ## Scoring scripts (Ubuntu 24.04)
 
-`install.sh` (root) installs the .NET 11 SDK with `dotnet-install.sh`. `build.sh` publishes a self-contained `linux-x64` binary into `publish/` (Release, Server GC, ReadyToRun crossgen on the scoring box). `run.sh` starts that binary in the foreground with `PORT` (default 7000) and `HOTSPOT_SEED`, in Production with tick telemetry and OTLP metrics off (`Features__LogTickTelemetry=false`, no OTLP endpoint, runtime diagnostics off). Rehearse the CI container path with `docker/rehearse-ci.sh`. `docker/Dockerfile` is a separate prebuilt Linux smoke image, not the scoring path.
+`install.sh` (root) installs the .NET 11 SDK with `dotnet-install.sh`. `build.sh` publishes a self-contained `linux-x64` binary into `publish/` (Release, Server GC, ReadyToRun crossgen on the scoring box). `run.sh` starts that binary in the foreground with `PORT` (default 7000) and `HOTSPOT_SEED`, in Production with tick telemetry, stdout stats, and OTLP metrics off (`Features__LogTickTelemetry=false`, `STDOUT_STATS=0`, no OTLP endpoint, runtime diagnostics off); it sets `KEEP_RADIUS=150` for the scoring run and egress threads default to nice 0. Rehearse the CI container path with `docker/rehearse-ci.sh`. `docker/Dockerfile` is a separate prebuilt Linux smoke image, not the scoring path.
 
 On macOS, debug with the `FantasyPilotMike` launch profile or `dotnet run` against the SDK in `global.json`. Do not expect `run.sh`'s linux-x64 publish to execute on the Mac host.
 

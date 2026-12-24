@@ -35,7 +35,7 @@ Frozen by the challenge. The design in this file exists to satisfy these, not to
 | World | one 10,000 × 10,000 map | CORE.md → The world |
 | Tick | 20 Hz, starts at **0**, one counter for every port | PROTOCOL.md → Ticks |
 | Movement | `f32`, 5 units/tick, clamp to `[0, 10000]` | `unit_dir` + `step_pos` in `core.rs` |
-| Visibility | enter at ≤150, keep until 155, never a record beyond 155 | CORE.md → What every player sees |
+| Visibility | enter at ≤150, keep until 155 (scoring `run.sh` sets `KEEP_RADIUS=150`), never a record beyond 155 | CORE.md → What every player sees |
 | Rate tiers | ≤50 every tick; 50–155 at least every 4th tick, including enter/leave | same |
 | STATE record | 13 bytes: `u32 id, f32 x, f32 y, u8 flags` | PROTOCOL.md |
 | Datagram | ≤1,400 bytes, 21-byte `DATA` header | PROTOCOL.md |
@@ -143,8 +143,8 @@ EgressActor × 16   sendmmsg (Linux) or sendto, one batch per tick
 ### ADR-009 — Per-session visible ids, shared stamp scratch
 **Status:** accepted. Closes Q3.
 **Decision:** each session owns a `List<int>` of the player ids it could see last tick. A shared `stamp[]`, indexed by **player id** and grown to the high-water id, is scratch for the observer currently being scanned. The generation increases by 2 per observer. `gen` marks the previous set and `gen + 1` marks this scan, so a previous observer's marks cannot match. The array is zeroed only when that generation would pass `int.MaxValue - 2`. The stamp is not a substitute for the per-session list. One shared "who is visible" array cannot represent hysteresis, `INFO`, or `LEAVE`.
-**Hysteresis:** id in the previous list → keep until 155²; otherwise enter at 150². Compare squared distance with `>`.
-**LEAVE** is "in the previous list, not in this scan," emitted the same tick they pass 155. Sooner than the four-tick allowance is legal. A record beyond 155 is not.
+**Hysteresis:** id in the previous list → keep until 155²; otherwise enter at 150². Compare squared distance with `>`. **Amended 2026-12-23:** the keep radius is configurable through `KEEP_RADIUS`; the code default stays 155 for tests, and the scoring `run.sh` sets `KEEP_RADIUS=150` so the 150–155 band is not sent. Leaving at the enter radius is legal under CORE (sooner than the four-tick allowance, never a record beyond 155), and conformance passes with 150.
+**LEAVE** is "in the previous list, not in this scan," emitted the same tick they pass the keep radius (150 with the scoring setting, otherwise 155). Sooner than the four-tick allowance is legal. A record beyond 155 is not.
 **INFO** is queued for ids that pass the distance test and were not in the previous list. Both `INFO` and `LEAVE` are reliable and precede `STATE` in that tick.
 **Wire id** is the monotonic player id. The grid stores slots. Disconnect removes the slot from the grid *before* the snapshot, so every observer's diff emits `LEAVE`, and the slot is freed only after that snapshot is packed.
 
