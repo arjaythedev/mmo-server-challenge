@@ -21,8 +21,16 @@ public sealed class Team
     private long _ticksRun;
     private long _lastTickStopwatch;
 
+    /// <summary>A team with no network and the open map (runtime tests).</summary>
     public Team(KrampusConfig config, int workerCount)
+        : this(new Simulation.World(config, null, null), workerCount)
     {
+    }
+
+    public Team(Simulation.World world, int workerCount)
+    {
+        World = world;
+        var config = world.Config;
         Config = config;
         WorkerCount = workerCount;
         Clock = new TickClock(config.TickCatchup);
@@ -35,6 +43,8 @@ public sealed class Team
     }
 
     public KrampusConfig Config { get; }
+
+    public Simulation.World World { get; }
 
     public int WorkerCount { get; }
 

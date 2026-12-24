@@ -1,6 +1,7 @@
 ﻿using System.Runtime;
 using System.Runtime.InteropServices;
 using ChristmasKrampus.Runtime;
+using ChristmasKrampus.Simulation;
 using ChristmasKrampus.Terrain;
 using ChristmasKrampus.Transport;
 
@@ -35,13 +36,13 @@ public static class KrampusAssembly
             stop.Set();
         });
 
-        var team = new Team(config, config.Workers);
+        var world = new World(config, terrain, new SocketIo(ports));
+        var team = new Team(world, config.Workers);
         team.Start();
         stop.Wait();
         Console.WriteLine("ChristmasKrampus stopping");
         team.Stop(TimeSpan.FromSeconds(2));
         Console.WriteLine($"ChristmasKrampus stopped after {team.TicksRun} ticks, skipped {team.Clock.Skipped}");
-        GC.KeepAlive(terrain);
         return 0;
     }
 

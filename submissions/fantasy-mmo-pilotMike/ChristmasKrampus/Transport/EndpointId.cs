@@ -14,13 +14,30 @@ internal readonly struct EndpointId : IEquatable<EndpointId>
     private readonly uint _addr;
     private readonly int _port;
 
-    private EndpointId(uint addr, int port)
+    public EndpointId(uint addr, int port)
     {
         _addr = addr;
         _port = port;
     }
 
     public int Port => _port;
+
+    /// <summary>IPv4 address as a host-order number (first octet in the high byte).</summary>
+    public uint Address => _addr;
+
+    /// <summary>Write the 16-byte Linux <c>sockaddr_in</c> for this endpoint.</summary>
+    public void WriteSockaddr(Span<byte> dest)
+    {
+        dest[0] = 2; // AF_INET
+        dest[1] = 0;
+        dest[2] = (byte)(_port >> 8);
+        dest[3] = (byte)_port;
+        BinaryPrimitives.WriteUInt32BigEndian(dest.Slice(4), _addr);
+        dest.Slice(8, 8).Clear();
+    }
+
+    public override string ToString() =>
+        $"{_addr >> 24}.{(_addr >> 16) & 255}.{(_addr >> 8) & 255}.{_addr & 255}:{_port}";
 
     public static EndpointId From(IPEndPoint endpoint)
     {

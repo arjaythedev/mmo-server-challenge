@@ -56,6 +56,37 @@ public sealed class CookieJar
     public uint AllocateSessionId(IPEndPoint endpoint, ulong nonce) =>
         (uint)Cookie(endpoint, nonce, ulong.MaxValue) | 1u;
 
+    /// <summary>Allocation-free IPv4 form of <see cref="Cookie(IPEndPoint, ulong, ulong)"/> (same bytes hashed).</summary>
+    internal ulong Cookie(in EndpointId endpoint, ulong nonce, ulong epoch)
+    {
+        Span<byte> buf = stackalloc byte[64];
+        _secret.AsSpan(0, Math.Min(32, _secret.Length)).CopyTo(buf);
+        var n = 32;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(buf.Slice(n), endpoint.Address);
+        n += 4;
+        BitConverter.TryWriteBytes(buf.Slice(n), (ushort)endpoint.Port);
+        n += 2;
+        buf[n++] = 4;
+        BitConverter.TryWriteBytes(buf.Slice(n), nonce);
+        n += 8;
+        BitConverter.TryWriteBytes(buf.Slice(n), epoch);
+        n += 8;
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.HashData(buf[..n], hash);
+        return BitConverter.ToUInt64(hash);
+    }
+
+    internal bool Validate(in EndpointId endpoint, ulong nonce, ulong cookie, long unixSecondsNow)
+    {
+        var e = Epoch(unixSecondsNow);
+        if (cookie == Cookie(endpoint, nonce, e))
+            return true;
+        return e > 0 && cookie == Cookie(endpoint, nonce, e - 1);
+    }
+
+    internal uint AllocateSessionId(in EndpointId endpoint, ulong nonce) =>
+        (uint)Cookie(endpoint, nonce, ulong.MaxValue) | 1u;
+
     private static int WriteAddress(Span<byte> dest, IPEndPoint endpoint)
     {
         var bytes = endpoint.Address.GetAddressBytes();
