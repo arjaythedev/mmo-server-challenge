@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using ChristmasKrampus.Contracts;
 using ChristmasKrampus.Simulation;
@@ -19,13 +18,17 @@ namespace ChristmasKrampus.Visibility;
 /// Never a record beyond the keep radius: off-stripe ticks emit only the ≤ 50 tier.
 /// <para>How it is cheap. The window is trimmed per cell row to the circle (radius + a 0.5 unit margin), so a
 /// row of cells is one contiguous run of the cell-ordered grid and the 9×9 corners are never read. The distance
-/// test runs eight candidates at a time (<see cref="Vector256"/>) and yields bit masks; hits that are adjacent in
-/// grid order are copied as one run of 13-byte records (the old server's run-copy). Per hit the only extra work is
-/// the known-bit test (INFO) and, on stripe ticks, one OR into the seen scratch.</para>
+/// test runs eight candidates at a time (<see cref="Vector256"/>) and yields bit masks. Each hit costs one pass:
+/// its 13-byte record is copied with two overlapping 8-byte moves (near hits to the output, far hits to a
+/// scratch that follows the near block with one block copy at the end), one known-bit test for INFO and, on
+/// stripe ticks, one OR into the seen scratch. (Measured: per-run block copies lost to this because near and far
+/// hits interleave at random inside the 3×3 block, so runs average one or two records there.) The LEAVE diff visits only the bitset words that hold known
+/// players (a summary bitset at the end of <see cref="ViewerState.Known"/>), so a sparse viewer pays for its few
+/// words, not for <c>cap / 64</c>.</para>
 /// <para>Output order equals v0 (K1): near records in grid order, then far records in grid order; INFO in grid
 /// order; LEAVE in slot order. One instance per worker (it owns the scratch); no allocation per call.</para>
 /// </summary>
-public sealed class GridVisibility : IVisibility
+public sealed unsafe class GridVisibility : IVisibility
 {
     private const float NearR = ProtocolConstants.NearRadius;
     private const float NearR2 = NearR * NearR;
@@ -38,351 +41,357 @@ public sealed class GridVisibility : IVisibility
     private readonly World _world;
     private readonly float _keepR;
     private readonly float _keepR2;
+    private readonly int _bitWords;
+    private readonly int _summaryWords;
     private readonly ulong[] _seen;
-    private readonly int[] _farRuns;
+    private readonly byte[] _far;
 
     public GridVisibility(World world)
     {
         _world = world;
         _keepR = world.Config.KeepRadius;
         _keepR2 = _keepR * _keepR;
-        _seen = new ulong[Words(world.Config.SlotCap)];
-        _farRuns = new int[2 * world.Config.SlotCap + 2];
+        _bitWords = BitWords(world.Config.SlotCap);
+        _summaryWords = (_bitWords + 63) >> 6;
+        _seen = new ulong[_bitWords];
+        _far = new byte[world.Config.SlotCap * Width];
     }
 
-    /// <summary>Length of a viewer's <see cref="ViewerState.Known"/> array for a slot cap.</summary>
-    public static int Words(int cap) => (cap + 63) >> 6;
+    /// <summary>
+    /// Length of a viewer's <see cref="ViewerState.Known"/> array for a slot cap: one bit per slot
+    /// (<see cref="BitWords"/> words), then a summary with one bit per known word that is non-zero, so the
+    /// stripe diff visits only the words that hold known players instead of the whole bitset.
+    /// </summary>
+    public static int Words(int cap)
+    {
+        var bits = BitWords(cap);
+        return bits + ((bits + 63) >> 6);
+    }
+
+    /// <summary>Words of the per-slot part of <see cref="ViewerState.Known"/>.</summary>
+    public static int BitWords(int cap) => (cap + 63) >> 6;
 
     public int Build(int viewerSlot, uint tick, Span<byte> dst, ref ViewerState vs)
     {
         var players = _world.Players;
         var grid = _world.Grid;
-        var sx = players.X[viewerSlot];
-        var sy = players.Y[viewerSlot];
+        var known = vs.Known;
         var stripe = (tick & 3) == (players.Id[viewerSlot] & 3);
-        var w = new Walk
-        {
-            Dst = dst,
-            Records = grid.Records,
-            Order = grid.Order,
-            Known = vs.Known,
-            Seen = _seen,
-            Info = vs.InfoSlots,
-            InfoCount = vs.InfoCount,
-            FarRuns = _farRuns,
-            Self = grid.PosOfSlot[viewerSlot],
-            Stripe = stripe,
-            NearRunEnd = -1,
-            FarRunEnd = -1,
-        };
+        if (known.Length < _bitWords + _summaryWords || vs.InfoSlots.Length < grid.Live
+            || dst.Length < grid.Live * Width)
+            throw new ArgumentException("visibility buffers smaller than the slot cap");
 
-        Window(ref w, grid, sx, sy, stripe ? _keepR : NearR);
-        w.FlushNear();
-        w.FlushFar();
-
-        var near = w.NearOut;
-        var o = near * Width;
-        var records = grid.Records;
-        for (var i = 0; i < w.FarRunCount; i++)
+        int nearOut, farOut;
+        fixed (byte* pd = dst)
+        fixed (byte* pf = _far)
+        fixed (byte* rec = grid.Records)
+        fixed (int* order = grid.Order)
+        fixed (ulong* pk = known)
+        fixed (ulong* ps = _seen)
+        fixed (int* info = vs.InfoSlots)
+        fixed (float* gx = grid.X)
+        fixed (float* gy = grid.Y)
+        fixed (int* starts = grid.CellStart)
         {
-            var a = _farRuns[2 * i];
-            var n = (_farRuns[2 * i + 1] - a) * Width;
-            records.AsSpan(a * Width, n).CopyTo(dst.Slice(o));
-            o += n;
+            var w = new Walk
+            {
+                NearDst = pd,
+                FarDst = pf,
+                Records = rec,
+                Order = order,
+                Known = pk,
+                Summary = pk + _bitWords,
+                Seen = ps,
+                Info = info,
+                InfoCount = vs.InfoCount,
+                Self = grid.PosOfSlot[viewerSlot],
+                Gx = gx,
+                Gy = gy,
+                Sx = players.X[viewerSlot],
+                Sy = players.Y[viewerSlot],
+                KeepR2 = _keepR2,
+            };
+
+            if (stripe)
+                w.Window(starts, _keepR, true);
+            else
+                w.Window(starts, NearR, false);
+            nearOut = w.NearOut;
+            farOut = w.FarOut;
+            vs.InfoCount = w.InfoCount;
+            if (farOut > 0)
+                Buffer.MemoryCopy(pf, pd + nearOut * Width, (long)(dst.Length - nearOut * Width), (long)farOut * Width);
         }
 
-        vs.InfoCount = w.InfoCount;
         if (stripe)
-            Leaves(vs.Known, ref vs, players);
+            Leaves(known, ref vs, players);
 
-        vs.NearCount = near;
-        return o;
+        vs.NearCount = nearOut;
+        return (nearOut + farOut) * Width;
     }
 
-    /// <summary>Walk the cell rows that can hold a player within <paramref name="reach"/> units, each trimmed to the circle.</summary>
-    private void Window(ref Walk w, GridIndex grid, float sx, float sy, float reach)
-    {
-        var r = reach + Margin;
-        var rr = r * r;
-        var r0 = GridIndex.CellOf(sy - r);
-        var r1 = GridIndex.CellOf(sy + r);
-        var gx = grid.X;
-        var gy = grid.Y;
-        var starts = grid.CellStart;
-        var vsx = Vector256.Create(sx);
-        var vsy = Vector256.Create(sy);
-        var keepR2 = _keepR2;
-        for (var row = r0; row <= r1; row++)
-        {
-            var top = row * GridIndex.CellSize;
-            var dy = MathF.Max(0f, MathF.Max(top - sy, sy - (top + GridIndex.CellSize)) - Margin);
-            var h2 = rr - dy * dy;
-            if (h2 < 0f)
-                continue;
-            var hw = MathF.Sqrt(h2) + Margin;
-            var c0 = GridIndex.CellOf(sx - hw);
-            var c1 = GridIndex.CellOf(sx + hw);
-            var a = starts[row * GridIndex.Size + c0];
-            var b = starts[row * GridIndex.Size + c1 + 1];
-            if (a < b)
-                Range(ref w, gx, gy, a, b, sx, sy, vsx, vsy, keepR2);
-        }
-    }
-
-    /// <summary>Classify grid positions <c>[a, b)</c> eight at a time and hand the hit masks on.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void Range(ref Walk w, float[] gx, float[] gy, int a, int b, float sx, float sy,
-        Vector256<float> vsx, Vector256<float> vsy, float keepR2)
-    {
-        ref var x0 = ref MemoryMarshal.GetArrayDataReference(gx);
-        ref var y0 = ref MemoryMarshal.GetArrayDataReference(gy);
-        var vNear = Vector256.Create(NearR2);
-        var k = a;
-        if (!w.Stripe)
-        {
-            for (; k + 8 <= b; k += 8)
-            {
-                var dx = Vector256.LoadUnsafe(ref x0, (nuint)k) - vsx;
-                var dy = Vector256.LoadUnsafe(ref y0, (nuint)k) - vsy;
-                var d2 = dx * dx + dy * dy;
-                var near = Vector256.LessThanOrEqual(d2, vNear).ExtractMostSignificantBits();
-                if (near != 0)
-                    w.Hits(k, near, 0);
-            }
-
-            if (k < b)
-            {
-                uint near = 0;
-                for (var i = 0; k + i < b; i++)
-                {
-                    var dx = Unsafe.Add(ref x0, k + i) - sx;
-                    var dy = Unsafe.Add(ref y0, k + i) - sy;
-                    if (dx * dx + dy * dy <= NearR2)
-                        near |= 1u << i;
-                }
-
-                if (near != 0)
-                    w.Hits(k, near, 0);
-            }
-
-            return;
-        }
-
-        var vEnter = Vector256.Create(EnterR2);
-        var vKeep = Vector256.Create(keepR2);
-        for (; k + 8 <= b; k += 8)
-        {
-            var dx = Vector256.LoadUnsafe(ref x0, (nuint)k) - vsx;
-            var dy = Vector256.LoadUnsafe(ref y0, (nuint)k) - vsy;
-            var d2 = dx * dx + dy * dy;
-            var keep = Vector256.LessThanOrEqual(d2, vKeep).ExtractMostSignificantBits();
-            if (keep == 0)
-                continue;
-            var near = Vector256.LessThanOrEqual(d2, vNear).ExtractMostSignificantBits();
-            var enter = Vector256.LessThanOrEqual(d2, vEnter).ExtractMostSignificantBits();
-            w.Classify(k, near, enter, keep);
-        }
-
-        if (k < b)
-        {
-            uint near = 0, enter = 0, keep = 0;
-            for (var i = 0; k + i < b; i++)
-            {
-                var dx = Unsafe.Add(ref x0, k + i) - sx;
-                var dy = Unsafe.Add(ref y0, k + i) - sy;
-                var d2 = dx * dx + dy * dy;
-                if (d2 <= keepR2)
-                    keep |= 1u << i;
-                if (d2 <= EnterR2)
-                    enter |= 1u << i;
-                if (d2 <= NearR2)
-                    near |= 1u << i;
-            }
-
-            if (keep != 0)
-                w.Classify(k, near, enter, keep);
-        }
-    }
-
-    /// <summary>Known but not kept this stripe: LEAVE, clear the bit. Clears the seen scratch as it goes.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    /// <summary>
+    /// The stripe diff (H2): every known slot not seen (kept) this stripe gets LEAVE and loses its bit. Only the
+    /// words flagged in the summary are visited; every seen bit lies in such a word (a hit is always known), so
+    /// clearing <c>seen</c> on those words leaves the scratch all zero for the next viewer.
+    /// </summary>
     private void Leaves(ulong[] known, ref ViewerState vs, PlayerTable players)
     {
-        var words = Words(_world.HighWater);
         var seen = _seen;
-        for (var w = 0; w < words; w++)
+        var bitWords = _bitWords;
+        var ids = players.Id;
+        for (var sw = 0; sw < _summaryWords; sw++)
         {
-            var gone = known[w] & ~seen[w];
-            seen[w] = 0;
-            if (gone == 0)
-                continue;
-            known[w] &= ~gone;
-            while (gone != 0)
+            var sum = known[bitWords + sw];
+            while (sum != 0)
             {
-                var bit = BitOperations.TrailingZeroCount(gone);
-                gone &= gone - 1;
-                vs.LeaveIds[vs.LeaveCount++] = players.Id[(w << 6) + bit];
+                var sb = BitOperations.TrailingZeroCount(sum);
+                sum &= sum - 1;
+                var w = (sw << 6) + sb;
+                var kw = known[w];
+                var gone = kw & ~seen[w];
+                seen[w] = 0;
+                if (gone == 0)
+                    continue;
+                kw &= ~gone;
+                known[w] = kw;
+                if (kw == 0)
+                    known[bitWords + sw] &= ~(1UL << sb);
+                while (gone != 0)
+                {
+                    var bit = BitOperations.TrailingZeroCount(gone);
+                    gone &= gone - 1;
+                    vs.LeaveIds[vs.LeaveCount++] = ids[(w << 6) + bit];
+                }
             }
         }
     }
 
-    /// <summary>One viewer's walk: the output cursors, the open record runs and the bitsets.</summary>
+    /// <summary>One viewer's walk over pinned tables: output cursors and bitsets.</summary>
     private ref struct Walk
     {
-        public Span<byte> Dst;
-        public byte[] Records;
-        public int[] Order;
-        public ulong[] Known;
-        public ulong[] Seen;
-        public int[] Info;
+        public byte* NearDst;
+        public byte* FarDst;
+        public byte* Records;
+        public int* Order;
+        public ulong* Known;
+        public ulong* Summary;
+        public ulong* Seen;
+        public int* Info;
         public int InfoCount;
-        public int[] FarRuns;
-        public int FarRunCount;
         public int Self;
-        public bool Stripe;
-
-        /// <summary>Near records written to <see cref="Dst"/> so far.</summary>
+        public float* Gx;
+        public float* Gy;
+        public float Sx;
+        public float Sy;
+        public float KeepR2;
         public int NearOut;
-        private int _nearRunStart;
-        public int NearRunEnd;
-        private int _farRunStart;
-        public int FarRunEnd;
+        public int FarOut;
 
-        /// <summary>Stripe tick: near hits, far hits (enter, or keep band when already known), then <see cref="Hits"/>.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Classify(int k, uint near, uint enter, uint keep)
+        /// <summary>Walk the cell rows that can hold a player within <paramref name="reach"/> units, each trimmed to the circle.</summary>
+        public void Window(int* starts, float reach, bool stripe)
         {
-            var far = enter & ~near;
-            var band = keep & ~enter;
-            if (band != 0)
+            var sx = Sx;
+            var sy = Sy;
+            var r = reach + Margin;
+            var rr = r * r;
+            var r0 = GridIndex.CellOf(sy - r);
+            var r1 = GridIndex.CellOf(sy + r);
+            for (var row = r0; row <= r1; row++)
             {
-                ref var order = ref MemoryMarshal.GetArrayDataReference(Order);
-                var known = Known;
+                var top = row * GridIndex.CellSize;
+                var dy = MathF.Max(0f, MathF.Max(top - sy, sy - (top + GridIndex.CellSize)) - Margin);
+                var h2 = rr - dy * dy;
+                if (h2 < 0f)
+                    continue;
+                var hw = MathF.Sqrt(h2) + Margin;
+                var a = starts[row * GridIndex.Size + GridIndex.CellOf(sx - hw)];
+                var b = starts[row * GridIndex.Size + GridIndex.CellOf(sx + hw) + 1];
+                if (a >= b)
+                    continue;
+                if (stripe)
+                    StripeRange(a, b);
+                else
+                    NearRange(a, b);
+            }
+        }
+
+        // The hit loops keep every cursor and table pointer in locals and write the cursors back once per row:
+        // fields of this ref struct would be reloaded and stored per hit (the JIT cannot rule out aliasing with
+        // the record stores), which chains every hit on a store-forward.
+
+        private void NearRange(int a, int b)
+        {
+            var sx = Sx;
+            var sy = Sy;
+            var gx = Gx;
+            var gy = Gy;
+            var rec = Records;
+            var order = Order;
+            var known = Known;
+            var outp = NearDst + NearOut * Width;
+            var info = Info;
+            var infoCount = InfoCount;
+            var self = Self;
+            var vsx = Vector256.Create(sx);
+            var vsy = Vector256.Create(sy);
+            var vNear = Vector256.Create(NearR2);
+            var k = a;
+            while (k < b)
+            {
+                uint m;
+                if (k + 8 <= b)
+                {
+                    var dx = Vector256.Load(gx + k) - vsx;
+                    var dy = Vector256.Load(gy + k) - vsy;
+                    m = Vector256.LessThanOrEqual(dx * dx + dy * dy, vNear).ExtractMostSignificantBits();
+                }
+                else
+                {
+                    m = 0;
+                    for (var i = 0; k + i < b; i++)
+                    {
+                        var dx = gx[k + i] - sx;
+                        var dy = gy[k + i] - sy;
+                        if (dx * dx + dy * dy <= NearR2)
+                            m |= 1u << i;
+                    }
+                }
+
+                if ((uint)(self - k) < 8u)
+                    m &= ~(1u << (self - k));
+                while (m != 0)
+                {
+                    var pos = k + BitOperations.TrailingZeroCount(m);
+                    m &= m - 1;
+                    Copy13(outp, rec + pos * Width);
+                    outp += Width;
+                    var s = order[pos];
+                    var wi = s >> 6;
+                    var bit = 1UL << s;
+                    if ((known[wi] & bit) == 0)
+                    {
+                        known[wi] |= bit;
+                        Summary[wi >> 6] |= 1UL << wi;
+                        info[infoCount++] = s;
+                    }
+                }
+
+                k += 8;
+            }
+
+            NearOut = (int)((outp - NearDst) / Width);
+            InfoCount = infoCount;
+        }
+
+        private void StripeRange(int a, int b)
+        {
+            var sx = Sx;
+            var sy = Sy;
+            var gx = Gx;
+            var gy = Gy;
+            var rec = Records;
+            var order = Order;
+            var known = Known;
+            var seen = Seen;
+            var nearP = NearDst + NearOut * Width;
+            var farP = FarDst + FarOut * Width;
+            var info = Info;
+            var infoCount = InfoCount;
+            var self = Self;
+            var keepR2 = KeepR2;
+            var vsx = Vector256.Create(sx);
+            var vsy = Vector256.Create(sy);
+            var vNear = Vector256.Create(NearR2);
+            var vEnter = Vector256.Create(EnterR2);
+            var vKeep = Vector256.Create(keepR2);
+            var k = a;
+            while (k < b)
+            {
+                uint near, enter, keep;
+                if (k + 8 <= b)
+                {
+                    var dx = Vector256.Load(gx + k) - vsx;
+                    var dy = Vector256.Load(gy + k) - vsy;
+                    var d2 = dx * dx + dy * dy;
+                    keep = Vector256.LessThanOrEqual(d2, vKeep).ExtractMostSignificantBits();
+                    if (keep == 0)
+                    {
+                        k += 8;
+                        continue;
+                    }
+
+                    near = Vector256.LessThanOrEqual(d2, vNear).ExtractMostSignificantBits();
+                    enter = Vector256.LessThanOrEqual(d2, vEnter).ExtractMostSignificantBits();
+                }
+                else
+                {
+                    near = enter = keep = 0;
+                    for (var i = 0; k + i < b; i++)
+                    {
+                        var dx = gx[k + i] - sx;
+                        var dy = gy[k + i] - sy;
+                        var d2 = dx * dx + dy * dy;
+                        if (d2 <= keepR2)
+                            keep |= 1u << i;
+                        if (d2 <= EnterR2)
+                            enter |= 1u << i;
+                        if (d2 <= NearR2)
+                            near |= 1u << i;
+                    }
+                }
+
+                // Keep band (enter < d <= keep): a hit only if already known (hysteresis).
+                var hits = enter;
+                var band = keep & ~enter;
                 while (band != 0)
                 {
                     var i = BitOperations.TrailingZeroCount(band);
                     band &= band - 1;
-                    var s = Unsafe.Add(ref order, k + i);
+                    var s = order[k + i];
                     if ((known[s >> 6] & (1UL << s)) != 0)
-                        far |= 1u << i;
+                        hits |= 1u << i;
                 }
-            }
 
-            Hits(k, near, far);
-        }
-
-        /// <summary>Hits at grid positions <c>k + bit</c>: extend the record runs, then INFO / seen per hit.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Hits(int k, uint near, uint far)
-        {
-            if ((uint)(Self - k) < 8u)
-            {
-                var me = ~(1u << (Self - k));
-                near &= me;
-                far &= me;
-            }
-
-            if (near != 0)
-                NearRuns(k, near);
-            if (far != 0)
-                FarRunsAdd(k, far);
-
-            var m = near | far;
-            ref var order = ref MemoryMarshal.GetArrayDataReference(Order);
-            ref var known = ref MemoryMarshal.GetArrayDataReference(Known);
-            if (Stripe)
-            {
-                ref var seen = ref MemoryMarshal.GetArrayDataReference(Seen);
-                while (m != 0)
+                if ((uint)(self - k) < 8u)
+                    hits &= ~(1u << (self - k));
+                while (hits != 0)
                 {
-                    var i = BitOperations.TrailingZeroCount(m);
-                    m &= m - 1;
-                    var s = Unsafe.Add(ref order, k + i);
+                    var i = BitOperations.TrailingZeroCount(hits);
+                    hits &= hits - 1;
+                    var pos = k + i;
+                    // Branch-free choice of the near or far cursor (near and far hits interleave at random).
+                    var isNear = (nint)((near >> i) & 1);
+                    var d = farP + ((nearP - farP) & -isNear);
+                    Copy13(d, rec + pos * Width);
+                    nearP += Width * isNear;
+                    farP += Width * (isNear ^ 1);
+                    var s = order[pos];
                     var wi = s >> 6;
                     var bit = 1UL << s;
-                    Unsafe.Add(ref seen, wi) |= bit;
-                    ref var kw = ref Unsafe.Add(ref known, wi);
-                    if ((kw & bit) == 0)
+                    seen[wi] |= bit;
+                    if ((known[wi] & bit) == 0)
                     {
-                        kw |= bit;
-                        Info[InfoCount++] = s;
+                        known[wi] |= bit;
+                        Summary[wi >> 6] |= 1UL << wi;
+                        info[infoCount++] = s;
                     }
                 }
+
+                k += 8;
             }
-            else
-            {
-                while (m != 0)
-                {
-                    var i = BitOperations.TrailingZeroCount(m);
-                    m &= m - 1;
-                    var s = Unsafe.Add(ref order, k + i);
-                    var bit = 1UL << s;
-                    ref var kw = ref Unsafe.Add(ref known, s >> 6);
-                    if ((kw & bit) == 0)
-                    {
-                        kw |= bit;
-                        Info[InfoCount++] = s;
-                    }
-                }
-            }
+
+            NearOut = (int)((nearP - NearDst) / Width);
+            FarOut = (int)((farP - FarDst) / Width);
+            InfoCount = infoCount;
         }
 
-        private void NearRuns(int k, uint m)
+        /// <summary>Copy one 13-byte record with two overlapping 8-byte moves (never touches a byte outside it).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Copy13(byte* d, byte* s)
         {
-            while (m != 0)
-            {
-                var i = BitOperations.TrailingZeroCount(m);
-                var len = BitOperations.TrailingZeroCount(~(m >> i));
-                m &= ~(((1u << len) - 1) << i);
-                var s = k + i;
-                if (s != NearRunEnd)
-                {
-                    FlushNear();
-                    _nearRunStart = s;
-                }
-
-                NearRunEnd = s + len;
-            }
-        }
-
-        private void FarRunsAdd(int k, uint m)
-        {
-            while (m != 0)
-            {
-                var i = BitOperations.TrailingZeroCount(m);
-                var len = BitOperations.TrailingZeroCount(~(m >> i));
-                m &= ~(((1u << len) - 1) << i);
-                var s = k + i;
-                if (s != FarRunEnd)
-                {
-                    FlushFar();
-                    _farRunStart = s;
-                }
-
-                FarRunEnd = s + len;
-            }
-        }
-
-        /// <summary>Copy the open near run to the output (one block copy for the whole run).</summary>
-        public void FlushNear()
-        {
-            if (NearRunEnd < 0)
-                return;
-            var n = NearRunEnd - _nearRunStart;
-            Records.AsSpan(_nearRunStart * Width, n * Width).CopyTo(Dst.Slice(NearOut * Width));
-            NearOut += n;
-            NearRunEnd = -1;
-        }
-
-        /// <summary>Close the open far run (copied after all near records once the walk is done).</summary>
-        public void FlushFar()
-        {
-            if (FarRunEnd < 0)
-                return;
-            FarRuns[2 * FarRunCount] = _farRunStart;
-            FarRuns[2 * FarRunCount + 1] = FarRunEnd;
-            FarRunCount++;
-            FarRunEnd = -1;
+            Unsafe.WriteUnaligned(d, Unsafe.ReadUnaligned<ulong>(s));
+            Unsafe.WriteUnaligned(d + 5, Unsafe.ReadUnaligned<ulong>(s + 5));
         }
     }
 }
