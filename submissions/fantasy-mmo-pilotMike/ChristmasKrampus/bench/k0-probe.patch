@@ -1,0 +1,115 @@
+diff --git a/submissions/fantasy-mmo-pilotMike/FantasyPilotMike/Hosting/TickTelemetry.cs b/submissions/fantasy-mmo-pilotMike/FantasyPilotMike/Hosting/TickTelemetry.cs
+index e6c2aa4..ea385bf 100644
+--- a/submissions/fantasy-mmo-pilotMike/FantasyPilotMike/Hosting/TickTelemetry.cs
++++ b/submissions/fantasy-mmo-pilotMike/FantasyPilotMike/Hosting/TickTelemetry.cs
+@@ -299,6 +299,7 @@ public sealed class TickTelemetry : IDisposable
+ 
+     private void Report()
+     {
++        FantasyPilotMike.Simulation.KrampusProbe.Dump();
+         long[] stepCopy;
+         long[] lateCopy;
+         long[] drainCopy;
+diff --git a/submissions/fantasy-mmo-pilotMike/FantasyPilotMike/Simulation/KrampusProbe.cs b/submissions/fantasy-mmo-pilotMike/FantasyPilotMike/Simulation/KrampusProbe.cs
+new file mode 100644
+index 0000000..76164bb
+--- /dev/null
++++ b/submissions/fantasy-mmo-pilotMike/FantasyPilotMike/Simulation/KrampusProbe.cs
+@@ -0,0 +1,65 @@
++namespace FantasyPilotMike.Simulation;
++
++// TEMPORARY K0 measurement probe (scratch worktree only, never committed).
++// Exact per-viewer histograms: visible-set size, near (<=50) count, 3x3 block record count, own-cell count.
++// Split: index 0 = all viewers, 1 = viewers inside the hotspot radius. Dumped sparse to KRAMPUS_PROBE_FILE.
++internal static class KrampusProbe
++{
++    private const int Max = 16384;
++    private static readonly long[][] Vis = [new long[Max + 1], new long[Max + 1]];
++    private static readonly long[][] Near = [new long[Max + 1], new long[Max + 1]];
++    private static readonly long[][] Block = [new long[Max + 1], new long[Max + 1]];
++    private static readonly long[][] Cell = [new long[Max + 1], new long[Max + 1]];
++    private static long _ticks;
++    private static readonly string? FilePath = Environment.GetEnvironmentVariable("KRAMPUS_PROBE_FILE");
++
++    internal static void Note(bool hot, int vis, int near, int block, int cell)
++    {
++        Inc(Vis, hot, vis);
++        Inc(Near, hot, near);
++        Inc(Block, hot, block);
++        Inc(Cell, hot, cell);
++    }
++
++    private static void Inc(long[][] h, bool hot, int v)
++    {
++        if (v < 0) v = 0;
++        if (v > Max) v = Max;
++        Interlocked.Increment(ref h[0][v]);
++        if (hot)
++            Interlocked.Increment(ref h[1][v]);
++    }
++
++    internal static void Tick() => Interlocked.Increment(ref _ticks);
++
++    internal static void Dump()
++    {
++        if (FilePath is null)
++            return;
++        var sb = new System.Text.StringBuilder();
++        var ticks = Interlocked.Exchange(ref _ticks, 0);
++        sb.Append($"window ts={DateTime.UtcNow:O} ticks={ticks}\n");
++        Emit(sb, "vis", Vis);
++        Emit(sb, "near", Near);
++        Emit(sb, "block", Block);
++        Emit(sb, "cell", Cell);
++        File.AppendAllText(FilePath, sb.ToString());
++    }
++
++    private static void Emit(System.Text.StringBuilder sb, string name, long[][] h)
++    {
++        for (var k = 0; k < 2; k++)
++        {
++            sb.Append(name).Append(k == 0 ? "_all" : "_hot");
++            var a = h[k];
++            for (var v = 0; v <= Max; v++)
++            {
++                var c = Interlocked.Exchange(ref a[v], 0);
++                if (c != 0)
++                    sb.Append(' ').Append(v).Append(':').Append(c);
++            }
++
++            sb.Append('\n');
++        }
++    }
++}
+diff --git a/submissions/fantasy-mmo-pilotMike/FantasyPilotMike/Simulation/World.cs b/submissions/fantasy-mmo-pilotMike/FantasyPilotMike/Simulation/World.cs
+index 68f5714..212b65c 100644
+--- a/submissions/fantasy-mmo-pilotMike/FantasyPilotMike/Simulation/World.cs
++++ b/submissions/fantasy-mmo-pilotMike/FantasyPilotMike/Simulation/World.cs
+@@ -1090,12 +1090,27 @@ public sealed class World
+                             stripe);
+                         if (session.StateCount > scratch.StateMax)
+                             scratch.StateMax = session.StateCount;
++                        {
++                            var counts = Spatial.CellCounts;
++                            var cellIdx = Soa.CellOf[slot];
++                            var ccx = cellIdx % SpatialGrid.GridSize;
++                            var ccy = cellIdx / SpatialGrid.GridSize;
++                            var blockSum = 0;
++                            for (var by = Math.Max(ccy - 1, 0); by <= Math.Min(ccy + 1, SpatialGrid.GridSize - 1); by++)
++                            for (var bx = Math.Max(ccx - 1, 0); bx <= Math.Min(ccx + 1, SpatialGrid.GridSize - 1); bx++)
++                                blockSum += counts[by * SpatialGrid.GridSize + bx];
++                            KrampusProbe.Note(dx * dx + dy * dy <= hotR2,
++                                history is null ? session.Visible.Count : session.StateCount,
++                                session.StateNearCount, blockSum, counts[cellIdx]);
++                        }
+                     }
+ 
+                     scratch.Records += session.StateCount;
+                 }
+             }
+         });
++        if (probes)
++            KrampusProbe.Tick();
+ 
+         ForceFullHeldWalk = false;
+         if (history is not null)
