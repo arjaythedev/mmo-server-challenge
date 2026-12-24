@@ -1,0 +1,1592 @@
+// Firefly Hollow: the server. One shared 10,000 x 10,000 meadow at 20 ticks a
+// second, spread over several processes.
+//
+// The parent forks one worker per core (vyto/os/worker) and only keeps time.
+// Each worker owns a share of the 16 UDP ports and, through them, its players
+// completely: their handshake and reliable lane, their movement, USE and
+// layer requests. The world is shared through one file in /dev/shm mapped by
+// every worker (vyto/mmap): a snapshot of 13-byte STATE records, one per
+// player slot, double-buffered by tick parity, plus a table of names.
+//
+// A tick T, per worker:
+//   step:    apply what arrived, move its players, write their records into
+//            snapshot T % 2, tell the parent "stepped T"
+//   fan-out: once every worker has stepped T (the parent says "go"), read
+//            the whole snapshot, bucket it into a grid, and build each of its
+//            players' view: INFO for players coming into view, STATE records,
+//            LEAVE, then TICK_END; pack each player's tick into datagrams and
+//            send them in batches (sendmmsg + UDP GSO).
+// A worker cannot step T+1 before its own fan-out of T is done, and the parent
+// waits for every "stepped T+1" before "go", so no worker writes a snapshot
+// buffer another is still reading.
+
+import { udpBind, udpRecv, udpSend1, udpSendBatch, nowUs, cpuUs, parseU64, copyBytes, zeroBytes, putF32, getF32,
+         smDraw, mix, putRecs, getRecs, gather, SEND_ROW, RECV_ROW, REC } from "udpio";
+import { WorkerPool, workerControlSend, workerControlRecv, workerControlFd } from "vyto/os/worker";
+import { mmap_file_rw, Mapping } from "vyto/mmap";
+import { getenvOr, pid, cpuCount, exit } from "vyto/os";
+import { sin, cos, fmod } from "vyto/math";
+import { HashMap, hashmap_int_int } from "vyto/coll/hashmap";
+import { PollSet, POLL_READ } from "vyto/net/socket";
+import { file_remove } from "vyto/io/file";
+
+// ---- the core's numbers (data/core.json) ------------------------------------
+const WORLD: float = 10000.0;
+const AOI: float = 150.0;
+const KEEP: float = 155.0;
+const NEAR: float = 50.0;
+const FAR_EVERY: int = 4;
+const HOT_EVERY: int = 1200;
+const HOT_RADIUS: float = 200.0;
+const COOLDOWN: int = 20;
+
+// ---- transport (docs/PROTOCOL.md) -------------------------------------------
+const K_HELLO: int = 1;
+const K_CHALLENGE: int = 2;
+const K_CONNECT: int = 3;
+const K_ACCEPT: int = 4;
+const K_DATA: int = 5;
+const K_BYE: int = 6;
+const DGRAM: int = 1400;
+const REL_MAX: int = 1300;
+const DATA_HDR: int = 21;
+const HELLO_MIN: int = 32;
+const RESEND_TICKS: int = 5;
+const IDLE_US: int = 5000000;
+const HELLO_US: int = 5000000;      // a session must send HELLO within this
+const MAX_BACKLOG: int = 524288;
+const MAX_SEGS: int = 40;           // datagrams per GSO message (the kernel allows 64)
+const PORTS: int = 16;
+
+// ---- core opcodes -------------------------------------------------------------
+const C_HELLO: int = 0x01;
+const C_MOVE: int = 0x02;
+const C_USE: int = 0x03;
+const C_LAYER: int = 0x04;
+const S_WELCOME: int = 0x81;
+const S_STATE: int = 0x82;
+const S_LEAVE: int = 0x83;
+const S_INFO: int = 0x84;
+const S_RESULT: int = 0x85;
+const S_HOTSPOT: int = 0x86;
+const S_TICK_END: int = 0x87;
+const S_REJECT: int = 0x88;
+const EXT_FIRST: int = 0xA0;
+
+// ---- layout ---------------------------------------------------------------------
+const MAXP: int = 8192;             // player slots per worker
+const NAMEB: int = 17;              // u8 length + up to 16 bytes
+const CELL: float = 50.0;
+const GRID: int = 200;              // WORLD / CELL
+const TICK_US: int = 50000;
+const RECV_CAP: int = 2048;         // bytes per receive slot
+const RECV_BATCH: int = 64;
+const SEND_BUF: int = 8388608;
+const SEND_FLUSH: int = 65536;      // flush the batch once this much is queued: it stays in cache
+const LEAVE_IDS: int = 300;         // ids per LEAVE frame (fits a reliable message)
+
+// slot states
+const FREE: int = 0;
+const OPEN: int = 1;                // a session, no HELLO yet
+const PLAYING: int = 2;
+
+// ---- helpers -------------------------------------------------------------------
+
+// f32 rounding: Vyto floats are f64, and the core's movement is exact f32.
+fn f32r(v: float): float { return (v as f32) as float; }
+
+// Positions are clamped to [0, WORLD], so truncation is floor here.
+fn cellOf(v: float): int {
+    let c = (v * 0.02) as int;
+    if (c < 0) { return 0; }
+    if (c >= GRID) { return GRID - 1; }
+    return c;
+}
+
+fn finite(v: float): bool { return !v.is_nan() && (v - v) == 0.0; }
+
+// A growing byte buffer with little-endian writers.
+class Buf {
+    b: byte[];
+    n: int;
+    fn init(cap: int) { this.b = bytes(cap); this.n = 0; }
+    fn need(k: int) {
+        if (this.n + k <= this.b.len) { return; }
+        let cap = this.b.len * 2;
+        while (cap < this.n + k) { cap = cap * 2; }
+        let nb = bytes(cap);
+        copyBytes(nb, 0, this.b, 0, this.n);
+        this.b = nb;
+    }
+    fn u8(v: int) { this.need(1); this.b[this.n] = (v & 255) as byte; this.n += 1; }
+    fn u16(v: int) {
+        this.need(2);
+        this.b[this.n] = (v & 255) as byte;
+        this.b[this.n + 1] = ((v >> 8) & 255) as byte;
+        this.n += 2;
+    }
+    fn u32(v: int) {
+        this.need(4);
+        this.b[this.n] = (v & 255) as byte;
+        this.b[this.n + 1] = ((v >> 8) & 255) as byte;
+        this.b[this.n + 2] = ((v >> 16) & 255) as byte;
+        this.b[this.n + 3] = ((v >> 24) & 255) as byte;
+        this.n += 4;
+    }
+    fn u64(v: int) { this.u32(v & 0xFFFFFFFF); this.u32((v >> 32) & 0xFFFFFFFF); }
+    fn f32(v: float) { this.need(4); putF32(this.b, this.n, v); this.n += 4; }
+    fn str(s: string) {
+        let k = s.len;
+        if (k > 255) { k = 255; }
+        this.u8(k);
+        let i = 0;
+        while (i < k) { this.u8(s[i]); i += 1; }
+    }
+    fn raw(src: byte[], off: int, k: int) { this.need(k); copyBytes(this.b, this.n, src, off, k); this.n += k; }
+    // Frame helpers: begin writes the u16 length placeholder and the opcode.
+    fn begin(op: int): int { let at = this.n; this.u16(0); this.u8(op); return at; }
+    fn end(at: int) { setU16(this.b, at, this.n - at - 2); }
+    fn clear() { this.n = 0; }
+}
+
+fn setU16(b: byte[], at: int, v: int) {
+    b[at] = (v & 255) as byte;
+    b[at + 1] = ((v >> 8) & 255) as byte;
+}
+fn setU32(b: byte[], at: int, v: int) {
+    b[at] = (v & 255) as byte;
+    b[at + 1] = ((v >> 8) & 255) as byte;
+    b[at + 2] = ((v >> 16) & 255) as byte;
+    b[at + 3] = ((v >> 24) & 255) as byte;
+}
+fn u16at(b: byte[], at: int): int { return (b[at] as int) | ((b[at + 1] as int) << 8); }
+fn u32at(b: byte[], at: int): int {
+    return (b[at] as int) | ((b[at + 1] as int) << 8) | ((b[at + 2] as int) << 16) | ((b[at + 3] as int) << 24);
+}
+fn u64at(b: byte[], at: int): int { return u32at(b, at) | (u32at(b, at + 4) << 32); }
+
+// Timings for tuning (STATS=1): average and worst of two numbers, in µs.
+class Stats {
+    on: bool;
+    sum: int[];
+    max: int[];
+    n: int;
+    fn init(on: bool) { this.on = on; this.sum = [0, 0, 0, 0]; this.max = [0, 0, 0, 0]; this.n = 0; }
+    fn add(k: int, us: int) {
+        if (!this.on) { return; }
+        this.sum[k] += us;
+        if (us > this.max[k]) { this.max[k] = us; }
+        if (k == 0) { this.n += 1; }
+    }
+    fn report(what: string, tick: int) {
+        if (!this.on || this.n == 0) { return; }
+        print("tick " + tick + " " + what + ": avg " + (this.sum[0] / this.n) + "/" + (this.sum[1] / this.n)
+              + " max " + this.max[0] + "/" + this.max[1] + " us; grid " + (this.sum[2] / this.n)
+              + " send " + (this.sum[3] / this.n));
+        this.sum = [0, 0, 0, 0]; this.max = [0, 0, 0, 0]; this.n = 0;
+    }
+}
+
+// The first index in [lo, hi) whose value is at least v (xs ascending there).
+fn lowerBound(xs: int[], lo: int, hi: int, v: int): int {
+    let a = lo;
+    let b = hi;
+    while (a < b) {
+        let m = (a + b) >> 1;
+        if (xs[m] < v) { a = m + 1; } else { b = m; }
+    }
+    return a;
+}
+
+// ---- the hotspot path (docs/CORE.md) ---------------------------------------------
+
+class Hotspot {
+    st: int[];
+    k: int;
+    x: float;
+    y: float;
+    fn init(seed: int) {
+        this.st = [seed];
+        this.k = 0;
+        let u = smDraw(this.st);
+        let v = smDraw(this.st);
+        this.x = 500.0 + 9000.0 * u;
+        this.y = 500.0 + 9000.0 * v;
+    }
+    fn advance() {
+        let a = 6.283185307179586 * smDraw(this.st);
+        this.x = reflect(this.x + cos(a) * 3000.0);
+        this.y = reflect(this.y + sin(a) * 3000.0);
+        this.k += 1;
+    }
+    fn seek(k: int) { while (this.k < k) { this.advance(); } }
+}
+
+fn reflect(c: float): float {
+    let t = fmod(c - 500.0, 18000.0);
+    if (t < 0.0) { t = t + 18000.0; }
+    if (t > 9000.0) { t = 18000.0 - t; }
+    return 500.0 + t;
+}
+
+// ---- reliable lane, per session --------------------------------------------------
+
+class RelQ {
+    seq: int[];
+    body: byte[][];
+    sent: int[];
+    head: int;
+    bytes: int;
+    fn init() { this.seq = []; this.body = []; this.sent = []; this.head = 0; this.bytes = 0; }
+    fn push(s: int, b: byte[]) { this.seq.push(s); this.body.push(b); this.sent.push(-1); this.bytes += b.len; }
+    fn ackBelow(ack: int) {
+        while (this.head < this.seq.len && this.seq[this.head] < ack) {
+            this.bytes -= this.body[this.head].len;
+            this.body[this.head] = null;
+            this.head += 1;
+        }
+        if (this.head > 64 && this.head * 2 > this.seq.len) { this.compact(); }
+    }
+    fn compact() {
+        let ns: int[] = [];
+        let nb: byte[][] = [];
+        let nt: int[] = [];
+        let i = this.head;
+        while (i < this.seq.len) { ns.push(this.seq[i]); nb.push(this.body[i]); nt.push(this.sent[i]); i += 1; }
+        this.seq = ns; this.body = nb; this.sent = nt; this.head = 0;
+    }
+}
+
+// Out-of-order reliable messages from a client (rare: a lost datagram).
+class RelIn {
+    seq: int[];
+    body: byte[][];
+    fn init() { this.seq = []; this.body = []; }
+    fn put(s: int, b: byte[]) {
+        let i = 0;
+        while (i < this.seq.len) { if (this.seq[i] == s) { return; } i += 1; }
+        if (this.seq.len < 64) { this.seq.push(s); this.body.push(b); }
+    }
+    fn take(s: int): byte[] {
+        let i = 0;
+        while (i < this.seq.len) {
+            if (this.seq[i] == s) {
+                let b = this.body[i];
+                let last = this.seq.len - 1;
+                this.seq[i] = this.seq[last]; this.body[i] = this.body[last];
+                this.seq.pop(); this.body.pop();
+                return b;
+            }
+            i += 1;
+        }
+        return null;
+    }
+}
+
+// ---- the game on top of the core ------------------------------------------------
+//
+// Firefly Hollow is a night meadow. USE swings your net; the six outcomes are
+// fireflies, from a common spark to the Moon Moth. The hotspot is the Swarm.
+// What the game adds, all of it shared across workers through the world file:
+//
+//   flags byte (STATE, TICK_END): bits 0-2 the best firefly you have caught
+//                                 (your lantern's colour), bit 3 a net swing
+//   0xA0 SAY      c->s  str text                     (once a second at most)
+//   0xA1 HEARD    s->c  u32 id, str name, str text   (to everyone within 150)
+//   0xA2 BOARD    s->c  u32 online, u8 n, n x (u32 id, u64 glow, str name)
+//                       the meadow's best catchers, every 5 s
+//   0xA3 SIGHTING s->c  u32 id, u8 outcome, f32 x, f32 y, str name
+//                       a golden firefly or the Moon Moth, to everyone within 400
+
+const G_SAY: int = 0xA0;
+const G_HEARD: int = 0xA1;
+const G_BOARD: int = 0xA2;
+const G_SIGHTING: int = 0xA3;
+const SAY_MAX: int = 100;
+const SAY_EVERY: int = 20;          // ticks between two lines from one player
+const SIGHT_FROM: int = 4;          // golden and up are announced
+const SIGHT_RANGE: float = 400.0;
+const FLASH_TICKS: int = 6;
+const BOARD_EVERY: int = 100;
+const BOARD_N: int = 5;
+// events: per worker per buffer, a u16 count then EV_MAX records
+const EV_MAX: int = 32;
+const EV_REC: int = 128;
+const EV_REGION: int = 2 + EV_MAX * EV_REC;
+const EV_TEXT: int = 18;            // the text starts here in a record
+// board: per worker, u32 online then BOARD_N x (u32 id, u64 glow, u32 slot)
+const BOARD_REC: int = 16;
+const BOARD_REGION: int = 4 + BOARD_N * BOARD_REC;
+
+class Game {
+    flags: int[];
+    best: int[];
+    flashTo: int[];
+    lastSay: int[];
+    // this worker's events since the last step, as finished records
+    pending: Buf;
+    npending: int;
+    // every worker's events for the tick being sent
+    evKind: int[];
+    evId: int[];
+    evX: float[];
+    evY: float[];
+    evFrame: byte[][];
+    board: byte[];
+
+    fn init() {
+        this.flags = []; this.best = []; this.flashTo = []; this.lastSay = [];
+        let i = 0;
+        while (i < MAXP) { this.flags.push(0); this.best.push(0); this.flashTo.push(0); this.lastSay.push(-1000); i += 1; }
+        this.pending = new Buf(EV_REC * 4);
+        this.npending = 0;
+        this.evKind = []; this.evId = []; this.evX = []; this.evY = []; this.evFrame = [];
+        this.board = null;
+    }
+
+    fn join(wk: Worker, s: int, id: int, name: string) {
+        this.flags[s] = 0; this.best[s] = 0; this.flashTo[s] = 0; this.lastSay[s] = -1000;
+    }
+
+    fn leave(id: int) { }
+
+    fn addEvent(wk: Worker, s: int, kind: int, a: int, text: byte[], t0: int, tn: int) {
+        if (this.npending >= EV_MAX) { return; }
+        let p = this.pending;
+        let at = p.n;
+        p.need(EV_REC);
+        zeroBytes(p.b, at, EV_REC);
+        p.b[at] = kind as byte;
+        p.b[at + 1] = a as byte;
+        setU32(p.b, at + 2, wk.ids[s]);
+        setU32(p.b, at + 14, wk.base + s);
+        if (tn > 0) { copyBytes(p.b, at + EV_TEXT, text, t0, tn); }
+        p.n = at + EV_REC;
+        this.npending += 1;
+    }
+
+    fn onExt(wk: Worker, s: int, op: int, b: byte[], a: int, pl: int) {
+        if (op != G_SAY || pl < 1) { return; }
+        let n = b[a] as int;
+        if (1 + n != pl || n == 0 || n > SAY_MAX) { return; }
+        if (wk.cur - this.lastSay[s] < SAY_EVERY) { return; }
+        this.lastSay[s] = wk.cur;
+        // no control bytes on anyone's screen
+        let i = 0;
+        while (i < n) {
+            let c = b[a + 1 + i] as int;
+            if (c < 32 || c == 127) { b[a + 1 + i] = 32 as byte; }
+            i += 1;
+        }
+        this.addEvent(wk, s, 1, n, b, a + 1, n);
+    }
+
+    fn onCatch(wk: Worker, s: int, outcome: int) {
+        if (outcome > this.best[s]) { this.best[s] = outcome; }
+        this.flashTo[s] = wk.cur + FLASH_TICKS;
+        if (outcome >= SIGHT_FROM) { this.addEvent(wk, s, 2, outcome, null, 0, 0); }
+    }
+
+    // After movement: flags, this tick's events and (every 5 s) the board
+    // into the world file.
+    fn step(wk: Worker, tick: int) {
+        let s = 0;
+        while (s < wk.hwm) {
+            let f = this.best[s];
+            if (this.flashTo[s] > tick) { f = f | 8; }
+            this.flags[s] = f;
+            s += 1;
+        }
+        let at = wk.evAt + ((tick % 2) * wk.nw + wk.w) * EV_REGION;
+        setU16(wk.shm, at, this.npending);
+        let k = 0;
+        while (k < this.npending) {
+            let r = k * EV_REC;
+            let g = u32at(this.pending.b, r + 14) - wk.base;
+            // the position after this tick's movement
+            putF32(this.pending.b, r + 6, wk.px[g]);
+            putF32(this.pending.b, r + 10, wk.py[g]);
+            k += 1;
+        }
+        if (this.npending > 0) { copyBytes(wk.shm, at + 2, this.pending.b, 0, this.npending * EV_REC); }
+        this.pending.clear();
+        this.npending = 0;
+        if (tick % BOARD_EVERY == 0) { this.publishBoard(wk); }
+    }
+
+    fn publishBoard(wk: Worker) {
+        let topS: int[] = [];
+        let online = 0;
+        let s = 0;
+        while (s < wk.hwm) {
+            if (wk.st[s] == PLAYING) {
+                online += 1;
+                if (wk.bal[s] > 0) { insertTop(topS, wk.bal, s); }
+            }
+            s += 1;
+        }
+        let at = wk.boardAt + wk.w * BOARD_REGION;
+        zeroBytes(wk.shm, at, BOARD_REGION);
+        setU32(wk.shm, at, online);
+        let i = 0;
+        while (i < topS.len) {
+            let r = at + 4 + i * BOARD_REC;
+            let t = topS[i];
+            setU32(wk.shm, r, wk.ids[t]);
+            setU32(wk.shm, r + 4, wk.bal[t] & 0xFFFFFFFF);
+            setU32(wk.shm, r + 8, (wk.bal[t] >> 32) & 0xFFFFFFFF);
+            setU32(wk.shm, r + 12, wk.base + t);
+            i += 1;
+        }
+    }
+
+    // Before the views: every worker's events for this tick, each made into
+    // its frame once, and the board frame on a board tick.
+    fn gather(wk: Worker, tick: int) {
+        this.evKind.clear(); this.evId.clear(); this.evX.clear(); this.evY.clear(); this.evFrame.clear();
+        let shm = wk.shm;
+        let w = 0;
+        while (w < wk.nw) {
+            let at = wk.evAt + ((tick % 2) * wk.nw + w) * EV_REGION;
+            let n = u16at(shm, at);
+            if (n > EV_MAX) { n = EV_MAX; }
+            let k = 0;
+            while (k < n) {
+                let r = at + 2 + k * EV_REC;
+                let kind = shm[r] as int;
+                let a = shm[r + 1] as int;
+                let id = u32at(shm, r + 2);
+                let x = getF32(shm, r + 6);
+                let y = getF32(shm, r + 10);
+                let g = u32at(shm, r + 14);
+                let nameAt = wk.namesAt + g * NAMEB;
+                let nl = shm[nameAt] as int;
+                let f = new Buf(64);
+                if (kind == 1) {
+                    let h = f.begin(G_HEARD);
+                    f.u32(id); f.u8(nl); f.raw(shm, nameAt + 1, nl); f.u8(a); f.raw(shm, r + EV_TEXT, a);
+                    f.end(h);
+                } else {
+                    let h = f.begin(G_SIGHTING);
+                    f.u32(id); f.u8(a); f.f32(x); f.f32(y); f.u8(nl); f.raw(shm, nameAt + 1, nl);
+                    f.end(h);
+                }
+                this.evKind.push(kind); this.evId.push(id); this.evX.push(x); this.evY.push(y);
+                this.evFrame.push(f.b.slice(0, f.n));
+                k += 1;
+            }
+            w += 1;
+        }
+        this.board = null;
+        if (tick % BOARD_EVERY == 0) { this.board = this.boardFrame(wk); }
+    }
+
+    fn boardFrame(wk: Worker): byte[] {
+        let shm = wk.shm;
+        let online = 0;
+        let ids: int[] = [];
+        let glow: int[] = [];
+        let slot: int[] = [];
+        let w = 0;
+        while (w < wk.nw) {
+            let at = wk.boardAt + w * BOARD_REGION;
+            online += u32at(shm, at);
+            let i = 0;
+            while (i < BOARD_N) {
+                let r = at + 4 + i * BOARD_REC;
+                let id = u32at(shm, r);
+                if (id != 0) {
+                    ids.push(id);
+                    glow.push(u32at(shm, r + 4) | (u32at(shm, r + 8) << 32));
+                    slot.push(u32at(shm, r + 12));
+                }
+                i += 1;
+            }
+            w += 1;
+        }
+        let order: int[] = [];
+        let i = 0;
+        while (i < ids.len) { insertTop(order, glow, i); i += 1; }
+        let f = new Buf(256);
+        let h = f.begin(G_BOARD);
+        f.u32(online);
+        f.u8(order.len);
+        for (let k in order) {
+            let nameAt = wk.namesAt + slot[k] * NAMEB;
+            let nl = shm[nameAt] as int;
+            f.u32(ids[k]); f.u64(glow[k]); f.u8(nl); f.raw(shm, nameAt + 1, nl);
+        }
+        f.end(h);
+        return f.b.slice(0, f.n);
+    }
+
+    // This viewer's share of the events: frames go on its reliable lane.
+    fn view(wk: Worker, s: int, tick: int) {
+        let e = wk.ev[s];
+        if (this.board != null) { e.raw(this.board, 0, this.board.len); }
+        let n = this.evKind.len;
+        if (n == 0) { return; }
+        let vx = wk.px[s];
+        let vy = wk.py[s];
+        let k = 0;
+        while (k < n) {
+            let r = AOI;
+            if (this.evKind[k] == 2) { r = SIGHT_RANGE; }
+            let dx = this.evX[k] - vx;
+            let dy = this.evY[k] - vy;
+            if (dx * dx + dy * dy <= r * r) {
+                let fr = this.evFrame[k];
+                e.raw(fr, 0, fr.len);
+            }
+            k += 1;
+        }
+    }
+}
+
+// Keep `top` (indices into `val`) as the BOARD_N largest, largest first.
+fn insertTop(top: int[], val: int[], i: int) {
+    let v = val[i];
+    if (top.len == BOARD_N && val[top[BOARD_N - 1]] >= v) { return; }
+    let at = top.len;
+    while (at > 0 && val[top[at - 1]] < v) { at -= 1; }
+    top.insert(at, i);
+    if (top.len > BOARD_N) { let _ = top.pop(); }
+}
+
+// ---- one worker -------------------------------------------------------------------
+
+class Worker {
+    w: int;
+    nw: int;
+    base: int;                      // this worker's first global slot
+    ns: int;                        // global slots, all workers
+    shm: byte[];
+    snapLen: int;
+    namesAt: int;
+    evAt: int;                      // the game's per-tick events, two buffers
+    boardAt: int;                   // each worker's best catchers
+    hwmAt: int;                     // each worker's slots in use are below its mark
+    hwm: int;
+    fds: int[];
+    hot: Hotspot;
+    game: Game;
+    secret: int;
+    rng: int[];
+    t0: int;
+    stats: Stats;
+    cur: int;                       // the tick being prepared
+    nextId: int;
+
+    // per local slot
+    st: int[];
+    sk: int[];
+    ip: int[];
+    pt: int[];
+    sid: int[];
+    nonce: int[];
+    lastRx: int[];
+    openAt: int[];
+    recvNext: int[];
+    nextSeq: int[];
+    rq: RelQ[];
+    ooo: RelIn[];
+    ids: int[];                     // player id, 0 when not in the world
+    px: float[];
+    py: float[];
+    dx: float[];
+    dy: float[];
+    mseq: int[];
+    lastUse: int[];
+    bal: int[];
+    flags: int[];
+    ev: Buf[];                      // this tick's reliable frames, per player
+    visG: int[][];
+    visI: int[][];
+    freeQ: int[];                   // freed slots, oldest first
+    freeT: int[];                   // the tick each may be reused
+    fhead: int;
+    addr: HashMap<int, int>;
+
+    // whole-world view, rebuilt each tick
+    gid: int[];
+    gx: float[];
+    gy: float[];
+    order: int[];
+    stamp: int[];
+    gen: int;
+    sends: int[];
+    enters: int[];
+    rowStart: int[];
+    colCount: int[];
+    tmpOrder: int[];
+    rowIx: int[];
+    scol: int[];
+    cellIx: int[];
+    sx: float[];
+    sy: float[];
+    marks: int[];
+
+    // receive and send
+    rbuf: byte[];
+    rmeta: int[];
+    tx: byte[];
+    txn: int;
+    txMeta: int[][];                // per socket: rows of SEND_ROW ints
+    txCount: int[];
+    out: Buf;                       // one player's tick, before packing
+    unrel: Buf;
+    scratch: Buf;
+
+    fn init(w: int, nw: int, port: int, seed: int, shmPath: string) {
+        this.w = w; this.nw = nw;
+        this.base = w * MAXP;
+        this.ns = nw * MAXP;
+        let m = mmap_file_rw(shmPath);
+        if (m == null) { print("worker " + w + ": cannot map " + shmPath); exit(1); }
+        this.shm = m.bytes();
+        this.snapLen = this.ns * REC;
+        this.namesAt = 2 * this.snapLen;
+        this.evAt = this.namesAt + this.ns * NAMEB;
+        this.boardAt = this.evAt + 2 * nw * EV_REGION;
+        this.hwmAt = this.boardAt + nw * BOARD_REGION;
+        this.hwm = 0;
+        this.hot = new Hotspot(seed);
+        this.stats = new Stats(getenvOr("STATS", "") != "");
+        this.game = new Game();
+        this.rng = [mix(nowUs(), pid(), w, seed)];
+        this.secret = mix(nowUs(), pid(), w + 77, seed);
+        this.cur = 0;
+        this.nextId = 0;
+        this.fds = [];
+        let p = 0;
+        while (p < PORTS) {
+            if (p % nw == w) {
+                let fd = udpBind(port + p, 33554432);
+                if (fd < 0) { print("worker " + w + ": cannot bind UDP port " + (port + p)); exit(1); }
+                this.fds.push(fd);
+            }
+            p += 1;
+        }
+        this.st = []; this.sk = []; this.ip = []; this.pt = []; this.sid = []; this.nonce = [];
+        this.lastRx = []; this.openAt = []; this.recvNext = []; this.nextSeq = []; this.rq = []; this.ooo = [];
+        this.ids = []; this.px = []; this.py = []; this.dx = []; this.dy = []; this.mseq = [];
+        this.lastUse = []; this.bal = []; this.flags = []; this.ev = []; this.visG = []; this.visI = [];
+        this.freeQ = []; this.freeT = []; this.fhead = 0;
+        let i = 0;
+        while (i < MAXP) {
+            this.st.push(FREE); this.sk.push(0); this.ip.push(0); this.pt.push(0); this.sid.push(0);
+            this.nonce.push(0); this.lastRx.push(0); this.openAt.push(0); this.recvNext.push(1); this.nextSeq.push(1);
+            this.rq.push(null); this.ooo.push(null); this.ids.push(0); this.px.push(0.0); this.py.push(0.0);
+            this.dx.push(0.0); this.dy.push(0.0); this.mseq.push(0); this.lastUse.push(-1); this.bal.push(0);
+            this.flags.push(0); this.ev.push(null); this.visG.push(null); this.visI.push(null);
+            i += 1;
+        }
+        i = 0;
+        while (i < MAXP) { this.freeQ.push(i); this.freeT.push(0); i += 1; }
+        this.addr = hashmap_int_int(1024);
+        this.gid = []; this.gx = []; this.gy = []; this.order = []; this.stamp = [];
+        i = 0;
+        while (i < this.ns) { this.gid.push(0); this.gx.push(0.0); this.gy.push(0.0); this.order.push(0); this.stamp.push(0); i += 1; }
+        this.gen = 2;
+        this.sends = []; this.enters = []; this.cellIx = []; this.sx = []; this.sy = [];
+        this.rowIx = []; this.scol = []; this.tmpOrder = []; this.rowStart = []; this.colCount = [];
+        i = 0;
+        while (i < this.ns) {
+            this.cellIx.push(0); this.rowIx.push(0); this.scol.push(0); this.tmpOrder.push(0);
+            this.sx.push(0.0); this.sy.push(0.0);
+            i += 1;
+        }
+        i = 0;
+        while (i <= GRID) { this.rowStart.push(0); this.colCount.push(0); i += 1; }
+        this.marks = [];
+        i = 0;
+        while (i < nw) { this.marks.push(0); i += 1; }
+        this.rbuf = bytes(RECV_CAP * RECV_BATCH);
+        this.rmeta = [];
+        i = 0;
+        while (i < RECV_BATCH * RECV_ROW) { this.rmeta.push(0); i += 1; }
+        this.tx = bytes(SEND_BUF);
+        this.txn = 0;
+        this.txMeta = []; this.txCount = [];
+        i = 0;
+        while (i < this.fds.len) {
+            let rows: int[] = [];
+            let j = 0;
+            while (j < 4096 * SEND_ROW) { rows.push(0); j += 1; }
+            this.txMeta.push(rows); this.txCount.push(0);
+            i += 1;
+        }
+        this.out = new Buf(65536);
+        this.unrel = new Buf(65536);
+        this.scratch = new Buf(4096);
+    }
+
+    // ---- the loop ----
+    fn run() {
+        this.t0 = nowUs();
+        let ps = new PollSet();
+        let ctl = workerControlFd();
+        ps.addFd(ctl, POLL_READ);
+        for (let fd in this.fds) { ps.addFd(fd, POLL_READ); }
+        while (true) {
+            let n = ps.wait(20);
+            let i = 0;
+            let gotCtl = false;
+            while (i < n) {
+                let fd = ps.readyFd(i);
+                if (fd == ctl) { gotCtl = true; } else { this.drain(fd); }
+                i += 1;
+            }
+            if (gotCtl) {
+                let msg = workerControlRecv(0);
+                if (msg == null) { exit(0); }  // the parent is gone
+                let kind = msg[0] as int;
+                let tick = u32at(msg, 1);
+                if (kind == 83) {           // 'S': step
+                    let a = nowUs();
+                    this.drainAll();
+                    this.step(tick);
+                    let r = bytes(5);
+                    r[0] = 83 as byte;
+                    setU32(r, 1, tick);
+                    let _ = workerControlSend(r);
+                    this.stats.add(0, nowUs() - a);
+                } else if (kind == 70) {    // 'F': fan out
+                    let a = cpuUs();
+                    this.fanout(tick);
+                    this.stats.add(1, cpuUs() - a);
+                    if (tick % 100 == 99) { this.stats.report("worker " + this.w + " step/fanout", tick); }
+                }
+            }
+        }
+    }
+
+    fn drainAll() { for (let fd in this.fds) { this.drain(fd); } }
+
+    fn sockIndex(fd: int): int {
+        let i = 0;
+        while (i < this.fds.len) { if (this.fds[i] == fd) { return i; } i += 1; }
+        return 0;
+    }
+
+    fn drain(fd: int) {
+        let si = this.sockIndex(fd);
+        while (true) {
+            let n = udpRecv(fd, this.rbuf, RECV_CAP, RECV_BATCH, this.rmeta);
+            if (n <= 0) { return; }
+            let i = 0;
+            while (i < n) {
+                let len = this.rmeta[i * RECV_ROW];
+                if (len > 0) {
+                    this.onDatagram(si, i * RECV_CAP, len, this.rmeta[i * RECV_ROW + 1], this.rmeta[i * RECV_ROW + 2]);
+                }
+                i += 1;
+            }
+            if (n < RECV_BATCH) { return; }
+        }
+    }
+
+    fn addrKey(si: int, ip: int, port: int): int { return (si << 48) | (ip << 16) | port; }
+
+    fn epoch(): int { return (nowUs() - this.t0) / 10000000; }
+
+    fn cookie(ip: int, port: int, nonce: int, ep: int): int { return mix(this.secret, (ip << 16) | port, nonce, ep); }
+
+    fn reply(si: int, ip: int, port: int, b: Buf) { let _ = udpSend1(this.fds[si], b.b, 0, b.n, ip, port); }
+
+    fn onDatagram(si: int, off: int, len: int, ip: int, port: int) {
+        let d = this.rbuf;
+        let kind = d[off] as int;
+        if (kind == K_HELLO) {
+            if (len < HELLO_MIN) { return; }
+            let nonce = u64at(d, off + 1);
+            let r = this.scratch;
+            r.clear(); r.u8(K_CHALLENGE); r.u64(nonce); r.u64(this.cookie(ip, port, nonce, this.epoch()));
+            this.reply(si, ip, port, r);
+        } else if (kind == K_CONNECT) {
+            if (len < 17) { return; }
+            let nonce = u64at(d, off + 1);
+            let ck = u64at(d, off + 9);
+            let ep = this.epoch();
+            if (ck != this.cookie(ip, port, nonce, ep) && ck != this.cookie(ip, port, nonce, ep - 1)) { return; }
+            let key = this.addrKey(si, ip, port);
+            let s = this.addr.get_or(key, -1);
+            if (s >= 0) {
+                if (this.nonce[s] == nonce) { this.sendAccept(si, ip, port, nonce, this.sid[s]); return; }
+                this.close(s, false);
+            }
+            s = this.alloc();
+            if (s < 0) { return; }      // full: the client will retry
+            this.st[s] = OPEN; this.sk[s] = si; this.ip[s] = ip; this.pt[s] = port;
+            this.openAt[s] = nowUs();
+            this.nonce[s] = nonce;
+            this.sid[s] = (mix(this.secret, key, nonce, 7) & 0xFFFFFFFF) | 1;
+            this.lastRx[s] = nowUs();
+            this.recvNext[s] = 1; this.nextSeq[s] = 1;
+            this.rq[s] = new RelQ(); this.ooo[s] = new RelIn();
+            this.ev[s] = new Buf(256);
+            this.visG[s] = []; this.visI[s] = [];
+            this.addr.put(key, s);
+            this.sendAccept(si, ip, port, nonce, this.sid[s]);
+        } else if (kind == K_DATA) {
+            if (len < DATA_HDR) { return; }
+            let s = this.addr.get_or(this.addrKey(si, ip, port), -1);
+            if (s < 0 || this.st[s] == FREE) { return; }
+            if (u32at(d, off + 1) != this.sid[s]) { return; }
+            this.lastRx[s] = nowUs();
+            this.rq[s].ackBelow(u32at(d, off + 5));
+            let nrel = u16at(d, off + 19);
+            let p = off + DATA_HDR;
+            let end = off + len;
+            let k = 0;
+            while (k < nrel) {
+                if (p + 6 > end) { return; }
+                let seq = u32at(d, p);
+                let bl = u16at(d, p + 4);
+                p += 6;
+                if (p + bl > end) { return; }
+                if (seq == this.recvNext[s]) {
+                    if (!this.deliver(s, d, p, bl)) { this.close(s, true); return; }
+                    this.recvNext[s] += 1;
+                    let more = this.ooo[s].take(this.recvNext[s]);
+                    while (more != null) {
+                        if (!this.deliver(s, more, 0, more.len)) { this.close(s, true); return; }
+                        this.recvNext[s] += 1;
+                        more = this.ooo[s].take(this.recvNext[s]);
+                    }
+                } else if (seq > this.recvNext[s]) {
+                    let copy = bytes(bl);
+                    copyBytes(copy, 0, d, p, bl);
+                    this.ooo[s].put(seq, copy);
+                }
+                p += bl;
+                k += 1;
+            }
+        } else if (kind == K_BYE) {
+            if (len < 5) { return; }
+            let s = this.addr.get_or(this.addrKey(si, ip, port), -1);
+            if (s >= 0 && u32at(d, off + 1) == this.sid[s]) { this.close(s, false); }
+        }
+    }
+
+    fn sendAccept(si: int, ip: int, port: int, nonce: int, sid: int) {
+        let r = this.scratch;
+        r.clear(); r.u8(K_ACCEPT); r.u64(nonce); r.u32(sid);
+        this.reply(si, ip, port, r);
+    }
+
+    fn alloc(): int {
+        let h = this.fhead;
+        if (h >= this.freeQ.len) { return -1; }
+        // a freed slot waits a few ticks, so no reader still sees its last id
+        if (this.freeT[h] > this.cur) { return -1; }
+        let s = this.freeQ[h];
+        this.fhead = h + 1;
+        if (s + 1 > this.hwm) { this.hwm = s + 1; }
+        if (this.fhead > 4096 && this.fhead * 2 > this.freeQ.len) {
+            this.freeQ = this.freeQ.slice(this.fhead, this.freeQ.len);
+            this.freeT = this.freeT.slice(this.fhead, this.freeT.len);
+            this.fhead = 0;
+        }
+        return s;
+    }
+
+    // Close a session; its player leaves the world at the next snapshot.
+    fn close(s: int, sayBye: bool) {
+        if (this.st[s] == FREE) { return; }
+        if (sayBye) {
+            let r = this.scratch;
+            r.clear(); r.u8(K_BYE); r.u32(this.sid[s]);
+            this.reply(this.sk[s], this.ip[s], this.pt[s], r);
+        }
+        if (this.st[s] == PLAYING) { this.game.leave(this.ids[s]); }
+        let _ = this.addr.remove(this.addrKey(this.sk[s], this.ip[s], this.pt[s]));
+        this.st[s] = FREE;
+        this.ids[s] = 0;
+        this.rq[s] = null; this.ooo[s] = null; this.ev[s] = null; this.visG[s] = null; this.visI[s] = null;
+        this.freeQ.push(s);
+        this.freeT.push(this.cur + 3);
+    }
+
+    // One reliable message's frames. False on a malformed core frame.
+    fn deliver(s: int, b: byte[], off: int, len: int): bool {
+        let p = off;
+        let end = off + len;
+        while (p < end) {
+            if (p + 2 > end) { return false; }
+            let fl = u16at(b, p);
+            if (fl == 0 || p + 2 + fl > end) { return false; }
+            let op = b[p + 2] as int;
+            let a = p + 3;
+            let pl = fl - 1;
+            if (op == C_HELLO) {
+                if (pl < 1 || 1 + (b[a] as int) != pl) { return false; }
+                if (this.st[s] == OPEN) { this.join(s, strbytes(b, a + 1, a + pl)); }
+            } else if (op == C_MOVE) {
+                if (pl != 12) { return false; }
+                let ddx = getF32(b, a + 4);
+                let ddy = getF32(b, a + 8);
+                if (!finite(ddx) || !finite(ddy)) { return false; }
+                if (this.st[s] == PLAYING) { this.onMove(s, u32at(b, a), ddx, ddy); }
+            } else if (op == C_USE) {
+                if (pl != 4) { return false; }
+                if (this.st[s] == PLAYING) { this.onUse(s, u32at(b, a)); }
+            } else if (op == C_LAYER) {
+                if (pl != 5) { return false; }
+                if (this.st[s] == PLAYING) { this.onLayer(s, b[a + 4] as int); }
+            } else if (op >= EXT_FIRST) {
+                if (this.st[s] == PLAYING) { this.game.onExt(this, s, op, b, a, pl); }
+            } else {
+                return false;
+            }
+            p += 2 + fl;
+        }
+        return true;
+    }
+
+    fn rand(): float { return smDraw(this.rng); }
+
+    fn join(s: int, raw: string) {
+        this.nextId += 1;
+        let id = this.nextId * this.nw + this.w + 1;
+        let name = cleanName(raw, id);
+        let x = f32r(200.0 + 9600.0 * this.rand());
+        let y = f32r(200.0 + 9600.0 * this.rand());
+        this.st[s] = PLAYING;
+        this.ids[s] = id;
+        this.px[s] = x; this.py[s] = y; this.dx[s] = 0.0; this.dy[s] = 0.0;
+        this.mseq[s] = 0; this.lastUse[s] = -1; this.bal[s] = 0; this.flags[s] = 0;
+        // the name, for everyone else's INFO
+        let at = this.namesAt + (this.base + s) * NAMEB;
+        this.shm[at] = name.len as byte;
+        let i = 0;
+        while (i < name.len) { this.shm[at + 1 + i] = name[i] as byte; i += 1; }
+        let e = this.ev[s];
+        let f = e.begin(S_WELCOME);
+        e.u32(id); e.u32(this.cur); e.f32(x); e.f32(y); e.str(name);
+        e.end(f);
+        this.hot.seek(this.cur / HOT_EVERY);
+        f = e.begin(S_HOTSPOT);
+        e.u32(this.cur); e.f32(this.hot.x); e.f32(this.hot.y); e.f32(HOT_RADIUS);
+        e.end(f);
+        this.game.join(this, s, id, name);
+    }
+
+    fn onMove(s: int, seq: int, ddx: float, ddy: float) {
+        let x = f32r(ddx);
+        let y = f32r(ddy);
+        let len = f32r((f32r(f32r(x * x) + f32r(y * y))).sqrt());
+        this.mseq[s] = seq;
+        if (len > f32r(0.000001) && finite(len)) {
+            this.dx[s] = f32r(x / len);
+            this.dy[s] = f32r(y / len);
+        } else {
+            this.dx[s] = 0.0;
+            this.dy[s] = 0.0;
+        }
+    }
+
+    fn onUse(s: int, seq: int) {
+        let e = this.ev[s];
+        if (this.lastUse[s] >= 0 && this.cur - this.lastUse[s] < COOLDOWN) {
+            let f = e.begin(S_REJECT); e.u8(C_USE); e.u8(15); e.end(f);
+            return;
+        }
+        this.lastUse[s] = this.cur;
+        let u = this.rand();
+        let i = rollOutcome(u);
+        this.bal[s] += reward(i);
+        let f = e.begin(S_RESULT);
+        e.u32(seq); e.u16(i); e.u64(this.bal[s]);
+        e.end(f);
+        this.game.onCatch(this, s, i);
+    }
+
+    fn onLayer(s: int, layer: int) {
+        // the open map: every cell allows layer 0 and nothing else
+        if (layer == 0) { return; }
+        let e = this.ev[s];
+        let f = e.begin(S_REJECT); e.u8(C_LAYER); e.u8(16); e.end(f);
+    }
+
+    // ---- step: movement, then this worker's records into snapshot tick % 2 ----
+    fn step(tick: int) {
+        this.cur = tick;
+        let now = nowUs();
+        let s = 0;
+        while (s < this.hwm) {
+            let state = this.st[s];
+            if (state != FREE && (now - this.lastRx[s] > IDLE_US || (state == OPEN && now - this.openAt[s] > HELLO_US))) {
+                this.close(s, true);
+            } else if (state == PLAYING) {
+                let ddx = this.dx[s];
+                let ddy = this.dy[s];
+                if (ddx != 0.0 || ddy != 0.0) {
+                    let x = f32r(this.px[s] + f32r(ddx * 5.0));
+                    let y = f32r(this.py[s] + f32r(ddy * 5.0));
+                    if (x < 0.0) { x = 0.0; }
+                    if (x > WORLD) { x = WORLD; }
+                    if (y < 0.0) { y = 0.0; }
+                    if (y > WORLD) { y = WORLD; }
+                    this.px[s] = x;
+                    this.py[s] = y;
+                }
+            }
+            s += 1;
+        }
+        this.game.step(this, tick);
+        let fl = this.game.flags;
+        s = 0;
+        while (s < this.hwm) { if (this.st[s] == PLAYING) { this.flags[s] = fl[s]; } s += 1; }
+        // the mark only grows, so a reader using a newer one than these records
+        // reads slots that were never written: id 0, empty
+        putRecs(this.shm, (tick % 2) * this.snapLen, this.base, this.hwm, this.ids, this.px, this.py, this.flags);
+        setU32(this.shm, this.hwmAt + this.w * 4, this.hwm);
+    }
+
+    // ---- fan-out ----
+    fn fanout(tick: int) {
+        let off = (tick % 2) * this.snapLen;
+        let w = 0;
+        while (w < this.nw) {
+            let h = u32at(this.shm, this.hwmAt + w * 4);
+            if (h > MAXP) { h = MAXP; }
+            this.marks[w] = h;
+            if (h > 0) { getRecs(this.shm, off, w * MAXP, h, this.gid, this.gx, this.gy); }
+            w += 1;
+        }
+        this.game.gather(this, tick);
+        let t0 = cpuUs();
+        this.buildGrid();
+        this.stats.add(2, cpuUs() - t0);
+        let hotMoved = false;
+        if (tick > 0 && tick % HOT_EVERY == 0) {
+            this.hot.seek(tick / HOT_EVERY);
+            hotMoved = true;
+        }
+        let s = 0;
+        while (s < this.hwm) {
+            if (this.st[s] == PLAYING) {
+                if (hotMoved) {
+                    let e = this.ev[s];
+                    let f = e.begin(S_HOTSPOT);
+                    e.u32(tick); e.f32(this.hot.x); e.f32(this.hot.y); e.f32(HOT_RADIUS);
+                    e.end(f);
+                }
+                this.view(s, tick, off);
+            }
+            s += 1;
+        }
+        this.flush();
+        this.cur = tick + 1;
+    }
+
+    // Everyone sorted by 50-unit cell, with a radix sort over the players
+    // only: by column, then (stably) by row. `order` lists slots in that
+    // order, (sx, sy) are their positions and scol their columns, so a view
+    // reads one run of memory per grid row, found by rowStart and a binary
+    // search on the column.
+    fn buildGrid() {
+        let gid = this.gid;
+        let gx = this.gx;
+        let gy = this.gy;
+        let colOf = this.cellIx;    // column per slot
+        let rowOf = this.rowIx;     // row per slot
+        let cnt = this.colCount;
+        let tmp = this.tmpOrder;
+        let i = 0;
+        while (i <= GRID) { cnt[i] = 0; i += 1; }
+        let n = 0;
+        let w = 0;
+        while (w < this.nw) {
+            let g = w * MAXP;
+            let end = g + this.marks[w];
+            while (g < end) {
+                if (gid[g] != 0) {
+                    let c = cellOf(gx[g]);
+                    colOf[g] = c;
+                    rowOf[g] = cellOf(gy[g]);
+                    cnt[c + 1] += 1;
+                    n += 1;
+                }
+                g += 1;
+            }
+            w += 1;
+        }
+        i = 0;
+        while (i < GRID) { cnt[i + 1] += cnt[i]; i += 1; }
+        w = 0;
+        while (w < this.nw) {
+            let g = w * MAXP;
+            let end = g + this.marks[w];
+            while (g < end) {
+                if (gid[g] != 0) {
+                    let c = colOf[g];
+                    tmp[cnt[c]] = g;
+                    cnt[c] += 1;
+                }
+                g += 1;
+            }
+            w += 1;
+        }
+        let rs = this.rowStart;
+        i = 0;
+        while (i <= GRID) { rs[i] = 0; i += 1; }
+        let k = 0;
+        while (k < n) { rs[rowOf[tmp[k]] + 1] += 1; k += 1; }
+        i = 0;
+        while (i < GRID) { rs[i + 1] += rs[i]; i += 1; }
+        i = 0;
+        while (i <= GRID) { cnt[i] = rs[i]; i += 1; }
+        let order = this.order;
+        let sx = this.sx;
+        let sy = this.sy;
+        let scol = this.scol;
+        k = 0;
+        while (k < n) {
+            let g = tmp[k];
+            let r = rowOf[g];
+            let at = cnt[r];
+            order[at] = g;
+            sx[at] = gx[g];
+            sy[at] = gy[g];
+            scol[at] = colOf[g];
+            cnt[r] = at + 1;
+            k += 1;
+        }
+    }
+
+    // One player's view for this tick: build, pack, queue.
+    // Who this player sees this tick. Every 4th tick (staggered by slot) is
+    // the viewer's heavy tick: everyone within 150 is sent, newcomers within
+    // 150 come into view, and anyone past 155 leaves. The other three ticks
+    // only look within 50 units, which must be sent every tick. Players in
+    // the 150-155 band stay in view but are never sent.
+    fn view(s: int, tick: int, off: int) {
+        let heavy = (tick + s) % FAR_EVERY == 0;
+        this.gen += 2;
+        if (this.gen > 1000000000) {
+            let i = 0;
+            while (i < this.stamp.len) { this.stamp[i] = 0; i += 1; }
+            this.gen = 2;
+        }
+        let was = this.gen << 32;
+        let kept = (this.gen + 1) << 32;
+        let oldG = this.visG[s];
+        let oldI = this.visI[s];
+        let i = 0;
+        while (i < oldG.len) { this.stamp[oldG[i]] = was | oldI[i]; i += 1; }
+        this.sends.clear();
+        this.enters.clear();
+        if (heavy) {
+            let nvG: int[] = [];
+            let nvI: int[] = [];
+            this.scan(s, KEEP, true, was, kept, nvG, nvI);
+            this.visG[s] = nvG;
+            this.visI[s] = nvI;
+        } else {
+            this.scan(s, NEAR, false, was, kept, oldG, oldI);
+        }
+        // reliable frames: events so far, INFO for newcomers, LEAVE for the gone
+        let e = this.ev[s];
+        for (let g in this.enters) {
+            let at = this.namesAt + g * NAMEB;
+            let nl = this.shm[at] as int;
+            let f = e.begin(S_INFO);
+            e.u32(this.gid[g]);
+            e.u8(nl);
+            e.raw(this.shm, at + 1, nl);
+            e.end(f);
+        }
+        let la = -1;
+        let nl2 = 0;
+        i = 0;
+        if (!heavy) { i = oldG.len; }
+        while (i < oldG.len) {
+            if (this.stamp[oldG[i]] != (kept | oldI[i])) {
+                if (la < 0 || nl2 == LEAVE_IDS) {
+                    if (la >= 0) { setU16(e.b, la + 7, nl2); e.end(la); }
+                    la = e.begin(S_LEAVE);
+                    e.u32(tick); e.u16(0);
+                    nl2 = 0;
+                }
+                e.u32(oldI[i]);
+                nl2 += 1;
+            }
+            i += 1;
+        }
+        if (la >= 0) { setU16(e.b, la + 7, nl2); e.end(la); }
+        this.game.view(this, s, tick);
+        // the events become reliable messages, cut at frame boundaries
+        let q = this.rq[s];
+        if (e.n > 0) {
+            let p = 0;
+            let startAt = 0;
+            while (p < e.n) {
+                let fl = 2 + u16at(e.b, p);
+                if (p + fl - startAt > REL_MAX && p > startAt) {
+                    q.push(this.nextSeq[s], e.b.slice(startAt, p));
+                    this.nextSeq[s] += 1;
+                    startAt = p;
+                }
+                p += fl;
+            }
+            q.push(this.nextSeq[s], e.b.slice(startAt, e.n));
+            this.nextSeq[s] += 1;
+            e.clear();
+        }
+        if (q.bytes > MAX_BACKLOG) { this.close(s, true); return; }
+        this.pack(s, tick, off);
+    }
+
+    // One pass over the grid cells within `radius` of player s. A heavy pass
+    // rebuilds the view into (vg, vi); a light one appends newcomers to it.
+    fn scan(s: int, radius: float, heavy: bool, was: int, kept: int, vg: int[], vi: int[]) {
+        let gv = this.base + s;
+        let vx = this.px[s];
+        let vy = this.py[s];
+        let r2 = radius * radius;
+        let aoi2 = AOI * AOI;
+        let near2 = NEAR * NEAR;
+        let rs = this.rowStart;
+        let scol = this.scol;
+        let order = this.order;
+        let sx = this.sx;
+        let sy = this.sy;
+        let gid = this.gid;
+        let stamp = this.stamp;
+        let sends = this.sends;
+        let enters = this.enters;
+        let ylo = vy - radius;
+        if (ylo < 0.0) { ylo = 0.0; }
+        let cy0 = cellOf(ylo);
+        let cy1 = cellOf(vy + radius);
+        let gy = cy0;
+        while (gy <= cy1) {
+            let top = (gy as float) * CELL;
+            let bot = top + CELL;
+            let dyr = 0.0;
+            if (vy < top) { dyr = top - vy; } else if (vy > bot) { dyr = vy - bot; }
+            if (dyr <= radius) {
+                let wd = (r2 - dyr * dyr).sqrt() + 0.01;
+                let xlo = vx - wd;
+                if (xlo < 0.0) { xlo = 0.0; }
+                let lo = rs[gy];
+                let hi = rs[gy + 1];
+                let a = lowerBound(scol, lo, hi, cellOf(xlo));
+                let b = lowerBound(scol, a, hi, cellOf(vx + wd) + 1);
+                let k = a;
+                while (k < b) {
+                    let ex = sx[k] - vx;
+                    let ey = sy[k] - vy;
+                    let d2 = ex * ex + ey * ey;
+                    let g = order[k];
+                    if (d2 <= r2 && g != gv) {
+                        let id = gid[g];
+                        let seen = stamp[g] == (was | id);
+                        if (heavy) {
+                            if (seen || d2 <= aoi2) {
+                                stamp[g] = kept | id;
+                                vg.push(g);
+                                vi.push(id);
+                                if (!seen) { enters.push(g); }
+                                if (d2 <= aoi2) { sends.push(g); }
+                            }
+                        } else if (seen) {
+                            sends.push(g);
+                        } else if (d2 <= near2) {
+                            // someone new right beside us (just spawned, or we did)
+                            stamp[g] = was | id;
+                            vg.push(g);
+                            vi.push(id);
+                            enters.push(g);
+                            sends.push(g);
+                        }
+                    }
+                    k += 1;
+                }
+            }
+            gy += 1;
+        }
+    }
+
+    // Pack one player's tick into DGRAM-sized segments at the end of `tx`:
+    // reliable messages due, then STATE (records split to fill), then TICK_END.
+    fn pack(s: int, tick: int, off: int) {
+        if (this.txn >= SEND_FLUSH) { this.flush(); }
+        let tx = this.tx;
+        let base = this.txn;
+        let segStart = base;
+        let segs = 0;
+        let nrelAt = 0;
+        let nrel = 0;
+        let p = base;
+        let sid = this.sid[s];
+        let ack = this.recvNext[s];
+        let relNext = this.nextSeq[s];
+        // open the first segment
+        tx[p] = K_DATA as byte; setU32(tx, p + 1, sid); setU32(tx, p + 5, ack); setU32(tx, p + 9, tick);
+        setU32(tx, p + 13, relNext); tx[p + 17] = 0 as byte; tx[p + 18] = 0 as byte; setU16(tx, p + 19, 0);
+        nrelAt = p + 19;
+        p += DATA_HDR;
+        segs = 1;
+        let q = this.rq[s];
+        let j = q.head;
+        while (j < q.seq.len) {
+            let sent = q.sent[j];
+            if (sent < 0 || tick - sent >= RESEND_TICKS) {
+                let body = q.body[j];
+                if (6 + body.len > DGRAM - (p - segStart) && p - segStart > DATA_HDR) {
+                    setU16(tx, nrelAt, nrel);
+                    zeroBytes(tx, p, segStart + DGRAM - p);
+                    segStart = segStart + DGRAM;
+                    p = segStart;
+                    tx[p] = K_DATA as byte; setU32(tx, p + 1, sid); setU32(tx, p + 5, ack); setU32(tx, p + 9, tick);
+                    setU32(tx, p + 13, relNext); tx[p + 17] = segs as byte; tx[p + 18] = 0 as byte; setU16(tx, p + 19, 0);
+                    nrelAt = p + 19;
+                    nrel = 0;
+                    p += DATA_HDR;
+                    segs += 1;
+                }
+                setU32(tx, p, q.seq[j]);
+                setU16(tx, p + 4, body.len);
+                copyBytes(tx, p + 6, body, 0, body.len);
+                p += 6 + body.len;
+                nrel += 1;
+                q.sent[j] = tick;
+            }
+            j += 1;
+        }
+        setU16(tx, nrelAt, nrel);
+        // STATE records, as many per frame as the segment has room for
+        let left = this.sends.len;
+        let sentFrom = 0;
+        while (left > 0) {
+            let room = DGRAM - (p - segStart);
+            let fit = (room - 9) / REC;
+            if (fit <= 0) {
+                zeroBytes(tx, p, segStart + DGRAM - p);
+                segStart = segStart + DGRAM;
+                p = segStart;
+                tx[p] = K_DATA as byte; setU32(tx, p + 1, sid); setU32(tx, p + 5, ack); setU32(tx, p + 9, tick);
+                setU32(tx, p + 13, relNext); tx[p + 17] = segs as byte; tx[p + 18] = 0 as byte; setU16(tx, p + 19, 0);
+                p += DATA_HDR;
+                segs += 1;
+            } else {
+                let k = fit;
+                if (k > left) { k = left; }
+                setU16(tx, p, 1 + 4 + 2 + k * REC);
+                tx[p + 2] = S_STATE as byte;
+                setU32(tx, p + 3, tick);
+                setU16(tx, p + 7, k);
+                if (sentFrom == 0 && k == left) {
+                    gather(tx, p + 9, this.shm, off, this.sends, k);
+                } else {
+                    let part = this.sends.slice(sentFrom, sentFrom + k);
+                    gather(tx, p + 9, this.shm, off, part, k);
+                }
+                p += 9 + k * REC;
+                sentFrom += k;
+                left -= k;
+            }
+        }
+        // TICK_END (21 bytes), last in the last segment
+        if (DGRAM - (p - segStart) < 21) {
+            zeroBytes(tx, p, segStart + DGRAM - p);
+            segStart = segStart + DGRAM;
+            p = segStart;
+            tx[p] = K_DATA as byte; setU32(tx, p + 1, sid); setU32(tx, p + 5, ack); setU32(tx, p + 9, tick);
+            setU32(tx, p + 13, relNext); tx[p + 17] = segs as byte; tx[p + 18] = 0 as byte; setU16(tx, p + 19, 0);
+            p += DATA_HDR;
+            segs += 1;
+        }
+        setU16(tx, p, 19);
+        tx[p + 2] = S_TICK_END as byte;
+        setU32(tx, p + 3, tick);
+        setU32(tx, p + 7, this.mseq[s]);
+        putF32(tx, p + 11, this.px[s]);
+        putF32(tx, p + 15, this.py[s]);
+        tx[p + 19] = this.flags[s] as byte;
+        tx[p + 20] = 0 as byte;
+        p += 21;
+        // every segment learns how many there are
+        let k = 0;
+        while (k < segs) { tx[base + k * DGRAM + 18] = segs as byte; k += 1; }
+        this.txn = p;
+        // queue: one GSO message per MAX_SEGS segments
+        let si = this.sk[s];
+        let m = base;
+        while (m < p) {
+            let mlen = p - m;
+            if (mlen > MAX_SEGS * DGRAM) { mlen = MAX_SEGS * DGRAM; }
+            this.queue(si, m, mlen, this.ip[s], this.pt[s]);
+            m += mlen;
+        }
+    }
+
+    fn queue(si: int, off: int, len: int, ip: int, port: int) {
+        let rows = this.txMeta[si];
+        let c = this.txCount[si];
+        if ((c + 1) * SEND_ROW > rows.len) {
+            this.flushSock(si);
+            c = 0;
+        }
+        let r = c * SEND_ROW;
+        rows[r] = off; rows[r + 1] = len; rows[r + 2] = ip; rows[r + 3] = port; rows[r + 4] = DGRAM;
+        this.txCount[si] = c + 1;
+    }
+
+    fn flushSock(si: int) {
+        let c = this.txCount[si];
+        if (c > 0) {
+            let t0 = cpuUs();
+            let _ = udpSendBatch(this.fds[si], this.tx, this.txMeta[si], c);
+            this.stats.add(3, cpuUs() - t0);
+        }
+        this.txCount[si] = 0;
+    }
+
+    fn flush() {
+        let i = 0;
+        while (i < this.fds.len) { this.flushSock(i); i += 1; }
+        this.txn = 0;
+    }
+
+    // For the game module: queue a reliable frame for one of this worker's players.
+    fn events(s: int): Buf { return this.ev[s]; }
+}
+
+// ---- USE odds (data/core.json) ---------------------------------------------------
+const OUTCOMES: int = 6;
+fn weight(i: int): int {
+    if (i == 0) { return 600; }
+    if (i == 1) { return 250; }
+    if (i == 2) { return 100; }
+    if (i == 3) { return 40; }
+    if (i == 4) { return 9; }
+    return 1;
+}
+fn reward(i: int): int {
+    if (i == 0) { return 1; }
+    if (i == 1) { return 5; }
+    if (i == 2) { return 25; }
+    if (i == 3) { return 100; }
+    if (i == 4) { return 1000; }
+    return 10000;
+}
+
+// As tide's Core::roll: the first outcome whose cumulative share passes u.
+fn rollOutcome(u: float): int {
+    let acc = 0.0;
+    let i = 0;
+    while (i < OUTCOMES) {
+        acc = acc + (weight(i) as float) / 1000.0;
+        if (u < acc) { return i; }
+        i += 1;
+    }
+    return OUTCOMES - 1;
+}
+
+fn nameChar(c: int): bool {
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 32 || c == 95 || c == 45 || c == 46;
+}
+
+// Keep letters, digits, space and _ - . ; trim; empty or over 16 bytes gets a name.
+fn cleanName(raw: string, id: int): string {
+    let kept = bytes(raw.len);
+    let k = 0;
+    let i = 0;
+    while (i < raw.len) {
+        let c = raw[i];
+        if (nameChar(c)) { kept[k] = c as byte; k += 1; }
+        i += 1;
+    }
+    let n = strbytes(kept, k).trim();
+    if (n.len == 0 || n.len > 16) { return "firefly" + id; }
+    return n;
+}
+
+// ---- the parent: keeps time ----------------------------------------------------
+
+fn workerJob(input: byte[]): byte[] {
+    let w = input[0] as int;
+    let nw = input[1] as int;
+    let port = u32at(input, 2);
+    let seed = u64at(input, 6);
+    let path = strbytes(input, 14, input.len);
+    let wk = new Worker(w, nw, port, seed, path);
+    wk.run();
+    return bytes(0);
+}
+
+fn main() {
+    let port = 7000;
+    let ps = getenvOr("PORT", "");
+    if (ps != "" && ps.is_int()) { port = ps.to_int(); }
+    let seed = parseU64(getenvOr("HOTSPOT_SEED", "0"));
+    let nw = cpuCount();
+    let ws = getenvOr("WORKERS", "");
+    if (ws != "" && ws.is_int()) { nw = ws.to_int(); }
+    if (nw < 1) { nw = 1; }
+    if (nw > PORTS) { nw = PORTS; }
+    let path = "/dev/shm/firefly-hollow-" + pid() + ".shm";
+    let size = 2 * nw * MAXP * REC + nw * MAXP * NAMEB + 2 * nw * EV_REGION + nw * BOARD_REGION + nw * 4;
+    if (!writefile(path, strbytes(bytes(size), size))) { print("cannot create " + path); exit(1); }
+    let pool = new WorkerPool(nw, workerJob);
+    let w = 0;
+    while (w < nw) {
+        let b = new Buf(64);
+        b.u8(w); b.u8(nw); b.u32(port); b.u64(seed);
+        let i = 0;
+        while (i < path.len) { b.u8(path[i]); i += 1; }
+        let _t = pool.submitTo(w, b.b.slice(0, b.n));
+        w += 1;
+    }
+    print("firefly hollow: " + nw + " workers on UDP " + port + ".." + (port + PORTS - 1));
+    let poll = new PollSet();
+    for (let fd in pool.ctlFds()) { poll.addFd(fd, POLL_READ); }
+    let msg = bytes(5);
+    let stats = new Stats(getenvOr("STATS", "") != "");
+    let tick = 0;
+    let next = nowUs();
+    while (true) {
+        let now = nowUs();
+        if (next > now) {
+            let waitMs = (next - now) / 1000;
+            if (waitMs > 0) { let _w = poll.wait(waitMs as int); }
+            while (nowUs() < next) { }
+        }
+        let late = nowUs() - next;
+        msg[0] = 83 as byte;
+        setU32(msg, 1, tick);
+        let sentAt = nowUs();
+        w = 0;
+        while (w < nw) { let _s = pool.ctlSend(w, msg); w += 1; }
+        // every worker has stepped this tick
+        let got = 0;
+        while (got < nw) {
+            w = 0;
+            while (w < nw) {
+                if (pool.ctlReady(w)) {
+                    let r = pool.ctlRecv(w);
+                    if (r == null) { print("a worker died"); exit(1); }
+                    got += 1;
+                }
+                w += 1;
+            }
+            if (got < nw) { let _w2 = poll.wait(5); }
+        }
+        // every worker has mapped the world file by now: it can go
+        if (tick == 0 && !file_remove(path)) { print("cannot remove " + path); }
+        stats.add(0, late);
+        stats.add(1, nowUs() - sentAt);
+        if (tick % 100 == 99) { stats.report("parent late/barrier", tick); }
+        msg[0] = 70 as byte;
+        w = 0;
+        while (w < nw) { let _f = pool.ctlSend(w, msg); w += 1; }
+        tick += 1;
+        next += TICK_US;
+        // far behind (a stall): don't burst to catch up
+        if (nowUs() - next > 10 * TICK_US) { next = nowUs(); }
+    }
+}

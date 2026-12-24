@@ -1,0 +1,110 @@
+// udpio — batched UDP for a game server, and the byte work its hot path needs.
+//
+// Receive: `recv(fd, buf, cap, max, meta)` takes up to `max` waiting datagrams
+// in one recvmmsg. Datagram i is at buf[i * cap ..], and meta holds three ints
+// per datagram: length, IPv4 address, port.
+//
+// Send: queue messages as (offset, length, address, port, segment size) rows
+// in an int[] and hand them to `sendBatch` (sendmmsg). A message longer than
+// its segment size is cut into datagrams by the kernel (UDP GSO), so a whole
+// tick for one client is one message.
+//
+// The rest: memcpy between byte arrays, f32 to and from bytes, a keyed hash,
+// splitmix64, and the shared world snapshot (13-byte STATE records) to and
+// from columns. Linux only; elsewhere every call fails or does nothing.
+
+extern "C" {
+    fn vu_bind(port: i64, bufsize: i64): i64;
+    fn vu_recv(fd: i64, buf: rawptr, cap: i64, max: i64, meta: rawptr): i64;
+    fn vu_send1(fd: i64, buf: rawptr, off: i64, len: i64, ip: i64, port: i64): i64;
+    fn vu_send_batch(fd: i64, buf: rawptr, meta: rawptr, n: i64): i64;
+    fn vu_now_us(): i64;
+    fn vu_cpu_us(): i64;
+    fn vu_parse_u64(s: cstring): i64;
+    fn vu_copy(dst: rawptr, doff: i64, src: rawptr, soff: i64, n: i64);
+    fn vu_zero(dst: rawptr, off: i64, n: i64);
+    fn vu_put_f32(b: rawptr, off: i64, v: f64);
+    fn vu_get_f32(b: rawptr, off: i64): f64;
+    fn vu_sm_draw(state: rawptr): f64;
+    fn vu_mix(key: i64, a: i64, b: i64, c: i64): i64;
+    fn vu_put_recs(shm: rawptr, off: i64, first: i64, n: i64, ids: rawptr, xs: rawptr, ys: rawptr, fl: rawptr);
+    fn vu_get_recs(shm: rawptr, off: i64, first: i64, n: i64, ids: rawptr, xs: rawptr, ys: rawptr);
+    fn vu_gather(dst: rawptr, doff: i64, shm: rawptr, off: i64, idx: rawptr, n: i64);
+}
+
+export const SEND_ROW: int = 5;     // ints per queued message in a send batch
+export const RECV_ROW: int = 3;     // ints per received datagram in recv's meta
+export const REC: int = 13;         // bytes per STATE record
+
+// A non-blocking UDP socket bound to 0.0.0.0:port, or a negative errno.
+export fn udpBind(port: int, bufsize: int): int { return vu_bind(port, bufsize) as int; }
+
+export fn udpRecv(fd: int, buf: byte[], cap: int, max: int, meta: int[]): int {
+    if (max * cap > buf.len || max * RECV_ROW > meta.len) { panic("udpRecv: buffers too small"); }
+    return vu_recv(fd, buf as rawptr, cap, max, meta as rawptr) as int;
+}
+
+export fn udpSend1(fd: int, buf: byte[], off: int, len: int, ip: int, port: int): int {
+    if (off < 0 || len < 0 || off + len > buf.len) { panic("udpSend1: range outside the buffer"); }
+    return vu_send1(fd, buf as rawptr, off, len, ip, port) as int;
+}
+
+// Sends the first n rows of meta. Every row's range must lie inside buf.
+export fn udpSendBatch(fd: int, buf: byte[], meta: int[], n: int): int {
+    if (n * SEND_ROW > meta.len) { panic("udpSendBatch: meta too short"); }
+    return vu_send_batch(fd, buf as rawptr, meta as rawptr, n) as int;
+}
+
+// A decimal u64 as its i64 bits (0 for an empty or bad string).
+export fn parseU64(s: string): int { return vu_parse_u64(s.cstr()) as int; }
+
+// Microseconds on the monotonic clock.
+export fn nowUs(): int { return vu_now_us() as int; }
+export fn cpuUs(): int { return vu_cpu_us() as int; }
+
+export fn copyBytes(dst: byte[], doff: int, src: byte[], soff: int, n: int) {
+    if (n < 0 || doff < 0 || soff < 0 || doff + n > dst.len || soff + n > src.len) { panic("copyBytes: range outside an array"); }
+    vu_copy(dst as rawptr, doff, src as rawptr, soff, n);
+}
+
+export fn zeroBytes(dst: byte[], off: int, n: int) {
+    if (n < 0 || off < 0 || off + n > dst.len) { panic("zeroBytes: range outside the array"); }
+    vu_zero(dst as rawptr, off, n);
+}
+
+export fn putF32(b: byte[], off: int, v: float) {
+    if (off < 0 || off + 4 > b.len) { panic("putF32: past the end"); }
+    vu_put_f32(b as rawptr, off, v);
+}
+
+export fn getF32(b: byte[], off: int): float {
+    if (off < 0 || off + 4 > b.len) { panic("getF32: past the end"); }
+    return vu_get_f32(b as rawptr, off) as float;
+}
+
+// splitmix64 over state[0]: the next uniform draw in [0, 1).
+export fn smDraw(state: int[]): float {
+    if (state.len < 1) { panic("smDraw: empty state"); }
+    return vu_sm_draw(state as rawptr) as float;
+}
+
+export fn mix(key: int, a: int, b: int, c: int): int { return vu_mix(key, a, b, c) as int; }
+
+// Snapshot records: slot i of a snapshot at byte offset `off` is at off + 13i.
+export fn putRecs(shm: byte[], off: int, first: int, n: int, ids: int[], xs: float[], ys: float[], fl: int[]) {
+    if (off + (first + n) * REC > shm.len || n > ids.len || n > xs.len || n > ys.len || n > fl.len) { panic("putRecs: range"); }
+    vu_put_recs(shm as rawptr, off, first, n, ids as rawptr, xs as rawptr, ys as rawptr, fl as rawptr);
+}
+
+// Decodes slots [first, first + n) into ids/xs/ys at the same indexes.
+export fn getRecs(shm: byte[], off: int, first: int, n: int, ids: int[], xs: float[], ys: float[]) {
+    if (off + (first + n) * REC > shm.len || first + n > ids.len || first + n > xs.len || first + n > ys.len) { panic("getRecs: range"); }
+    vu_get_recs(shm as rawptr, off, first, n, ids as rawptr, xs as rawptr, ys as rawptr);
+}
+
+// Copies the records of slots idx[0..n) to dst at doff. The caller checks that
+// every slot is inside the snapshot.
+export fn gather(dst: byte[], doff: int, shm: byte[], off: int, idx: int[], n: int) {
+    if (doff + n * REC > dst.len || n > idx.len) { panic("gather: range"); }
+    vu_gather(dst as rawptr, doff, shm as rawptr, off, idx as rawptr, n);
+}
