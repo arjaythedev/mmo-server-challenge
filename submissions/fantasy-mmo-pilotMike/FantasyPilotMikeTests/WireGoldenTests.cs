@@ -103,6 +103,43 @@ public sealed class WireGoldenTests
     }
 
     [Test]
+    public void WriteStateFrame_RunCopy_MatchesPerRecordCopy_ForMixedRunsAndSingles()
+    {
+        const int width = ProtocolConstants.StateRecordBytes;
+        var table = new byte[300 * width];
+        new Random(5).NextBytes(table);
+
+        // Runs of several lengths, isolated positions, a descending pair, a repeat and the table edges.
+        var gridPos = new List<ushort>();
+        gridPos.AddRange(new ushort[] { 0, 1, 2, 3 });
+        gridPos.AddRange(new ushort[] { 10 });
+        gridPos.AddRange(new ushort[] { 20, 22, 23 });
+        gridPos.AddRange(new ushort[] { 50, 49 });
+        gridPos.AddRange(new ushort[] { 49 });
+        for (var p = 100; p < 180; p++)
+            gridPos.Add((ushort)p);
+        gridPos.AddRange(new ushort[] { 298, 299 });
+        var pos = gridPos.ToArray();
+
+        foreach (var (offset, count) in new[] { (0, pos.Length), (3, 20), (4, 1), (pos.Length - 2, 2) })
+        {
+            var expected = new byte[9 + count * width];
+            var o = 9;
+            for (var i = 0; i < count; i++)
+            {
+                Array.Copy(table, pos[offset + i] * width, expected, o, width);
+                o += width;
+            }
+
+            var actual = new byte[expected.Length + 8];
+            var written = Wire.WriteStateFrame(actual, tick: 77, pos, table, offset, count);
+            Assert.That(written, Is.EqualTo(expected.Length));
+            Assert.That(actual.AsSpan(9, count * width).ToArray(), Is.EqualTo(expected.AsSpan(9).ToArray()), $"offset {offset} count {count}");
+            Assert.That(actual.AsSpan(written).ToArray(), Is.All.EqualTo((byte)0), "bytes after the frame stay untouched");
+        }
+    }
+
+    [Test]
     public void PackData_HeaderMatchesProtocolLayout()
     {
         var unreliable = new List<byte>();
