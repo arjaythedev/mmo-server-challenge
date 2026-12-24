@@ -271,6 +271,10 @@ let presentTaken = new Map();
 let catchFx = null;
 let dressPresentStart = 0;
 let dressPresentTickBase = 0;
+/** Dress fixture has no socket, so the boss cast clock runs locally. */
+let dressCastPhase = 0;
+let dressCastSeenTick = 0;
+let dressCastStart = 0;
 
 function startUseFx(kind, outcome) {
   useFx = { kind, outcome: outcome >>> 0, t0: performance.now() };
@@ -510,8 +514,21 @@ function updateDir() {
   }
   if (dx !== dir[0] || dy !== dir[1]) {
     dir = [dx, dy];
-    send(new W(C.MOVE).u32(++moveSeq).f32(dx).f32(dy));
+    if (!dressMode) send(new W(C.MOVE).u32(++moveSeq).f32(dx).f32(dy));
   }
+}
+
+function stepDressMove(dt) {
+  if (!dressMode || !me.id || isStunned()) return;
+  const dx = dir[0];
+  const dy = dir[1];
+  if (!dx && !dy) return;
+  const len = Math.hypot(dx, dy);
+  const step = P.SPEED * dt;
+  me.x = Math.max(0, Math.min(P.WORLD_SIZE, me.x + (dx / len) * step));
+  me.y = Math.max(0, Math.min(P.WORLD_SIZE, me.y + (dy / len) * step));
+  me.hx = dx / len;
+  me.hy = dy / len;
 }
 
 function sendUse() {
@@ -2660,7 +2677,7 @@ function playerInBossShape(castId, originX, originY, aim, x, y) {
 }
 
 function maybeStruckByBoss() {
-  if (!me.id || dressMode) return;
+  if (!me.id) return;
   const st = currentStory();
   if (!st || st.defeated) return;
   const anchor = anchorForPeriod(st.period);
@@ -2695,10 +2712,11 @@ function dressCycleBoss() {
     period: next.period,
     phase: next.phase,
     castId: next.castId,
-    ticksLeft: 12,
-    aim: 8192,
+    ticksLeft: 40,
+    aim: 0,
     hpBand: next.defeated ? 0 : 200,
   };
+  resetDressCast();
   if (!story) {
     story = { ...next };
     prevBossKey = `${next.period}:${next.phase}`;
@@ -2707,10 +2725,56 @@ function dressCycleBoss() {
     applyStory({ ...next });
   }
   if (hotspot) hotspot.tick = me.tick;
-  dressPresentTickBase = me.tick;
-  dressPresentStart = performance.now();
   noteBossFrame(boss);
   updateCombatHud();
+}
+
+function resetDressCast() {
+  dressCastPhase = 0;
+  dressCastSeenTick = 0;
+  dressCastStart = performance.now();
+}
+
+function dressCastTick() {
+  return Math.floor((performance.now() - dressCastStart) / P.TICK_MS) >>> 0;
+}
+
+function tickDressCast(tick) {
+  if (boss.ticksLeft > 0) boss.ticksLeft--;
+  if (boss.ticksLeft > 0) return;
+  if (dressCastPhase === 0) {
+    dressCastPhase = 1;
+    boss.aim = (tick * 512) % P.AIM_CIRCLE;
+    boss.ticksLeft = 20;
+  } else if (dressCastPhase === 1) {
+    dressCastPhase = 2;
+    boss.ticksLeft = 1;
+  } else if (dressCastPhase === 2) {
+    dressCastPhase = 3;
+    boss.ticksLeft = 19;
+  } else {
+    dressCastPhase = 0;
+    boss.aim = 0;
+    boss.ticksLeft = 40;
+  }
+}
+
+function stepDressBoss() {
+  if (!dressMode || !boss) return;
+  const tick = dressCastTick();
+  if (tick === dressCastSeenTick) return;
+  const st = currentStory();
+  while (dressCastSeenTick !== tick) {
+    dressCastSeenTick = (dressCastSeenTick + 1) >>> 0;
+    if (st && st.defeated) {
+      boss.aim = 0;
+      boss.ticksLeft = 40;
+      dressCastPhase = 0;
+      continue;
+    }
+    tickDressCast(dressCastSeenTick);
+  }
+  noteBossFrame(boss);
 }
 
 function bossRow(id) {
@@ -3611,6 +3675,8 @@ function frame(t) {
   const k = 1 - Math.pow(0.0005, dt);
 
   if (me.id) {
+    stepDressMove(dt);
+    stepDressBoss();
     lerpEntity(me, k);
     cam.x = me.rx;
     cam.y = me.ry;
@@ -3833,8 +3899,8 @@ function dressFixtureAt(hx, hy, px, py, period = 0) {
     period,
     phase: 0,
     castId: period === 4 ? 4 : period,
-    aim: 8192,
-    ticksLeft: 12,
+    aim: 0,
+    ticksLeft: 40,
     hpBand: 200,
   };
   story = {
@@ -3853,6 +3919,7 @@ function dressFixtureAt(hx, hy, px, py, period = 0) {
   vendorTalk = { prop: null, alpha: 0 };
   castUi = 'idle';
   prevTicksLeft = 0;
+  resetDressCast();
   noteBossFrame(boss);
   const seqAt = DRESS_STORY_SEQ.findIndex(
     (s) => s.period === period && s.phase === 0 && s.castId === boss.castId && !s.defeated,
@@ -3878,7 +3945,7 @@ function dressFixture() {
 
 const dress = new URLSearchParams(location.search).get('dress');
 if (dress === '1') dressFixture();
-else if (dress === 'square') dressFixtureAt(4600, 5400, 4600, 5400, 4);
+else if (dress === 'square') dressFixtureAt(4600, 5400, 4600, 5488, 4);
 else if (dress === 'market') dressFixtureAt(4600, 5400, 4510, 5435, 4);
 else if (dress === 'mere') dressFixtureAt(5400, 4600, 5400, 4600, 2);
 else if (dress === 'path') dressFixtureAt(5008, 4992, 5008, 4992, 0);
@@ -3926,6 +3993,7 @@ window.__fpm = {
     return TOWNSFOLK.map((n) => ({ id: n.id, name: n.name, x: n.x, y: n.y, line: n.line }));
   },
   get castUi() { return castUi; },
+  get dressCastPhase() { return dressCastPhase; },
   get dir() { return dir; },
   sendUse,
   sendCast,
