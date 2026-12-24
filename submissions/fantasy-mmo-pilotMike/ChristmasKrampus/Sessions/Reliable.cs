@@ -138,9 +138,12 @@ internal sealed class OooBuffer
 {
     public const int MaxBuffered = 256;
 
-    private uint[] _seq = new uint[4];
-    private byte[][] _body = new byte[4][];
-    private int[] _len = new int[4];
+    /// <summary>Entries held without growing. Past this (a loss burst of 16+ bodies) the arrays double, up to 256.</summary>
+    public const int InitialCapacity = 16;
+
+    private uint[] _seq = new uint[InitialCapacity];
+    private byte[][] _body = new byte[InitialCapacity][];
+    private int[] _len = new int[InitialCapacity];
 
     public int Count { get; private set; }
 

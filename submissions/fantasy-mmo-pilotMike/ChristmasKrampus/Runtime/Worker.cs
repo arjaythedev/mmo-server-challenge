@@ -32,10 +32,13 @@ public sealed partial class Worker
     private readonly Stack<int> _freeSlots;
 
     /// <summary>Own slots in <see cref="SlotState.Closing"/> waiting for their LEAVE fan-out to finish.</summary>
-    private readonly ValueList<int> _closing = new(64);
+    private readonly ValueList<int> _closing;
+
+    /// <summary>Chunk buffers reserved beyond one per own slot.</summary>
+    internal const int PoolMargin = 1024;
 
     /// <summary>Own slots whose game HELLO was applied this tick; P2 spawns them (in slot order).</summary>
-    internal readonly ValueList<int> Joins = new(64);
+    internal readonly ValueList<int> Joins;
 
     private readonly RecvVectors _recv = new();
     internal readonly ChunkPool Pool = new();
@@ -62,12 +65,17 @@ public sealed partial class Worker
         foreach (var p in Ports)
         {
             _byEndpoint[p] = new Dictionary<EndpointId, int>(Math.Max(16, ownCap / Ports.Length));
-            _portSlots[p] = new int[64];
+            // Every own slot could sit on one port; sized once so joins never grow the list.
+            _portSlots[p] = new int[Math.Max(64, ownCap)];
         }
 
         _freeSlots = new Stack<int>(ownCap);
         for (var k = ownCap - 1; k >= 0; k--)
             _freeSlots.Push(index + _n * k);
+        // Reliable chunk buffers: one per own slot plus a burst margin, so steady play never allocates.
+        Pool.Reserve(ownCap + PoolMargin);
+        Joins = new ValueList<int>(Math.Max(64, ownCap));
+        _closing = new ValueList<int>(Math.Max(64, ownCap));
         UseRng = new SplitMix64(_world.Config.HotspotSeed ^ UseSeedXor ^ (ulong)index);
         Stats = new WorkerStats();
     }
@@ -117,6 +125,8 @@ public sealed partial class Worker
         }
 
         Stats.Ticks++;
+        Stats.ThreadAllocatedBytes = GC.GetAllocatedBytesForCurrentThread();
+        Stats.PoolAllocated = Pool.Allocated;
     }
 }
 
@@ -135,4 +145,8 @@ public sealed class WorkerStats
     public long Malformed;
     public long Welcomes;
     public long SlotCapRefused;
+    /// <summary><c>GC.GetAllocatedBytesForCurrentThread</c> of the worker thread at the end of its last tick.</summary>
+    public long ThreadAllocatedBytes;
+    /// <summary>1,400-byte chunk buffers this worker's pool has ever allocated (reserve included).</summary>
+    public long PoolAllocated;
 }
