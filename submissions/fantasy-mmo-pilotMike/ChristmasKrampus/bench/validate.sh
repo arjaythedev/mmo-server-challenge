@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Manager validation levels for ChristmasKrampus. Usage: validate.sh LEVEL LABEL [KEY=VAL server env ...]
-#   L0  build + unit tests                         (~3 min, no port use)
+#   L0  build.sh + build-krampus.sh + unit tests   (~3 min, no port use)
 #   L1  tide-bot --mode check                      (~2 min)  must print CONFORMANT
 #   L2  abbreviated ramp: START..START+2000        (~6 min)  START default 8000
 #   L3  A/B ramp vs the shipping server, 2 seeds   (~25 min) START default 14000, MAX 18000
@@ -17,7 +17,7 @@ RUN="$HERE/run-local.sh"
 BASE_PUBLISH=${BASE_PUBLISH:-/home/michael-dileo/source/mmo-server-challenge/submissions/fantasy-mmo-pilotMike/publish}
 ENTRY="$(cd "$ENTRY" && pwd)"
 case $LEVEL in
-  L0) (cd "$ENTRY" && ./build.sh && dotnet test) ;;
+  L0) (cd "$ENTRY" && ./build.sh && "$HERE/build-krampus.sh" && dotnet test) ;;
   L1) PUBDIR=publish-krampus BINNAME=ChristmasKrampus "$RUN" "$LABEL" "$ENTRY" check "$@" ;;
   L2) S=${START:-8000}; PUBDIR=publish-krampus BINNAME=ChristmasKrampus START=$S MAX=$((S+2000)) "$RUN" "$LABEL" "$ENTRY" ramp "$@" ;;
   L3) [ -x "$BASE_PUBLISH/FantasyPilotMike" ] || { echo "no baseline binary at $BASE_PUBLISH" >&2; exit 2; }
