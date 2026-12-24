@@ -35,6 +35,27 @@ internal static partial class CpuAffinity
         return cpus.ToArray();
     }
 
+    /// <summary>
+    /// <c>/sys/devices/system/cpu/cpuN/topology/thread_siblings_list</c> (e.g. <c>4,12</c> on an SMT box), or "?"
+    /// when it cannot be read.
+    /// </summary>
+    public static string ThreadSiblings(int cpu)
+    {
+        try
+        {
+            var path = $"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list";
+            return File.Exists(path) ? File.ReadAllText(path).Trim() : "?";
+        }
+        catch (IOException)
+        {
+            return "?";
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return "?";
+        }
+    }
+
     [LibraryImport("libc", SetLastError = true)]
     private static unsafe partial int sched_setaffinity(int pid, nuint cpusetsize, ulong* mask);
 
