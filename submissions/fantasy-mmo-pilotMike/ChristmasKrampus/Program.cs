@@ -39,6 +39,8 @@ public static class KrampusAssembly
         var world = new World(config, terrain, new SocketIo(ports));
         var team = new Team(world, config.Workers);
         team.Start();
+        if (config.Stats)
+            StatsPrinter.Start(team, stop);
         stop.Wait();
         Console.WriteLine("ChristmasKrampus stopping");
         team.Stop(TimeSpan.FromSeconds(2));
