@@ -37,9 +37,10 @@ public sealed class Team
         WorkerCount = workerCount;
         Clock = new TickClock(config.TickCatchup);
         AllowedCpus = CpuAffinity.AllowedCpus();
+        PinOrder = CpuAffinity.SpreadOrder(AllowedCpus, CpuAffinity.ThreadSiblings);
         WorkerCpus = new int[workerCount];
         for (var w = 0; w < workerCount; w++)
-            WorkerCpus[w] = config.CpuMap is { Length: > 0 } map ? map[w % map.Length] : AllowedCpus[w % AllowedCpus.Length];
+            WorkerCpus[w] = config.CpuMap is { Length: > 0 } map ? map[w % map.Length] : PinOrder[w % PinOrder.Length];
         // More workers than CPUs (pinned: distinct CPUs in the map; unpinned: the allowed set): yield while spinning.
         var cpusUsed = config.Pin ? WorkerCpus.Distinct().Count() : AllowedCpus.Length;
         Oversubscribed = workerCount > cpusUsed;
@@ -64,7 +65,13 @@ public sealed class Team
     /// <summary>CPUs this process may run on (the harness's taskset), lowest first.</summary>
     public int[] AllowedCpus { get; }
 
-    /// <summary>CPU of worker <c>w</c>: <c>KRAMPUS_CPU_MAP[w % len]</c>, else the <c>w % len</c>-th allowed CPU.</summary>
+    /// <summary>Allowed CPUs, one per physical core first, then their SMT siblings (<see cref="CpuAffinity.SpreadOrder"/>).</summary>
+    public int[] PinOrder { get; }
+
+    /// <summary>
+    /// CPU of worker <c>w</c>: <c>KRAMPUS_CPU_MAP[w % len]</c>, else <c>PinOrder[w % len]</c> (more workers than
+    /// allowed CPUs wrap around: locally 8 workers on 4 CPUs is two per CPU).
+    /// </summary>
     public int[] WorkerCpus { get; }
 
     /// <summary>More workers than CPUs to run them on: the barriers yield instead of spinning.</summary>
@@ -79,7 +86,7 @@ public sealed class Team
         var map = string.Join(',', WorkerCpus.Select((c, w) => $"w{w}:{c}"));
         var siblings = string.Join(' ', AllowedCpus.Union(WorkerCpus).Order().Select(c => $"cpu{c}:[{CpuAffinity.ThreadSiblings(c)}]"));
         return $"topology procs {Environment.ProcessorCount} allowed {string.Join(',', AllowedCpus)} workers {WorkerCount} "
-            + $"pin {(Config.Pin ? 1 : 0)} oversubscribed {(Oversubscribed ? 1 : 0)} map {map} siblings {siblings}";
+            + $"pin {(Config.Pin ? 1 : 0)} order {(Config.CpuMap is null ? "spread" : "cpu_map")} {string.Join(',', PinOrder)} oversubscribed {(Oversubscribed ? 1 : 0)} map {map} siblings {siblings}";
     }
 
     /// <summary>Ticks executed since start.</summary>

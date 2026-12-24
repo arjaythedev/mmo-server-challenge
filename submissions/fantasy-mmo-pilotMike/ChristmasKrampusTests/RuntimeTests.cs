@@ -102,6 +102,30 @@ public class RuntimeTests
     }
 
     [Test]
+    public void SpreadOrderPutsOneWorkerPerCoreFirst()
+    {
+        int[] all = [0, 1, 2, 3, 4, 5, 6, 7];
+        // EC2 style: n pairs with n + 4.
+        Assert.That(CpuAffinity.SpreadOrder(all, c => $"{c % 4},{c % 4 + 4}"), Is.EqualTo(new[] { 0, 1, 2, 3, 4, 5, 6, 7 }));
+        // Adjacent siblings: 2k pairs with 2k + 1 (range syntax).
+        Assert.That(CpuAffinity.SpreadOrder(all, c => $"{c & ~1}-{c | 1}"), Is.EqualTo(new[] { 0, 2, 4, 6, 1, 3, 5, 7 }));
+        // No SMT (the local box): the allowed set as is; unreadable topology too.
+        Assert.That(CpuAffinity.SpreadOrder([4, 5, 6, 7], c => $"{c}"), Is.EqualTo(new[] { 4, 5, 6, 7 }));
+        Assert.That(CpuAffinity.SpreadOrder([4, 5, 6, 7], _ => "?"), Is.EqualTo(new[] { 4, 5, 6, 7 }));
+        // A sibling outside the allowed set is ignored.
+        Assert.That(CpuAffinity.SpreadOrder([4, 5, 12], c => c is 4 or 12 ? "4,12" : "5,13"), Is.EqualTo(new[] { 4, 5, 12 }));
+    }
+
+    [Test]
+    public void WorkersWrapOverAllowedCpusWhenOversubscribed()
+    {
+        var team = new Team(new KrampusConfig { Workers = 8, CpuMap = [4, 5, 6, 7] }, 8);
+        Assert.That(team.WorkerCpus, Is.EqualTo(new[] { 4, 5, 6, 7, 4, 5, 6, 7 }));
+        Assert.That(team.Oversubscribed, Is.True);
+        Assert.That(team.TopologyLine(), Does.Contain("workers 8").And.Contain("w7:7").And.Contain("cpu4:["));
+    }
+
+    [Test]
     public void ConfigParsesEnvironment()
     {
         var env = new Dictionary<string, string>

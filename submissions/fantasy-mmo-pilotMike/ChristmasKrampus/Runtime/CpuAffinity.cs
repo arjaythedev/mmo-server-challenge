@@ -56,6 +56,66 @@ internal static partial class CpuAffinity
         }
     }
 
+    /// <summary>
+    /// Default pin order over <paramref name="allowed"/>: one CPU per physical core first (cores in order of their
+    /// lowest allowed CPU), then each core's second sibling, and so on. So workers 0..cores-1 never share a core,
+    /// whatever the sibling numbering (n/n+4 on EC2 or 2k/2k+1). Without SMT this is <paramref name="allowed"/> itself.
+    /// <paramref name="siblings"/> gives a CPU's <c>thread_siblings_list</c> ("4,12", "0-1", or "?").
+    /// </summary>
+    public static int[] SpreadOrder(int[] allowed, Func<int, string> siblings)
+    {
+        var allowedSet = new HashSet<int>(allowed);
+        var seen = new HashSet<int>();
+        var cores = new List<List<int>>();
+        foreach (var cpu in allowed.Order())
+        {
+            if (seen.Contains(cpu))
+                continue;
+            var group = ParseCpuList(siblings(cpu)).Where(allowedSet.Contains).Order().ToList();
+            if (!group.Contains(cpu))
+                group = [cpu];
+            foreach (var c in group)
+                seen.Add(c);
+            cores.Add(group);
+        }
+
+        var order = new List<int>(allowed.Length);
+        for (var rank = 0; order.Count < allowedSet.Count; rank++)
+        {
+            foreach (var core in cores)
+            {
+                if (rank < core.Count)
+                    order.Add(core[rank]);
+            }
+        }
+
+        return order.ToArray();
+    }
+
+    /// <summary>Linux cpu list ("0,4", "0-3,8", ""), empty when unparsable.</summary>
+    internal static List<int> ParseCpuList(string text)
+    {
+        var list = new List<int>();
+        foreach (var part in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var dash = part.IndexOf('-');
+            if (dash < 0)
+            {
+                if (int.TryParse(part, out var one))
+                    list.Add(one);
+                continue;
+            }
+
+            if (int.TryParse(part.AsSpan(0, dash), out var lo) && int.TryParse(part.AsSpan(dash + 1), out var hi) && hi >= lo && hi - lo < 1024)
+            {
+                for (var c = lo; c <= hi; c++)
+                    list.Add(c);
+            }
+        }
+
+        return list;
+    }
+
     [LibraryImport("libc", SetLastError = true)]
     private static unsafe partial int sched_setaffinity(int pid, nuint cpusetsize, ulong* mask);
 
