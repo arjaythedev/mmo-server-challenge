@@ -13,11 +13,12 @@ fi
 export PORT="${PORT:-7000}"
 export HOTSPOT_SEED="${HOTSPOT_SEED:-1}"
 
-# Scoring/Production run mode: no tick telemetry, no OTLP export, no runtime
+# Scoring/Production run mode: no tick telemetry, no stdout stats lines, no OTLP export, no runtime
 # diagnostics listener, and no config-file reload watcher.
 export DOTNET_ENVIRONMENT=Production
 export ASPNETCORE_ENVIRONMENT=Production
 export Features__LogTickTelemetry=false
+export STDOUT_STATS=0
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1
 export DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false
