@@ -145,3 +145,53 @@ Re-check this decision if a K3 profile shows the near walk above about 30 % of i
 
 Numbers K3 must beat (same harness, same seed 111111 / 222222, 15k step): near CPU about 1.3 µs per viewer-tick and far
 about 9.6 µs per stripe viewer, 32,202 B and 38.4 datagrams per player per second.
+
+## 4. K3 results
+
+Engine: `ChristmasKrampus/Visibility/GridVisibility.cs` (exact walk per §3; H1 not used, H2 bitset used). Merge on top of K2
+is `8df75f5`.
+
+**How it works.** Each 50-unit cell row is cut to the circle (radius plus 0.5). The distance test runs 8 candidates at a
+time with Vector256, and the hysteresis is enter ≤150 / keep ≤KEEP_RADIUS. Each 13-byte record is copied with two
+overlapping 8-byte moves. Block copies of runs were measured and dropped: near and far hits are mixed in the 3×3 block,
+so runs there are only 1–2 records long. A summary bitset (one bit per non-zero known word) lets the LEAVE diff visit
+only words that hold known players. No allocation. Output is byte-identical to v0.
+
+**Correctness.** `ChristmasKrampusTests/VisibilityPropertyTests.cs` runs 200 random worlds × 24 ticks (873,543
+viewer-ticks) against a brute-force reference and v0, plus checks of the rules. All pass. L1 is CONFORMANT at
+`KRAMPUS_WORKERS=1` and `=8` (`k3m-n1`, `k3m-n8`).
+
+**Interest CPU per viewer-tick.** BenchmarkDotNet `FantasyPilotMikeBenchmarks/VisibilityBenchmarks.cs`, ShortRun,
+single thread, static 15k world: 2,650 players in the hotspot disk, mean visible 199 (hot 1,047), near 27.8 (hot 149.5).
+The old server is its `InterestView` on the same positions. Allocated is 0 B everywhere.
+
+| per viewer-tick | K3 | v0 (K1) | old server |
+|---|---:|---:|---:|
+| near tick, all viewers | 0.22 µs | 0.33 µs | 0.59 µs |
+| stripe tick, all viewers | 1.16 µs | 1.65 µs | 1.94 µs |
+| near tick, hot viewers | 0.64 µs | 1.41 µs | 1.74 µs |
+| stripe tick, hot viewers | 4.17 µs | 6.39 µs | 7.71 µs |
+
+**L2 START=14000** (`k3-L2`, N=8, seeds 898306017/334526947, on `8df75f5`):
+
+| step | result | tick p95 / p99 | input p95 |
+|---:|---|---:|---:|
+| 14,000 | PASS | 31 / 35 ms | 76 ms |
+| 15,000 | PASS | 31 / 38 ms | 78 ms |
+| 16,000 | PASS | 26 / 33 ms | 79 ms |
+
+Overall: vis 100%, odds PASS, score 16,000, tie-break 31,292 B/player/s, 0 skipped ticks. Logs:
+`/tmp/claude-1000/krampus-runs/k3-L2-{bot,server,meta}.txt`.
+
+**15k hold** (`k3-hold15k`, seeds 111111/222222, `KRAMPUS_STATS=1`, 90 s judged after ramp warmup): PASS.
+- Timing: tick jitter p50/p95/p99 8/27/35 ms, input p95 80 ms.
+- Visibility: 100% (21,979,781 checks).
+- Traffic, from the server tx counter over the last 95 s at 14,998 players: **33,140 B and 52.9 datagrams per player per
+  second**. The budget is 100,000 B / 100 datagrams, so both are well inside it.
+- CPU: 9.77 µs per player-tick (kernel 6.50).
+- Other counters: P2 mean/max 0.215/0.514 ms, p3_slow 1.08, txfail 0, GC 20/8/5 flat, 0 skipped.
+- Logs: `/tmp/claude-1000/krampus-runs/k3-hold15k-{bot,server,meta}.txt`.
+
+Against the old server at 15k (§1: 32,202 B and 38.4 datagrams per player per second), Krampus sends about the same bytes
+(+3%) but about 38% more datagrams. The record count is the same as v0 and the old rule, so this comes from the send path
+(segmenting of the reliable prefix, STATE and TICK_END per train), not from visibility. Left for K4 and not changed here.
