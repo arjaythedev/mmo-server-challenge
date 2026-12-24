@@ -121,6 +121,8 @@ public sealed partial class Worker
         s.LastActivityTick = tick;
         _players.State[slot] = SlotState.Connected;
         _players.Id[slot] = 0;
+        if (slot >= SlotHighWater)
+            SlotHighWater = slot + 1;
         map[from] = slot;
         AddToPort(s);
         Stats.Connects++;

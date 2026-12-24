@@ -24,6 +24,56 @@ public sealed class World
         for (var slot = 0; slot < config.SlotCap; slot++)
             Sessions[slot] = new Session(slot);
         Hotspot = new HotspotPath(config.HotspotSeed, terrain);
+        SpawnRng = new SplitMix64(config.HotspotSeed ^ SpawnSeedXor);
+        Grid = new GridIndex(config.SlotCap);
+    }
+
+    /// <summary>Same xor as the old server, so spawns match it for the same seed and join order.</summary>
+    internal const ulong SpawnSeedXor = 0xA5A5_5A5A_C3C3_3C3CUL;
+
+    /// <summary>Spawn generator. Used only in P2 (worker 0, serial).</summary>
+    internal SplitMix64 SpawnRng;
+
+    /// <summary>Next wire player id. Assigned in P2 only (monotonic, never reused).</summary>
+    public uint NextPlayerId = 1;
+
+    /// <summary>Set in P2 when the hotspot period advanced this tick: every welcomed player gets HOTSPOT.</summary>
+    public bool HotspotChanged;
+
+    /// <summary>The cell-ordered grid and STATE record table, rebuilt in P2 and read by every worker in P3.</summary>
+    public GridIndex Grid { get; }
+
+    /// <summary>
+    /// Uniform spawn onto the legal-spawn mask (ADR-016/017), else layer 0, else anywhere on the open map.
+    /// Copied from the old <c>World.DrawUniformSpawn</c>.
+    /// </summary>
+    internal (float X, float Y) DrawUniformSpawn()
+    {
+        var size = (float)Contracts.ProtocolConstants.WorldSize;
+        var terrain = Terrain;
+        var useLegalSpawn = terrain is not null && terrain.HasLegalSpawn;
+        for (var attempt = 0; attempt < 100_000; attempt++)
+        {
+            var u = SpawnRng.NextF64();
+            var v = SpawnRng.NextF64();
+            var x = Math.Clamp((float)(u * size), 0f, size);
+            var y = Math.Clamp((float)(v * size), 0f, size);
+            if (terrain is null || (useLegalSpawn ? terrain.AllowsSpawn(x, y) : terrain.Allows(x, y, 0)))
+                return (x, y);
+        }
+
+        throw new InvalidOperationException(useLegalSpawn
+            ? "No legal-spawn cell accepted a spawn draw."
+            : "No layer-0 cell accepted a spawn draw.");
+    }
+
+    /// <summary>P2: advance the hotspot to <c>tick / 1200</c> (one period at a time) and note a change.</summary>
+    internal void AdvanceHotspot(uint tick)
+    {
+        var period = tick / (uint)Contracts.ProtocolConstants.HotspotPeriodTicks;
+        var before = Hotspot.Period;
+        Hotspot.Seek(period);
+        HotspotChanged = Hotspot.Period != before;
     }
 
     public KrampusConfig Config { get; }
@@ -41,6 +91,4 @@ public sealed class World
 
     public HotspotPath Hotspot { get; }
 
-    /// <summary>Unix seconds for the cookie epoch, sampled once per tick by worker 0 at the start barrier.</summary>
-    public long UnixSecondsNow;
 }

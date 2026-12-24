@@ -58,8 +58,27 @@ public sealed class Team
     /// <summary>Stopwatch duration of the last tick on worker 0 (P1 start to P4 end).</summary>
     public long LastTickStopwatch => Volatile.Read(ref _lastTickStopwatch);
 
-    /// <summary>P2, worker 0 only: grid, hotspot, joins. Filled by the world in later steps.</summary>
+    /// <summary>Extra P2 work after the world's (tests only).</summary>
     public Action<uint>? Phase2 { get; set; }
+
+    /// <summary>
+    /// P2, worker 0 only, every other worker parked at barrier A: welcome the joins of every worker (worker
+    /// order, then slot order), advance the hotspot, rebuild the cell-ordered grid and record table.
+    /// </summary>
+    public void RunPhase2(uint tick)
+    {
+        var highWater = 0;
+        foreach (var w in Workers)
+        {
+            w.SpawnJoins(tick);
+            if (w.SlotHighWater > highWater)
+                highWater = w.SlotHighWater;
+        }
+
+        World.AdvanceHotspot(tick);
+        World.Grid.Build(World.Players, highWater);
+        Phase2?.Invoke(tick);
+    }
 
     /// <summary>Start the worker threads. Tick 0 is due now.</summary>
     public void Start()
@@ -101,7 +120,7 @@ public sealed class Team
     {
         foreach (var w in Workers)
             w.Phase1(tick);
-        Phase2?.Invoke(tick);
+        RunPhase2(tick);
         foreach (var w in Workers)
             w.Phase3(tick);
         foreach (var w in Workers)
@@ -136,7 +155,7 @@ public sealed class Team
             worker.Phase1(tick);
             _barrierA.SignalAndWait();
             if (index == 0)
-                Phase2?.Invoke(tick);
+                RunPhase2(tick);
             _barrierB.SignalAndWait();
             worker.Phase3(tick);
             worker.Phase4(tick);
