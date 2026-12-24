@@ -207,9 +207,29 @@ internal sealed class OooBuffer
     }
 }
 
-/// <summary>Reliable chunking helpers (ported from <c>SnapshotPacker.SplitReliableChunks</c>).</summary>
+/// <summary>Reliable chunking helpers (ported from <c>SnapshotPacker.SplitReliableChunks</c> / <c>EnqueueReliableScratch</c>).</summary>
 internal static class ReliableChunks
 {
+    /// <summary>
+    /// Split this tick's reliable frames into chunks of whole frames (≤ REL_MAX) and queue each under the
+    /// session's next sequence number. Returns false when the unacked backlog passed 512 KB: the caller drops
+    /// the session (Plan.md §7.2).
+    /// </summary>
+    public static bool Enqueue(Session s, ReadOnlySpan<byte> frames, ChunkPool pool)
+    {
+        var start = 0;
+        while (start < frames.Length)
+        {
+            var len = Next(frames, start);
+            if (len == 0)
+                break;
+            s.Out.Push(s.SendNext++, frames.Slice(start, len), pool);
+            start += len;
+        }
+
+        return s.Out.UnackedBytes <= ProtocolConstants.MaxUnackedReliableBytes;
+    }
+
     /// <summary>
     /// Length of the next chunk of whole frames starting at <paramref name="start"/>, at most REL_MAX bytes
     /// unless a single frame is larger (never the case for core frames). 0 at the end.
