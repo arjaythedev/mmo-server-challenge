@@ -57,7 +57,10 @@ const BOSS_BOB_MS = 800;
 const PERIOD_BEAT_MS = 1000;
 /** Local-box half-width used for ground ellipse (Skree is widest). */
 const BOSS_FIG_W = [88, 148, 48, 104, 68, 72];
-const BOSS_K = [0.21, 0.21, 0.21, 0.21, 0.28, 0.35];
+/** Paper markup k, then display multiples: tier 1–4 at 2×, Santa 3×, Krampus 4×. */
+const BOSS_K_MARKUP = [0.21, 0.21, 0.21, 0.21, 0.28, 0.35];
+const BOSS_K_MUL = [2, 2, 2, 2, 3, 4];
+const BOSS_K = BOSS_K_MARKUP.map((k, i) => k * BOSS_K_MUL[i]);
 const BOSS_FILL = ['#6b4f2a', '#4a5560', '#1f6b4a', '#0d5c2e', '#8e1b1b', '#2a2420'];
 const BOSS_CAST_ACCENT = ['#c9a227', '#8a8f86', '#7dffb3', '#f0c84b', '#e24b4b', '#3a3a3a'];
 const BOSS_HAS_TROPHY = [true, true, true, true, true, false];
@@ -3043,19 +3046,21 @@ function drawBossSilhouetteAt(feetX, feetY, id, now, beat) {
 
   if (beat && beat.kind === 'santaKrampus') {
     const ms = beat.ms;
+    const santaK = BOSS_K[4];
+    const krampusK = BOSS_K[5];
     if (ms < 60) {
       ctx.save();
       ctx.translate(feetX, feetY + bob);
-      ctx.scale(0.28, 0.28);
-      ctx.lineWidth = 2 / 0.28;
+      ctx.scale(santaK, santaK);
+      ctx.lineWidth = 2 / santaK;
       // white rim flash
       strokeFill(() => pathBossBody(4), null, '#f4f4f4');
       strokeFill(() => pathBossHead(4), null, '#f4f4f4');
       drawBossParts(4, { showTongue: false });
       ctx.restore();
-      return { k: 0.28, id: 4 };
+      return { k: santaK, id: 4 };
     }
-    const kk = ms < 120 ? 0.28 : 0.28 + (0.07) * Math.min(1, (ms - 120) / 200);
+    const kk = ms < 120 ? santaK : santaK + (krampusK - santaK) * Math.min(1, (ms - 120) / 200);
     const hornClip = ms < 120 ? 0 : Math.min(1, (ms - 120) / 200);
     const showK = ms >= 60;
     ctx.save();
