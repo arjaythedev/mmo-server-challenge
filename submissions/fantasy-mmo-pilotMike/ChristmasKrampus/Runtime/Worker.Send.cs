@@ -230,6 +230,20 @@ public sealed partial class Worker
         cursor = start + HeaderBytes;
     }
 
+    /// <summary>
+    /// Diagnostic only. <c>SEND_COST_NS</c> burns this many ns of CPU per datagram (per GSO segment) sent, on the
+    /// sending worker, to stand in for the NIC and virtualization cost loopback lacks. 0 (default) is off.
+    /// </summary>
+    internal static readonly long SyntheticCostNs =
+        long.TryParse(Environment.GetEnvironmentVariable("SEND_COST_NS"), out var ns) && ns > 0 ? ns : 0;
+
+    private static void SpinFor(long ns)
+    {
+        var end = System.Diagnostics.Stopwatch.GetTimestamp() + ns * System.Diagnostics.Stopwatch.Frequency / 1_000_000_000;
+        while (System.Diagnostics.Stopwatch.GetTimestamp() < end)
+            Thread.SpinWait(4);
+    }
+
     private void Flush(int port)
     {
         if (_trainCount == 0)
@@ -240,6 +254,8 @@ public sealed partial class Worker
             var counts = io.SendTrains(port, _train, _trains.AsSpan(0, _trainCount));
             Stats.TxDatagrams += counts.Datagrams;
             Stats.SendFailed += counts.Failed;
+            if (SyntheticCostNs > 0)
+                SpinFor(counts.Datagrams * SyntheticCostNs);
         }
 
         Stats.TxBytes += _trainLength;
