@@ -275,6 +275,10 @@ let dressPresentTickBase = 0;
 let dressCastPhase = 0;
 let dressCastSeenTick = 0;
 let dressCastStart = 0;
+/** Krampus cycles the six locked telegraphs. Live play derives the index from the telegraph tick. */
+let krampusPattern = 5;
+let krampusPatternLatched = false;
+let dressKrampusSerial = 0;
 
 function startUseFx(kind, outcome) {
   useFx = { kind, outcome: outcome >>> 0, t0: performance.now() };
@@ -458,6 +462,7 @@ function handle(op, r) {
       me.flags = r.u8();
       me.layer = r.p < r.end ? r.u8() : 0;
       collectPresents();
+      latchKrampusPattern();
       break;
     }
     case S.REJECT: {
@@ -2623,8 +2628,29 @@ function noteBossFrame(b) {
     castUi = 'recovery';
   }
   if (castUi === 'telegraph') lastTelegraphAim = aim;
+  if (castUi === 'idle' || (boss && (boss.castId >>> 0) !== 5)) krampusPatternLatched = false;
+  if (dressMode && castUi === 'telegraph' && prevUi !== 'telegraph' && boss && (boss.castId >>> 0) === 5) {
+    krampusPattern = dressKrampusSerial % 6;
+    dressKrampusSerial += 1;
+    krampusPatternLatched = true;
+  }
   if (prevUi === 'telegraph' && castUi === 'recovery') maybeStruckByBoss();
   prevTicksLeft = tl;
+}
+
+function attackShapeId(castId) {
+  const id = castId >>> 0;
+  return id === 5 ? krampusPattern : id;
+}
+
+function latchKrampusPattern() {
+  if (dressMode || !boss || (boss.castId >>> 0) !== 5) return;
+  if (castUi !== 'telegraph' || krampusPatternLatched) return;
+  const tl = boss.ticksLeft >>> 0;
+  const clamped = tl > BOSS_TELEGRAPH_TICKS ? BOSS_TELEGRAPH_TICKS : tl < 1 ? 1 : tl;
+  const start = (me.tick - (BOSS_TELEGRAPH_TICKS - clamped)) >>> 0;
+  krampusPattern = start % 6;
+  krampusPatternLatched = true;
 }
 
 function aimDelta(a, b) {
@@ -2682,7 +2708,7 @@ function maybeStruckByBoss() {
   if (!st || st.defeated) return;
   const anchor = anchorForPeriod(st.period);
   const castId = st.castId >>> 0;
-  if (!playerInBossShape(castId, anchor.x, anchor.y, lastTelegraphAim, me.x, me.y)) return;
+  if (!playerInBossShape(attackShapeId(castId), anchor.x, anchor.y, lastTelegraphAim, me.x, me.y)) return;
   stunUntil = performance.now() + STUN_MS;
   updateDir();
 }
@@ -2717,6 +2743,8 @@ function dressCycleBoss() {
     hpBand: next.defeated ? 0 : 200,
   };
   resetDressCast();
+  dressKrampusSerial = 0;
+  krampusPatternLatched = false;
   if (!story) {
     story = { ...next };
     prevBossKey = `${next.period}:${next.phase}`;
@@ -3156,7 +3184,7 @@ function drawBossTelegraph(now) {
   const anchor = anchorForPeriod(st ? st.period : boss.period);
   const x = sx(anchor.x);
   const y = sy(anchor.y);
-  const id = st ? st.castId >>> 0 : boss.castId >>> 0;
+  const id = attackShapeId(st ? st.castId >>> 0 : boss.castId >>> 0);
   const t = Math.max(0, Math.min(1, (BOSS_TELEGRAPH_TICKS - boss.ticksLeft) / BOSS_TELEGRAPH_TICKS));
   const flash = boss.ticksLeft <= 1;
   const alpha = flash ? 0.85 : 0.18 + 0.55 * t;
@@ -3994,6 +4022,7 @@ window.__fpm = {
   },
   get castUi() { return castUi; },
   get dressCastPhase() { return dressCastPhase; },
+  get krampusPattern() { return krampusPattern; },
   get dir() { return dir; },
   sendUse,
   sendCast,

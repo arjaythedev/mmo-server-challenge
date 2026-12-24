@@ -282,4 +282,83 @@ public class BossCastTests
         Assert.That(h.World.Boss.CastPhase, Is.EqualTo(BossCastPhase.Resolve));
         Assert.That(h.World.Sessions[slot]!.StunUntilTick, Is.EqualTo(0u));
     }
+
+    [Test]
+    public void KrampusPatternWrapsAfterTheAnnulus()
+    {
+        Assert.That(BossOffense.KrampusPattern(0), Is.EqualTo((byte)0));
+        Assert.That(BossOffense.KrampusPattern(5), Is.EqualTo((byte)5));
+        Assert.That(BossOffense.KrampusPattern(6), Is.EqualTo((byte)0));
+        Assert.That(BossOffense.KrampusPattern(11), Is.EqualTo((byte)5));
+    }
+
+    [Test]
+    public void KrampusHitsFollowTheBorrowedPattern()
+    {
+        const float ox = 4600f;
+        const float oy = 5400f;
+        const short aim = 0;
+
+        Assert.That(BossOffense.Hits(BossRoster.CastKrampus, ox, oy, aim, ox + 80f, oy, 0), Is.True);
+        Assert.That(BossOffense.Hits(BossRoster.CastKrampus, ox, oy, aim, ox - 80f, oy, 0), Is.False);
+
+        Assert.That(BossOffense.Hits(BossRoster.CastKrampus, ox, oy, aim, ox + 80f, oy, 1), Is.True);
+        Assert.That(BossOffense.Hits(BossRoster.CastKrampus, ox, oy, aim, ox + 80f, oy + 30f, 1), Is.False);
+
+        Assert.That(BossOffense.Hits(BossRoster.CastKrampus, ox, oy, aim, ox, oy + 112f, 5), Is.True);
+        Assert.That(BossOffense.Hits(BossRoster.CastKrampus, ox, oy, aim, ox, oy, 5), Is.False);
+        Assert.That(BossOffense.Hits(BossRoster.CastKrampus, ox, oy, aim, ox, oy + 112f), Is.True);
+    }
+
+    [Test]
+    public void KrampusTelegraphPicksAPatternFromTheTickAndStunsThatShape()
+    {
+        var (h, c, slot) = Welcome();
+        for (var i = 0; i < 4; i++)
+            DefeatAndAdvance(h, c, slot);
+
+        Assert.That(h.World.Boss.CastId, Is.EqualTo(BossRoster.CastKrampus));
+        var anchor = BossAnchors.ForPeriod(h.World.Boss.PeriodIndex);
+        Place(h, slot, anchor.X - 80f, anchor.Y);
+
+        for (var i = 0; i < 80 && h.World.Boss.CastPhase != BossCastPhase.Telegraph; i++)
+        {
+            c.Data();
+            h.Step();
+        }
+
+        Assert.That(h.World.Boss.CastPhase, Is.EqualTo(BossCastPhase.Telegraph));
+        var telegraphTick = h.Tick - 1;
+        Assert.That(h.World.Boss.CastPattern, Is.EqualTo(BossOffense.KrampusPattern(telegraphTick)));
+
+        var pattern = h.World.Boss.CastPattern;
+        if (pattern == 5)
+            Place(h, slot, anchor.X, anchor.Y + 112f);
+        else if (pattern == 0)
+        {
+            var (ax, ay) = CastGeometry.AimUnit(h.World.Boss.Aim);
+            Place(h, slot, anchor.X + ax * 80f, anchor.Y + ay * 80f);
+        }
+        else if (pattern == 2)
+        {
+            // Mid-sector, clear of Nerissa's three gap wedges.
+            const float mid = MathF.PI / 3f;
+            Place(h, slot, anchor.X + MathF.Cos(mid) * 40f, anchor.Y + MathF.Sin(mid) * 40f);
+        }
+        else
+        {
+            var (ax, ay) = CastGeometry.AimUnit(h.World.Boss.Aim);
+            var dist = pattern == 3 ? 105f : 80f;
+            Place(h, slot, anchor.X + ax * dist, anchor.Y + ay * dist);
+        }
+
+        for (var i = 0; i < 40 && h.World.Boss.CastPhase != BossCastPhase.Resolve; i++)
+        {
+            c.Data();
+            h.Step();
+        }
+
+        Assert.That(h.World.Boss.CastPhase, Is.EqualTo(BossCastPhase.Resolve));
+        Assert.That(h.World.Sessions[slot]!.StunUntilTick, Is.GreaterThan(h.Tick - 1));
+    }
 }

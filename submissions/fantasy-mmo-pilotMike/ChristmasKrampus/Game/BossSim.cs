@@ -30,6 +30,8 @@ internal struct BossSim
     public byte PeriodIndex;
     public byte Phase;
     public byte CastId;
+    /// <summary>Live telegraph shape. Krampus cycles 0–5; other bosses keep their own cast id.</summary>
+    public byte CastPattern;
     public byte CastPhase;
     public short Aim;
     public ushort TicksLeft;
@@ -154,6 +156,7 @@ internal struct BossSim
         PeriodIndex = period;
         Phase = phase;
         CastId = BossRoster.CastId(period, phase);
+        CastPattern = CastId;
         CastPhase = BossCastPhase.Idle;
         Aim = 0;
         TicksLeft = BossCastPhase.IdleTicks;
@@ -191,6 +194,9 @@ internal struct BossSim
             case BossCastPhase.Idle:
                 CastPhase = BossCastPhase.Telegraph;
                 Aim = TelegraphAim(tick);
+                CastPattern = CastId == BossRoster.CastKrampus
+                    ? BossOffense.KrampusPattern(tick)
+                    : CastId;
                 TicksLeft = BossCastPhase.TelegraphTicks;
                 break;
             case BossCastPhase.Telegraph:

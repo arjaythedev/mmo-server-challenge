@@ -118,7 +118,7 @@ public sealed class World
         {
             if (Players.State[slot] != SlotState.Welcomed)
                 continue;
-            if (!BossOffense.Hits(Boss.CastId, anchor.X, anchor.Y, Boss.Aim, Players.X[slot], Players.Y[slot]))
+            if (!BossOffense.Hits(Boss.CastId, anchor.X, anchor.Y, Boss.Aim, Players.X[slot], Players.Y[slot], Boss.CastPattern))
                 continue;
             Sessions[slot]!.StunUntilTick = tick + BossRoster.StunTicks;
             Players.Dx[slot] = 0f;

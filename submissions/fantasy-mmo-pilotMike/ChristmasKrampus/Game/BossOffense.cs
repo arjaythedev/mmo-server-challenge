@@ -9,9 +9,18 @@ internal static class BossOffense
     /// <summary>±30° wedge half-angle in aim units.</summary>
     internal const ushort GrubnasHalfAngle = 5461;
 
-    internal static bool Hits(byte castId, float originX, float originY, short aim, float x, float y)
+    /// <summary>Krampus borrows one locked telegraph per cast: rows 0–4, then his annulus.</summary>
+    internal const byte KrampusPatternCount = 6;
+
+    internal static byte KrampusPattern(uint telegraphTick) => (byte)(telegraphTick % KrampusPatternCount);
+
+    internal static bool Hits(byte castId, float originX, float originY, short aim, float x, float y, byte pattern = 255)
     {
-        switch (castId)
+        var shapeId = castId;
+        if (castId == BossRoster.CastKrampus && pattern < KrampusPatternCount)
+            shapeId = pattern;
+
+        switch (shapeId)
         {
             case BossRoster.CastGoblinKing:
                 return CastGeometry.Hits(
