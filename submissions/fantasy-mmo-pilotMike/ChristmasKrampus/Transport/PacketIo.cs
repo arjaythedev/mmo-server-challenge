@@ -27,13 +27,17 @@ public sealed partial class SocketIo : PacketIo
 {
     private const int MsgDontWait = 0x40;
     private readonly int[] _fds;
-    private long _rawSendFailed;
+
+    /// <summary>Handshake-reply send failures per port, one cache line apart (each port has one writer).</summary>
+    private readonly long[] _rawSendFailed;
+    private const int CounterStride = 16;
 
     private readonly TrainSender[] _senders;
 
     public SocketIo(UdpPorts ports)
     {
         _fds = ports.Fds;
+        _rawSendFailed = new long[(_fds.Length + 1) * CounterStride];
         _senders = new TrainSender[_fds.Length];
         for (var i = 0; i < _senders.Length; i++)
             _senders[i] = new TrainSender();
@@ -43,7 +47,29 @@ public sealed partial class SocketIo : PacketIo
     internal override SendCounts SendTrains(int port, byte[] buffer, ReadOnlySpan<Train> trains) =>
         _senders[port].Send(_fds[port], buffer, trains);
 
-    public long RawSendFailed => Interlocked.Read(ref _rawSendFailed);
+    /// <summary>Sum over ports (read racily by the stats printer).</summary>
+    public long RawSendFailed
+    {
+        get
+        {
+            long sum = 0;
+            for (var p = 0; p < _fds.Length; p++)
+                sum += Volatile.Read(ref _rawSendFailed[(p + 1) * CounterStride]);
+            return sum;
+        }
+    }
+
+    /// <summary>GSO refusals summed over the per-port senders.</summary>
+    public long GsoOffCount
+    {
+        get
+        {
+            long sum = 0;
+            foreach (var s in _senders)
+                sum += s.GsoOffCount;
+            return sum;
+        }
+    }
 
     internal int Fd(int port) => _fds[port];
 
@@ -64,7 +90,7 @@ public sealed partial class SocketIo : PacketIo
                 return true;
         }
 
-        Interlocked.Increment(ref _rawSendFailed);
+        _rawSendFailed[(port + 1) * CounterStride]++;
         return false;
     }
 

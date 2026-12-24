@@ -33,7 +33,8 @@ internal sealed class TestIo : PacketIo
 
     internal override bool SendRaw(int port, in EndpointId to, ReadOnlySpan<byte> datagram)
     {
-        Sent.Add((port, to, datagram.ToArray()));
+        lock (Sent)
+            Sent.Add((port, to, datagram.ToArray()));
         return true;
     }
 
@@ -49,7 +50,8 @@ internal sealed class TestIo : PacketIo
             {
                 var off = t.Offset + i * PortIo.TrainSegmentBytes;
                 var len = i == t.Segments - 1 ? t.Length - i * PortIo.TrainSegmentBytes : PortIo.TrainSegmentBytes;
-                Datagrams.Add((port, t.To, buffer.AsSpan(off, len).ToArray()));
+                lock (Datagrams) // workers send concurrently in threaded tests
+                    Datagrams.Add((port, t.To, buffer.AsSpan(off, len).ToArray()));
                 n++;
             }
         }
@@ -179,8 +181,10 @@ internal sealed class TestClient
 /// <summary>A one-worker (or N-worker, serial) server driven tick by tick on the test thread.</summary>
 internal sealed class KrampusHarness
 {
-    public KrampusHarness(ulong seed = 1, TerrainMap? terrain = null, int workers = 1, float keepRadius = 155f, int cap = 4096)
+    public KrampusHarness(ulong seed = 1, TerrainMap? terrain = null, int workers = 1, float keepRadius = 155f, int cap = 4096,
+        bool threaded = false)
     {
+        Threaded = threaded;
         Io = new TestIo();
         Cookies = new CookieJar(new byte[32], DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         var config = new KrampusConfig { HotspotSeed = seed, Workers = workers, Pin = false, KeepRadius = keepRadius, SlotCap = cap };
@@ -194,12 +198,18 @@ internal sealed class KrampusHarness
     public Team Team { get; }
     public uint Tick { get; private set; }
 
+    /// <summary>Run each tick on N real threads with the real barriers (<see cref="Team.RunTickThreaded"/>).</summary>
+    public bool Threaded { get; }
+
     /// <summary>Run tick <see cref="Tick"/> and advance. Returns what was sent during it.</summary>
     public List<(int Port, EndpointId To, byte[] Bytes)> Step()
     {
         Io.Sent.Clear();
         Io.Datagrams.Clear();
-        Team.RunTickSerial(Tick);
+        if (Threaded)
+            Team.RunTickThreaded(Tick);
+        else
+            Team.RunTickSerial(Tick);
         Tick++;
         return Io.Sent.Concat(Io.Datagrams).ToList();
     }
