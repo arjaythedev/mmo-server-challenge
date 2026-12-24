@@ -22,6 +22,8 @@
 
     <ItemGroup>
         <ProjectReference Include="..\ChristmasKrampus\ChristmasKrampus.csproj" />
+        <!-- Tests only: the old server, to compare positions and bytes (PLAN.md §4). The server never references it. -->
+        <ProjectReference Include="..\FantasyPilotMike\FantasyPilotMike.csproj" />
     </ItemGroup>
 
     <ItemGroup>
