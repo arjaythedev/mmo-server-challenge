@@ -36,6 +36,26 @@ internal sealed class TestIo : PacketIo
         Sent.Add((port, to, datagram.ToArray()));
         return true;
     }
+
+    /// <summary>Every segment of every train, as the datagram the kernel would emit (GSO split).</summary>
+    public readonly List<(int Port, EndpointId To, byte[] Bytes)> Datagrams = new();
+
+    internal override SendCounts SendTrains(int port, byte[] buffer, ReadOnlySpan<Train> trains)
+    {
+        var n = 0;
+        foreach (var t in trains)
+        {
+            for (var i = 0; i < t.Segments; i++)
+            {
+                var off = t.Offset + i * PortIo.TrainSegmentBytes;
+                var len = i == t.Segments - 1 ? t.Length - i * PortIo.TrainSegmentBytes : PortIo.TrainSegmentBytes;
+                Datagrams.Add((port, t.To, buffer.AsSpan(off, len).ToArray()));
+                n++;
+            }
+        }
+
+        return new SendCounts { Datagrams = n };
+    }
 }
 
 /// <summary>One simulated client: drives the UDP handshake and DATA bodies through the real ingress.</summary>
@@ -178,9 +198,10 @@ internal sealed class KrampusHarness
     public List<(int Port, EndpointId To, byte[] Bytes)> Step()
     {
         Io.Sent.Clear();
+        Io.Datagrams.Clear();
         Team.RunTickSerial(Tick);
         Tick++;
-        return Io.Sent.ToList();
+        return Io.Sent.Concat(Io.Datagrams).ToList();
     }
 
     public List<(int Port, EndpointId To, byte[] Bytes)> StepTo(uint tick)

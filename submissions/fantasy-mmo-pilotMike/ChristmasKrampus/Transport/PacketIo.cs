@@ -14,6 +14,12 @@ public abstract class PacketIo
 
     /// <summary>Send one datagram now (handshake replies only). Never blocks; a failure is counted and dropped.</summary>
     internal abstract bool SendRaw(int port, in EndpointId to, ReadOnlySpan<byte> datagram);
+
+    /// <summary>
+    /// Send viewer trains built in <paramref name="buffer"/> on <paramref name="port"/> (GSO where available).
+    /// Never blocks: whatever the kernel refuses is counted in <see cref="SendCounts.Failed"/> and dropped.
+    /// </summary>
+    internal abstract SendCounts SendTrains(int port, byte[] buffer, ReadOnlySpan<Train> trains);
 }
 
 /// <summary>Production <see cref="PacketIo"/> over the bound non-blocking sockets.</summary>
@@ -23,7 +29,19 @@ public sealed partial class SocketIo : PacketIo
     private readonly int[] _fds;
     private long _rawSendFailed;
 
-    public SocketIo(UdpPorts ports) => _fds = ports.Fds;
+    private readonly TrainSender[] _senders;
+
+    public SocketIo(UdpPorts ports)
+    {
+        _fds = ports.Fds;
+        _senders = new TrainSender[_fds.Length];
+        for (var i = 0; i < _senders.Length; i++)
+            _senders[i] = new TrainSender();
+    }
+
+    /// <summary>One sender (native vectors) per port: a port is used by one worker only.</summary>
+    internal override SendCounts SendTrains(int port, byte[] buffer, ReadOnlySpan<Train> trains) =>
+        _senders[port].Send(_fds[port], buffer, trains);
 
     public long RawSendFailed => Interlocked.Read(ref _rawSendFailed);
 
