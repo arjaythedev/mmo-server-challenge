@@ -11,6 +11,7 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="ChristmasKrampusTests" />
+        <InternalsVisibleTo Include="FantasyPilotMikeBenchmarks" />
     </ItemGroup>
 
     <ItemGroup>
