@@ -14,11 +14,11 @@ One tick (50 ms, absolute deadlines; worker 0 owns the clock) runs:
 
 | Phase | Work |
 |---|---|
-| P1 | each worker: free finished closers, `recvmmsg` on own sockets, cookie handshake, parse DATA, reliable cursors, apply HELLO/LAYER/USE/MOVE in contract order, step own players, publish X/Y |
-| barrier A | positions published |
-| P2 | worker 0: counting sort of all players into 50-unit cells and the 13-byte STATE record table in cell order (serial; about 0.2-0.3 ms at 10k-18k) |
+| P1 | each worker: free finished closers, `recvmmsg` on own sockets, cookie handshake, parse DATA, reliable cursors, apply HELLO/LAYER/USE; park CAST, TELEPORT, and MOVE |
+| barrier A | parked inputs published |
+| P2 | worker 0: welcome joins, apply CAST then TELEPORT and movement in slot order, advance the hotspot and boss, then counting-sort players into 50-unit cells and the 13-byte STATE record table (serial; about 0.2-0.3 ms at 10k-18k) |
 | barrier B | grid published |
-| P3 | each worker, per own viewer: reliable frames, due reliable resends, STATE(T), TICK_END(T) last, as one train of equal segments; flushed at 64 KB and at the end of each port |
+| P3 | each worker, per own viewer: reliable frames (including STORY), due reliable resends, STATE(T), BOSS when in range, TICK_END(T) last, as one train of equal segments; flushed at 64 KB and at the end of each port |
 | P4 | timeouts, BYE, resend bookkeeping, counters |
 
 Barriers are spin-then-block (about 20 us spin, then a Linux futex; they yield while spinning when workers outnumber CPUs). A late tick is handled at the first barrier by the `TICK_CATCHUP` rule (skip to the elapsed tick index when more than K whole intervals late).

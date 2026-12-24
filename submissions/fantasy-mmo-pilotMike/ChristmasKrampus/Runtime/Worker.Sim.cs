@@ -1,4 +1,5 @@
 using ChristmasKrampus.Contracts;
+using ChristmasKrampus.Game;
 using ChristmasKrampus.Net;
 using ChristmasKrampus.Sessions;
 using ChristmasKrampus.Simulation;
@@ -9,7 +10,7 @@ namespace ChristmasKrampus.Runtime;
 /// <summary>
 /// P1 after ingress: session signals (pending closes, the 5 s timeout), then game inputs in the contract
 /// order (Plan.md §7, ADR-010): a game HELLO queues a join (spawned in P2), then for welcomed players
-/// LAYER, USE, the parked MOVE direction and one movement step. Ported from the old <c>World</c>.
+/// LAYER and USE. CAST, demo TELEPORT, and movement run serially in P2 so the shared boss HP stays ordered. Ported from the old <c>World</c>.
 /// </summary>
 public sealed partial class Worker
 {
@@ -57,14 +58,15 @@ public sealed partial class Worker
                 }
 
                 s.HelloParked = false; // a second game HELLO is ignored
-                ApplyInputsAndStep(s, tick);
+                ApplyLayersAndUses(s, tick);
             }
         }
     }
 
     /// <summary>
     /// P2 (called on worker 0 while this worker waits at barrier A): welcome this worker's joins in slot order:
-    /// player id, sanitized name, uniform spawn, then the same LAYER / USE / MOVE / step a welcomed player gets.
+    /// player id, sanitized name, uniform spawn, then the same LAYER / USE a welcomed player gets.
+    /// CAST, TELEPORT, and movement follow for every welcomed slot.
     /// </summary>
     internal void SpawnJoins(uint tick)
     {
@@ -106,22 +108,93 @@ public sealed partial class Worker
             p.State[slot] = SlotState.Welcomed;
             s.NeedsWelcome = true;
             s.NeedsHotspot = true;
+            s.NeedsStory = true;
             OnWelcomed(s);
             Stats.Welcomes++;
-            ApplyInputsAndStep(s, tick);
+            ApplyLayersAndUses(s, tick);
         }
 
         Joins.Clear();
     }
 
-    private void ApplyInputsAndStep(Session s, uint tick)
+    private void ApplyLayersAndUses(Session s, uint tick)
     {
         var slot = s.Slot;
-        var p = _players;
         if (s.ParkedLayers.Count > 0)
             ApplyLayers(s, slot);
         if (s.ParkedUses.Count > 0)
             ApplyUses(s, tick);
+    }
+
+    /// <summary>P2 serial: CAST against the current boss, then TELEPORT and one movement step.</summary>
+    internal void ApplyCastThenMove(int slot, uint tick)
+    {
+        if (_players.State[slot] != SlotState.Welcomed)
+            return;
+        var s = _world.Sessions[slot]!;
+        if (s.ParkedCasts.Count > 0)
+            ApplyCasts(s, slot, tick);
+        ApplyParkedTeleport(s, slot);
+        ApplyMove(s, slot, tick);
+    }
+
+    /// <summary>Old <c>ApplyParkedCasts</c>: cooldown, range, defeated miss, then aimed hit.</summary>
+    private void ApplyCasts(Session s, int slot, uint tick)
+    {
+        var p = _players;
+        var boss = _world.Boss;
+        var anchor = BossAnchors.ForPeriod(boss.PeriodIndex);
+        var casts = s.ParkedCasts;
+        for (var i = 0; i < casts.Count; i++)
+        {
+            if (s.NextCastTick != 0 && tick < s.NextCastTick)
+            {
+                Frames.WritePersonal(s.Reply.Extend(Frames.PersonalBytes), PersonalOutcome.Cooldown, boss.HpBand);
+                continue;
+            }
+
+            s.NextCastTick = tick + (uint)ProtocolConstants.CastCooldownTicks;
+            var x = p.X[slot];
+            var y = p.Y[slot];
+            if (!CastGeometry.InRange(x, y, anchor.X, anchor.Y))
+            {
+                Frames.WritePersonal(s.Reply.Extend(Frames.PersonalBytes), PersonalOutcome.OutOfRange, boss.HpBand);
+                continue;
+            }
+
+            if (boss.Defeated || boss.Hp == 0)
+            {
+                Frames.WritePersonal(s.Reply.Extend(Frames.PersonalBytes), PersonalOutcome.Miss, boss.HpBand);
+                continue;
+            }
+
+            var hit = CastGeometry.Hits(CastGeometry.PlayerBolt, x, y, anchor.X, anchor.Y, casts.Items[i]);
+            if (!hit)
+            {
+                Frames.WritePersonal(s.Reply.Extend(Frames.PersonalBytes), PersonalOutcome.Miss, boss.HpBand);
+                continue;
+            }
+
+            _world.Boss.ApplyHit(BossRoster.PlayerHitDamage);
+            boss = _world.Boss;
+            Frames.WritePersonal(s.Reply.Extend(Frames.PersonalBytes), PersonalOutcome.Hit, boss.HpBand);
+        }
+
+        casts.Clear();
+    }
+
+    private void ApplyMove(Session s, int slot, uint tick)
+    {
+        var p = _players;
+        if (s.StunUntilTick != 0 && tick <= s.StunUntilTick)
+        {
+            if (s.HasMove && s.MoveSeq > p.LastMoveSeq[slot])
+                p.LastMoveSeq[slot] = s.MoveSeq;
+            s.HasMove = false;
+            p.Dx[slot] = 0f;
+            p.Dy[slot] = 0f;
+            return;
+        }
 
         if (s.HasMove)
         {
@@ -142,6 +215,19 @@ public sealed partial class Worker
             : Movement.StepTerrain(p.X[slot], p.Y[slot], p.Dx[slot], p.Dy[slot], p.Layer[slot], terrain);
         p.X[slot] = nx;
         p.Y[slot] = ny;
+    }
+
+    /// <summary>Old <c>ApplyParkedTeleport</c>: town square and a cleared direction. A parked MOVE on the same tick still applies after this.</summary>
+    private void ApplyParkedTeleport(Session s, int slot)
+    {
+        if (!s.ParkedTeleport)
+            return;
+        s.ParkedTeleport = false;
+        var p = _players;
+        p.X[slot] = World.TownX;
+        p.Y[slot] = World.TownY;
+        p.Dx[slot] = 0f;
+        p.Dy[slot] = 0f;
     }
 
     /// <summary>Old <c>ApplyParkedLayers</c>: same layer is a no-op; map first (16), then lock (17).</summary>

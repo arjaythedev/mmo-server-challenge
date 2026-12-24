@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using ChristmasKrampus.Game;
 using ChristmasKrampus.Net;
 using ChristmasKrampus.Transport;
 using OldWire = FantasyPilotMike.Net.Wire;
@@ -51,20 +52,37 @@ public class GoldenDatagramTests
         a.SessionId = BinaryPrimitives.ReadUInt32LittleEndian(acc.AsSpan(9));
         Assert.That(acc, Is.EqualTo(OldWire.Accept(a.Nonce, a.SessionId)));
 
-        // Join: DATA with WELCOME + HOTSPOT reliable, TICK_END unreliable.
+        // Join: DATA with WELCOME + HOTSPOT + STORY reliable, then BOSS (if in range) and TICK_END.
         a.Send(TestClient.HelloFrame("Ada"));
         var tick = h.Tick;
         var join = DataFor(h.Step(), a).Single();
         var p = h.World.Players;
         var sa = h.SlotOf(a);
         var f = FramesOf([join]);
+        var boss = h.World.Boss;
+        var anchor = BossAnchors.ForPeriod(boss.PeriodIndex);
+        var inRange = CastGeometry.InRange(p.X[sa], p.Y[sa], anchor.X, anchor.Y);
         Assert.That(Raw(One(f, Opcodes.Welcome)), Is.EqualTo(Old(l => OldWire.AppendWelcome(l, 1, tick, p.X[sa], p.Y[sa], "Ada"))));
         Assert.That(Raw(One(f, Opcodes.Hotspot)), Is.EqualTo(Old(l => OldWire.AppendHotspot(
             l, tick, (float)h.World.Hotspot.X, (float)h.World.Hotspot.Y, 200f))));
-        Assert.That(Raw(One(f, Opcodes.TickEnd)), Is.EqualTo(Old(l => OldWire.AppendTickEnd(l, tick, 0, p.X[sa], p.Y[sa], 0, 0))));
+        Assert.That(Raw(One(f, Opcodes.Story)), Is.EqualTo(Old(l => OldWire.AppendStory(
+            l, boss.PeriodIndex, boss.Phase, boss.CastId, boss.Pieces, boss.Defeated ? (byte)1 : (byte)0))));
+        if (inRange)
+        {
+            Assert.That(Raw(One(f, Opcodes.Boss)), Is.EqualTo(Old(l => OldWire.AppendBossFrame(
+                l, boss.PeriodIndex, boss.Phase, boss.CastId, boss.Aim, boss.TicksLeft, boss.HpBand))));
+        }
+        else
+        {
+            Assert.That(f.Any(x => x.Op == Opcodes.Boss), Is.False);
+        }
+
+        Assert.That(Raw(One(f, Opcodes.TickEnd)), Is.EqualTo(Old(l => OldWire.AppendTickEnd(
+            l, tick, 0, p.X[sa], p.Y[sa], inRange ? PlayerFlags.Engaged : (byte)0, 0))));
         Assert.That((join.Session, join.Ack, join.Tick, join.RelNext, join.Index, join.Count, join.Reliable.Count),
             Is.EqualTo((a.SessionId, 2u, tick, 2u, (byte)0, (byte)1, 1)));
-        Assert.That(join.Length, Is.EqualTo(21 + 6 + Raw(One(f, Opcodes.Welcome)).Length + 19 + 21));
+        var joinReliable = 6 + Raw(One(f, Opcodes.Welcome)).Length + 19 + 8;
+        Assert.That(join.Length, Is.EqualTo(21 + joinReliable + (inRange ? 11 : 0) + 21));
 
         // INFO + STATE: B joins next to A.
         var b = h.Connect(2, port: 5);
@@ -125,6 +143,6 @@ public class GoldenDatagramTests
     }
 
     private const string PinnedJoinHex =
-        "053568CB7D02000000020000000200000000010100010000002A001500810100000002000000516F2344971912460341646111008602000000"
-        + "AC30E0453166F244000048431300870200000000000000516F2344971912460000";
+        "053568CB7D020000000200000002000000000101000100000032001500810100000002000000516F2344971912460341646111008602000000"
+        + "AC30E0453166F244000048430600A300000000001300870200000000000000516F2344971912460000";
 }

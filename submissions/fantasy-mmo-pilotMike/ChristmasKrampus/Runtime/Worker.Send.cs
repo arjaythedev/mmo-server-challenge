@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using ChristmasKrampus.Contracts;
+using ChristmasKrampus.Game;
 using ChristmasKrampus.Net;
 using ChristmasKrampus.Sessions;
 using ChristmasKrampus.Simulation;
@@ -9,9 +10,9 @@ using ChristmasKrampus.Visibility;
 namespace ChristmasKrampus.Runtime;
 
 /// <summary>
-/// P3: per own viewer, compose this tick's reliable frames (WELCOME, HOTSPOT, REJECT/RESULT, INFO, LEAVE), queue
+/// P3: per own viewer, compose this tick's reliable frames (WELCOME, HOTSPOT, STORY, REJECT/RESULT/PERSONAL, INFO, LEAVE), queue
 /// them as reliable chunks, and build one train of equal 1,395-byte segments: due reliable chunks at the front
-/// (a chunk never straddles a segment), then STATE(T) filling segments, then TICK_END(T) last. Trains go out per
+/// (a chunk never straddles a segment), then STATE(T) filling segments, then BOSS (if in range) and TICK_END(T) last. Trains go out per
 /// port with <c>sendmmsg</c> + UDP_SEGMENT once the buffer passes 64 KB and at the end of each port.
 /// </summary>
 public sealed partial class Worker
@@ -104,6 +105,14 @@ public sealed partial class Worker
             s.NeedsHotspot = false;
         }
 
+        if (s.NeedsStory)
+        {
+            var boss = _world.Boss;
+            Frames.WriteStory(f.Extend(Frames.StoryBytes), boss.PeriodIndex, boss.Phase, boss.CastId, boss.Pieces,
+                boss.Defeated ? (byte)1 : (byte)0);
+            s.NeedsStory = false;
+        }
+
         if (s.Reply.Length > 0)
         {
             f.Append(s.Reply.Written);
@@ -189,9 +198,22 @@ public sealed partial class Worker
             done += take;
         }
 
-        if (segCount == 0 || cursor + Frames.TickEndBytes > segStart + SegmentBytes)
+        var anchor = BossAnchors.ForPeriod(_world.Boss.PeriodIndex);
+        var inRange = CastGeometry.InRange(x, y, anchor.X, anchor.Y);
+        var tailBytes = Frames.TickEndBytes + (inRange ? Frames.BossBytes : 0);
+        if (segCount == 0 || cursor + tailBytes > segStart + SegmentBytes)
             OpenSegment(s, tick, ref segCount, ref segStart, ref cursor);
-        cursor += Wire.WriteTickEnd(buf.AsSpan(cursor), tick, _players.LastMoveSeq[slot], x, y, _players.Flags[slot],
+        if (inRange)
+        {
+            var boss = _world.Boss;
+            cursor += Wire.WriteBossFrame(buf.AsSpan(cursor), boss.PeriodIndex, boss.Phase, boss.CastId, boss.Aim,
+                boss.TicksLeft, boss.HpBand);
+        }
+
+        var flags = _players.Flags[slot];
+        if (inRange)
+            flags |= PlayerFlags.Engaged;
+        cursor += Wire.WriteTickEnd(buf.AsSpan(cursor), tick, _players.LastMoveSeq[slot], x, y, flags,
             _players.Layer[slot]);
 
         for (var i = 0; i < segCount; i++)

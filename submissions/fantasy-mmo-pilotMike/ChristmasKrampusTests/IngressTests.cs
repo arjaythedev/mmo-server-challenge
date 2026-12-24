@@ -114,6 +114,8 @@ public class IngressTests
     [TestCase(new byte[] { 6, 0, 0x03, 1, 0, 0, 0, 9 }, TestName = "LongUsePayloadDrops")]
     [TestCase(new byte[] { 5, 0, 0x01, 9, (byte)'a', (byte)'b', (byte)'c' }, TestName = "HelloStrOverrunDrops")]
     [TestCase(new byte[] { 3, 0, 0x03, 1, 2, 3 }, TestName = "TruncatedTrailingFrameDrops")]
+    [TestCase(new byte[] { 2, 0, 0xA4, 1 }, TestName = "TeleportWithPayloadDrops")]
+    [TestCase(new byte[] { 2, 0, 0xA1, 1 }, TestName = "CastWithShortPayloadDrops")]
     public void MalformedCoreFrameDropsTheClient(byte[] body)
     {
         var h = new KrampusHarness();
@@ -141,7 +143,7 @@ public class IngressTests
         var h = new KrampusHarness();
         var c = h.Connect(1);
         var slot = h.SlotOf(c);
-        var body = TestClient.Frame(0xA5, 1, 2, 3).Concat(TestClient.Frame(0xFF)).Concat(new byte[] { 0 }).ToArray();
+        var body = TestClient.TeleportFrame().Concat(TestClient.Frame(0xA5, 1, 2, 3)).Concat(TestClient.Frame(0xFF)).Concat(new byte[] { 0 }).ToArray();
         c.Send(body);
         h.Step();
         Assert.That(h.World.Players.State[slot], Is.EqualTo(SlotState.Connected));

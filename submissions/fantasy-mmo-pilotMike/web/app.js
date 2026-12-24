@@ -115,6 +115,72 @@ const VENDOR_FADE_OUT_MS = 200;
 const VENDOR_STALL_W = 58;
 const VENDOR_STALL_H = 66;
 
+// Client-only market townsfolk (README storyline). Drawings that walk the
+// square and speak on proximity: no server entity, inventory, or wire.
+const NPC_ENTER_R = 80;
+const NPC_STAY_R = 95;
+const NPC_TOP = 28;
+const TOWNSFOLK = [
+  {
+    id: 'bell',
+    name: 'Marta',
+    color: '#c4a35a',
+    line: "Grubnas stole the town's bell. He grew tired of the ringing and now uses it as a weapon!",
+    path: [[4488, 5368], [4488, 5472], [4548, 5472], [4548, 5368]],
+    speed: 26,
+  },
+  {
+    id: 'arakokra',
+    name: 'Lookout',
+    color: '#8aa0b8',
+    line: 'The Arakokra came down from the mountains. Watch the north snow if you hear wings.',
+    path: [[4712, 5362], [4748, 5362], [4748, 5468], [4712, 5468]],
+    speed: 24,
+  },
+  {
+    id: 'nerissa',
+    name: 'Fisher',
+    color: '#3d8a78',
+    line: 'Nerissa was promised an ocean and given a lake. She wants her revenge on the mere.',
+    path: [[4556, 5488], [4644, 5488], [4644, 5510], [4556, 5510]],
+    speed: 22,
+  },
+  {
+    id: 'tannenbaum',
+    name: 'Decorator',
+    color: '#2f6b45',
+    line: 'The Tannenbaum is the Christmas tree come to life. It walked off its own square.',
+    path: [[4568, 5336], [4632, 5336], [4632, 5372], [4568, 5372]],
+    speed: 20,
+  },
+  {
+    id: 'wizard',
+    name: 'Villager',
+    color: '#9a6bb0',
+    line: 'After each monster falls, a wizard appears to collect a piece so he can summon Santa. Or is he?',
+    path: [[4668, 5328], [4704, 5328], [4704, 5378], [4668, 5378]],
+    speed: 23,
+  },
+];
+for (let i = 0; i < TOWNSFOLK.length; i++) {
+  const n = TOWNSFOLK[i];
+  n.npc = {
+    id: n.id,
+    name: n.name,
+    line: n.line,
+    enterR: NPC_ENTER_R,
+    stayR: NPC_STAY_R,
+    topOffset: NPC_TOP,
+  };
+  n.pathI = 0;
+  n.x = n.path[0][0];
+  n.y = n.path[0][1];
+  n.rx = n.x;
+  n.ry = n.y;
+  n.hx = 1;
+  n.hy = 0;
+}
+
 const $ = (s) => document.querySelector(s);
 const canvas = $('#scene');
 const ctx = canvas.getContext('2d');
@@ -172,6 +238,13 @@ let toastTimer = 0;
 let lastHud = 0;
 /** @type {{ kind: 'result' | 'reject', outcome: number, t0: number } | null} */
 let useFx = null;
+/** @type {{ t0: number, x: number, y: number, hx: number, hy: number } | null} */
+let throwFx = null;
+const THROW_FX_MS = 420;
+const THROW_FX_RANGE = 150;
+const STUN_MS = 1000;
+let stunUntil = 0;
+let lastTelegraphAim = 0;
 let dressMode = false;
 let dressOutcome = 1;
 /** @type {{ t0: number, fromId: number, toId: number, kind: 'spawn' | 'santaKrampus' } | null} */
@@ -219,7 +292,7 @@ function updatePiecesHud() {
   if (piecesWrapEl) piecesWrapEl.classList.toggle('full', n >= P.PIECES_TO_SANTA);
 }
 
-/** Client input gate (ADR-014): USE and CAST spend one tab-local present. */
+/** Client input gate (ADR-014): opening a present spends one tab-local present. */
 function consumePresent() {
   if (presents <= 0) {
     updatePresentsHud();
@@ -230,6 +303,9 @@ function consumePresent() {
   updatePresentsHud();
   return true;
 }
+
+/** After an open, the same button throws the armed bolt. */
+let presentArmed = false;
 
 /** Aim units: 0 = +x, CCW, full circle = 65536 (ADR-013). */
 function aimOf(dx, dy) {
@@ -295,6 +371,7 @@ function handle(op, r) {
       me.name = r.str();
       cam.x = me.rx;
       cam.y = me.ry;
+      presentArmed = false;
       toast(`Joined as ${me.name}`);
       break;
     }
@@ -415,13 +492,19 @@ function handle(op, r) {
   }
 }
 
+function isStunned() {
+  return stunUntil > 0 && performance.now() < stunUntil;
+}
+
 function updateDir() {
   let dx = 0;
   let dy = 0;
-  if (keys.has('w') || keys.has('arrowup')) dy -= 1;
-  if (keys.has('s') || keys.has('arrowdown')) dy += 1;
-  if (keys.has('a') || keys.has('arrowleft')) dx -= 1;
-  if (keys.has('d') || keys.has('arrowright')) dx += 1;
+  if (!isStunned()) {
+    if (keys.has('w') || keys.has('arrowup')) dy -= 1;
+    if (keys.has('s') || keys.has('arrowdown')) dy += 1;
+    if (keys.has('a') || keys.has('arrowleft')) dx -= 1;
+    if (keys.has('d') || keys.has('arrowright')) dx += 1;
+  }
   if (dx !== dir[0] || dy !== dir[1]) {
     dir = [dx, dy];
     send(new W(C.MOVE).u32(++moveSeq).f32(dx).f32(dy));
@@ -431,6 +514,7 @@ function updateDir() {
 function sendUse() {
   if (!me.id) return;
   if (!consumePresent()) return;
+  presentArmed = true;
   if (dressMode) {
     // Fixture: cycle outcomes so ?dress=1 can screenshot the flourish without a socket.
     const outcome = dressOutcome % OUTCOMES.length;
@@ -443,11 +527,58 @@ function sendUse() {
   send(new W(C.USE).u32(++useSeq));
 }
 
+/** Boss anchor when the local player is inside throw range 150, else null. */
+function bossThrowTarget() {
+  const st = currentStory();
+  if (!st || st.defeated) return null;
+  const anchor = anchorForPeriod(st.period);
+  const dx = anchor.x - (me.x || me.rx);
+  const dy = anchor.y - (me.y || me.ry);
+  if (dx * dx + dy * dy > P.ENTER_R * P.ENTER_R) return null;
+  return { x: anchor.x, y: anchor.y, dx, dy };
+}
+
+/** Throw direction: auto-aim at the boss in range, otherwise facing. */
+function throwVector() {
+  const target = bossThrowTarget();
+  if (target) {
+    const len = Math.hypot(target.dx, target.dy) || 1;
+    return [target.dx / len, target.dy / len];
+  }
+  const hx = me.hx || 1;
+  const hy = me.hy || 0;
+  const len = Math.hypot(hx, hy) || 1;
+  return [hx / len, hy / len];
+}
+
+function startThrowFx() {
+  const [hx, hy] = throwVector();
+  const x = Number.isFinite(me.rx) ? me.rx : me.x;
+  const y = Number.isFinite(me.ry) ? me.ry : me.y;
+  throwFx = { t0: performance.now(), x, y, hx, hy };
+}
+
 function sendCast() {
   if (!me.id) return;
-  if (!consumePresent()) return;
-  const aim = aimOf(me.hx || 1, me.hy || 0);
+  presentArmed = false;
+  const [hx, hy] = throwVector();
+  const aim = aimOf(hx, hy);
+  startThrowFx();
+  if (dressMode) {
+    toast('Cast');
+    return;
+  }
   send(new W(C.CAST).i16(aim));
+}
+
+/** E/Space/F: open a present to arm, then the same button throws at the boss. */
+function sendPresentAction() {
+  if (!me.id) return;
+  if (presentArmed) {
+    sendCast();
+    return;
+  }
+  sendUse();
 }
 
 function sendTownTeleport() {
@@ -489,14 +620,9 @@ function updateCombatHud() {
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || !me.id) return;
   const k = e.key.toLowerCase();
-  if (e.code === 'Space' || k === 'e') {
+  if (e.code === 'Space' || k === 'e' || k === 'f') {
     e.preventDefault();
-    if (!e.repeat) sendUse();
-    return;
-  }
-  if (k === 'f') {
-    e.preventDefault();
-    if (!e.repeat) sendCast();
+    if (!e.repeat) sendPresentAction();
     return;
   }
   if (k === 'p') {
@@ -1316,9 +1442,18 @@ function scatterValleyDressing() {
         if (scatterBlocked(x, y, false)) continue;
         const kind = rng();
         const bob = rng() * Math.PI * 2;
-        if (kind < 0.42) extra.push({ x, y, w: 24, flip, bob, parts: deerParts });
-        else if (kind < 0.74) extra.push({ x, y, w: 20, flip, bob, parts: foxParts });
-        else extra.push({ x, y, w: 16, flip, bob, parts: hareParts });
+        const wander = {
+          hx: x,
+          hy: y,
+          tx: x,
+          ty: y,
+          wait: rng() * 1.4,
+          spd: kind < 0.42 ? 16 : kind < 0.74 ? 20 : 14,
+          reach: kind < 0.42 ? 28 : kind < 0.74 ? 22 : 16,
+        };
+        if (kind < 0.42) extra.push({ x, y, w: 24, flip, bob, wander, parts: deerParts });
+        else if (kind < 0.74) extra.push({ x, y, w: 20, flip, bob, wander, parts: foxParts });
+        else extra.push({ x, y, w: 16, flip, bob, wander, parts: hareParts });
       }
     }
   }
@@ -1332,6 +1467,68 @@ function propInView(p) {
   const hw = CW / (2 * zoom) + pad;
   const hh = CH / (2 * zoom) + pad;
   return Math.abs(p.x - cam.x) <= hw && Math.abs(p.y - cam.y) <= hh;
+}
+
+function pickAnimalTarget(p) {
+  const w = p.wander;
+  for (let i = 0; i < 8; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const dist = 6 + Math.random() * w.reach;
+    const tx = w.hx + Math.cos(ang) * dist;
+    const ty = w.hy + Math.sin(ang) * dist;
+    if (!scatterBlocked(tx, ty, false)) {
+      w.tx = tx;
+      w.ty = ty;
+      return;
+    }
+  }
+  w.tx = w.hx;
+  w.ty = w.hy;
+}
+
+function stepAnimals(dt) {
+  for (let i = 0; i < PROPS.length; i++) {
+    const p = PROPS[i];
+    const w = p.wander;
+    if (!w) continue;
+    if (w.wait > 0) {
+      w.wait -= dt;
+      continue;
+    }
+    const dx = w.tx - p.x;
+    const dy = w.ty - p.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 1.2) {
+      w.wait = 0.6 + Math.random() * 1.8;
+      pickAnimalTarget(p);
+      continue;
+    }
+    const step = Math.min(d, w.spd * dt);
+    p.x += (dx / d) * step;
+    p.y += (dy / d) * step;
+    p.flip = dx < 0;
+  }
+}
+
+function stepTownsfolk(dt) {
+  for (let i = 0; i < TOWNSFOLK.length; i++) {
+    const n = TOWNSFOLK[i];
+    const dest = n.path[n.pathI];
+    const dx = dest[0] - n.x;
+    const dy = dest[1] - n.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 2) {
+      n.pathI = (n.pathI + 1) % n.path.length;
+    } else {
+      const step = Math.min(d, n.speed * dt);
+      n.x += (dx / d) * step;
+      n.y += (dy / d) * step;
+      n.hx = dx / d;
+      n.hy = dy / d;
+    }
+    n.rx = n.x;
+    n.ry = n.y;
+  }
 }
 
 function withWorld(draw) {
@@ -2230,21 +2427,27 @@ function drawWizardFront(now) {
   drawWizardBubble(now, pose);
 }
 
+function talkSpec(p) {
+  return p ? (p.vendor || p.npc || null) : null;
+}
+
 function nearestVendorTarget() {
   if (!me.id) return null;
   let target = null;
   let best = Infinity;
-  for (let i = 0; i < PROPS.length; i++) {
-    const p = PROPS[i];
-    if (!p.vendor) continue;
-    const d = Math.hypot(me.rx - p.x, me.ry - p.y);
+  const consider = (p, x, y) => {
+    const spec = talkSpec(p);
+    if (!spec) return;
+    const d = Math.hypot(me.rx - x, me.ry - y);
     const active = vendorTalk.prop === p;
-    const limit = active ? p.vendor.stayR : p.vendor.enterR;
+    const limit = active ? spec.stayR : spec.enterR;
     if (d <= limit && d < best) {
       best = d;
       target = p;
     }
-  }
+  };
+  for (let i = 0; i < PROPS.length; i++) consider(PROPS[i], PROPS[i].x, PROPS[i].y);
+  for (let i = 0; i < TOWNSFOLK.length; i++) consider(TOWNSFOLK[i], TOWNSFOLK[i].x, TOWNSFOLK[i].y);
   return target;
 }
 
@@ -2290,8 +2493,8 @@ function wrapVendorLine(text, maxWidth) {
 function drawVendorTalk() {
   const p = vendorTalk.prop;
   const alpha = vendorTalk.alpha;
-  if (!p || !me.id || alpha <= 0.01) return;
-  const v = p.vendor;
+  const v = talkSpec(p);
+  if (!p || !v || !me.id || alpha <= 0.01) return;
   const maxTextW = Math.max(60, Math.min(220, CW - 32));
   const lines = wrapVendorLine(v.line, maxTextW);
   ctx.save();
@@ -2383,16 +2586,85 @@ function applyStory(next) {
 
 function noteBossFrame(b) {
   prevBossKey = `${b.period}:${b.phase}`;
-  // Infer cast UI: idle ticks are 40; telegraph/recovery share ≤20.
+  // Idle lasts 40 ticks and holds aim at 0, so ticksLeft ≤ 20 is not enough to
+  // mean telegraph. Aim stays set through telegraph, resolve, and recovery.
   const tl = b.ticksLeft >>> 0;
-  if (tl > BOSS_TELEGRAPH_TICKS) {
-    castUi = 'idle';
-  } else if (castUi === 'idle') {
+  const aim = b.aim | 0;
+  const prevUi = castUi;
+  if (aim === 0) {
+    if (castUi === 'idle' && tl > prevTicksLeft + 3 && tl <= BOSS_TELEGRAPH_TICKS) {
+      castUi = 'telegraph';
+    } else {
+      castUi = 'idle';
+    }
+  } else if (castUi === 'idle' || (castUi === 'recovery' && tl > prevTicksLeft + 3)) {
     castUi = 'telegraph';
   } else if (castUi === 'telegraph' && tl > prevTicksLeft + 3) {
     castUi = 'recovery';
   }
+  if (castUi === 'telegraph') lastTelegraphAim = aim;
+  if (prevUi === 'telegraph' && castUi === 'recovery') maybeStruckByBoss();
   prevTicksLeft = tl;
+}
+
+function aimDelta(a, b) {
+  let d = ((a >>> 0) - (b >>> 0)) & 0xffff;
+  if (d > 32768) d = 65536 - d;
+  return d;
+}
+
+function playerInBossShape(castId, originX, originY, aim, x, y) {
+  const dx = x - originX;
+  const dy = y - originY;
+  const distSq = dx * dx + dy * dy;
+  const id = castId >>> 0;
+  if (id === 0) {
+    if (distSq > P.ENTER_R * P.ENTER_R) return false;
+    if (distSq <= 1e-6) return true;
+    return aimDelta(aimOf(dx, dy), aim) <= 5461;
+  }
+  if (id === 1 || id === 4) {
+    const [ax, ay] = aimUnit(aim);
+    const along = dx * ax + dy * ay;
+    if (along < 0 || along > P.ENTER_R) return false;
+    const px = dx - ax * along;
+    const py = dy - ay * along;
+    const half = id === 4 ? 27.5 : 20;
+    return px * px + py * py <= half * half;
+  }
+  if (id === 2) {
+    if (distSq > P.ENTER_R * P.ENTER_R) return false;
+    if (distSq <= 1e-6) return true;
+    let ang = Math.atan2(dy, dx);
+    if (ang < 0) ang += Math.PI * 2;
+    const sector = (Math.PI * 2) / 3;
+    const gap = sector / 4;
+    const local = ang % sector;
+    return local >= gap && local <= sector - gap;
+  }
+  if (id === 3) {
+    const [ax, ay] = aimUnit(aim);
+    const cx = originX + ax * 105;
+    const cy = originY + ay * 105;
+    const ox = x - cx;
+    const oy = y - cy;
+    return ox * ox + oy * oy <= 45 * 45;
+  }
+  if (id === 5) {
+    return distSq >= 100 * 100 && distSq <= 125 * 125;
+  }
+  return false;
+}
+
+function maybeStruckByBoss() {
+  if (!me.id || dressMode) return;
+  const st = currentStory();
+  if (!st || st.defeated) return;
+  const anchor = anchorForPeriod(st.period);
+  const castId = st.castId >>> 0;
+  if (!playerInBossShape(castId, anchor.x, anchor.y, lastTelegraphAim, me.x, me.y)) return;
+  stunUntil = performance.now() + STUN_MS;
+  updateDir();
 }
 
 // Dress fixture steps through the ADR-018 arc: defeats, wizard grabs, spawns,
@@ -2578,6 +2850,42 @@ function pathKrampusTongue() {
   ctx.lineTo(-1, -44); ctx.lineTo(2, -40); ctx.closePath();
 }
 
+// Original Saint Nick parts (KagiPathLists row 4): coat, fur hem, skin, beard, hat, pom, sack.
+function pathSantaCoat() {
+  ctx.moveTo(0, -62); ctx.quadraticCurveTo(34, -58, 34, -30); ctx.quadraticCurveTo(34, -8, 0, -6);
+  ctx.quadraticCurveTo(-34, -8, -34, -30); ctx.quadraticCurveTo(-34, -58, 0, -62); ctx.closePath();
+}
+
+function pathSantaHem() {
+  ctx.moveTo(-26, -10);
+  ctx.arc(-18, -10, 8, Math.PI, 0, false);
+  ctx.arc(-2, -10, 8, Math.PI, 0, false);
+  ctx.arc(14, -10, 8, Math.PI, 0, false);
+}
+
+function pathSantaHead() {
+  ctx.arc(0, -74, 15, 0, Math.PI * 2);
+}
+
+function pathSantaBeard() {
+  ctx.moveTo(-14, -70); ctx.quadraticCurveTo(-10, -52, 0, -50); ctx.quadraticCurveTo(10, -52, 14, -70);
+  ctx.closePath();
+}
+
+function pathSantaHat() {
+  ctx.moveTo(-15, -84); ctx.lineTo(12, -96); ctx.lineTo(17, -80); ctx.closePath();
+}
+
+function pathSantaPom() {
+  ctx.arc(10, -95, 4.5, 0, Math.PI * 2);
+}
+
+function pathSantaSack() {
+  ctx.moveTo(42, -48); ctx.quadraticCurveTo(62, -46, 62, -26); ctx.quadraticCurveTo(62, -6, 42, -4);
+  ctx.quadraticCurveTo(22, -6, 22, -26); ctx.quadraticCurveTo(22, -46, 42, -48); ctx.closePath();
+  ctx.moveTo(36, -50); ctx.lineTo(48, -50);
+}
+
 function fillBossAccent(id, part) {
   if (id === 0 && part === 'trophy') return '#d4a017';
   if (id === 1 && part === 'head') return '#4a5560';
@@ -2624,6 +2932,17 @@ function drawBossParts(id, opts) {
     }
     ctx.restore();
   };
+
+  if (id === 4) {
+    paint(bodyAlpha, bodyY, bodyRot, 1, pathSantaCoat, '#8e1b1b', false);
+    paint(bodyAlpha, bodyY, bodyRot, 1, pathSantaHem, '#f4f4f4', false);
+    paint(trophyAlpha, trophyY, 0, trophyScale, pathSantaSack, '#6b4a2a', false);
+    paint(headAlpha, headY, headRot, 1, pathSantaHead, '#e8c39a', false);
+    paint(headAlpha, headY, headRot, 1, pathSantaBeard, '#f4f4f4', false);
+    paint(headAlpha, headY, headRot, 1, pathSantaHat, '#8e1b1b', false);
+    paint(headAlpha, headY, headRot, 1, pathSantaPom, '#f4f4f4', false);
+    return;
+  }
 
   paint(bodyAlpha, bodyY, bodyRot, 1, () => pathBossBody(id), fillBossAccent(id, 'body'), false);
 
@@ -2926,6 +3245,84 @@ function drawBossDefeatAt(feetX, feetY, now) {
   ctx.restore();
 }
 
+/** Screen-edge arrow toward the live boss when it is off-camera or still out of engage range. */
+function drawBossGuide() {
+  if (!me.id) return;
+  const st = currentStory();
+  if (!st || st.defeated) return;
+  const anchor = anchorForPeriod(st.period);
+  const px = Number.isFinite(me.rx) ? me.rx : me.x;
+  const py = Number.isFinite(me.ry) ? me.ry : me.y;
+  const dx = anchor.x - px;
+  const dy = anchor.y - py;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 12) return;
+
+  const tx = sx(anchor.x);
+  const ty = sy(anchor.y);
+  const padL = 34;
+  const padR = 34;
+  const padT = 58;
+  const padB = 88;
+  const onScreen = tx >= padL && tx <= CW - padR && ty >= padT && ty <= CH - padB;
+  if (onScreen && dist <= P.ENTER_R) return;
+
+  const ang = Math.atan2(dy, dx);
+  let ax;
+  let ay;
+  ctx.save();
+  if (onScreen) {
+    const bob = Math.sin(performance.now() / 220) * 4;
+    ax = tx;
+    ay = ty - 78 + bob;
+    ctx.translate(ax, ay);
+    ctx.rotate(Math.PI / 2);
+  } else {
+    const cx = CW / 2;
+    const cy = CH / 2;
+    const ux = Math.cos(ang);
+    const uy = Math.sin(ang);
+    let tHit = Infinity;
+    if (ux > 0.001) tHit = Math.min(tHit, (CW - padR - cx) / ux);
+    else if (ux < -0.001) tHit = Math.min(tHit, (padL - cx) / ux);
+    if (uy > 0.001) tHit = Math.min(tHit, (CH - padB - cy) / uy);
+    else if (uy < -0.001) tHit = Math.min(tHit, (padT - cy) / uy);
+    ax = cx + ux * tHit;
+    ay = cy + uy * tHit;
+    ctx.translate(ax, ay);
+    ctx.rotate(ang);
+  }
+  ctx.fillStyle = '#e2b84a';
+  ctx.strokeStyle = '#3a2a10';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(22, 0);
+  ctx.lineTo(-14, -15);
+  ctx.lineTo(-6, 0);
+  ctx.lineTo(-14, 15);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  if (!onScreen) {
+    const name = BOSS_NAMES[st.castId] || 'Boss';
+    ctx.save();
+    ctx.font = '600 12px "IBM Plex Sans", sans-serif';
+    ctx.fillStyle = 'rgba(26, 20, 8, 0.82)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const label = `${name} · ${Math.round(dist)}`;
+    const tw = ctx.measureText(label).width;
+    const inwardX = ax - Math.cos(ang) * 28;
+    const inwardY = ay - Math.sin(ang) * 28;
+    const lx = Math.max(12 + tw / 2, Math.min(CW - 12 - tw / 2, inwardX));
+    const ly = Math.max(padT + 10, Math.min(CH - padB + 8, inwardY));
+    ctx.fillText(label, lx, ly);
+    ctx.restore();
+  }
+}
+
 function drawBossFigure(now) {
   const st = currentStory();
   if (!st) return;
@@ -3016,7 +3413,7 @@ function drawActor(e, isMe) {
   const x = sx(e.rx);
   const y = sy(e.ry);
   const r = isMe ? 7 : 5.5;
-  const color = isMe ? '#f0a060' : '#7ec8e3';
+  const color = isMe ? '#f0a060' : (e.color || '#7ec8e3');
   drawCloak(x, y, e, r, color);
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -3056,6 +3453,70 @@ function drawActor(e, isMe) {
 }
 
 /** C1: three-rect gift box at the local player only. Sizes locked; toast stays DOM. */
+function drawHitRing() {
+  if (!isStunned() || !me.id) return;
+  const left = Math.max(0, stunUntil - performance.now());
+  const pulse = 0.55 + 0.45 * Math.sin((STUN_MS - left) / 80);
+  const x = sx(me.rx);
+  const y = sy(me.ry);
+  ctx.save();
+  ctx.strokeStyle = `rgba(220, 36, 36, ${0.75 + 0.25 * pulse})`;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(x, y, 20 + 4 * pulse, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = `rgba(255, 90, 70, ${0.35 + 0.25 * pulse})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x, y, 26 + 3 * pulse, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawArmedPresent() {
+  if (!presentArmed || !me.id) return;
+  const [hx, hy] = throwVector();
+  const x = sx(me.rx) + hx * 14;
+  const y = sy(me.ry) + hy * 14;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.atan2(hy, hx));
+  ctx.fillStyle = '#b02a2a';
+  ctx.fillRect(-5, -4, 10, 8);
+  ctx.fillStyle = '#f0c84b';
+  ctx.fillRect(-1.2, -4, 2.4, 8);
+  ctx.restore();
+}
+
+function drawThrowFx() {
+  if (!throwFx || !me.id) return;
+  const elapsed = performance.now() - throwFx.t0;
+  if (elapsed >= THROW_FX_MS) {
+    throwFx = null;
+    return;
+  }
+  const u = elapsed / THROW_FX_MS;
+  const dist = THROW_FX_RANGE * u;
+  const x = sx(throwFx.x + throwFx.hx * dist);
+  const y = sy(throwFx.y + throwFx.hy * dist);
+  const fade = u > 0.75 ? 1 - (u - 0.75) / 0.25 : 1;
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.strokeStyle = 'rgba(240,200,75,0.9)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(sx(throwFx.x), sy(throwFx.y));
+  ctx.lineTo(x, y);
+  ctx.stroke();
+  ctx.translate(x, y);
+  ctx.rotate(Math.atan2(throwFx.hy, throwFx.hx) + u * 4);
+  ctx.fillStyle = '#b02a2a';
+  ctx.fillRect(-8, -6, 16, 12);
+  ctx.fillStyle = '#f0c84b';
+  ctx.fillRect(-1.8, -6, 3.6, 12);
+  ctx.restore();
+}
+
 function drawUseFx() {
   if (!useFx || !me.id) return;
   const elapsed = performance.now() - useFx.t0;
@@ -3152,6 +3613,8 @@ function frame(t) {
 
   for (const e of ents.values()) lerpEntity(e, k);
 
+  stepAnimals(dt);
+  stepTownsfolk(dt);
   drawGround();
   drawRingSkin(t);
   drawEdgeInk();
@@ -3159,27 +3622,35 @@ function frame(t) {
   stepSnow(snowFar, dt, t, 18, 12);
   paintSnow(snowFar, 1.05, 1.2, 'rgba(255,255,255,0.82)');
   drawHotspot();
-  // D1–D2: wizard back smoke, silhouette, telegraph, presents, wizard figure, actors, locked bars.
+
+  // Landscaping stays under the boss. Santa, Krampus, and The Tannenbaum share
+  // the square tree anchor, so the figure has to paint after props.
+  const props = [];
+  for (let i = 0; i < PROPS.length; i++) {
+    if (propInView(PROPS[i])) props.push(PROPS[i]);
+  }
+  props.sort((a, b) => a.y - b.y);
+  for (let i = 0; i < props.length; i++) drawProp(props[i], t);
+
+  drawPresentField();
+  // D1–D2: wizard back smoke, silhouette, telegraph, wizard figure, actors, locked bars.
   drawWizardSmoke(t, false);
   drawBossFigure(t);
   drawBossTelegraph(t);
-  drawPresentField();
   drawWizardFigure(t);
 
-  const list = [];
+  const actors = [];
   for (const e of ents.values()) {
     if (e.id === me.id) continue;
-    list.push(e);
+    actors.push(e);
   }
-  if (me.id) list.push(me);
-  for (let i = 0; i < PROPS.length; i++) {
-    if (propInView(PROPS[i])) list.push(PROPS[i]);
+  if (me.id) actors.push(me);
+  for (let i = 0; i < TOWNSFOLK.length; i++) {
+    if (propInView(TOWNSFOLK[i])) actors.push(TOWNSFOLK[i]);
   }
-  list.sort((a, b) => (a.parts ? a.y : a.ry) - (b.parts ? b.y : b.ry));
-  for (let i = 0; i < list.length; i++) {
-    const item = list[i];
-    if (item.parts) drawProp(item, t);
-    else drawActor(item, item === me);
+  actors.sort((a, b) => a.ry - b.ry);
+  for (let i = 0; i < actors.length; i++) {
+    drawActor(actors[i], actors[i] === me);
   }
 
   drawBossHud(t);
@@ -3195,6 +3666,14 @@ function frame(t) {
   }
   drawCatchFx();
   drawUseFx();
+  drawHitRing();
+  drawArmedPresent();
+  drawThrowFx();
+  drawBossGuide();
+  if (stunUntil && performance.now() >= stunUntil) {
+    stunUntil = 0;
+    updateDir();
+  }
 
   if (t - lastHud > 100) {
     lastHud = t;
@@ -3300,6 +3779,8 @@ function drawMinimap() {
 // plus the engaged boss / USE flourish state from the phase-2 dressing track.
 function dressFixtureAt(hx, hy, px, py, period = 0) {
   dressMode = true;
+  const dressHint = document.getElementById('dress-boss-hint');
+  if (dressHint) dressHint.hidden = false;
   $('#join').classList.add('hidden');
   const face = -Math.PI / 5;
   me.id = 1;
@@ -3412,16 +3893,38 @@ window.__fpm = {
   get presentField() { return presentField; },
   get catchFx() { return catchFx; },
   get useFx() { return useFx; },
+  get throwFx() { return throwFx; },
+  get presentArmed() { return presentArmed; },
+  get stunUntil() { return stunUntil; },
+  get lastTelegraphAim() { return lastTelegraphAim; },
   get periodFx() { return periodFx; },
   get wizardFx() { return wizardFx; },
+  get bossGuide() {
+    const st = currentStory();
+    if (!st || st.defeated || !me.id) return null;
+    const anchor = anchorForPeriod(st.period);
+    const px = Number.isFinite(me.rx) ? me.rx : me.x;
+    const py = Number.isFinite(me.ry) ? me.ry : me.y;
+    return {
+      x: anchor.x,
+      y: anchor.y,
+      dist: Math.hypot(anchor.x - px, anchor.y - py),
+      name: BOSS_NAMES[st.castId] || 'Boss',
+    };
+  },
   get vendorTalk() {
     const p = vendorTalk.prop;
-    return p ? { id: p.vendor.id, name: p.vendor.name, line: p.vendor.line, alpha: vendorTalk.alpha } : null;
+    const spec = talkSpec(p);
+    return spec ? { id: spec.id, name: spec.name, line: spec.line, alpha: vendorTalk.alpha } : null;
+  },
+  get townsfolk() {
+    return TOWNSFOLK.map((n) => ({ id: n.id, name: n.name, x: n.x, y: n.y, line: n.line }));
   },
   get castUi() { return castUi; },
   get dir() { return dir; },
   sendUse,
   sendCast,
+  sendPresentAction,
   collectPresents,
   dressCycleBoss,
   aimOf,

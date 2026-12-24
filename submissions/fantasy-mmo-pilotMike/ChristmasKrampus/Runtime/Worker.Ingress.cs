@@ -227,7 +227,7 @@ public sealed partial class Worker
     /// <summary>
     /// Malformed core content (IngressRouter rules): unknown opcode below 0xA0, wrong payload size, a HELLO
     /// whose str does not fill the payload, a non-finite MOVE, a zero length, or trailing non-zero bytes.
-    /// 0xA0–0xFF frames are skipped.
+    /// CAST (2-byte aim) and demo TELEPORT (empty payload) are the extensions ingress accepts. Other 0xA0–0xFF frames are skipped.
     /// </summary>
     private bool ValidateAndParkMoves(Session s, ReadOnlySpan<byte> body)
     {
@@ -236,7 +236,14 @@ public sealed partial class Worker
         {
             var op = reader.Opcode;
             if (op >= Opcodes.ExtFirst)
+            {
+                if (op == Opcodes.Teleport && reader.Payload.Length != 0)
+                    return false;
+                if (op == Opcodes.Cast && reader.Payload.Length != 2)
+                    return false;
                 continue;
+            }
+
             var payload = reader.Payload;
             switch (op)
             {
@@ -279,7 +286,7 @@ public sealed partial class Worker
         return reader.StoppedClean;
     }
 
-    /// <summary>Apply the frames of an in-order body once: park HELLO, USE and LAYER (MOVE was parked on receipt).</summary>
+    /// <summary>Apply the frames of an in-order body once: park HELLO, USE, LAYER, CAST and TELEPORT (MOVE was parked on receipt).</summary>
     private static void ApplyBody(Session s, ReadOnlySpan<byte> body)
     {
         var reader = new Wire.FrameReader(body);
@@ -301,6 +308,12 @@ public sealed partial class Worker
                     break;
                 case Opcodes.Layer:
                     s.ParkedLayers.Add(payload[4]);
+                    break;
+                case Opcodes.Cast:
+                    s.ParkedCasts.Add(BinaryPrimitives.ReadInt16LittleEndian(payload));
+                    break;
+                case Opcodes.Teleport:
+                    s.ParkedTeleport = true;
                     break;
             }
         }

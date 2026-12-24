@@ -176,6 +176,15 @@ internal sealed class TestClient
         p[4] = layer;
         return Frame(Opcodes.Layer, p);
     }
+
+    public static byte[] TeleportFrame() => Frame(Opcodes.Teleport);
+
+    public static byte[] CastFrame(short aim)
+    {
+        var p = new byte[2];
+        BinaryPrimitives.WriteInt16LittleEndian(p, aim);
+        return Frame(Opcodes.Cast, p);
+    }
 }
 
 /// <summary>A one-worker (or N-worker, serial) server driven tick by tick on the test thread.</summary>

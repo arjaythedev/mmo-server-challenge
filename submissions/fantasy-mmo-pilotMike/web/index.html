@@ -26,11 +26,10 @@
     <div id="hud-bottom">
       <div id="keys">
         <span><kbd>WASD</kbd> move</span>
-        <span><kbd>E</kbd> / <kbd>Space</kbd> open present (use)</span>
-        <span><kbd>F</kbd> cast at boss (1 present)</span>
+        <span><kbd>E</kbd> / <kbd>Space</kbd> / <kbd>F</kbd> open a present, then throw</span>
         <span><kbd>P</kbd> demo +100 presents</span>
         <span><kbd>T</kbd> town</span>
-        <span><kbd>B</kbd> dress boss</span>
+        <span id="dress-boss-hint" hidden><kbd>B</kbd> dress boss</span>
       </div>
       <div id="toast" role="status"></div>
     </div>
@@ -49,13 +48,18 @@
 <div id="join">
   <form id="join-form">
     <h1>FantasyPilotMike</h1>
-    <p>Open world on the core loop. Catch falling presents at the glowing hotspot ring, then open them with E/Space to roll loot or F to cast at the boss.</p>
+    <div class="story">
+      <p>Monsters are attacking the village during the Christmas Market!</p>
+      <p>Grubnas the Goblin King stole the town's bell. He grew tired of the ringing and now uses it as a weapon.</p>
+      <p>The Arakokra came down from the mountains. Nerissa was promised an ocean but given a lake, and she seeks her revenge. The Tannenbaum is the Christmas tree come to life.</p>
+      <p>After each is defeated, a wizard appears to collect something from them so he can summon Santa. Or is he?</p>
+      <p>Catch falling presents at the glowing hotspot, then open one with E, Space, or F to arm a bolt and press the same button to throw it.</p>
+    </div>
     <input id="join-name" maxlength="16" placeholder="Your name" autocomplete="off" required aria-label="Your name">
     <button class="btn" type="submit">Enter</button>
     <div class="join-keys">
       <span><kbd>WASD</kbd> move</span>
-      <span><kbd>E</kbd> or <kbd>Space</kbd> open a present (USE)</span>
-      <span><kbd>F</kbd> cast at boss (uses 1 present)</span>
+      <span><kbd>E</kbd> / <kbd>Space</kbd> / <kbd>F</kbd> open a present, then throw</span>
       <span><kbd>P</kbd> demo +100 presents</span>
       <span><kbd>T</kbd> town</span>
     </div>

@@ -298,8 +298,16 @@ kbd {
 }
 
 #join-form {
-  width: min(22rem, 92vw);
+  width: min(28rem, 92vw);
   text-align: center;
+}
+
+#join-form .story {
+  margin: 0 0 1.2rem;
+}
+
+#join-form .story p {
+  margin: 0 0 0.65rem;
 }
 
 #join-form h1 {

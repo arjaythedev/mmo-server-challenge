@@ -80,4 +80,31 @@ public class WorldSimTests
         h.Team.RunPhase2(1201);
         Assert.That(h.World.HotspotChanged, Is.False);
     }
+
+    [Test]
+    public void TeleportMovesWelcomedPlayerToTownAndStops()
+    {
+        var h = new KrampusHarness(seed: 1);
+        var c = h.Connect(1);
+        c.Send(TestClient.HelloFrame("t"));
+        h.Step();
+        var slot = h.SlotOf(c);
+        var p = h.World.Players;
+        p.X[slot] = 1200f;
+        p.Y[slot] = 1800f;
+        p.Dx[slot] = 1f;
+        p.Dy[slot] = 0f;
+
+        c.Send(TestClient.TeleportFrame());
+        h.Step();
+
+        Assert.That(p.X[slot], Is.EqualTo(World.TownX));
+        Assert.That(p.Y[slot], Is.EqualTo(World.TownY));
+        Assert.That(p.Dx[slot], Is.EqualTo(0f));
+        Assert.That(p.Dy[slot], Is.EqualTo(0f));
+
+        h.Step();
+        Assert.That(p.X[slot], Is.EqualTo(World.TownX));
+        Assert.That(p.Y[slot], Is.EqualTo(World.TownY));
+    }
 }

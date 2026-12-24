@@ -111,7 +111,8 @@ public sealed class Team
 
     /// <summary>
     /// P2, worker 0 only, every other worker parked at barrier A: welcome the joins of every worker (worker
-    /// order, then slot order), advance the hotspot, rebuild the cell-ordered grid and record table.
+    /// order, then slot order), apply CAST then TELEPORT and movement in slot order, advance the hotspot and
+    /// boss, rebuild the cell-ordered grid and record table.
     /// </summary>
     public void RunPhase2(uint tick)
     {
@@ -124,7 +125,10 @@ public sealed class Team
         }
 
         World.HighWater = highWater;
+        for (var slot = 0; slot < highWater; slot++)
+            Workers[slot % WorkerCount].ApplyCastThenMove(slot, tick);
         World.AdvanceHotspot(tick);
+        World.SyncBoss(tick);
         World.Grid.Build(World.Players, highWater);
         Phase2?.Invoke(tick);
     }

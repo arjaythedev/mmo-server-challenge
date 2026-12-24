@@ -49,8 +49,11 @@ internal sealed class Session
     public float MoveDy;
     public readonly ValueList<byte> ParkedLayers = new(2);
     public readonly ValueList<uint> ParkedUses = new(2);
+    public readonly ValueList<short> ParkedCasts = new(2);
+    /// <summary>Demo TELEPORT parked this tick. Applied before MOVE so a same-tick walk still steps from town.</summary>
+    public bool ParkedTeleport;
 
-    /// <summary>REJECT / RESULT frames produced this tick, in order. They lead the reliable prefix after WELCOME/HOTSPOT.</summary>
+    /// <summary>REJECT / RESULT / PERSONAL frames produced this tick, in order. They lead the reliable prefix after WELCOME/HOTSPOT/STORY.</summary>
     public readonly ByteBuffer Reply = new(64);
 
     // Reliable out (server -> client).
@@ -61,8 +64,13 @@ internal sealed class Session
     // Game state.
     public bool NeedsWelcome;
     public bool NeedsHotspot;
+    /// <summary>ADR-018: send the reliable STORY frame this tick.</summary>
+    public bool NeedsStory;
     public ulong Balance;
     public uint NextUseTick;
+    public uint NextCastTick;
+    /// <summary>Inclusive tick through which movement is ignored after a boss hit. 0 = not stunned.</summary>
+    public uint StunUntilTick;
 
     /// <summary>Reset for a new connection on this slot. Buffers are kept.</summary>
     public void Reset(ChunkPool pool)
@@ -86,13 +94,18 @@ internal sealed class Session
         MoveDy = 0;
         ParkedLayers.Clear();
         ParkedUses.Clear();
+        ParkedCasts.Clear();
+        ParkedTeleport = false;
         Reply.Clear();
         SendNext = 1;
         PeerAck = 0;
         Out.Clear(pool);
         NeedsWelcome = false;
         NeedsHotspot = false;
+        NeedsStory = false;
         Balance = 0;
         NextUseTick = 0;
+        NextCastTick = 0;
+        StunUntilTick = 0;
     }
 }

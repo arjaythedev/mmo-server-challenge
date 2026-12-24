@@ -120,7 +120,10 @@ public class SendTests
         Assert.That((s.Index, s.Count), Is.EqualTo(((byte)0, (byte)1)));
         Assert.That(s.Ack, Is.EqualTo(2u), "client HELLO seq 1 received");
         var ops = s.AllFrames().Select(f => f.Op).ToList();
-        Assert.That(ops, Is.EqualTo(new[] { Opcodes.Welcome, Opcodes.Hotspot, Opcodes.TickEnd }));
+        Assert.That(ops.Take(3), Is.EqualTo(new[] { Opcodes.Welcome, Opcodes.Hotspot, Opcodes.Story }));
+        Assert.That(ops[^1], Is.EqualTo(Opcodes.TickEnd));
+        if (ops.Contains(Opcodes.Boss))
+            Assert.That(ops[^2], Is.EqualTo(Opcodes.Boss));
         Assert.That(s.Reliable.Single().Seq, Is.EqualTo(1u));
         Assert.That(s.RelNext, Is.EqualTo(2u));
         var te = s.Frames.Last().Payload;

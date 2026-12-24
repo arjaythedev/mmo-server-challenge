@@ -16,6 +16,9 @@ public static class Frames
     public const int TickEndBytes = 21;
     public const int StateHeaderBytes = 9;
     public const int LeaveHeaderBytes = 9;
+    public const int StoryBytes = 8;
+    public const int PersonalBytes = 5;
+    public const int BossBytes = 11;
 
     private static void Head(Span<byte> d, int payload, byte op)
     {
@@ -38,6 +41,25 @@ public static class Frames
         BinaryPrimitives.WriteUInt16LittleEndian(d.Slice(7), outcome);
         BinaryPrimitives.WriteUInt64LittleEndian(d.Slice(9), balance);
         return ResultBytes;
+    }
+
+    public static int WriteStory(Span<byte> d, byte period, byte phase, byte castId, byte pieces, byte defeated)
+    {
+        Head(d, 5, Opcodes.Story);
+        d[3] = period;
+        d[4] = phase;
+        d[5] = castId;
+        d[6] = pieces;
+        d[7] = defeated;
+        return StoryBytes;
+    }
+
+    public static int WritePersonal(Span<byte> d, byte outcome, byte hpBandAfter)
+    {
+        Head(d, 2, Opcodes.Personal);
+        d[3] = outcome;
+        d[4] = hpBandAfter;
+        return PersonalBytes;
     }
 
     public static int WriteHotspot(Span<byte> d, uint tick, float x, float y, float radius)

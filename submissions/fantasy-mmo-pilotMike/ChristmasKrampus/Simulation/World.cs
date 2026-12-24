@@ -1,3 +1,4 @@
+using ChristmasKrampus.Game;
 using ChristmasKrampus.Runtime;
 using ChristmasKrampus.Sessions;
 using ChristmasKrampus.Terrain;
@@ -31,6 +32,10 @@ public sealed class World
     /// <summary>Same xor as the old server, so spawns match it for the same seed and join order.</summary>
     internal const ulong SpawnSeedXor = 0xA5A5_5A5A_C3C3_3C3CUL;
 
+    /// <summary>Demo town square. Matches the old server and the market / period 3–4 boss anchor.</summary>
+    public const float TownX = 4600f;
+    public const float TownY = 5400f;
+
     /// <summary>Spawn generator. Used only in P2 (worker 0, serial).</summary>
     internal SplitMix64 SpawnRng;
 
@@ -42,6 +47,12 @@ public sealed class World
 
     /// <summary>Set in P2 when the hotspot period advanced this tick: every welcomed player gets HOTSPOT.</summary>
     public bool HotspotChanged;
+
+    /// <summary>The one boss (ADR-011 / ADR-018). Mutated only in P2 on worker 0.</summary>
+    internal BossSim Boss;
+
+    /// <summary>Last <see cref="BossSim.StateVersion"/> broadcast as STORY.</summary>
+    internal uint LastStoryVersion;
 
     /// <summary>The cell-ordered grid and STATE record table, rebuilt in P2 and read by every worker in P3.</summary>
     public GridIndex Grid { get; }
@@ -77,6 +88,42 @@ public sealed class World
         var before = Hotspot.Period;
         Hotspot.Seek(period);
         HotspotChanged = Hotspot.Period != before;
+    }
+
+    /// <summary>P2: advance the boss and mark welcomed sessions for STORY when identity, pieces, or defeat changes.</summary>
+    internal void SyncBoss(uint tick)
+    {
+        Boss.Sync(tick);
+        ApplyBossHits(tick);
+        if (Boss.StateVersion == LastStoryVersion)
+            return;
+        LastStoryVersion = Boss.StateVersion;
+        var high = HighWater;
+        for (var slot = 0; slot < high; slot++)
+        {
+            if (Players.State[slot] == SlotState.Welcomed)
+                Sessions[slot]!.NeedsStory = true;
+        }
+    }
+
+    /// <summary>On the resolve tick, stun every welcomed player standing in the live telegraph.</summary>
+    private void ApplyBossHits(uint tick)
+    {
+        if (!Boss.Spawned || Boss.Defeated || Boss.CastPhase != BossCastPhase.Resolve)
+            return;
+
+        var anchor = BossAnchors.ForPeriod(Boss.PeriodIndex);
+        var high = HighWater;
+        for (var slot = 0; slot < high; slot++)
+        {
+            if (Players.State[slot] != SlotState.Welcomed)
+                continue;
+            if (!BossOffense.Hits(Boss.CastId, anchor.X, anchor.Y, Boss.Aim, Players.X[slot], Players.Y[slot]))
+                continue;
+            Sessions[slot]!.StunUntilTick = tick + BossRoster.StunTicks;
+            Players.Dx[slot] = 0f;
+            Players.Dy[slot] = 0f;
+        }
     }
 
     public KrampusConfig Config { get; }
