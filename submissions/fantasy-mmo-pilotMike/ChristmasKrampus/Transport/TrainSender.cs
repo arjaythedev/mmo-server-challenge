@@ -27,7 +27,8 @@ internal struct SendCounts
 /// (65,000 B), a single iovec over contiguous segments. Adapted from <c>PortIo.SendTrainMmsg</c> with an
 /// inline sockaddr from <see cref="EndpointId"/>. Never blocks (<c>MSG_DONTWAIT</c>): EAGAIN / ENOBUFS count
 /// the rest of the call as failed. GSO refusal (EIO, EINVAL, ENOPROTOOPT, EOPNOTSUPP) falls back to one datagram
-/// per message for 10 s (process-wide, as the old server).
+/// per message for 10 s on this sender only: one sender per port, each used by one worker, so the state is
+/// worker-private (no shared flag; a refusal on one port does not change the others).
 /// </summary>
 internal sealed unsafe partial class TrainSender
 {
@@ -39,8 +40,8 @@ internal sealed unsafe partial class TrainSender
     private const int Eintr = 4, Eio = 5, Einval = 22, Enoprotoopt = 92, Eopnotsupp = 95;
 
     private static readonly bool GsoAllowed = Environment.GetEnvironmentVariable("GSO") != "0";
-    private static volatile bool _gso = GsoAllowed;
-    private static long _gsoRetryAt;
+    private bool _gso = GsoAllowed;
+    private long _gsoRetryAt;
 
     private readonly Mmsghdr* _msgs;
     private readonly Iovec* _iovs;
@@ -61,13 +62,15 @@ internal sealed unsafe partial class TrainSender
         _segStart = (int*)NativeMemory.AllocZeroed((nuint)(Batch * sizeof(int)));
     }
 
-    public static bool GsoEnabled => _gso;
+    public bool GsoEnabled => _gso;
+
+    /// <summary>Times this sender turned GSO off after a refusal.</summary>
+    public long GsoOffCount { get; private set; }
 
     public SendCounts Send(int fd, byte[] buffer, ReadOnlySpan<Train> trains)
     {
         var counts = default(SendCounts);
-        if (!_gso && GsoAllowed
-                  && Environment.TickCount64 >= Volatile.Read(ref _gsoRetryAt))
+        if (!_gso && GsoAllowed && Environment.TickCount64 >= _gsoRetryAt)
             _gso = true;
         var gso = _gso;
         var trainIndex = 0;
@@ -144,7 +147,8 @@ internal sealed unsafe partial class TrainSender
                     {
                         gso = false;
                         _gso = false;
-                        Volatile.Write(ref _gsoRetryAt, Environment.TickCount64 + 10_000);
+                        GsoOffCount++;
+                        _gsoRetryAt = Environment.TickCount64 + 10_000;
                         trainIndex = _trainIndex[offset];
                         segStart = _segStart[offset];
                         fellBack = true;

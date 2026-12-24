@@ -130,9 +130,15 @@ public sealed partial class Worker
     }
 }
 
-/// <summary>Per-worker counters. Written only by the owning worker; read racily by the stats printer.</summary>
+/// <summary>
+/// Per-worker counters. Written only by the owning worker; read racily by the stats printer. Padded at both
+/// ends so two workers' counters never share a cache line (the objects are allocated back to back at startup).
+/// </summary>
 public sealed class WorkerStats
 {
+#pragma warning disable CS0169, IDE0051 // padding
+    private long _padA0, _padA1, _padA2, _padA3, _padA4, _padA5, _padA6, _padA7;
+#pragma warning restore CS0169, IDE0051
     public long Ticks;
     public long RxDatagrams;
     public long RxBytes;
@@ -149,4 +155,7 @@ public sealed class WorkerStats
     public long ThreadAllocatedBytes;
     /// <summary>1,400-byte chunk buffers this worker's pool has ever allocated (reserve included).</summary>
     public long PoolAllocated;
+#pragma warning disable CS0169, IDE0051 // padding
+    private long _padB0, _padB1, _padB2, _padB3, _padB4, _padB5, _padB6, _padB7;
+#pragma warning restore CS0169, IDE0051
 }
