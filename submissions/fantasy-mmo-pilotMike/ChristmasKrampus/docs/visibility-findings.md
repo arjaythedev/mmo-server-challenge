@@ -70,14 +70,14 @@ Paths are relative to the repo root. Read only; nothing in `crates/` was changed
 **Extra records inside 155 are not penalised.** Only three things look at STATE records:
 1. Over-sharing (`crates/bot/src/shard.rs:1276-1300`): every 8th received record (`shard.rs:811`) is queued; once both
    histories exist it counts `over_checks` and fails the record only if the observer–target distance at that tick is
-   `> 155.5` (`shard.rs:1291`). The step fails if `over_fail / over_checks > 0.0001` (`main.rs:119`, `main.rs:207-210`).
+   `> 155.5` (`shard.rs:1291`). The step fails if `over_fail / over_checks > 0.0001` (`main.rs:119`, `main.rs:210-213`).
    The same sampled record also checks the position is exact within 0.01 (`shard.rs:1286-1288`).
 2. Visibility (`shard.rs:1320-1381`): 24 sampled observers per evaluated tick; candidate pairs are skipped if they were
    farther than 148 at any of the last 5 ticks (`shard.rs:1361`). A pair at ≤49 now must have a record for this tick
    (`shard.rs:1366-1369`); a pair in 49–148 must have one in any of the last 4 ticks (`shard.rs:1371-1374`). Pass needs
-   ≥ 99.9 % (`main.rs:118`, `main.rs:198-208`). It only checks for missing records, never for surplus ones.
+   ≥ 99.9 % (`main.rs:118`, `main.rs:198-209`). It only checks for missing records, never for surplus ones.
 3. Framing: a STATE's byte length must match `n` (`shard.rs:782-787`); records for unknown ids are skipped
-   (`shard.rs:795`); records only count when their tick is the next open tick (`shard.rs:790-792`).
+   (`shard.rs:795`); records only count when their tick is the next open tick (`shard.rs:789-792`).
 
 So a record for a player at 50–155 sent every tick (the H1 superset, at most 141 units away) is neither a failure nor
 counted anywhere except in traffic. CORE.md's INFO-before-first-position rule is *not* bot-checked
@@ -98,3 +98,50 @@ It is an average over all players in the step window, not a per-player maximum, 
 the step). `tick_slots` counts the ticks each connected bot should have received. The tie-break is the same `bytes_in`
 average over the whole run (`main.rs:612-613`). Separately, any datagram over `DGRAM_MAX` (1,400 B) is a protocol
 violation (`shard.rs:655-658`).
+
+## 3. Decision: H1 and H2
+
+### H1 (near tier as a shared 3×3 cell-block payload): **not adopted as the default.** Near tier = exact per-viewer walk.
+
+The density condition holds: a hot viewer shares its cell with a median 47 others (p90 61), so one block payload would
+be reused about 45 times. It is legal: block members are at most 141 units away, and the bot never penalises surplus
+records inside 155 (§2). It still does not pay, for these measured reasons:
+
+1. **It only touches the cheaper tier.** At 15k the old server spends near p50 19 ms vs far p50 36 ms CPU per tick
+   (summed over workers). H1 cannot help the far tier.
+2. **The per-viewer work stays O(block) either way.** With the cell-ordered record table (`PLAN.md` §3.2 P2) the 3×3
+   block is three contiguous runs (three adjacent cells per row, row-major). The exact walk reads the same three runs of
+   X/Y (block mean 97, hot mean 386 candidates) with a vectorisable ≤50 test and copies the hits (near mean 37, hot 136).
+   H1 skips only the distance test, but still has to prove INFO-before-first-position for every block member each tick
+   (`docs/CORE.md:67`), which is one membership test per block member: the same order of work as the distance test.
+3. **It inflates traffic by about 47 %.** STATE records per viewer-tick go from `near + (vis − near)/4` to
+   `block + (vis − block)/4`: all viewers 96 → 141 (mean), hot viewers 402 → 589. At 13 B a record that is about
+   +11.7 KB per player-second (32.2 → about 44 KB) and roughly 4 → 6 datagrams per tick for a hot viewer. That is under
+   the 100 KB / 100 datagram average (§2), so it is not a fail risk at 15k, but egress was the second-largest CPU
+   consumer of the old server at the burst (197 % of about 560 %, `PLAN.md` §1) and the traffic is also the tie-break.
+   Trading about 1 µs of near CPU per viewer-tick for +45 records per viewer-tick in the kernel send path is a loss on
+   the expected numbers.
+
+Recorded for K3: implement the near tier as the exact walk over the three row runs of the cell-ordered table (`PLAN.md`
+§3.3, PACKETS K3.1 "otherwise" branch). H1 may be tried later only as a flagged A/B (`validate.sh L3`), not by default.
+Re-check this decision if a K3 profile shows the near walk above about 30 % of interest CPU.
+
+### H2 (per-viewer visibility bitset for the far tier): **adopted.**
+
+1. The far tier needs an exact distance test per stripe viewer over the 9×9 window anyway; what H2 changes is the
+   enter/leave diff and hysteresis. A bitset gives both exactly (enter at ≤150 if the bit is clear, keep to 155 if set,
+   leave otherwise; diff by XOR) and keeps the old server's semantics, which `HistoryAoi` does not (it leaves at 150 with
+   no hysteresis and derives membership from a position ring; `docs/history-aoi-plan.md` §Semantics 1–2). Porting
+   `HistoryAoi.cs` (887 lines, never wired into the shipping server) is also larger than K3's budget.
+2. The same bitset makes the near tier's INFO-before-STATE check one bit test per near hit, every tick, with no
+   recent-joins special case.
+3. Cost: `cap/64` words per viewer. Visible sets reach 1,927 (2,574 in the post-step window) of 15,000, so a sorted list
+   would be 2–4 KB per hot viewer anyway; a bitset at cap 24,000 is 3 KB per viewer (72 MB), at 32,000 it is 4 KB
+   (128 MB). Recommend cap 32,000 (env-configurable), well under the 2 GB RSS target, so the slot cap is not hit before
+   the server is. The XOR scan is 375–500 words per stripe viewer (about 3,750 stripe viewers per tick at 15k), small
+   next to the window scan.
+4. Index the bitset by slot, not by protocol id; a slot reused after a leave must be cleared in every viewer that had
+   it, which the LEAVE fan-out already visits.
+
+Numbers K3 must beat (same harness, same seed 111111 / 222222, 15k step): near CPU about 1.3 µs per viewer-tick and far
+about 9.6 µs per stripe viewer, 32,202 B and 38.4 datagrams per player per second.
