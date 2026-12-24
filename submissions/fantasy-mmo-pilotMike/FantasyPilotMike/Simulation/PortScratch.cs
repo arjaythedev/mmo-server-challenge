@@ -15,6 +15,12 @@ internal sealed class PortScratch
 
     public List<float> Dist2 { get; } = new(64);
 
+    /// <summary>Train segment start offsets for one viewer (<see cref="SnapshotPacker.EmitTrain"/>).</summary>
+    internal readonly int[] SegStarts = new int[ProtocolConstants.MaxDatagramsPerTick + 2];
+
+    /// <summary>Train segment kinds for one viewer; all zero between calls.</summary>
+    internal readonly byte[] SegKinds = new byte[ProtocolConstants.MaxDatagramsPerTick + 2];
+
     /// <summary>History AOI builder buffers for this worker.</summary>
     internal HistoryAoi.Work Hist { get; } = new();
 

@@ -213,9 +213,10 @@ internal sealed class SnapshotPacker
         if (dueCount > scratch.MaxReliable)
             scratch.MaxReliable = dueCount;
 
-        Span<int> segStarts = stackalloc int[ProtocolConstants.MaxDatagramsPerTick + 2];
-        Span<byte> segKinds = stackalloc byte[ProtocolConstants.MaxDatagramsPerTick + 2];
-        segKinds.Clear();
+        // Per-port scratch arrays, all-zero on entry (cleared up to nseg at the end), instead of a
+        // stackalloc plus clear for every viewer every tick.
+        Span<int> segStarts = scratch.SegStarts;
+        Span<byte> segKinds = scratch.SegKinds;
         var cur = default(TrainCursor);
 
         // Reliable chunks go at the front of the train. A chunk never straddles a segment.
@@ -311,7 +312,11 @@ internal sealed class SnapshotPacker
 
         var nseg = cur.SegCount;
         if (nseg > cap)
+        {
+            segKinds.Slice(0, Math.Min(nseg, segKinds.Length)).Clear();
             throw new InvalidOperationException($"Train segments {nseg} exceed {cap}.");
+        }
+
         var finalBuffer = batch.TrainBuffer;
         for (var i = 0; i < nseg; i++)
         {
@@ -336,6 +341,7 @@ internal sealed class SnapshotPacker
             }
         }
 
+        segKinds.Slice(0, nseg).Clear();
         scratch.LastPackedNseg = nseg;
         if (nseg > scratch.MaxNseg)
             scratch.MaxNseg = nseg;
