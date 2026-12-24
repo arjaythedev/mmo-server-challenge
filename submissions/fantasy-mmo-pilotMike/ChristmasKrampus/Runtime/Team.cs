@@ -22,6 +22,11 @@ public sealed class Team
     private long _lastTickStopwatch;
     private long _p2Total;
     private long _p2Max;
+    private long _lateSum;
+    private long _lateMax;
+    private long _lateTicks;
+    private long _p3SlowSum;
+    private long _p3MeanSum;
 
     /// <summary>A team with no network and the open map (runtime tests).</summary>
     public Team(KrampusConfig config, int workerCount)
@@ -180,14 +185,17 @@ public sealed class Team
                 Console.WriteLine($"worker {index} cpu {cpu} pin failed");
         }
 
-        var worker = Workers[index];
         while (true)
         {
             if (index == 0)
             {
+                // P0. A tick that starts past its deadline is late: the lateness is recorded here, and the catch-up
+                // rule (Advance, TICK_CATCHUP) has already chosen the index, so every worker sees one decision.
                 var due = Clock.SleepUntil(_nextTick, ref _stopRequested);
                 _publishedStop = !due;
                 _publishedTick = _nextTick;
+                if (due)
+                    RecordLateness(Clock.LastLateness);
             }
 
             _start.SignalAndWait();
@@ -195,31 +203,107 @@ public sealed class Team
                 break;
 
             var tick = _publishedTick;
-            var t0 = index == 0 ? Stopwatch.GetTimestamp() : 0;
-            worker.Phase1(tick);
-            _barrierA.SignalAndWait();
+            if (index == 0)
+                RecordSlowestP3();
+            var end = TickBody(index, tick);
             if (index == 0)
             {
-                // P2 is serial on worker 0 (PACKETS.md K2.2: parallelize only if it costs > 0.5 ms at 15k).
-                var p2 = Stopwatch.GetTimestamp();
-                RunPhase2(tick);
-                p2 = Stopwatch.GetTimestamp() - p2;
-                Volatile.Write(ref _p2Total, _p2Total + p2);
-                if (p2 > Volatile.Read(ref _p2Max))
-                    Volatile.Write(ref _p2Max, p2);
-            }
-
-            _barrierB.SignalAndWait();
-            worker.Phase3(tick);
-            worker.Phase4(tick);
-
-            if (index == 0)
-            {
-                var now = Stopwatch.GetTimestamp();
-                Volatile.Write(ref _lastTickStopwatch, now - t0);
                 Interlocked.Increment(ref _ticksRun);
-                _nextTick = Clock.Advance(tick, now);
+                _nextTick = Clock.Advance(tick, end);
             }
         }
+    }
+
+    /// <summary>
+    /// One tick on worker <paramref name="index"/> after the start barrier: P1, barrier A, P2 (worker 0), barrier B,
+    /// P3, P4, with the per-worker phase and barrier-wait counters. Returns the end timestamp.
+    /// </summary>
+    internal long TickBody(int index, uint tick)
+    {
+        var worker = Workers[index];
+        var t0 = Stopwatch.GetTimestamp();
+        worker.Phase1(tick);
+        var t1 = Stopwatch.GetTimestamp();
+        _barrierA.SignalAndWait();
+        var t2 = Stopwatch.GetTimestamp();
+        long p2 = 0;
+        if (index == 0)
+        {
+            // P2 is serial on worker 0 (PACKETS.md K2.2: parallelize only if it costs > 0.5 ms at 15k).
+            RunPhase2(tick);
+            p2 = Stopwatch.GetTimestamp() - t2;
+            Volatile.Write(ref _p2Total, _p2Total + p2);
+            if (p2 > Volatile.Read(ref _p2Max))
+                Volatile.Write(ref _p2Max, p2);
+        }
+
+        _barrierB.SignalAndWait();
+        var t3 = Stopwatch.GetTimestamp();
+        worker.Phase3(tick);
+        var t4 = Stopwatch.GetTimestamp();
+        worker.Phase4(tick);
+        var t5 = Stopwatch.GetTimestamp();
+        worker.Stats.RecordTick(t1 - t0, t2 - t1, t3 - t2 - p2, p2, t4 - t3, t5 - t4, t5 - t0);
+        if (index == 0)
+            Volatile.Write(ref _lastTickStopwatch, t5 - t0);
+        return t5;
+    }
+
+    /// <summary>Worker 0, after the start barrier: every worker's P3 of the previous tick is published.</summary>
+    private void RecordSlowestP3()
+    {
+        long max = 0, sum = 0;
+        foreach (var w in Workers)
+        {
+            var v = w.Stats.LastP3;
+            sum += v;
+            if (v > max)
+                max = v;
+        }
+
+        Volatile.Write(ref _p3SlowSum, _p3SlowSum + max);
+        Volatile.Write(ref _p3MeanSum, _p3MeanSum + sum / Workers.Length);
+    }
+
+    private void RecordLateness(long late)
+    {
+        Volatile.Write(ref _lateSum, _lateSum + late);
+        if (late > Volatile.Read(ref _lateMax))
+            Volatile.Write(ref _lateMax, late);
+        if (late * 1000 >= Stopwatch.Frequency)
+            Volatile.Write(ref _lateTicks, _lateTicks + 1);
+    }
+
+    /// <summary>Sum of tick-start lateness (Stopwatch ticks past the deadline), worker 0.</summary>
+    public long LateSum => Volatile.Read(ref _lateSum);
+
+    /// <summary>Ticks that started at least 1 ms after their deadline.</summary>
+    public long LateTicks => Volatile.Read(ref _lateTicks);
+
+    public long TakeLateMax() => Interlocked.Exchange(ref _lateMax, 0);
+
+    /// <summary>Per tick, the slowest worker's P3 summed (Stopwatch ticks); with <see cref="P3MeanSum"/> gives slowest vs mean.</summary>
+    public long P3SlowSum => Volatile.Read(ref _p3SlowSum);
+
+    public long P3MeanSum => Volatile.Read(ref _p3MeanSum);
+
+    /// <summary>
+    /// Tests: run one whole tick on N fresh threads (the real barriers, no clock), then join. Inputs queued before
+    /// the call are seen in P1, exactly as in production.
+    /// </summary>
+    public void RunTickThreaded(uint tick)
+    {
+        var threads = new Thread[WorkerCount];
+        for (var w = 0; w < WorkerCount; w++)
+        {
+            var index = w;
+            threads[w] = new Thread(() => TickBody(index, tick)) { IsBackground = true, Name = $"krampus-test-w{index}" };
+        }
+
+        foreach (var t in threads)
+            t.Start();
+        foreach (var t in threads)
+            t.Join();
+        _ticksRun++;
     }
 }

@@ -124,7 +124,6 @@ public sealed partial class Worker
             s.CloseResidues &= (byte)~bit;
         }
 
-        Stats.Ticks++;
         Stats.ThreadAllocatedBytes = GC.GetAllocatedBytesForCurrentThread();
         Stats.PoolAllocated = Pool.Allocated;
     }
@@ -155,6 +154,59 @@ public sealed class WorkerStats
     public long ThreadAllocatedBytes;
     /// <summary>1,400-byte chunk buffers this worker's pool has ever allocated (reserve included).</summary>
     public long PoolAllocated;
+
+    // Phase timing (Stopwatch ticks). Sums accumulate; *Max are reset by the stats printer (racy, by design).
+    public long P1Sum, P1Max;
+    /// <summary>Wait at barrier A (P1 done to all P1 done).</summary>
+    public long WaitASum, WaitAMax;
+    /// <summary>Wait at barrier B, minus this worker's own P2 (worker 0): mostly worker 0's P2 for the others.</summary>
+    public long WaitBSum, WaitBMax;
+    public long P2Sum;
+    public long P3Sum, P3Max;
+    public long P4Sum, P4Max;
+    /// <summary>P1 start to P4 end, barrier waits included.</summary>
+    public long TickSum, TickMax;
+    /// <summary>P3 of the last tick (worker 0 reads every worker's after the start barrier).</summary>
+    public long LastP3;
+
+    /// <summary>Bucket upper bounds in ms of <see cref="TickHist"/>; the last bucket is open.</summary>
+    public static readonly double[] HistBoundsMs = [1, 2, 5, 10, 20, 35, 50];
+
+    private static readonly long[] HistBounds = HistBoundsMs.Select(ms => (long)(ms * System.Diagnostics.Stopwatch.Frequency / 1000)).ToArray();
+
+    /// <summary>Tick time histogram (<see cref="HistBoundsMs"/>), offset 8 so it shares no line with its array header neighbours.</summary>
+    public readonly long[] TickHist = new long[HistPad + 8 + HistPad];
+
+    public const int HistPad = 8;
+
+    internal void RecordTick(long p1, long waitA, long waitB, long p2, long p3, long p4, long tick)
+    {
+        P1Sum += p1;
+        if (p1 > P1Max)
+            P1Max = p1;
+        WaitASum += waitA;
+        if (waitA > WaitAMax)
+            WaitAMax = waitA;
+        WaitBSum += waitB;
+        if (waitB > WaitBMax)
+            WaitBMax = waitB;
+        P2Sum += p2;
+        P3Sum += p3;
+        if (p3 > P3Max)
+            P3Max = p3;
+        LastP3 = p3;
+        P4Sum += p4;
+        if (p4 > P4Max)
+            P4Max = p4;
+        TickSum += tick;
+        if (tick > TickMax)
+            TickMax = tick;
+        var b = 0;
+        while (b < HistBounds.Length && tick > HistBounds[b])
+            b++;
+        TickHist[HistPad + b]++;
+        Ticks++;
+    }
 #pragma warning disable CS0169, IDE0051 // padding
     private long _padB0, _padB1, _padB2, _padB3, _padB4, _padB5, _padB6, _padB7;
 #pragma warning restore CS0169, IDE0051
