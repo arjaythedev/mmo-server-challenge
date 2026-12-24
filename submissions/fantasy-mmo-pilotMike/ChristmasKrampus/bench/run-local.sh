@@ -23,7 +23,7 @@ for _ in $(seq 30); do ss -uln | grep -q ':7000 ' && break; kill -0 $SPID 2>/dev
 cd $ROOT
 BOT="taskset -c $BOT_CPUS ./target/release/tide-bot --port 7000 --seed $SEED --bot-seed $BOTSEED --transport udp --terrain $ENTRY/terrain.txt --threads 8"
 if [ $MODE = check ]; then $BOT --mode check > $OUT/$LABEL-bot.txt 2>&1
-elif [ $MODE = hold ]; then $BOT --mode hold --count ${COUNT:-15000} --secs ${SECS:-300} --warmup ramp > $OUT/$LABEL-bot.txt 2>&1
+elif [ $MODE = hold ]; then $BOT --mode hold --count ${COUNT:-15000} --secs ${SECS:-300} --warmup ${WARMUP:-ramp} > $OUT/$LABEL-bot.txt 2>&1
 else $BOT --mode ramp --start ${START:-12000} --step 1000 --step-secs 60 --window 45 --half 500 --max ${MAX:-18000} --out $OUT/$LABEL.json > $OUT/$LABEL-bot.txt 2>&1; fi
 echo "exit=$?" >> $OUT/$LABEL-bot.txt
 kill $SPID 2>/dev/null; wait $SPID 2>/dev/null

@@ -155,6 +155,7 @@ public sealed partial class Worker
             BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(cursor + 4), (ushort)c.Length);
             c.Body.AsSpan(0, c.Length).CopyTo(buf.AsSpan(cursor + 6));
             cursor += need;
+            Stats.FillRelBytes += need;
             var nrel = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(segStart + 19));
             BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(segStart + 19), (ushort)(nrel + 1));
             c.Sent = true;
@@ -184,6 +185,7 @@ public sealed partial class Worker
             cursor += Frames.WriteStateHeader(buf.AsSpan(cursor), tick, take);
             _recBuf.AsSpan(done * RecordBytes, take * RecordBytes).CopyTo(buf.AsSpan(cursor));
             cursor += take * RecordBytes;
+            Stats.FillStateBytes += Frames.StateHeaderBytes + take * RecordBytes;
             done += take;
         }
 
@@ -217,6 +219,7 @@ public sealed partial class Worker
         if (segCount > 0)
         {
             start = segStart + SegmentBytes;
+            Stats.FillPadBytes += start - cursor;
             buf.AsSpan(cursor, start - cursor).Clear();
         }
         else
@@ -230,6 +233,20 @@ public sealed partial class Worker
         cursor = start + HeaderBytes;
     }
 
+    /// <summary>
+    /// Diagnostic only. <c>SEND_COST_NS</c> burns this many ns of CPU per datagram (per GSO segment) sent, on the
+    /// sending worker, to stand in for the NIC and virtualization cost loopback lacks. 0 (default) is off.
+    /// </summary>
+    internal static readonly long SyntheticCostNs =
+        long.TryParse(Environment.GetEnvironmentVariable("SEND_COST_NS"), out var ns) && ns > 0 ? ns : 0;
+
+    private static void SpinFor(long ns)
+    {
+        var end = System.Diagnostics.Stopwatch.GetTimestamp() + ns * System.Diagnostics.Stopwatch.Frequency / 1_000_000_000;
+        while (System.Diagnostics.Stopwatch.GetTimestamp() < end)
+            Thread.SpinWait(4);
+    }
+
     private void Flush(int port)
     {
         if (_trainCount == 0)
@@ -240,9 +257,22 @@ public sealed partial class Worker
             var counts = io.SendTrains(port, _train, _trains.AsSpan(0, _trainCount));
             Stats.TxDatagrams += counts.Datagrams;
             Stats.SendFailed += counts.Failed;
+            if (SyntheticCostNs > 0)
+                SpinFor(counts.Datagrams * SyntheticCostNs);
         }
 
         Stats.TxBytes += _trainLength;
+        for (var i = 0; i < _trainCount; i++)
+        {
+            ref var t = ref _trains[i];
+            Stats.FillTrains++;
+            Stats.FillSegs += t.Segments;
+            Stats.FillBytes += t.Length;
+            Stats.FillSegHist[Math.Min(t.Segments, 8)]++;
+            var last = t.Length - (t.Segments - 1) * SegmentBytes;
+            Stats.FillLastHist[Math.Min(9, last * 10 / SegmentBytes)]++;
+        }
+
         _trainCount = 0;
         _trainLength = 0;
     }

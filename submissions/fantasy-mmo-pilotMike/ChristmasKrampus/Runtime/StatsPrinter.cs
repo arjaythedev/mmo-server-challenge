@@ -37,6 +37,7 @@ internal static class StatsPrinter
         var prev = team.Workers.Select(_ => new Prev()).ToArray();
         long prevTicks = 0, prevLate = 0, prevLateTicks = 0, prevP2 = 0, prevSlow = 0, prevMean = 0;
         double prevCpu = 0;
+        long[]? fillPrev = null;
         var sb = new StringBuilder(512);
         while (!stop.Wait(5000))
         {
@@ -80,6 +81,36 @@ internal static class StatsPrinter
                 + $"us_pt={usPt:F2} late={Ms(late - prevLate) / dTicks:F2}/{Ms(team.TakeLateMax()):F2}/{lateTicks - prevLateTicks} "
                 + $"p2={Ms(p2 - prevP2) / dTicks:F3}/{Ms(team.TakePhase2Max()):F3} p3_slow={ratio:F2} "
                 + $"rx={rx} tx={tx} txfail={txFail} rawfail={rawFail} gso_off={gsoOff}");
+            long fT = 0, fS = 0, fB = 0, fR = 0, fSt = 0, fP = 0;
+            var fh = new long[9];
+            var fl = new long[10];
+            foreach (var w in team.Workers)
+            {
+                var st0 = w.Stats;
+                fT += Volatile.Read(ref st0.FillTrains);
+                fS += Volatile.Read(ref st0.FillSegs);
+                fB += Volatile.Read(ref st0.FillBytes);
+                fR += Volatile.Read(ref st0.FillRelBytes);
+                fSt += Volatile.Read(ref st0.FillStateBytes);
+                fP += Volatile.Read(ref st0.FillPadBytes);
+                for (var b = 0; b < 9; b++)
+                    fh[b] += Volatile.Read(ref st0.FillSegHist[b]);
+                for (var b = 0; b < 10; b++)
+                    fl[b] += Volatile.Read(ref st0.FillLastHist[b]);
+            }
+
+            if (fillPrev is not null && fT > fillPrev[0])
+            {
+                var dT = fT - fillPrev[0];
+                var dS = fS - fillPrev[1];
+                Console.WriteLine(
+                    $"stats fill trains={dT} segs_per_train={(double)dS / dT:F3} bytes_per_seg={(double)(fB - fillPrev[2]) / Math.Max(1, dS):F0} "
+                    + $"rel_B/train={(double)(fR - fillPrev[3]) / dT:F0} state_B/train={(double)(fSt - fillPrev[4]) / dT:F0} pad_B/train={(double)(fP - fillPrev[5]) / dT:F0} "
+                    + $"segs_hist={string.Join('/', fh.Skip(1).Select((v, b) => v - fillPrev[6 + b]))} "
+                    + $"last_fill_hist={string.Join('/', fl.Select((v, b) => v - fillPrev[15 + b]))}");
+            }
+
+            fillPrev = [fT, fS, fB, fR, fSt, fP, .. fh.Skip(1), 0, .. fl];
             prevTicks = ticks;
             prevCpu = cpu;
             prevLate = late;

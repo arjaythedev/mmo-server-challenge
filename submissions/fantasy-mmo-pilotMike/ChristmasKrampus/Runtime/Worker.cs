@@ -150,6 +150,18 @@ public sealed class WorkerStats
     public long Malformed;
     public long Welcomes;
     public long SlotCapRefused;
+
+    // Segment-fill counters (K4 analysis). Written by the owning worker in P3, read racily by the stats printer.
+    /// <summary>Trains sent (one per viewer per tick).</summary>
+    public long FillTrains;
+    /// <summary>Segments (datagrams) in those trains and their bytes, zero padding included.</summary>
+    public long FillSegs, FillBytes;
+    /// <summary>Bytes by kind: reliable chunk bytes (with their 6-byte headers), STATE frames, zero pad of closed segments.</summary>
+    public long FillRelBytes, FillStateBytes, FillPadBytes;
+    /// <summary>Trains by segment count (index 1..7, 8 = eight or more).</summary>
+    public readonly long[] FillSegHist = new long[9];
+    /// <summary>Last (shortest) segment of each train by fill, ten buckets of 10 % of 1,395 B.</summary>
+    public readonly long[] FillLastHist = new long[10];
     /// <summary><c>GC.GetAllocatedBytesForCurrentThread</c> of the worker thread at the end of its last tick.</summary>
     public long ThreadAllocatedBytes;
     /// <summary>1,400-byte chunk buffers this worker's pool has ever allocated (reserve included).</summary>
