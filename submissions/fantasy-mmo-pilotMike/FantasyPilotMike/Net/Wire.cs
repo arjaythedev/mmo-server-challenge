@@ -300,15 +300,31 @@ public static class Wire
         // is needed in the hot copy loop. Tests and benchmarks would fail immediately on a
         // truncation or stale position.
         var o = 9;
-        for (var i = 0; i < count; i++)
+        var i = 0;
+        while (i < count)
         {
-            var src = (int)Unsafe.Add(ref pos0, offset + i) * width;
-            ref byte s = ref Unsafe.Add(ref src0, src);
+            // Grid positions of one cell are consecutive in the record table, so a viewer's visible
+            // set is mostly runs of adjacent positions. Copy each run with one block move.
+            var first = (int)Unsafe.Add(ref pos0, offset + i);
+            var run = 1;
+            while (i + run < count && Unsafe.Add(ref pos0, offset + i + run) == first + run)
+                run++;
+
+            ref byte s = ref Unsafe.Add(ref src0, first * width);
             ref byte d = ref Unsafe.Add(ref dest0, o);
-            Unsafe.WriteUnaligned(ref d, Unsafe.ReadUnaligned<ulong>(ref s));
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, 8), Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref s, 8)));
-            Unsafe.Add(ref d, 12) = Unsafe.Add(ref s, 12);
-            o += width;
+            if (run == 1)
+            {
+                Unsafe.WriteUnaligned(ref d, Unsafe.ReadUnaligned<ulong>(ref s));
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, 8), Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref s, 8)));
+                Unsafe.Add(ref d, 12) = Unsafe.Add(ref s, 12);
+            }
+            else
+            {
+                Unsafe.CopyBlockUnaligned(ref d, ref s, (uint)(run * width));
+            }
+
+            o += run * width;
+            i += run;
         }
 
         return o;
