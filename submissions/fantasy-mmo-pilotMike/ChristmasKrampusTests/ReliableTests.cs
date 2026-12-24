@@ -168,7 +168,7 @@ public class ReliableTests
     {
         var pool = new ChunkPool();
         var s = new Session(0);
-        var frame = TestClient.Frame(Opcodes.Info, new byte[1000]);
+        var frame = TestClient.Frame(Opcodes.Info, new byte[1296]); // 1,299 B: one full chunk each
         var ok = true;
         for (var i = 0; i < 600 && ok; i++)
             ok = ReliableChunks.Enqueue(s, frame, pool);
@@ -180,18 +180,31 @@ public class ReliableTests
     }
 
     [Test]
-    public void OutQueueRingGrowsAndTrimsInOrder()
+    public void AFullChunkRingReportsADrop()
+    {
+        var pool = new ChunkPool();
+        var s = new Session(0);
+        var frame = TestClient.Frame(Opcodes.Reject, 3, 15);
+        for (var i = 0; i < OutQueue.MaxChunks; i++)
+            Assert.That(ReliableChunks.Enqueue(s, frame, pool), Is.True);
+        Assert.That(ReliableChunks.Enqueue(s, frame, pool), Is.False);
+        Assert.That(s.Out.Count, Is.EqualTo(OutQueue.MaxChunks));
+        Assert.That(OutQueue.MaxChunks, Is.EqualTo(404));
+    }
+
+    [Test]
+    public void OutQueueRingWrapsAndTrimsInOrder()
     {
         var pool = new ChunkPool();
         var q = new OutQueue();
-        for (uint seq = 1; seq <= 50; seq++)
+        for (uint seq = 1; seq <= 1000; seq++)
         {
             q.Push(seq, new byte[] { (byte)seq }, pool);
             if (seq % 7 == 0)
                 q.TrimBelow(seq - 2, pool);
         }
 
-        Assert.That(q[0].Seq, Is.EqualTo(47u));
+        Assert.That(q[0].Seq, Is.EqualTo(992u)); // last trim at seq 994 keeps >= 992
         for (var i = 0; i < q.Count; i++)
             Assert.That(q[i].Body[0], Is.EqualTo((byte)q[i].Seq));
         var allocated = pool.Allocated;

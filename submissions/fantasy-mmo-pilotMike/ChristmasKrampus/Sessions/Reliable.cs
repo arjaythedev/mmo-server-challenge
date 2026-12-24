@@ -54,23 +54,35 @@ internal struct OutChunk
 /// </summary>
 internal sealed class OutQueue
 {
-    private OutChunk[] _items = new OutChunk[8];
+    /// <summary>
+    /// Fixed ring size; the queue never grows. Derived from the 512 KB unacked rule (Plan.md §7.2): at most
+    /// ceil(512 KiB / 1,300 B) = 404 full chunks fit under the byte cap, so the byte rule decides the drop for
+    /// full chunks. A session that fills the ring with smaller chunks (one per tick at most, plus a burst's
+    /// full chunks) has not acked for 20+ s of resend cycles and is dropped through the same path.
+    /// </summary>
+    public const int MaxChunks = (ProtocolConstants.MaxUnackedReliableBytes + ProtocolConstants.ReliableGroupMaxBytes - 1)
+                                 / ProtocolConstants.ReliableGroupMaxBytes;
+
+    private readonly OutChunk[] _items = new OutChunk[MaxChunks];
     private int _head;
+
+    private static int Wrap(int i) => i >= MaxChunks ? i - MaxChunks : i;
 
     public int Count { get; private set; }
 
     /// <summary>Unacked body bytes. Past 512 KB the session is dropped.</summary>
     public long UnackedBytes { get; private set; }
 
-    public ref OutChunk this[int index] => ref _items[(_head + index) & (_items.Length - 1)];
+    public ref OutChunk this[int index] => ref _items[Wrap(_head + index)];
 
-    public void Push(uint seq, ReadOnlySpan<byte> body, ChunkPool pool)
+    /// <summary>Queue a chunk. False (nothing queued) when the ring is full: the caller drops the session.</summary>
+    public bool Push(uint seq, ReadOnlySpan<byte> body, ChunkPool pool)
     {
         if (Count == _items.Length)
-            Grow();
+            return false;
         var buf = pool.Rent();
         body.CopyTo(buf);
-        ref var c = ref _items[(_head + Count) & (_items.Length - 1)];
+        ref var c = ref _items[Wrap(_head + Count)];
         c.Seq = seq;
         c.Body = buf;
         c.Length = body.Length;
@@ -78,6 +90,7 @@ internal sealed class OutQueue
         c.Sent = false;
         Count++;
         UnackedBytes += body.Length;
+        return true;
     }
 
     /// <summary>Drop every chunk with <c>Seq &lt; ack</c> (the peer has everything below its ack).</summary>
@@ -91,7 +104,7 @@ internal sealed class OutQueue
             pool.Return(c.Body);
             UnackedBytes -= c.Length;
             c = default;
-            _head = (_head + 1) & (_items.Length - 1);
+            _head = Wrap(_head + 1);
             Count--;
         }
     }
@@ -103,7 +116,7 @@ internal sealed class OutQueue
             ref var c = ref _items[_head];
             pool.Return(c.Body);
             c = default;
-            _head = (_head + 1) & (_items.Length - 1);
+            _head = Wrap(_head + 1);
             Count--;
         }
 
@@ -114,15 +127,6 @@ internal sealed class OutQueue
     /// <summary>True when the chunk rides the snapshot of <paramref name="tick"/>: never sent, or 5+ ticks since.</summary>
     public static bool IsDue(in OutChunk c, uint tick) =>
         !c.Sent || tick - c.SentTick >= (uint)ProtocolConstants.ReliableResendTicks;
-
-    private void Grow()
-    {
-        var next = new OutChunk[_items.Length * 2];
-        for (var i = 0; i < Count; i++)
-            next[i] = _items[(_head + i) & (_items.Length - 1)];
-        _items = next;
-        _head = 0;
-    }
 }
 
 /// <summary>
@@ -212,8 +216,8 @@ internal static class ReliableChunks
 {
     /// <summary>
     /// Split this tick's reliable frames into chunks of whole frames (≤ REL_MAX) and queue each under the
-    /// session's next sequence number. Returns false when the unacked backlog passed 512 KB: the caller drops
-    /// the session (Plan.md §7.2).
+    /// session's next sequence number. Returns false when the unacked backlog passed 512 KB or the fixed
+    /// chunk ring is full: the caller drops the session (Plan.md §7.2).
     /// </summary>
     public static bool Enqueue(Session s, ReadOnlySpan<byte> frames, ChunkPool pool)
     {
@@ -223,7 +227,8 @@ internal static class ReliableChunks
             var len = Next(frames, start);
             if (len == 0)
                 break;
-            s.Out.Push(s.SendNext++, frames.Slice(start, len), pool);
+            if (!s.Out.Push(s.SendNext++, frames.Slice(start, len), pool))
+                return false;
             start += len;
         }
 
