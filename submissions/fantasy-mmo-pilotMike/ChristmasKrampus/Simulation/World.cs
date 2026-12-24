@@ -19,7 +19,10 @@ public sealed class World
         Io = io;
         Cookies = cookies ?? new CookieJar();
         Players = new PlayerTable(config.SlotCap);
+        // Every session row (and its buffers) exists from startup: a join never allocates one.
         Sessions = new Session?[config.SlotCap];
+        for (var slot = 0; slot < config.SlotCap; slot++)
+            Sessions[slot] = new Session(slot);
         Hotspot = new HotspotPath(config.HotspotSeed, terrain);
     }
 

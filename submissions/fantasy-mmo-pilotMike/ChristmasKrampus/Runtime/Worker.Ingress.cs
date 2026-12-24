@@ -111,7 +111,7 @@ public sealed partial class Worker
             return;
         }
 
-        var s = _world.Sessions[slot] ??= new Session(slot);
+        var s = _world.Sessions[slot]!;
         s.Reset(Pool);
         s.PortIndex = port;
         s.SessionId = _world.Cookies.AllocateSessionId(from, nonce);
