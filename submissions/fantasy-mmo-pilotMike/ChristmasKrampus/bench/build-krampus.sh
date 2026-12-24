@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Publish ChristmasKrampus to ../publish-krampus/ (entry folder). Same flags as the entry's build.sh,
-# except the project, the output folder and the binary name (ChristmasKrampus). build.sh itself is the
-# scoring script and stays on FantasyPilotMike until the ship decision (PLAN.md §5).
+# except the output folder (publish-krampus/, for harness A/B runs). build.sh publishes the same project to publish/.
 # KRAMPUS_SERVER_GC overrides -p:ServerGarbageCollection (default true, as build.sh; PLAN.md §3.1 wants it measured off).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

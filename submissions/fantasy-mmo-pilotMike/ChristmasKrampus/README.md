@@ -1,6 +1,6 @@
 # ChristmasKrampus
 
-A from-scratch, Akka-free UDP game server for the MMO Server Challenge, in .NET 11. It speaks the same wire protocol and game rules as the shipping `FantasyPilotMike`, but is built as one team of pinned worker threads that meet at phase barriers. It is **not wired into `run.sh` / `build.sh`**: switching is the owner's decision (`docs/PLAN.md` §8). Design notes and measurements live in `docs/` (`PLAN.md`, `PACKETS.md`, `PROGRESS.md`, `visibility-findings.md`, `threading-models.md`).
+A from-scratch, Akka-free UDP game server for the MMO Server Challenge, in .NET 11. It speaks the same wire protocol and game rules as the shipping `FantasyPilotMike`, but is built as one team of pinned worker threads that meet at phase barriers. Since 2026-12-24 it is the scoring server: the entry's `build.sh` / `run.sh` build and run it (the previous server moved to `build_old.sh` / `run_old.sh`). Design notes and measurements live in `docs/` (`PLAN.md`, `PACKETS.md`, `PROGRESS.md`, `visibility-findings.md`, `threading-models.md`).
 
 ## Design
 

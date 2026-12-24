@@ -41,8 +41,8 @@ if [ ! -f "$ENTRY/web/index.html" ]; then
   echo "ERROR: missing $ENTRY/web/index.html" >&2
   exit 1
 fi
-if [ ! -x "$ENTRY/publish/FantasyPilotMike" ]; then
-  echo "ERROR: missing published binary $ENTRY/publish/FantasyPilotMike" >&2
+if [ ! -x "$ENTRY/publish/ChristmasKrampus" ]; then
+  echo "ERROR: missing published binary $ENTRY/publish/ChristmasKrampus" >&2
   exit 1
 fi
 
