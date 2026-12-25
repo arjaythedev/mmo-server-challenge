@@ -1,0 +1,28 @@
+/* combat: the spirit you drift as after a KO; the world goes grey and cold until you take form again */
+#spirit { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+#spirit[hidden] { display: none; }
+#spirit .spirit-veil {
+  position: absolute; inset: 0;
+  -webkit-backdrop-filter: grayscale(0.85) brightness(0.92) contrast(1.05);
+  backdrop-filter: grayscale(0.85) brightness(0.92) contrast(1.05);
+  background: radial-gradient(ellipse at 50% 48%, rgb(150 180 230 / 0) 38%, rgb(40 56 96 / 0.38) 78%, rgb(12 16 32 / 0.72) 100%);
+  animation: spirit-fade 0.6s steps(6, end);
+}
+#spirit .spirit-card {
+  position: absolute; left: 50%; top: 22%; transform: translateX(-50%);
+  display: grid; justify-items: center; gap: var(--px);
+  color: #e6eeff; text-shadow: 0 var(--px) var(--ink-line), 0 0 calc(6 * var(--px)) rgb(140 170 255 / 0.55);
+  animation: spirit-drift 3.2s ease-in-out infinite alternate;
+}
+#spirit .spirit-title { font: calc(14 * var(--px)) / 1 var(--display); letter-spacing: 0.04em; color: #f2f6ff; }
+#spirit .spirit-count { font: calc(16 * var(--px)) / calc(9 * var(--px)) var(--pixel); -webkit-font-smoothing: none; color: #cfe0ff; }
+#spirit .spirit-count span { color: #ffffff; }
+#spirit .spirit-line { margin: 0; font: calc(10 * var(--px)) / calc(7 * var(--px)) var(--pixel); -webkit-font-smoothing: none; color: #aebcdc; }
+#spirit.spirit-back .spirit-veil { animation: spirit-lift 0.7s steps(7, end) forwards; }
+#spirit.spirit-back .spirit-card { animation: spirit-rise 0.7s steps(7, end) forwards; }
+#spirit.spirit-back .spirit-title { color: #fff6c8; }
+
+@keyframes spirit-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes spirit-drift { from { transform: translate(-50%, 0); } to { transform: translate(-50%, calc(-3 * var(--px))); } }
+@keyframes spirit-lift { 0% { opacity: 1; background-color: rgb(255 250 220 / 0.25); } 100% { opacity: 0; } }
+@keyframes spirit-rise { 0% { opacity: 1; transform: translate(-50%, 0) scale(1); } 100% { opacity: 0; transform: translate(-50%, calc(-12 * var(--px))) scale(1.15); } }

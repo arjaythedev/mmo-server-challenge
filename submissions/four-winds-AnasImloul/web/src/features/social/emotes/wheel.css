@@ -1,0 +1,13 @@
+/* social: the emote wheel (G): the pack's 30 emotes in two rings around a hub that shows the one you're on */
+#emote-wheel { --px: var(--tpx, 2px); --r1: calc(46 * var(--px)); --r2: calc(82 * var(--px)); position: fixed; z-index: 6; inset: 0; display: grid; place-items: center; background: radial-gradient(circle, rgb(16 10 8 / 0.45) 0, rgb(16 10 8 / 0.2) 40%, transparent 65%); animation: ew-in 0.18s steps(3, end); }
+#emote-wheel[hidden] { display: none; }
+#emote-wheel .ew-ring { position: relative; width: 0; height: 0; }
+#emote-wheel .ew-cell { position: absolute; left: 0; top: 0; width: calc(22 * var(--px)); height: calc(22 * var(--px)); margin: calc(-11 * var(--px)) 0 0 calc(-11 * var(--px)); display: grid; place-items: center; padding: 0; background: rgb(241 230 204 / 0.92); border: var(--px) solid #1a1110; border-radius: 50%; box-shadow: 0 var(--px) 0 #1a1110; cursor: pointer; transform: translate(var(--x), var(--y)); transition: transform 0.08s steps(2, end); }
+#emote-wheel .ew-cell img { width: calc(14 * var(--px)); image-rendering: pixelated; pointer-events: none; }
+#emote-wheel .ew-cell kbd { position: absolute; right: calc(-3 * var(--px)); bottom: calc(-3 * var(--px)); font: calc(8 * var(--px)) / 1 var(--pixel); padding: 0 var(--px); }
+#emote-wheel .ew-cell.on { background: #ffe9a0; transform: translate(var(--x), var(--y)) scale(1.3); z-index: 1; }
+#emote-wheel .ew-hub { position: absolute; display: grid; justify-items: center; gap: var(--px); padding: calc(4 * var(--px)); min-width: calc(54 * var(--px)); pointer-events: none; }
+#emote-wheel .ew-big { width: calc(28 * var(--px)); image-rendering: pixelated; animation: ew-bob 0.8s ease-in-out infinite alternate; }
+#emote-wheel .ew-hub small { font: calc(12 * var(--px)) / 1 var(--pixel); -webkit-font-smoothing: none; color: var(--cream, #f1e6cc); text-align: center; }
+@keyframes ew-in { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
+@keyframes ew-bob { from { transform: translateY(0); } to { transform: translateY(calc(-2 * var(--px))); } }

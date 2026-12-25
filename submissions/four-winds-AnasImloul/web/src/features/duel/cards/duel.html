@@ -1,0 +1,30 @@
+<div id="duel">
+  <div id="duel-return" role="alert" hidden>Return to the yard or forfeit!</div>
+  <form class="wood duel-card" id="duel-pick" hidden autocomplete="off">
+    <div class="duel-head"><span class="face duel-face"><img class="px" id="duel-pick-face" alt=""></span><div><b class="duel-title">Challenge <span id="duel-pick-name">a ninja</span></b><small id="duel-pick-clan"></small></div></div>
+    <label class="duel-stake">Stake <span class="coin" id="duel-pick-amount">0</span> ryo
+      <input type="range" id="duel-pick-range" min="0" max="100" step="5" value="0">
+    </label>
+    <div class="duel-chips" id="duel-pick-chips"></div>
+    <div class="duel-row"><button class="wbtn on" type="submit">Challenge <kbd>F</kbd></button><button class="wbtn" type="button" id="duel-pick-cancel">Cancel <kbd>Esc</kbd></button></div>
+  </form>
+
+  <div class="dialog duel-card" id="duel-ask" hidden>
+    <div class="duel-head"><span class="face duel-face"><img class="px" id="duel-ask-face" alt=""></span><div><b class="duel-title"><span id="duel-ask-name">A ninja</span> challenges you!</b><small id="duel-ask-line"></small></div></div>
+    <div class="duel-time"><i id="duel-ask-time"></i></div>
+    <div class="duel-row"><button class="wbtn on" type="button" id="duel-ask-yes">Accept <kbd>Y</kbd></button><button class="wbtn" type="button" id="duel-ask-no">Decline <kbd>N</kbd></button></div>
+  </div>
+
+  <div class="wood duel-card" id="duel-crowd" hidden>
+    <b class="duel-title duel-vs"><span id="duel-crowd-a">A</span> <img class="px duel-sword" id="duel-crowd-sword" alt="vs"> <span id="duel-crowd-b">B</span></b>
+    <small id="duel-crowd-line"></small>
+    <div class="duel-odds"><i id="duel-crowd-oa"></i><i id="duel-crowd-ob"></i></div>
+    <div class="duel-pools"><span id="duel-crowd-pa">0</span><span id="duel-crowd-pb">0</span></div>
+    <div class="duel-betting" id="duel-crowd-bet">
+      <div class="duel-chips" id="duel-crowd-chips"></div>
+      <div class="duel-row"><button class="wbtn" type="button" id="duel-crowd-ba">Bet on A</button><button class="wbtn" type="button" id="duel-crowd-bb">Bet on B</button></div>
+      <div class="duel-time"><i id="duel-crowd-time"></i></div>
+    </div>
+    <small class="duel-mybet" id="duel-crowd-mine"></small>
+  </div>
+</div>

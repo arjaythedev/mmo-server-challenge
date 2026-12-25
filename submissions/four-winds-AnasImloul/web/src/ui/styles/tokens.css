@@ -1,0 +1,89 @@
+/* Four Winds' interface: the Ninja Adventure pack's wood theme, drawn on whole screen pixels. --px is one art pixel of
+   the HUD's frames, --t (--tpx) one pixel of its text. index.html links ui-art.css (the pack's nine-patch art) and
+   this file; main.ts (STYLES) adds the rest of ui/styles/ after them, then every feature's own sheets. */
+
+@font-face { font-family: "m5x7"; font-weight: 400; font-display: block; src: url(../fonts/m5x7.ttf) format("truetype"); }
+
+:root {
+  /* the pack's palette (art/free/ninja/Palette.png) */
+  --ink: #141b1b;
+  --ink-soft: #2b3631;
+  --wood-hi: #ffad5d;
+  --wood: #f06733;
+  --wood-mid: #f38c4c;
+  --bark: #965340;
+  --bark-mid: #a3754e;
+  --moss: #46402e;
+  --moss-dk: #34312c;
+  --tan: #eecf9b;
+  --sand: #ffe18d;
+  --paper: #f2eaf1;
+  --sage: #8d977f;
+  --sage-dk: #56634d;
+  --teal: #548789;
+  --sky: #79b8ce;
+  --red: #e0394c;
+  --red-dk: #d14b34;
+  --green: #74a334;
+  --lime: #adbc3a;
+  --plum: #a5608b;
+  --gold: #ffd95e;
+  --gold-hi: #fff1b8;
+  --blue: #79b8ce;
+  --violet: #d3a2c0;
+
+  --cream: #fff4dc;
+  --cream-hi: #ffffff;
+  --dim: #d2b37d;
+  --faint: rgb(210 179 125 / 0.55);
+  --ink-line: #141b1b;
+  --shade: rgb(20 27 27 / 0.6);
+
+  /* text on the dark insets that panels are written on */
+  --p-ink: var(--cream);
+  --p-dim: #c8b38a;
+  --p-head: var(--wood-hi);
+  --p-gold: var(--gold);
+  --p-good: #b6e07a;
+  --p-bad: #ff8a80;
+  --p-teal: #8feff1;
+  --p-blue: #8fd3ee;
+  --p-line: rgb(255 173 93 / 0.35);
+  --p-shade: rgb(255 225 141 / 0.1);
+
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px;
+  --edge: 16px;
+  --font-title: var(--pixel);
+  --font-num: var(--pixel);
+  --pixel: "m5x7", ui-monospace, monospace;
+  --display: var(--pixel);
+  --text: 15px;
+  --px: 3px;
+  --tpx: 2px;
+  --tpxn: 2;
+  --pxn: 3;
+  --hpx: var(--px);
+  --t: var(--tpx);
+  --edge-px: calc(5 * var(--px));
+  --outline: calc(-1 * var(--t)) 0 var(--ink), var(--t) 0 var(--ink), 0 calc(-1 * var(--t)) var(--ink), 0 var(--t) var(--ink), calc(-1 * var(--t)) calc(-1 * var(--t)) var(--ink), var(--t) calc(-1 * var(--t)) var(--ink), calc(-1 * var(--t)) var(--t) var(--ink), var(--t) var(--t) var(--ink);
+  --c0: #e8553f; --c1: #3f8de8; --c2: #5fbf4a; --c3: #f0c53a;
+}
+body.big-text { --text: 17px; }
+body.contrast { --p-ink: #ffffff; --p-dim: #f2e6cc; --shade: rgb(20 27 27 / 0.85); }
+body.calm *, body.calm *::before, body.calm *::after { animation: none !important; transition: none !important; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--ink); color: var(--cream); font: calc(16 * var(--t)) / calc(9 * var(--t)) var(--pixel); -webkit-font-smoothing: none; }
+[hidden] { display: none !important; }
+button, input, select, textarea { font: inherit; color: inherit; }
+img.px, canvas { image-rendering: pixelated; }
+img.px { display: block; flex: none; }
+img.px.z { zoom: var(--pxn); }
+img.px.zt { zoom: var(--tpxn); }
+:focus-visible { outline: var(--t) solid var(--gold); outline-offset: var(--t); }
+#fx { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+#world { position: fixed; inset: 0; width: 100vw; height: 100vh; image-rendering: pixelated; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.up { color: var(--p-good); }
+.down { color: var(--p-bad); }
+.ol { text-shadow: var(--outline); }
+.clan0 { --clan: var(--c0); } .clan1 { --clan: var(--c1); } .clan2 { --clan: var(--c2); } .clan3 { --clan: var(--c3); }

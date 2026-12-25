@@ -1,0 +1,122 @@
+/* ------------------------------------------------------------------ shared parts: keys, coins, tooltip, toasts, banner */
+
+kbd {
+  display: inline-grid; place-items: center; min-width: calc(9 * var(--t)); margin: 0 calc(0.5 * var(--t)); padding: 0 calc(2 * var(--t)) calc(2 * var(--t));
+  font: calc(16 * var(--t)) / calc(8 * var(--t)) var(--pixel); -webkit-font-smoothing: none; color: var(--cream-hi); text-shadow: none; white-space: nowrap; vertical-align: baseline;
+  background: linear-gradient(#8d977f calc(100% - 2 * var(--t)), #56634d 0);
+  box-shadow: 0 0 0 var(--t) var(--ink), inset var(--t) var(--t) 0 rgb(255 255 255 / 0.25);
+  border-radius: var(--t);
+}
+kbd.pad { min-width: 0; padding: 0; background: none; box-shadow: none; }
+kbd.pad img { zoom: var(--tpxn); }
+
+.coin { display: inline-flex; align-items: center; gap: calc(2 * var(--t)); color: var(--gold); white-space: nowrap; }
+.coin::before { content: ''; flex: none; width: calc(7 * var(--t)); height: calc(7 * var(--t)); background: url(../ninja/items/Treasure/GoldCoin.png) 0 0 / 100% 100%; image-rendering: pixelated; }
+.scrolls { display: inline-flex; align-items: center; gap: calc(2 * var(--t)); color: var(--p-teal); white-space: nowrap; }
+.scrolls::before { content: ''; flex: none; width: calc(12 * var(--t)); height: calc(9 * var(--t)); background: url(../ninja/items/Other/Letter.png) 0 0 / 100% 100%; image-rendering: pixelated; }
+.got { color: var(--sand); white-space: nowrap; }
+.legend span { display: inline-flex; gap: calc(2 * var(--t)); align-items: center; }
+.legend:empty { display: none; }
+
+#tip {
+  position: fixed; z-index: 40; max-width: calc(150 * var(--t)); padding: calc(2 * var(--t)) calc(4 * var(--t)) calc(3 * var(--t)); pointer-events: none;
+  font: calc(16 * var(--t)) / calc(9 * var(--t)) var(--pixel); -webkit-font-smoothing: none; color: var(--cream);
+  border-style: solid; border-color: transparent; border-width: calc(2 * var(--px));
+  border-image: url(../ninja/wood/nine_path_bg.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated;
+  animation: rise 0.12s steps(2, end);
+}
+#tip h4 { margin: 0; font: inherit; color: var(--wood-hi); display: flex; gap: calc(4 * var(--t)); align-items: center; justify-content: space-between; }
+#tip p { margin: var(--t) 0 0; color: var(--p-dim); }
+#tip .bad { color: var(--p-bad); }
+#tip .good { color: var(--p-good); }
+body.no-tips #tip { display: none !important; }
+
+.toast {
+  display: block; max-width: 100%; padding: 0 calc(5 * var(--t)) var(--t);
+  font: calc(16 * var(--t)) / calc(9 * var(--t)) var(--pixel); -webkit-font-smoothing: none; color: var(--cream); text-align: center;
+  border-style: solid; border-color: transparent; border-width: calc(2 * var(--px));
+  border-image: url(../ninja/wood/nine_path_bg.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated;
+  animation: toast-in 0.24s steps(3, end) both;
+}
+.toast b { font-weight: normal; color: var(--sand); }
+.toast.gold { color: var(--ink); border-image-source: url(../ninja/wood/button_hover.png); border-image-slice: 2 fill; }
+.toast.gold b { color: var(--bark); }
+.toast.bad { color: #ffd8d0; border-image-source: url(../ninja/wood/nine_path_bg_2.png); box-shadow: inset 0 calc(-1 * var(--px)) 0 var(--red); }
+.toast.bad b { color: #ffb4a8; }
+.toast img.px { display: inline-block; vertical-align: middle; zoom: var(--tpxn); }
+.toast.out { animation: toast-out 0.36s steps(3, end) forwards; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(calc(-3 * var(--px))); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(calc(-3 * var(--px))); } }
+@keyframes rise { from { transform: translateY(4px); opacity: 0; } }
+@keyframes pop { from { transform: scale(0.9); opacity: 0; } }
+@keyframes flash { 0% { filter: brightness(2.2); } 100% { filter: none; } }
+@keyframes shake { 20% { transform: translateX(calc(-1 * var(--px))); } 40% { transform: translateX(var(--px)); } 60% { transform: translateX(calc(-1 * var(--px))); } 80% { transform: translateX(var(--px)); } }
+@keyframes bob { 50% { transform: translateY(calc(-1 * var(--px))); } }
+
+/* the banner: a big moment mid-screen, a wood scroll that unrolls with its title in the pack's display font */
+#banner {
+  position: fixed; z-index: 12; left: 50%; bottom: calc(var(--edge-px, 12px) + 72 * var(--hpx, 2px)); transform: translateX(-50%);
+  display: grid; justify-items: center; gap: calc(2 * var(--t)); min-width: calc(120 * var(--px)); max-width: calc(100vw - 24px);
+  padding: calc(3 * var(--px)) calc(10 * var(--px)) calc(4 * var(--px)); pointer-events: none; text-align: center;
+  border-style: solid; border-color: transparent;
+  border-width: calc(6 * var(--px)) calc(5 * var(--px)) calc(5 * var(--px)) calc(6 * var(--px));
+  border-image: url(../ninja/wood/nine_path_panel.png) 6 5 5 6 fill / calc(6 * var(--px)) calc(5 * var(--px)) calc(5 * var(--px)) calc(6 * var(--px)) / 0 stretch;
+  image-rendering: pixelated; color: var(--ink);
+}
+#banner .crest { position: absolute; top: calc(-14 * var(--px)); left: 50%; transform: translateX(-50%); display: grid; place-items: center; width: calc(24 * var(--px)); height: calc(24 * var(--px)); border-radius: 50%; background: url(../ninja/Receptacle/ReceptacleSphere/BackgroundWood.png) 0 0 / 100% 100%; image-rendering: pixelated; }
+#banner .crest img { zoom: var(--pxn); max-width: 16px; }
+#banner .btitle { display: block; margin-top: calc(4 * var(--px)); font: calc(24 * var(--t)) / calc(14 * var(--t)) var(--pixel); color: var(--cream-hi); text-shadow: var(--outline); }
+#banner .btitle canvas { display: block; image-rendering: pixelated; }
+#banner .bsub { display: block; font: calc(16 * var(--t)) / calc(9 * var(--t)) var(--pixel); color: var(--ink); }
+#banner .bsub b { font-weight: normal; color: var(--bark); }
+#banner.show { animation: unroll 0.42s steps(6, end) both; }
+#banner.hide { animation: roll-up 0.42s steps(5, end) forwards; }
+#banner.region { border-image-source: url(../ninja/wood/nine_path_bg.png); border-image-slice: 2 fill; border-image-width: calc(2 * var(--px)); border-width: calc(2 * var(--px)); padding: calc(2 * var(--px)) calc(10 * var(--px)) calc(3 * var(--px)); color: var(--cream); }
+#banner.region .crest { display: none; }
+#banner.region .btitle { margin: 0; }
+#banner.region .bsub:empty { display: none; }
+#banner.region .bsub { color: var(--p-dim); }
+#banner.alpha, #banner.bad { filter: hue-rotate(-18deg) saturate(1.3); }
+#banner.clan { box-shadow: 0 calc(2 * var(--px)) 0 var(--clan, var(--gold)); }
+#banner.gold .crest { animation: bob 0.9s steps(2) infinite; }
+@keyframes unroll { from { clip-path: inset(0 50% 0 50%); opacity: 0.4; } to { clip-path: inset(-50% -10% -10% -10%); opacity: 1; } }
+@keyframes roll-up { from { opacity: 1; } to { opacity: 0; transform: translate(-50%, calc(-4 * var(--px))); } }
+
+.r1 { --rare: #b6e07a; } .r2 { --rare: #8fd3ee; } .r3 { --rare: #d3a2c0; } .r4 { --rare: #ffd95e; } .r5 { --rare: #ff9597; }
+.tier { display: inline-block; padding: 0 calc(3 * var(--t)); color: var(--rare); background: var(--ink); text-transform: capitalize; }
+
+/* rarity tiers for outfits and pets, the fortune slip's colours brightened for the dark wood panels */
+.rar { white-space: nowrap; }
+.rar-0 { color: #c4bcb2; }
+.rar-1 { color: #7fd677; }
+.rar-2 { color: #6cb4ff; }
+.rar-3 { color: #c99bff; text-shadow: 0 0 4px rgb(160 90 230 / 0.6); }
+.rar-4 { color: #ffbe45; text-shadow: 0 0 5px rgb(255 190 60 / 0.8); }
+.rar-5 { color: transparent; background: linear-gradient(90deg, #ff5a5a, #ffb43a, #f6f04a, #4ae06a, #4ab8ff, #b45aff, #ff5a5a) 0 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; animation: rar-rainbow 1.2s linear infinite; }
+@keyframes rar-rainbow { to { background-position: 200% 0; } }
+
+#banner.milestone {
+  --award: #ffda78;
+  width: max-content; min-width: 290px; background: #211b32; border: 2px solid var(--award);
+  box-shadow: 0 0 0 3px #201526, 0 6px #140e2199, inset 0 0 0 4px #47334c;
+  text-align: left; justify-items: start; padding: 34px 20px 14px 98px; gap: 7px;
+}
+#banner.milestone:has(.tier-2) { --award: #7de8ff; }
+#banner.milestone:has(.tier-3) { --award: #d3a2ff; }
+#banner.milestone:has(.tier-5) { --award: #ffa4ce; }
+#banner.milestone .crest { display: none; }
+#banner.milestone .btitle { margin: 0; }
+#banner .btitle canvas { max-width: 100%; height: auto; }
+#banner.milestone .bsub { color: #fff3dc; font: 22px/.9 var(--pixel); }
+#banner.milestone .bsub b { color: #91efce; }
+.award-art { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); width: 66px; height: 66px; display: grid; place-items: center; background: #342741; border: 2px solid var(--award); box-shadow: inset 0 0 0 4px #201526; }
+.award-art canvas { width: 54px; height: 54px; image-rendering: pixelated; }
+.award-label { position: absolute; top: 11px; left: 98px; color: var(--award); font: 18px/1 var(--pixel); text-transform: uppercase; letter-spacing: 1px; }
+@media (max-width: 760px), (max-height: 560px) {
+  #banner.milestone { min-width: 225px; padding: 25px 10px 10px 65px; gap: 4px; }
+  .award-art { left: 10px; height: 44px; width: 44px; }
+  .award-art canvas { width: 38px; height: 38px; }
+  .award-label { left: 65px; top: 8px; font-size: 14px; letter-spacing: 0; }
+  #banner.milestone .bsub { font-size: 16px; }
+}
+body.calm .toast.out, body.calm #banner.hide { opacity: 0; }

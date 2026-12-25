@@ -1,0 +1,1251 @@
+{
+ "_comment": "Four Winds' content: the one table the server (crates/server) and the client (web/src/content) both read. Sprite names are folders under art/free/ninja/Actor/. Times are in ticks (20 a second), distances in world units (a 25-unit cell is one 16 px tile). docs/FOUR-WINDS-PROTOCOL.md says how each part travels.",
+ "clans": [
+  {
+   "id": 0,
+   "name": "Ember",
+   "element": "fire",
+   "sprite": "Character/NinjaRed",
+   "colour": "#e8553f",
+   "village": [
+    5000,
+    8750
+   ],
+   "beats": 2,
+   "jutsu": "Flame Burst",
+   "second": "Fire Trail"
+  },
+  {
+   "id": 1,
+   "name": "Tide",
+   "element": "water",
+   "sprite": "Character/NinjaBlue",
+   "colour": "#3f8de8",
+   "village": [
+    1250,
+    5000
+   ],
+   "beats": 0,
+   "jutsu": "Water Pillar",
+   "second": "Healing Rain"
+  },
+  {
+   "id": 2,
+   "name": "Leaf",
+   "element": "leaf",
+   "sprite": "Character/NinjaGreen",
+   "colour": "#5fbf4a",
+   "village": [
+    8750,
+    5000
+   ],
+   "beats": 3,
+   "jutsu": "Thorn Vines",
+   "second": "Rooting Grove"
+  },
+  {
+   "id": 3,
+   "name": "Storm",
+   "element": "thunder",
+   "sprite": "Character/NinjaYellow",
+   "colour": "#f0c53a",
+   "village": [
+    5000,
+    1250
+   ],
+   "beats": 1,
+   "jutsu": "Lightning Strike",
+   "second": "Chain Lightning"
+  }
+ ],
+ "hidden_village": [
+  5000,
+  5000
+ ],
+ "combat": {
+  "hp": 100,
+  "regen_per_sec": 3,
+  "regen_after": 100,
+  "spirit_ticks": 100,
+  "shuriken": {
+   "damage": 9,
+   "per_volley": 3,
+   "spread_deg": 8,
+   "speed": 20,
+   "range": 180,
+   "cooldown": 12,
+   "hit_radius": 10
+  },
+  "jutsu": {
+   "damage": 26,
+   "radius": 55,
+   "reach": 110,
+   "cooldown": 120,
+   "delay": 8,
+   "prey_mult": 1.5,
+   "hunter_mult": 0.75
+  },
+  "second": {
+   "fire_trail": {
+    "damage_per_sec": 8,
+    "length": 120,
+    "width": 24,
+    "ticks": 80,
+    "cooldown": 240
+   },
+   "healing_rain": {
+    "heal_per_sec": 10,
+    "radius": 70,
+    "ticks": 80,
+    "cooldown": 240
+   },
+   "rooting_grove": {
+    "radius": 70,
+    "ticks": 80,
+    "cooldown": 240,
+    "_note": "enemies standing in it can't throw or cast; their feet move as always"
+   },
+   "chain_lightning": {
+    "damage": 22,
+    "jumps": 4,
+    "jump_range": 70,
+    "reach": 140,
+    "cooldown": 240
+   }
+  },
+  "smoke": {
+   "hidden_ticks": 60,
+   "cooldown": 300
+  },
+  "tools": [
+   {
+    "id": 0,
+    "name": "Bomb",
+    "icon": "Items/Projectile/Bomb",
+    "price": 20,
+    "damage": 30,
+    "radius": 45,
+    "reach": 120,
+    "fuse": 16
+   },
+   {
+    "id": 1,
+    "name": "Caltrops",
+    "icon": "Items/Projectile/Caltrop",
+    "price": 15,
+    "damage_per_sec": 10,
+    "radius": 40,
+    "ticks": 120,
+    "reach": 80
+   },
+   {
+    "id": 2,
+    "name": "Kunai",
+    "icon": "Items/Projectile/Kunai",
+    "price": 10,
+    "damage": 30,
+    "speed": 26,
+    "range": 220
+   },
+   {
+    "id": 3,
+    "name": "Dynamite",
+    "icon": "Items/Projectile/CrateDynamite",
+    "price": 40,
+    "damage": 60,
+    "radius": 70,
+    "reach": 30,
+    "fuse": 60
+   }
+  ],
+  "tool_cooldown": 20,
+  "food_cooldown": 40,
+  "max_tools": 20,
+  "bounty": {
+   "streak": 5,
+   "base": 100,
+   "per_ko": 50
+  },
+  "ko_merit": 1,
+  "ko_ryo": 10
+ },
+ "shrine": {
+  "_comment": "The core hotspot (radius 200). Every tick each clan scores one point per standing (not spirit) ninja of theirs within the radius; at the period's last tick the clan with most points takes it.",
+  "sample_every": 10,
+  "meter_every": 10,
+  "meter_reach": 400,
+  "win_scrolls": 1,
+  "win_ryo": 100,
+  "win_merit": 5,
+  "join_ryo": 20,
+  "regions": 4,
+  "_regions": "the island is cut 4 x 4 into regions of 2,500 units; a shrine's banner flies over the region it rose in"
+ },
+ "fortune": {
+  "_comment": "USE pulls an omikuji. The roll and reward are the core's (data/core.json); RESULT's balance is the sum of those rewards only. The same reward is added to the separate spendable ryo.",
+  "names": [
+   "Small Blessing",
+   "Blessing",
+   "Good Fortune",
+   "Great Fortune",
+   "Excellent Fortune",
+   "Divine Fortune"
+  ],
+  "token_from": 4
+ },
+ "outfits": [
+  {
+   "id": 0,
+   "sprite": "Character/NinjaRed",
+   "price": 0,
+   "clan": 0,
+   "rarity": 0
+  },
+  {
+   "id": 1,
+   "sprite": "Character/NinjaBlue",
+   "price": 0,
+   "clan": 1,
+   "rarity": 0
+  },
+  {
+   "id": 2,
+   "sprite": "Character/NinjaGreen",
+   "price": 0,
+   "clan": 2,
+   "rarity": 0
+  },
+  {
+   "id": 3,
+   "sprite": "Character/NinjaYellow",
+   "price": 0,
+   "clan": 3,
+   "rarity": 0
+  },
+  {
+   "id": 4,
+   "sprite": "Character/NinjaGray",
+   "price": 150,
+   "rarity": 0
+  },
+  {
+   "id": 5,
+   "sprite": "Character/NinjaDark",
+   "price": 300,
+   "rarity": 0
+  },
+  {
+   "id": 6,
+   "sprite": "Character/NinjaMasked",
+   "price": 300,
+   "rarity": 0
+  },
+  {
+   "id": 7,
+   "sprite": "Character/NinjaBomb",
+   "price": 400,
+   "rarity": 1
+  },
+  {
+   "id": 8,
+   "sprite": "Character/NinjaEskimo",
+   "price": 400,
+   "rarity": 1
+  },
+  {
+   "id": 9,
+   "sprite": "Character/NinjaMageBlack",
+   "price": 600,
+   "rarity": 1
+  },
+  {
+   "id": 10,
+   "sprite": "Character/NinjaMageOrange",
+   "price": 600,
+   "rarity": 1
+  },
+  {
+   "id": 11,
+   "sprite": "Character/NinjaFire",
+   "price": 800,
+   "rarity": 2
+  },
+  {
+   "id": 12,
+   "sprite": "Character/NinjaWater",
+   "price": 800,
+   "rarity": 2
+  },
+  {
+   "id": 13,
+   "sprite": "Character/NinjaLeaf",
+   "price": 800,
+   "rarity": 2
+  },
+  {
+   "id": 14,
+   "sprite": "Character/NinjaThunder",
+   "price": 800,
+   "rarity": 2
+  },
+  {
+   "id": 15,
+   "sprite": "Character/Samurai",
+   "price": 1000,
+   "rarity": 2
+  },
+  {
+   "id": 16,
+   "sprite": "Character/SamuraiBlue",
+   "price": 1000,
+   "rarity": 2
+  },
+  {
+   "id": 17,
+   "sprite": "Character/SamuraiRed",
+   "price": 1000,
+   "rarity": 2
+  },
+  {
+   "id": 18,
+   "sprite": "Character/Monk",
+   "price": 500,
+   "rarity": 1
+  },
+  {
+   "id": 19,
+   "sprite": "Character/Monk2",
+   "price": 500,
+   "rarity": 1
+  },
+  {
+   "id": 20,
+   "sprite": "Character/Master",
+   "price": 2000,
+   "rarity": 3
+  },
+  {
+   "id": 21,
+   "sprite": "Character/Knight",
+   "price": 1200,
+   "rarity": 2
+  },
+  {
+   "id": 22,
+   "sprite": "Character/KnightGold",
+   "price": 3000,
+   "rarity": 4
+  },
+  {
+   "id": 23,
+   "sprite": "Character/MaskFrog",
+   "price": 700,
+   "rarity": 1
+  },
+  {
+   "id": 24,
+   "sprite": "Character/MaskRacoon",
+   "price": 700,
+   "rarity": 1
+  },
+  {
+   "id": 25,
+   "sprite": "Character/MaskGoldRacoon",
+   "price": 2500,
+   "rarity": 4
+  },
+  {
+   "id": 26,
+   "sprite": "Character/Hunter",
+   "price": 400,
+   "rarity": 1
+  },
+  {
+   "id": 27,
+   "sprite": "Character/Shaman",
+   "price": 600,
+   "rarity": 1
+  },
+  {
+   "id": 28,
+   "sprite": "Character/ShamanLion",
+   "price": 900,
+   "rarity": 2
+  },
+  {
+   "id": 29,
+   "sprite": "Character/SorcererBlack",
+   "price": 900,
+   "rarity": 2
+  },
+  {
+   "id": 30,
+   "sprite": "Character/SorcererOrange",
+   "price": 900,
+   "rarity": 2
+  },
+  {
+   "id": 31,
+   "sprite": "Character/GladiatorBlue",
+   "price": 800,
+   "rarity": 2
+  },
+  {
+   "id": 32,
+   "sprite": "Character/RedGladiator",
+   "price": 800,
+   "rarity": 2
+  },
+  {
+   "id": 33,
+   "sprite": "Character/FighterRed",
+   "price": 500,
+   "rarity": 1
+  },
+  {
+   "id": 34,
+   "sprite": "Character/FighterWhite",
+   "price": 500,
+   "rarity": 1
+  },
+  {
+   "id": 35,
+   "sprite": "Character/Caveman",
+   "price": 300,
+   "rarity": 0
+  },
+  {
+   "id": 36,
+   "sprite": "Character/Cavegirl",
+   "price": 300,
+   "rarity": 0
+  },
+  {
+   "id": 37,
+   "sprite": "Character/Eskimo",
+   "price": 300,
+   "rarity": 0
+  },
+  {
+   "id": 38,
+   "sprite": "Character/Noble",
+   "price": 1500,
+   "rarity": 3
+  },
+  {
+   "id": 39,
+   "sprite": "Character/Princess",
+   "price": 1500,
+   "rarity": 3
+  },
+  {
+   "id": 40,
+   "sprite": "Character/Sultan",
+   "price": 1500,
+   "rarity": 3
+  },
+  {
+   "id": 41,
+   "sprite": "Character/Inspector",
+   "price": 600,
+   "rarity": 1
+  },
+  {
+   "id": 42,
+   "sprite": "Character/MonkeyBoxerRed",
+   "price": 700,
+   "rarity": 1
+  },
+  {
+   "id": 43,
+   "sprite": "Character/MonkeyBoxerBlue",
+   "price": 700,
+   "rarity": 1
+  },
+  {
+   "id": 44,
+   "sprite": "Character/LionBoy",
+   "price": 700,
+   "rarity": 1
+  },
+  {
+   "id": 45,
+   "sprite": "Character/Tengu",
+   "price": 2500,
+   "rarity": 4
+  },
+  {
+   "id": 46,
+   "sprite": "Character/Vampire",
+   "price": 2000,
+   "rarity": 3
+  },
+  {
+   "id": 47,
+   "sprite": "Character/Skeleton",
+   "price": 1200,
+   "rarity": 2
+  },
+  {
+   "id": 48,
+   "sprite": "Character/SkeletonDemon",
+   "price": 2500,
+   "rarity": 4
+  },
+  {
+   "id": 49,
+   "sprite": "Character/DemonRed",
+   "price": 2000,
+   "rarity": 3
+  },
+  {
+   "id": 50,
+   "sprite": "Character/DemonGreen",
+   "price": 2000,
+   "rarity": 3
+  },
+  {
+   "id": 51,
+   "sprite": "Character/RobotGrey",
+   "price": 3000,
+   "rarity": 4
+  },
+  {
+   "id": 52,
+   "sprite": "Character/RobotGreen",
+   "price": 3000,
+   "rarity": 4
+  },
+  {
+   "id": 53,
+   "sprite": "Character/GoldStatue",
+   "price": 5000,
+   "rarity": 5
+  },
+  {
+   "id": 54,
+   "sprite": "Character/EggBoy",
+   "price": 1000,
+   "rarity": 2
+  },
+  {
+   "id": 55,
+   "sprite": "Character/GreenPig",
+   "price": 1000,
+   "rarity": 2
+  }
+ ],
+ "pets": [
+  {
+   "id": 0,
+   "sprite": "Animal/Cat",
+   "price": 400,
+   "rarity": 1
+  },
+  {
+   "id": 1,
+   "sprite": "Animal/CatBlack",
+   "price": 400,
+   "rarity": 1
+  },
+  {
+   "id": 2,
+   "sprite": "Animal/CatOrange",
+   "price": 400,
+   "rarity": 1
+  },
+  {
+   "id": 3,
+   "sprite": "Animal/CatWhite",
+   "price": 400,
+   "rarity": 1
+  },
+  {
+   "id": 4,
+   "sprite": "Animal/Dog",
+   "price": 400,
+   "rarity": 1
+  },
+  {
+   "id": 5,
+   "sprite": "Animal/DogBlack",
+   "price": 400,
+   "rarity": 1
+  },
+  {
+   "id": 6,
+   "sprite": "Animal/DogYellow",
+   "price": 400,
+   "rarity": 1
+  },
+  {
+   "id": 7,
+   "sprite": "Animal/Hamster",
+   "price": 600,
+   "rarity": 1
+  },
+  {
+   "id": 8,
+   "sprite": "Animal/Parrot",
+   "price": 800,
+   "rarity": 2
+  },
+  {
+   "id": 9,
+   "sprite": "Animal/Frog",
+   "price": 300,
+   "rarity": 0
+  },
+  {
+   "id": 10,
+   "sprite": "Animal/Racoon",
+   "price": 900,
+   "rarity": 2
+  },
+  {
+   "id": 11,
+   "sprite": "Animal/LionCub",
+   "price": 1500,
+   "rarity": 3
+  },
+  {
+   "id": 12,
+   "sprite": "Animal/Monkey",
+   "price": 1200,
+   "rarity": 2
+  },
+  {
+   "id": 13,
+   "sprite": "Animal/Chicken",
+   "price": 200,
+   "rarity": 0
+  },
+  {
+   "id": 14,
+   "sprite": "Animal/Pig",
+   "price": 300,
+   "rarity": 0
+  },
+  {
+   "id": 15,
+   "sprite": "Animal/CatCyclop",
+   "price": 2500,
+   "rarity": 4
+  }
+ ],
+ "food": [
+  {
+   "id": 0,
+   "name": "Onigiri",
+   "icon": "Items/Food/Onigiri",
+   "price": 10,
+   "heal": 40
+  },
+  {
+   "id": 1,
+   "name": "Noodles",
+   "icon": "Items/Food/Noodle",
+   "price": 25,
+   "haste_ticks": 1200,
+   "haste": 0.7,
+   "_haste": "cooldowns take this share of their time"
+  },
+  {
+   "id": 2,
+   "name": "Fortune Cookie",
+   "icon": "Items/Food/FortuneCookie",
+   "price": 15,
+   "heal": 20,
+   "ryo_max": 20
+  },
+  {
+   "id": 3,
+   "name": "Honey",
+   "icon": "Items/Food/Honey",
+   "price": 20,
+   "regen_ticks": 600,
+   "regen_per_sec": 6
+  }
+ ],
+ "max_food": 20,
+ "scrolls": [
+  {
+   "id": 0,
+   "name": "Water Step",
+   "cost": 5,
+   "unlocks_layer": 2
+  },
+  {
+   "id": 1,
+   "name": "Ember Step",
+   "cost": 5,
+   "unlocks_layer": 3
+  },
+  {
+   "id": 2,
+   "name": "Second Jutsu",
+   "cost": 8
+  }
+ ],
+ "ranks": [
+  {
+   "id": 0,
+   "name": "Genin",
+   "merit": 0
+  },
+  {
+   "id": 1,
+   "name": "Chunin",
+   "merit": 20
+  },
+  {
+   "id": 2,
+   "name": "Jonin",
+   "merit": 100
+  },
+  {
+   "id": 3,
+   "name": "Kage",
+   "_rule": "the clan's top merit this season; one per clan"
+  }
+ ],
+ "quests": {
+  "_comment": "Each village elder offers three a day (a server day: 72,000 ticks). Kinds and targets; reward per kind.",
+  "per_day": 3,
+  "kinds": [
+   {
+    "id": 0,
+    "text": "Take a shrine with your clan",
+    "target": 1,
+    "ryo": 80,
+    "scrolls": 1,
+    "merit": 3
+   },
+   {
+    "id": 1,
+    "text": "KO {n} ninjas of the clan you beat",
+    "target": 3,
+    "ryo": 60,
+    "scrolls": 0,
+    "merit": 3
+   },
+   {
+    "id": 2,
+    "text": "KO a ninja while on the rooftops",
+    "target": 1,
+    "ryo": 60,
+    "scrolls": 0,
+    "merit": 3
+   },
+   {
+    "id": 3,
+    "text": "Pull {n} fortunes",
+    "target": 10,
+    "ryo": 30,
+    "scrolls": 0,
+    "merit": 1
+   },
+   {
+    "id": 4,
+    "text": "Pull a Great Fortune or better",
+    "target": 1,
+    "ryo": 50,
+    "scrolls": 0,
+    "merit": 2
+   },
+   {
+    "id": 5,
+    "text": "Strike an oni during a raid",
+    "target": 1,
+    "ryo": 80,
+    "scrolls": 1,
+    "merit": 3
+   },
+   {
+    "id": 6,
+    "text": "Defeat {n} yokai in the marsh",
+    "target": 8,
+    "ryo": 60,
+    "scrolls": 0,
+    "merit": 2
+   },
+   {
+    "id": 7,
+    "text": "Win a duel",
+    "target": 1,
+    "ryo": 80,
+    "scrolls": 0,
+    "merit": 3
+   },
+   {
+    "id": 8,
+    "text": "Stand in a shrine ring at the bell {n} times",
+    "target": 3,
+    "ryo": 40,
+    "scrolls": 0,
+    "merit": 2
+   },
+   {
+    "id": 9,
+    "text": "Claim a bounty",
+    "target": 1,
+    "ryo": 120,
+    "scrolls": 1,
+    "merit": 4
+   }
+  ]
+ },
+ "duel": {
+  "reach": 60,
+  "ticks": 1200,
+  "accept_ticks": 200,
+  "max_bet": 1000,
+  "crowd_reach": 150,
+  "bet_ticks": 200,
+  "grace_ticks": 60
+ },
+ "chat": {
+  "say_reach": 150,
+  "clan_every": 40,
+  "world_every": 100,
+  "max_len": 120
+ },
+ "rally": {
+  "cooldown": 200,
+  "reach": 3000
+ },
+ "emotes": 30,
+ "yokai": {
+  "_comment": "The Yokai Marsh. Up to `max` roam inside its box; each kind's hp, damage to a ninja it touches, and drops. They only act while some player is within `wake` units of them.",
+  "marsh": [
+   6200,
+   6200,
+   8200,
+   8200
+  ],
+  "max": 140,
+  "wake": 400,
+  "speed": 2.0,
+  "kinds": [
+   {
+    "id": 0,
+    "sprite": "Monster/Slime",
+    "hp": 30,
+    "damage": 4,
+    "ryo": [
+     3,
+     8
+    ]
+   },
+   {
+    "id": 1,
+    "sprite": "Monster/Slime2",
+    "hp": 30,
+    "damage": 4,
+    "ryo": [
+     3,
+     8
+    ]
+   },
+   {
+    "id": 2,
+    "sprite": "Monster/Slime3",
+    "hp": 45,
+    "damage": 5,
+    "ryo": [
+     4,
+     10
+    ]
+   },
+   {
+    "id": 3,
+    "sprite": "Monster/Mushroom",
+    "hp": 40,
+    "damage": 5,
+    "ryo": [
+     4,
+     10
+    ]
+   },
+   {
+    "id": 4,
+    "sprite": "Monster/Larva",
+    "hp": 35,
+    "damage": 4,
+    "ryo": [
+     3,
+     9
+    ]
+   },
+   {
+    "id": 5,
+    "sprite": "Monster/BlueBat",
+    "hp": 30,
+    "damage": 6,
+    "ryo": [
+     4,
+     10
+    ]
+   },
+   {
+    "id": 6,
+    "sprite": "Monster/YellowsBat",
+    "hp": 30,
+    "damage": 6,
+    "ryo": [
+     4,
+     10
+    ]
+   },
+   {
+    "id": 7,
+    "sprite": "Monster/Eye",
+    "hp": 60,
+    "damage": 7,
+    "ryo": [
+     6,
+     14
+    ]
+   },
+   {
+    "id": 8,
+    "sprite": "Monster/Skull",
+    "hp": 70,
+    "damage": 8,
+    "ryo": [
+     8,
+     16
+    ]
+   },
+   {
+    "id": 9,
+    "sprite": "Monster/SkullBlue",
+    "hp": 70,
+    "damage": 8,
+    "ryo": [
+     8,
+     16
+    ]
+   },
+   {
+    "id": 10,
+    "sprite": "Monster/LanternRed",
+    "hp": 60,
+    "damage": 7,
+    "ryo": [
+     6,
+     14
+    ]
+   },
+   {
+    "id": 11,
+    "sprite": "Monster/LanternGreen",
+    "hp": 60,
+    "damage": 7,
+    "ryo": [
+     6,
+     14
+    ]
+   },
+   {
+    "id": 12,
+    "sprite": "Monster/SpiderRed",
+    "hp": 55,
+    "damage": 8,
+    "ryo": [
+     6,
+     14
+    ]
+   },
+   {
+    "id": 13,
+    "sprite": "Monster/Spirit",
+    "hp": 50,
+    "damage": 6,
+    "ryo": [
+     5,
+     12
+    ]
+   },
+   {
+    "id": 14,
+    "sprite": "Monster/Spirit2",
+    "hp": 50,
+    "damage": 6,
+    "ryo": [
+     5,
+     12
+    ]
+   },
+   {
+    "id": 15,
+    "sprite": "Monster/KappaGreen",
+    "hp": 80,
+    "damage": 9,
+    "ryo": [
+     10,
+     20
+    ]
+   },
+   {
+    "id": 16,
+    "sprite": "Monster/Octopus",
+    "hp": 80,
+    "damage": 9,
+    "ryo": [
+     10,
+     20
+    ]
+   },
+   {
+    "id": 17,
+    "sprite": "Monster/Flam",
+    "hp": 65,
+    "damage": 9,
+    "ryo": [
+     8,
+     18
+    ]
+   },
+   {
+    "id": 18,
+    "sprite": "Monster/Cyclope",
+    "hp": 120,
+    "damage": 12,
+    "ryo": [
+     15,
+     30
+    ]
+   },
+   {
+    "id": 19,
+    "sprite": "Monster/Reptile",
+    "hp": 100,
+    "damage": 11,
+    "ryo": [
+     12,
+     26
+    ]
+   }
+  ],
+  "drops": {
+   "food_chance": 0.15,
+   "token_chance": 0.005
+  }
+ },
+ "oni": {
+  "_comment": "A raid every `every` ticks on the next clan's village in turn. The oni walks from its lair toward the village shrine at `speed` units a tick; defenders who strike it share the chest if it falls; if it reaches the shrine, that clan loses `banners` banners.",
+  "every": 6000,
+  "first": 2400,
+  "speed": 1.2,
+  "reach": 40,
+  "lair_distance": 900,
+  "chest_scrolls": 2,
+  "chest_ryo": 500,
+  "banners": 2,
+  "bosses": [
+   {
+    "id": 0,
+    "name": "Red Samurai Oni",
+    "sprite": "Boss/GiantRedSamurai",
+    "hp": 3000,
+    "damage": 15,
+    "clan": 0
+   },
+   {
+    "id": 1,
+    "name": "Giant Frog",
+    "sprite": "Boss/GiantFrog",
+    "hp": 3000,
+    "damage": 15,
+    "clan": 1
+   },
+   {
+    "id": 2,
+    "name": "Giant Bamboo",
+    "sprite": "Boss/GiantBamboo",
+    "hp": 3000,
+    "damage": 15,
+    "clan": 2
+   },
+   {
+    "id": 3,
+    "name": "Blue Tengu",
+    "sprite": "Boss/TenguBlue",
+    "hp": 3000,
+    "damage": 15,
+    "clan": 3
+   },
+   {
+    "id": 4,
+    "name": "Demon Cyclops",
+    "sprite": "Boss/DemonCyclop",
+    "hp": 3600,
+    "damage": 18
+   },
+   {
+    "id": 5,
+    "name": "Giant Slime",
+    "sprite": "Boss/GiantSlime",
+    "hp": 3600,
+    "damage": 18
+   },
+   {
+    "id": 6,
+    "name": "Green Dragon",
+    "sprite": "Boss/DragonGreen",
+    "hp": 4500,
+    "damage": 20
+   },
+   {
+    "id": 7,
+    "name": "Red Squid",
+    "sprite": "Boss/SquidRed",
+    "hp": 4000,
+    "damage": 18
+   }
+  ]
+ },
+ "layers": {
+  "0": "on foot",
+  "1": "rooftops (free)",
+  "2": "water-walking (Water Step scroll)",
+  "3": "lava-stepping (Ember Step scroll)"
+ },
+ "places": {
+  "_comment": "Fixed spots the server acts on and the map is built around. Each clan village: its shrine (the square, where an oni is headed), shop, elder and the oni lair it raids from. The Hidden Village in the middle has the dojo (clan change, duels), a shop and the tea house. \"near\" is how close a player must stand to use one.",
+  "near": 120,
+  "villages": [
+   {
+    "clan": 0,
+    "centre": [
+     5000,
+     8750
+    ],
+    "shrine": [
+     5000,
+     8750
+    ],
+    "shop": [
+     4850,
+     8690
+    ],
+    "elder": [
+     5150,
+     8690
+    ],
+    "lair": [
+     5000,
+     9650
+    ],
+    "dojo": [
+     5000,
+     8910
+    ]
+   },
+   {
+    "clan": 1,
+    "centre": [
+     1250,
+     5000
+    ],
+    "shrine": [
+     1250,
+     5000
+    ],
+    "shop": [
+     1100,
+     4940
+    ],
+    "elder": [
+     1350,
+     4940
+    ],
+    "lair": [
+     350,
+     5000
+    ],
+    "dojo": [
+     1250,
+     5160
+    ]
+   },
+   {
+    "clan": 2,
+    "centre": [
+     8750,
+     5000
+    ],
+    "shrine": [
+     8750,
+     5000
+    ],
+    "shop": [
+     8600,
+     4940
+    ],
+    "elder": [
+     8900,
+     4940
+    ],
+    "lair": [
+     9650,
+     5000
+    ],
+    "dojo": [
+     8750,
+     5160
+    ]
+   },
+   {
+    "clan": 3,
+    "centre": [
+     5000,
+     1250
+    ],
+    "shrine": [
+     5000,
+     1250
+    ],
+    "shop": [
+     4850,
+     1190
+    ],
+    "elder": [
+     5150,
+     1190
+    ],
+    "lair": [
+     5000,
+     350
+    ],
+    "dojo": [
+     5000,
+     1410
+    ]
+   }
+  ],
+  "hidden": {
+   "centre": [
+    5000,
+    5000
+   ],
+   "dojo": [
+    5000,
+    4850
+   ],
+   "shop": [
+    4850,
+    5100
+   ],
+   "teahouse": [
+    5150,
+    5100
+   ],
+   "duel_yard": [
+    5000,
+    4700
+   ]
+  }
+ }
+}

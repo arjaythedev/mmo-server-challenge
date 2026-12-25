@@ -1,0 +1,24 @@
+/* the elder: the pack's dialogue box with a portrait and words typed out, then the day's three tasks */
+#quests { width: min(calc(300 * var(--tpx) * 1.5), calc(100vw - 16px)); max-height: min(84vh, calc(100vh - 24px)); }
+#quests-body { display: grid; gap: calc(4 * var(--tpx)); overflow-y: auto; font: calc(15 * var(--tpx)) / 1.1 var(--pixel); }
+#quests-dialog { position: relative; width: 100%; aspect-ratio: 300 / 58; background: url(../../../ui/ninja/Dialog/DialogBoxFaceset.png) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; cursor: pointer; }
+#quests-who { position: absolute; left: 3%; top: -2%; font: calc(12 * var(--tpx)) / 1 var(--pixel); color: #fff1d0; }
+#quests-face { position: absolute; left: 1.7%; top: 17%; width: 13.4%; image-rendering: pixelated; animation: quests-bob 2.4s ease-in-out infinite; }
+#quests-dialog.talking #quests-face { animation: quests-talk 0.18s steps(2) infinite; }
+@keyframes quests-bob { 50% { transform: translateY(-1px); } }
+@keyframes quests-talk { 50% { transform: translateY(-2px) scaleY(1.02); } }
+#quests-say { position: absolute; left: 18%; right: 3%; top: 18%; bottom: 8%; margin: 0; overflow: hidden; color: #3a2622; font: calc(15 * var(--tpx)) / 1.1 var(--pixel); }
+#quests-list { display: grid; gap: calc(3 * var(--tpx)); margin: 0; padding: 0; list-style: none; }
+.quests-item { display: grid; grid-template-columns: 1fr auto; gap: calc(1 * var(--tpx)) calc(4 * var(--tpx)); padding: calc(3 * var(--tpx)) calc(4 * var(--tpx)); background: rgb(255 255 255 / 0.07); border: 1px solid rgb(120 80 50 / 0.4); }
+.quests-item.done { border-color: #ffd36a; box-shadow: 0 0 8px rgb(255 211 106 / 0.5); animation: quests-glow 1.2s ease-in-out infinite alternate; }
+.quests-item.handed-in { opacity: 0.55; }
+@keyframes quests-glow { to { box-shadow: 0 0 14px rgb(255 211 106 / 0.8); } }
+.quests-text { grid-column: 1; }
+.quests-act { grid-column: 2; grid-row: 1 / span 3; display: flex; flex-direction: column; gap: calc(1 * var(--tpx)); align-self: center; }
+.quests-bar { height: calc(4 * var(--tpx)); background: rgb(0 0 0 / 0.25); border: 1px solid #7c5b44; }
+.quests-bar i { display: block; height: 100%; background: linear-gradient(#a6e86a, #4f9a2a); transition: width 0.4s; }
+.quests-gift { display: flex; flex-wrap: wrap; gap: calc(3 * var(--tpx)); opacity: 0.9; }
+.quests-gift img { width: calc(10 * var(--tpx)); vertical-align: middle; image-rendering: pixelated; }
+.quests-state { font-size: calc(13 * var(--tpx)); text-transform: uppercase; letter-spacing: 0.06em; }
+#quests-note { margin: 0; opacity: 0.85; }
+.quests-bang { color: #ffd36a; animation: quests-glow 0.6s ease-in-out infinite alternate; }

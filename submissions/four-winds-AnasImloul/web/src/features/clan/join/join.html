@@ -1,0 +1,24 @@
+<form class="screen" id="join" hidden>
+  <canvas id="join-parade" width="240" height="40"></canvas>
+  <div class="card wood" id="join-card">
+    <h1 id="join-title">Four Winds</h1>
+    <p id="join-tag">Four clans. One moon shrine. Hold it when the bell rings.</p>
+    <input id="join-name" maxlength="16" placeholder="Your ninja's name" autocomplete="off" spellcheck="false">
+    <button class="wbtn go" id="join-go" type="submit">Enter the island</button>
+    <p id="join-status" aria-live="polite"></p>
+    <p class="join-keys keys-only"><kbd>WASD</kbd> run <kbd>Space</kbd> shuriken <kbd>Q</kbd> jutsu <kbd>E</kbd> smoke <kbd>T</kbd> fortune <kbd>F</kbd> talk</p>
+    <p class="join-keys touch-only">Drag on the left to run, tap to throw. The menu has the guide.</p>
+  </div>
+</form>
+<div class="screen" id="clanpick" hidden>
+  <div class="card wood" id="clanpick-card">
+    <h1 id="clanpick-title">Choose your wind</h1>
+    <p id="clanpick-tag">Each clan hunts one clan and is hunted by another. Your jutsu hits your prey harder.</p>
+    <div id="clanpick-cards" class="cc-grid"></div>
+    <div id="clanpick-row">
+      <button class="wbtn" id="clanpick-keep" type="button"></button>
+      <button class="wbtn go" id="clanpick-go" type="button"></button>
+    </div>
+    <p class="join-keys keys-only"><kbd>1</kbd>-<kbd>4</kbd> or arrows to choose, <kbd>Enter</kbd> to join, <kbd>Esc</kbd> to keep yours</p>
+  </div>
+</div>

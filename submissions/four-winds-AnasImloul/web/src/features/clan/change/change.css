@@ -1,0 +1,6 @@
+/* the dojo's clan change */
+#clan-change { width: min(calc(420 * var(--tpx) * 1.4), calc(100vw - 16px)); }
+#clan-change-body { display: grid; gap: calc(4 * var(--tpx)); justify-items: center; text-align: center; }
+#clan-change-note { margin: 0; font: calc(15 * var(--tpx)) / 1.1 var(--pixel); }
+#clan-change-cards { width: 100%; }
+#clan-change-row { display: flex; flex-wrap: wrap; gap: calc(5 * var(--tpx)); justify-content: center; }

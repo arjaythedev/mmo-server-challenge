@@ -1,0 +1,13 @@
+/* social: the chat box over the action bar, with its channel tag (Tab cycles Say, Clan, World) */
+#chat { --px: var(--tpx, 2px); position: fixed; z-index: 4; bottom: calc(var(--edge-px, 12px) + 62 * var(--hpx, 2px)); left: 50%; transform: translateX(-50%); display: flex; gap: calc(3 * var(--px)); align-items: center; width: min(calc(220 * var(--px)), calc(100vw - 24px)); padding: calc(2 * var(--px)) calc(4 * var(--px)); animation: chat-pop 0.16s steps(3, end); }
+#chat[hidden] { display: none; }
+#chat .chat-chan { flex: none; min-width: calc(30 * var(--px)); padding: 0 calc(3 * var(--px)) calc(1 * var(--px)); font: calc(16 * var(--px)) / calc(9 * var(--px)) var(--pixel); -webkit-font-smoothing: none; color: #2a1a10; background: #f1e6cc; border: var(--px) solid var(--ink-line, #1a1110); border-radius: calc(2 * var(--px)); cursor: pointer; }
+#chat .chat-chan[data-chan="clan"] { background: var(--clan, #8fe3c6); color: #10140f; }
+#chat .chat-chan[data-chan="world"] { background: #ffd84a; color: #2a1a10; }
+#chat input { flex: 1; min-width: 0; padding: 0; font: calc(16 * var(--px)) / calc(9 * var(--px)) var(--pixel); -webkit-font-smoothing: none; color: var(--cream-hi, #fff6e0); background: none; border: 0; outline: none; caret-color: #ffe9a0; }
+#chat input::placeholder { color: #a8957a; }
+#chat small { min-width: calc(14 * var(--px)); font: calc(16 * var(--px)) / 1 var(--pixel); -webkit-font-smoothing: none; color: #c9b48c; text-align: right; }
+#chat small.full { color: #ff8a7a; }
+#chat.shake { animation: chat-shake 0.3s steps(6, end); }
+@keyframes chat-pop { from { transform: translateX(-50%) translateY(calc(4 * var(--px))); opacity: 0; } to { transform: translateX(-50%); opacity: 1; } }
+@keyframes chat-shake { 0%, 100% { transform: translateX(-50%); } 25% { transform: translateX(calc(-50% - 3 * var(--px))); } 75% { transform: translateX(calc(-50% + 3 * var(--px))); } }

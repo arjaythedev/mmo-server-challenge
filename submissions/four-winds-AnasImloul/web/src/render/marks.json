@@ -1,0 +1,6 @@
+{
+ "_comment": "Marks the m5x7 font lacks, drawn in white on marks.png and tinted like the letters. Each glyph is x..x+w (w is its advance), height tall, standing on the line above the baseline.",
+ "image": "marks.png",
+ "height": 7,
+ "glyphs": { "·": { "x": 0, "w": 3 }, "✦": { "x": 3, "w": 8 } }
+}

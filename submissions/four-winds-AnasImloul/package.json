@@ -1,0 +1,14 @@
+{
+  "name": "four-winds",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "client": "node tools/client.mjs",
+    "check": "tsc -p web --noEmit && tsc -p web/tsconfig.test.json --noEmit && node tools/boundaries.mjs",
+    "test": "node -e \"require('fs').rmSync('.tests', { recursive: true, force: true })\" && tsc -p web/tsconfig.test.json && node --test \".tests/**/*.test.js\"",
+    "client:watch": "tsc -p web --watch --preserveWatchOutput"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

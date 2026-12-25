@@ -1,0 +1,8 @@
+/* ------------------------------------------------------------------ small screens */
+
+body.touch .sheet { touch-action: pan-y; }
+@media (max-width: 760px) {
+  .sheet { width: calc(100vw - 12px); max-height: calc(100vh - 24px); }
+  .detail { min-height: calc(48 * var(--t)); }
+  #banner { min-width: 0; padding-inline: calc(5 * var(--px)); }
+}

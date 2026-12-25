@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Four Winds · Tick traces</title>
+<style>
+*{box-sizing:border-box}body{max-width:1160px;margin:auto;padding:4vw 3vw;background:#101722;color:#edf4ff;font:16px/1.5 system-ui}
+small{color:#7fe4c3;letter-spacing:.15em;font-weight:650}h1{font-size:clamp(28px,5vw,46px);margin:8px 0 16px}
+select{max-width:100%;padding:10px 12px;color:inherit;background:#203044;border:1px solid #52647e;border-radius:6px;font:inherit}
+#legend{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px;margin:22px 0}
+i{border-radius:3px;display:inline-block;width:12px;height:12px;margin-right:6px}
+#chart{padding:22px;background:#172335;border-radius:10px;overflow:auto}
+.line{display:grid;grid-template-columns:52px minmax(320px,1fr) 92px;align-items:center;font:14px/2.5 monospace;text-align:right}
+.line span{text-align:left}.track{height:22px;display:flex;position:relative;background:#112030}
+.track:after{content:'';position:absolute;left:var(--limit);top:-7px;bottom:-7px;border-left:2px dashed #ff9494}
+.track b{height:100%}.track b:hover{outline:2px solid white;z-index:2}
+#axis{position:relative;min-width:320px;margin:0 92px 14px 52px;font:13px monospace;color:#c9d6e7;display:flex;justify-content:space-between}
+#axis strong{position:absolute;left:var(--limit);transform:translateX(-50%);color:#ff9494}
+p{color:#bfcede;max-width:78ch}table{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%;font-size:14px}
+th,td{text-align:right;padding:8px;border-bottom:1px solid #324153;white-space:nowrap}th:first-child,td:first-child{text-align:left}
+tr:hover{background:#223651}h2{font-size:20px;margin-top:30px}
+</style>
+<small>FOUR WINDS / LOCAL DIAGNOSTICS</small>
+<h1>Where the tick went</h1>
+<label>Trial and tick &nbsp;<select id="pick"></select></label>
+<p id="info"></p>
+<div id="legend"></div>
+<div id="chart"></div>
+<h2>Worker timings in milliseconds</h2>
+<p>Receive is part of phase A. View and send are part of phase C. CPU measures time the thread actually ran. Hover over the bars for elapsed time.</p>
+<div style="overflow:auto"><table id="detail"></table></div>
+<script>
+const events = __EVENTS__;
+const parts = [
+ ['wake','Late wake','#ebae60'],['a','Input & simulation','#7fe4c3'],['wait_a','First barrier','#8a99b6'],
+ ['leader','Shared work','#df89c7'],['wait_b','Second barrier','#bdc8dc'],['c','Visibility & network','#6cb6fa']
+];
+const columns = {wake:'Wake',a:'A',cpu_a:'A CPU',receive:'Receive',wait_a:'Wait A',leader:'Shared',wait_b:'Wait B',c:'C',cpu_c:'C CPU',view:'View',send:'Send',done:'Done'};
+const $ = id => document.getElementById(id);
+const ms = value => (value/1000).toFixed(2);
+$('legend').innerHTML = parts.map(([,label,color])=>'<span><i style="background:'+color+'"></i>'+label+'</span>').join('');
+events.forEach(({run,tick,max},i)=>$('pick').add(new Option(run+' · tick '+tick+' · '+ms(max)+' ms',i)));
+function draw(){
+ const {rows,max} = events[$('pick').selectedIndex];
+ const scale = Math.max(100000, Math.ceil(max/25000)*25000);
+ $('info').textContent = rows.filter(r=>r.done>50000).length+' of '+rows.length+' workers finished after the deadline. '+
+   (rows[0].checkpoint ? 'A save batch overlapped this tick.' : 'No save batch overlapped this tick.');
+ $('chart').style.setProperty('--limit',5000000/scale+'%');
+ $('chart').innerHTML = '<div id="axis">0 <strong>50 ms</strong><span>'+scale/1000+' ms</span></div>'+rows.map(r=>
+   '<div class="line"><span>W'+r.worker+'</span><div class="track">'+parts.map(([k,label,color])=>
+   '<b style="background:'+color+';width:'+r[k]*100/scale+'%" title="'+label+' '+ms(r[k])+' ms"></b>').join('')+
+   '</div>'+ms(r.done)+' ms</div>').join('');
+ $('detail').innerHTML='<tr><th>Worker</th>'+Object.values(columns).map(v=>'<th>'+v+'</th>').join('')+'</tr>'+
+   rows.map(r=>'<tr><td>'+r.worker+'</td>'+Object.keys(columns).map(k=>'<td>'+ms(r[k])+'</td>').join('')+'</tr>').join('');
+}
+$('pick').onchange=draw;
+draw();
+</script>
+</html>

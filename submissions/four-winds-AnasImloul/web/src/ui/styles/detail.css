@@ -1,0 +1,12 @@
+/* ------------------------------------------------------------------ the thing being looked at, under its list: a big cell, its name, lines and buttons */
+
+.detail { flex: none; display: grid; grid-template-columns: auto 1fr auto; gap: var(--t) calc(5 * var(--t)); align-items: start; min-height: calc(52 * var(--t)); margin-top: calc(3 * var(--t)); padding: calc(3 * var(--t)) calc(4 * var(--t)); border-style: solid; border-color: transparent; border-width: calc(2 * var(--px)); border-image: url(../ninja/wood/nine_path_bg_2.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated; }
+.detail .big { grid-row: 1 / 4; }
+.detail .big:empty { display: none; }
+.detail .name { color: var(--p-head); }
+.detail .kind { color: var(--p-dim); }
+.detail .lines { grid-column: 2; display: flex; flex-direction: column; margin-top: var(--t); color: var(--p-ink); }
+.detail .acts { grid-column: 3; grid-row: 1 / 4; display: flex; flex-direction: column; align-items: stretch; gap: calc(2 * var(--t)); align-self: center; }
+.detail .acts em { max-width: calc(80 * var(--t)); text-align: center; }
+.detail .empty { grid-column: 1 / -1; align-self: center; text-align: center; color: var(--p-dim); }
+select { font: inherit; }

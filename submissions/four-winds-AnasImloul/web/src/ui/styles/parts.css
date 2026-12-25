@@ -1,0 +1,43 @@
+/* ------------------------------------------------------------------ the page's parts: grids of cells, counts, bars, the dialog box */
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, calc(22 * var(--px))); gap: calc(2 * var(--px)); justify-content: center; }
+.cell img.px { zoom: var(--pxn); max-width: 16px; max-height: 16px; }
+.cell .n, .count {
+  position: absolute; right: calc(-1 * var(--t)); bottom: calc(-2 * var(--t));
+  font: calc(16 * var(--t)) / calc(7 * var(--t)) var(--pixel); color: var(--cream-hi); text-shadow: var(--outline); pointer-events: none;
+}
+.cell .price { position: absolute; left: 50%; bottom: calc(-6 * var(--t)); transform: translateX(-50%); font: calc(16 * var(--t)) / calc(7 * var(--t)) var(--pixel); text-shadow: var(--outline); }
+.cell.locked img.px { filter: brightness(0) opacity(0.45); }
+.cell.owned::before { content: ''; position: absolute; left: calc(-2 * var(--px)); top: calc(-2 * var(--px)); width: calc(6 * var(--px)); height: calc(6 * var(--px)); background: url(../ninja/wood/checked.png) 0 0 / 100% 100%; image-rendering: pixelated; z-index: 1; }
+.cell:is(.r1, .r2, .r3, .r4, .r5) { box-shadow: inset 0 calc(-1 * var(--px)) 0 var(--rare); }
+.cell:is(.r4, .r5):not(.sel) { filter: drop-shadow(0 0 calc(2 * var(--px)) var(--rare)); }
+.icon.ghost, img.px.ghost { opacity: 0.35; filter: grayscale(1); }
+
+/* bars: a dark groove with the wood's fill, or a colour by var(--bar) */
+.meter, .xp { display: block; height: calc(5 * var(--px)); overflow: hidden; background: var(--moss-dk); box-shadow: 0 0 0 var(--px) var(--ink); }
+:is(.meter, .xp) > i { display: block; height: 100%; width: round(down, var(--w, 100%), var(--px)); background: linear-gradient(var(--bar-hi, var(--wood-hi)) 0 var(--px), var(--bar, var(--wood)) var(--px)); transition: width 0.25s steps(4, end); }
+.meter.teal { --bar: var(--teal); --bar-hi: var(--sky); }
+.meter.red { --bar: var(--red); --bar-hi: #ef9597; }
+.meter.gold { --bar: #d78b4a; --bar-hi: var(--gold); }
+
+/* the pack's dialog box: who speaks on its tab, their face beside the words */
+.dialog:not(.sheet) { padding: calc(2 * var(--t)) calc(4 * var(--t)) calc(3 * var(--t)); font: calc(16 * var(--t)) / calc(9 * var(--t)) var(--pixel); }
+.dialog:not(.sheet) > .who {
+  position: absolute; top: calc(-13 * var(--px)); left: calc(-2 * var(--px)); width: calc(64 * var(--px)); height: calc(9 * var(--px));
+  display: grid; place-items: center; overflow: hidden; color: var(--cream-hi); text-shadow: var(--outline); white-space: nowrap;
+}
+.dialog:not(.sheet) p { margin: 0 0 calc(3 * var(--t)); }
+.dialog:not(.sheet) .say { animation: type 0.5s steps(8, end); }
+.dialog:not(.sheet) .choices { display: flex; flex-wrap: wrap; gap: calc(2 * var(--t)); justify-content: flex-end; }
+.talk { display: flex; align-items: flex-end; gap: calc(3 * var(--px)); }
+.talk > .dialog { flex: 1; min-width: 0; }
+@keyframes type { from { clip-path: inset(0 100% 0 0); } }
+
+.face.clan { box-shadow: 0 0 0 var(--px) var(--clan, var(--ink)); }
+.face .badge { position: absolute; right: calc(-4 * var(--px)); bottom: calc(-4 * var(--px)); }
+
+.chip { display: inline-flex; align-items: center; gap: calc(2 * var(--t)); padding: 0 calc(3 * var(--t)) var(--t); color: var(--cream); background: var(--moss-dk); box-shadow: 0 0 0 var(--t) var(--ink); white-space: nowrap; }
+.chip img.px { zoom: var(--tpxn); max-width: 12px; }
+.chip.bad { color: #ffd8d0; background: #5a2a2e; }
+.chip.good { color: var(--ink); background: var(--lime); }
+.dot { display: inline-block; flex: none; width: calc(4 * var(--px)); height: calc(4 * var(--px)); background: var(--clan, var(--sand)); box-shadow: 0 0 0 var(--px) var(--ink); }

@@ -1,0 +1,26 @@
+/* The page's shell (web/index.html): where each part of the HUD sits. #hud only groups them; each part is placed on
+   its own, so the world under the empty middle of the screen keeps the mouse. */
+
+#hud { display: contents; }
+#vitals { position: fixed; z-index: 6; left: var(--edge); top: var(--edge); pointer-events: none; }
+#vitals > * { pointer-events: auto; }
+#topc { position: fixed; z-index: 7; left: 50%; top: var(--edge); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: calc(2 * var(--px)); width: min(calc(200 * var(--px)), calc(100vw - 2 * var(--edge) - 260px)); pointer-events: none; }
+#topc > * { pointer-events: auto; }
+#toasts { display: flex; flex-direction: column; align-items: center; gap: var(--px); max-width: 100%; pointer-events: none; }
+#corner { position: fixed; z-index: 6; right: var(--edge); top: var(--edge); display: flex; flex-direction: column; align-items: flex-end; gap: calc(2 * var(--px)); pointer-events: none; }
+#corner > * { pointer-events: auto; }
+#hotbar { position: fixed; z-index: 6; left: 50%; bottom: var(--edge); transform: translateX(-50%); display: flex; align-items: flex-end; gap: calc(2 * var(--px)); }
+#stick { position: fixed; z-index: 8; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+#stick::before { content: ''; position: absolute; left: calc(-24 * var(--pad-px, 2px) * 2); top: calc(-24 * var(--pad-px, 2px) * 2); width: calc(48 * var(--pad-px, 2px) * 2); height: calc(48 * var(--pad-px, 2px) * 2); border-radius: 50%; background: rgb(20 27 27 / 0.35); box-shadow: inset 0 0 0 calc(2 * var(--pad-px, 2px)) rgb(255 173 93 / 0.7), 0 0 0 calc(1 * var(--pad-px, 2px)) var(--ink); }
+#stick > i { position: absolute; left: calc(-11 * var(--pad-px, 2px) * 2); top: calc(-11 * var(--pad-px, 2px) * 2); width: calc(22 * var(--pad-px, 2px) * 2); height: calc(22 * var(--pad-px, 2px) * 2); border-radius: 50%; background: url(../../ui/ninja/Receptacle/ReceptacleSphere/BackgroundWood.png) center / 100% 100%; image-rendering: pixelated; }
+@media (max-width: 760px) {
+  #topc { width: calc(100vw - 2 * var(--edge)); top: calc(var(--edge) + 60 * var(--t)); }
+}
+
+@media (orientation: portrait) and (max-width: 365px) {
+  body.touch #topc { left: 46%; width: calc(100vw - 176px); }
+  body.touch #topc > * { max-width: 100%; }
+}
+@media (orientation: landscape) and (max-width: 620px) {
+  body.touch #topc { left: 44%; width: 38vw; }
+}

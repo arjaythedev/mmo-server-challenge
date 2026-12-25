@@ -1,0 +1,60 @@
+.nj-enter { display:flex; align-items:center; gap:8px; background:none; color:#ffe49e; font:clamp(22px,3.8vh,32px)/1 var(--pixel); padding:3px; border:0; cursor:pointer }
+.nj-enter:hover { color:white; text-decoration:underline }
+.nj-panel {
+  --gold:#ffda8b; --line:#594462;
+  margin:auto; padding:0; width:min(716px,94vw); max-width:none; max-height:93dvh; overflow:auto;
+  color:#fff1d2; background:linear-gradient(145deg,#292139,#151422 72%); text-align:center;
+  border:3px solid #d59857; box-shadow:0 0 0 4px #211622,inset 0 0 0 3px #55313b,0 16px 70px #080619cc;
+  font:28px/1 var(--pixel); text-shadow:0 2px #100e20; scrollbar-color:#866482 #241e33;
+}
+.nj-panel::backdrop { background:#0b081bb8 }
+.nj-panel header { position:relative; font:36px/1 var(--display); padding:18px 0; color:var(--gold); background:linear-gradient(#553044,#331f34); border-bottom:2px solid #985646 }
+.nj-panel header::before,.nj-panel header::after { content:'◆'; font:16px sans-serif; vertical-align:middle; margin:0 16px; color:#df8f56 }
+.nj-panel button { border:2px solid #745979; background:#392e4b; color:#f9e6d7; padding:7px 16px; font:inherit; line-height:1; cursor:pointer; box-shadow:inset 0 -3px #211930 }
+.nj-panel header button { position:absolute; right:14px; top:14px; width:42px; padding:4px; font:28px/1 sans-serif }
+.nj-panel button:hover:not(:disabled),.nj-panel button:focus-visible { color:white; border-color:#ffde9a; filter:brightness(1.18) }
+.nj-panel button:active { transform:translateY(2px) }
+.nj-panel nav { display:flex; margin:18px 22px 0; gap:6px }
+.nj-panel nav button { flex:1; color:#cdc2da; padding-inline:2px }
+.nj-panel button[aria-pressed=true],.nj-panel .nj-gold { background:linear-gradient(#ffe49e,#efa34c); border-color:#ffda91; color:#442430; box-shadow:inset 0 -3px #bc6134 }
+.nj-panel main,.nj-panel form { margin:16px 22px 22px }
+.nj-panel section,.nj-panel form { border:2px solid var(--line); background:#171525 }
+.nj-panel .nj-grid { display:grid; grid-template-columns: minmax(0, .86fr) minmax(0,1.14fr); gap:14px }
+.nj-panel .nj-sky { position:relative; height:132px; border-bottom:2px solid #644165 }
+.nj-panel canvas { image-rendering:pixelated }
+.nj-panel .nj-sky canvas { width:100%; height:100% }
+.nj-panel .nj-sky img { position:absolute; width:96px; height:96px; bottom:0; left:50%; transform:translateX(-50%); box-shadow:0 0 0 2px #e8ad66,0 0 0 5px #271c33 }
+.nj-panel h2,.nj-panel h3,.nj-panel p { font:inherit; margin:0 }
+.nj-panel h2 { font-size:38px; color:var(--gold); overflow-wrap:anywhere; margin-top:6px }
+.nj-panel h3,.nj-panel .nj-row,.nj-panel article div,.nj-panel .nj-foot { display:flex; align-items:center; gap:12px; text-align:left }
+.nj-panel h3 { background:#32253d; color:var(--gold); padding:10px 16px; font-size:32px }
+.nj-panel .nj-row,.nj-panel article div { margin:0 16px; height:50px; border-bottom:1px solid #3b304a }
+.nj-panel .nj-row canvas { width:28px }
+.nj-panel b { font-weight:normal; margin-left:auto; color:var(--gold) }
+.nj-panel article { margin:8px 0 }
+.nj-panel article div { height:38px; border:0 }
+.nj-panel small { display:block; font-size:23px; color:#bfb1ce; margin:12px 0 }
+.nj-panel .nj-foot { width:100%; margin-top:14px; background:#292235; font-size:26px }
+.nj-panel .nj-foot span { margin-left:auto; color:var(--gold) }
+.nj-panel .nj-action { padding:24px 12px; display:flex; align-items:center; flex-direction:column; justify-content:center; min-height:344px; gap:12px }
+.nj-panel .nj-action p { max-width:440px; line-height:1.08; color:#e7d7e5 }
+.nj-panel .nj-action div { width:100% }
+.nj-panel .nj-action button { margin:4px }
+.nj-panel .nj-action small { margin:0; color:#ffb781 }
+.nj-panel input:not([type=checkbox]) { text-align:center; width:min(100%,440px); background:#0e0e1b; border:2px solid #795575; padding:12px 2px; color:#ffe4a3; font:18px monospace; user-select:text }
+.nj-panel strong { display:block; color:#8df2d1; font:52px/1.1 monospace; letter-spacing:.14em; padding-left:.14em; user-select:text }
+@media(max-width:680px) {
+  .nj-panel { font-size:24px }
+  .nj-panel .nj-grid { grid-template-columns:1fr; gap:8px }
+  .nj-panel nav,.nj-panel main,.nj-panel form { margin:10px }
+  .nj-panel header { font-size:28px }
+  .nj-panel header button { top:10px }
+  .nj-panel .nj-foot { font-size:21px; gap:6px }
+  .nj-panel .nj-row { height:39px }
+  .nj-panel article { display:flex; justify-content:space-around }
+  .nj-panel article div { margin:0; gap:4px; font-size:21px }
+  .nj-panel article img { display:none }
+  .nj-panel button { padding:8px }
+  .nj-panel .nj-sky { height:110px }
+  .nj-panel input:not([type=checkbox]) { font-size:14px }
+}

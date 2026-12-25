@@ -1,0 +1,16 @@
+/* the four clans as cards: a ninja walking toward you, the portrait, element, home, jutsu and who it hunts */
+.cc-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: calc(3 * var(--tpx)); width: 100%; }
+.cc-card { position: relative; display: grid; justify-items: center; align-content: start; gap: calc(1 * var(--tpx)); padding: calc(4 * var(--tpx)) calc(2 * var(--tpx)); color: #f6ebc8; font: calc(14 * var(--tpx)) / 1.05 var(--pixel); background: linear-gradient(180deg, color-mix(in srgb, var(--clan) 28%, #2a1c18), #1e1412); border: var(--px) solid color-mix(in srgb, var(--clan) 55%, #000); cursor: pointer; transition: transform 0.12s, box-shadow 0.12s; }
+.cc-card:hover { transform: translateY(-2px); }
+.cc-card.on { transform: translateY(-4px) scale(1.03); border-color: var(--clan); box-shadow: 0 0 0 var(--px) var(--clan), 0 0 calc(14 * var(--tpx)) color-mix(in srgb, var(--clan) 70%, transparent); }
+.cc-card.mine::after { content: 'yours'; position: absolute; top: calc(2 * var(--tpx)); right: calc(2 * var(--tpx)); padding: 0 calc(2 * var(--tpx)); font-size: calc(12 * var(--tpx)); color: #1e1412; background: var(--clan); }
+.cc-key { position: absolute; top: calc(2 * var(--tpx)); left: calc(2 * var(--tpx)); }
+.cc-stage { position: relative; width: calc(48 * var(--tpx) * 1.5); height: calc(48 * var(--tpx) * 1.5); }
+.cc-stage canvas { width: 100%; height: 100%; image-rendering: pixelated; }
+.cc-face { position: absolute; right: calc(-6 * var(--tpx)); bottom: 0; width: calc(18 * var(--tpx) * 1.5); image-rendering: pixelated; border: var(--px) solid var(--clan); background: #1e1412; }
+.cc-card .cc-name { font: calc(22 * var(--tpx)) / 1 var(--display); color: var(--clan); text-shadow: 0 var(--px) 0 #000; }
+.cc-el { color: #e8d6ae; }
+.cc-jutsu { color: #ffe7a8; }
+.cc-hunt i { font-style: normal; }
+.cc-count { color: #b9ab8f; }
+@media (max-width: 760px) { .cc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
