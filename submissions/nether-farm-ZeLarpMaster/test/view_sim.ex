@@ -113,7 +113,10 @@ defmodule NetherFarm.ViewSim do
         if lost == :before, do: ViewNif.view_lost(v.slot, tick)
         {spans, _total, bodies} = Snapshot.view_bodies(v.slot, vid, v.x, v.y, tick, tables, [])
         # (opts[:digest]) a running hash of every call's whole result, for comparing two runs byte for byte
-        if opts[:digest], do: Process.put(:view_digest, :erlang.phash2({Process.get(:view_digest, 0), vid, spans, bodies}))
+        # (digest: :sorted) the same, blind to the order of the records and frames inside a call: the sets
+        if opts[:digest] == :sorted,
+          do: Process.put(:view_digest, :erlang.phash2({Process.get(:view_digest, 0), vid, sorted_view(spans, bodies)})),
+          else: if(opts[:digest], do: Process.put(:view_digest, :erlang.phash2({Process.get(:view_digest, 0), vid, spans, bodies})))
 
         client =
           if lost do
@@ -237,6 +240,15 @@ defmodule NetherFarm.ViewSim do
     end
 
     :ok
+  end
+
+  # the records, the INFO frames and the LEAVE ids of one view call, each sorted
+  defp sorted_view(spans, bodies) do
+    recs = for {_n, bin} <- spans, <<r::binary-size(13) <- bin>>, do: r
+    frames = Enum.flat_map(bodies, &split/1)
+    infos = for <<0x84, _::binary>> = f <- frames, do: f
+    leaves = for <<0x83, _tick::32-little, n::16-little, ids::binary-size(n * 4)>> <- frames, <<id::32-little <- ids>>, do: id
+    {Enum.sort(recs), Enum.sort(infos), Enum.sort(leaves)}
   end
 
   @doc "The frames of reliable bodies: `{info ids, leave ids}` in order."

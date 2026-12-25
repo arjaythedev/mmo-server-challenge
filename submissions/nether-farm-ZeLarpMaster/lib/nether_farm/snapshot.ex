@@ -8,7 +8,7 @@ defmodule NetherFarm.Snapshot do
     1. phase 1: every shard `publish/3`es its players: the 13-byte STATE record, `fresh` flag and
        slot of each go into the native record table (`ViewNif.put_recs/2`).
     2. build: every shard `build/1`s one strip of the grid (the cell rows `cy mod 16 == strip`) with
-       one native call: a counting sort of the table into 32-unit cells, the records kept in cell
+       one native call: a counting sort of the table into cells of 8x32 units, the records kept in cell
        order. The coordinator collects the 16 `{index, data}` pairs into the `tables` tuple and hands
        it to every shard with the phase 2 message (messages carry large binaries by reference).
     3. phase 2: shards call `view_bodies/7` for each viewer. A viewer's visible set is kept in the

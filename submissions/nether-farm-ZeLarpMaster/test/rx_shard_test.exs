@@ -353,6 +353,8 @@ defmodule NetherFarm.RxShardTest do
   end
 
   defp frames(<<>>), do: []
+  # zero padding ends a datagram
+  defp frames(<<0, _::binary>> = b) when b == <<0>> or binary_part(b, 0, 2) == <<0, 0>>, do: []
 
   defp frames(<<len::16-little, op, payload::binary-size(len - 1), rest::binary>>),
     do: [{op, payload} | frames(rest)]

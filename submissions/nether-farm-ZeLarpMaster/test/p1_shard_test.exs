@@ -16,6 +16,12 @@ defmodule NetherFarm.P1ShardTest do
   defp phase1(ctx, tick), do: ShardClient.phase1(ctx, tick)
   defp only_player(ctx), do: ShardClient.only_player(ctx)
 
+  # positions are 32-bit floats: a step across 4096 loses a bit that the test's 64-bit sum keeps
+  defp f32(v) do
+    <<r::float-32>> = <<v::float-32>>
+    r
+  end
+
   test "join, move, layer, idle drop, bye: only the sessions with work are visited", ctx do
     sid = connect(ctx)
     assert phase1(ctx, 1) == 0
@@ -34,13 +40,13 @@ defmodule NetherFarm.P1ShardTest do
     await(ctx, &(map_size(&1.pending) == 1))
     assert phase1(ctx, 3) == 1
     {x1, y1, 1.0, +0.0, 0, 7, rec, _, _} = ViewNif.p1_peek(p.slot, 3)
-    assert x1 == min(x0 + 5.0, 10_000.0) and y1 == y0
+    assert x1 == f32(min(x0 + 5.0, 10_000.0)) and y1 == y0
     assert rec == Wire.state_record(p.id, x1, y1, 0)
     # no message: it keeps walking, nothing is pending
     assert :sys.get_state(ctx.shard).pending == %{}
     assert phase1(ctx, 4) == 1
     {x2, _, _, _, _, 7, _, _, _} = ViewNif.p1_peek(p.slot, 4)
-    assert x2 == min(x1 + 5.0, 10_000.0)
+    assert x2 == f32(min(x1 + 5.0, 10_000.0))
 
     # two MOVEs in one tick: they apply in order, the last one stays
     send_rel(ctx, sid, 3, Wire.move_frame(8, 0.0, 1.0))

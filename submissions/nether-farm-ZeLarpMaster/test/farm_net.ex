@@ -143,10 +143,11 @@ defmodule NetherFarm.FarmNet do
     end
   end
 
-  @doc "Wait until the shards and the stripes have handled everything sent to them (requests, answers, frames)."
+  @doc "Wait until the shards, the chat and the stripes have handled everything sent to them (requests, answers, frames)."
   def sync do
     for _ <- 1..3 do
       for i <- 0..(Farm.Stripe.count() - 1), do: :sys.get_state(Farm.Stripe.name(i))
+      if pid = Process.whereis(NetherFarm.Chat), do: :sys.get_state(pid)
       for n <- Shard.names(), do: :sys.get_state(n)
     end
 
@@ -271,6 +272,9 @@ defmodule NetherFarm.FarmNet do
   end
 
   def frames(<<>>), do: []
+  # zero padding ends a datagram (NF_PADSEG)
+  def frames(<<0>>), do: []
+  def frames(<<0, 0, _::binary>>), do: []
   def frames(<<len::16-little, op, payload::binary-size(len - 1), rest::binary>>), do: [{op, payload} | frames(rest)]
 
   # ---- decoders for the server's frames (what web/farm.js does)

@@ -40,6 +40,7 @@ defmodule NetherFarm.Coordinator do
     if Prof.full?(), do: :erlang.system_flag(:scheduler_wall_time, true)
     Prof.start_monitor(Prof.full?())
     NetherFarm.TickLog.start()
+    NetherFarm.Pool.forget_tables()
 
     base = System.monotonic_time(:millisecond) + 200
     send_tick_timer(base, 0)

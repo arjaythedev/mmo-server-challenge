@@ -79,7 +79,7 @@ typedef struct {
 typedef struct {
   rxe_t *e;
   uint32_t cap, n; /* cap: 0 or a power of two, n <= cap / 2 */
-} rxt_t;
+} CL_ALIGN rxt_t;
 
 static rxs_t rxs[MAX_SLOTS];
 static rxt_t rxt[P1_SHARDS];
@@ -235,7 +235,7 @@ static ERL_NIF_TERM rx_idle(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
   ErlNifSInt64 cutoff;
   if (!enif_get_uint(env, argv[0], &shard) || shard >= P1_SHARDS || !enif_get_int64(env, argv[1], &cutoff))
     return enif_make_badarg(env);
-  uint32_t n = shn[shard], k = 0;
+  uint32_t n = shc[shard].n, k = 0;
   const uint16_t *list = shl[shard];
   for (uint32_t i = 0; i < n; i++) {
     const rxs_t *r = &rxs[list[i]];
@@ -306,6 +306,27 @@ static int rx_one(unsigned shard, int64_t now, const uint8_t *ip, const uint8_t 
     s_unlock(s);
   }
   return nrel ? RX_MOVE : RX_ACK;
+}
+
+/* NF_RXPF=0 turns the pipeline of rx_drain and rx_feed off. A datagram's step is a chain of misses (the address table's
+ * bucket, then the slot the entry names: rxs, the session, the player); the chain is started for the datagrams ahead,
+ * the bucket RXPF_A ahead and the slot's lines RXPF_B ahead. Hints only: no result changes. Only the shard's own process
+ * changes its table, and it is the one in this call. */
+#define RXPF_A 8
+#define RXPF_B 4
+
+static inline void rx_pf1(unsigned shard, const uint8_t *ip, const uint8_t *port) {
+  const rxt_t *t = &rxt[shard];
+  if (!t->n) return;
+  __builtin_prefetch(&t->e[rx_hash(rx_key(ip, port)) & (t->cap - 1)], 0, 3);
+}
+
+static inline void rx_pf2(unsigned shard, const uint8_t *ip, const uint8_t *port) {
+  const rxe_t *e = rxt_find(&rxt[shard], rx_key(ip, port));
+  if (!e) return;
+  __builtin_prefetch(&rxs[e->slot], 1, 3);
+  __builtin_prefetch(&ss[e->slot], 1, 3);
+  __builtin_prefetch(&pl[e->slot], 1, 3);
 }
 
 /* a growing byte buffer of the calling thread (the declined datagrams of one call) */
@@ -386,7 +407,16 @@ static ERL_NIF_TERM rx_drain(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]
     }
     if (n == 0) break;
     uint64_t t0 = prof ? now_ns() : 0;
+#define RXPF_ADDR(k) (const uint8_t *)&addrs[k].sin_addr.s_addr, (const uint8_t *)&addrs[k].sin_port
+    if (rxpf_on) {
+      for (int i = 0; i < RXPF_A && i < n; i++) rx_pf1(shard, RXPF_ADDR(i));
+      for (int i = 0; i < RXPF_B && i < n; i++) rx_pf2(shard, RXPF_ADDR(i));
+    }
     for (int i = 0; i < n; i++) {
+      if (rxpf_on) {
+        if (i + RXPF_A < n) rx_pf1(shard, RXPF_ADDR(i + RXPF_A));
+        if (i + RXPF_B < n) rx_pf2(shard, RXPF_ADDR(i + RXPF_B));
+      }
       if (msgs[i].msg_hdr.msg_namelen < sizeof(struct sockaddr_in) || addrs[i].sin_family != AF_INET) continue;
       size_t len = msgs[i].msg_len < RXC_SLOT ? msgs[i].msg_len : RXC_SLOT;
       const uint8_t *d = rx_slots + (size_t)i * RXC_SLOT;
@@ -401,6 +431,7 @@ static ERL_NIF_TERM rx_drain(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]
       if (rx_one(shard, now, ip, port, d, len, &rn) <= RX_ACK) handled++;
       else rx_decline(out, ip, port, d, len, rn);
     }
+#undef RXPF_ADDR
     if (prof) ns += now_ns() - t0;
     if ((unsigned)n < want) break; /* a short batch: the queue is empty */
   }
@@ -431,16 +462,34 @@ static ERL_NIF_TERM rx_feed(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
   out->len = 0;
   ERL_NIF_TERM codes, blob;
   uint8_t *c = enif_make_new_binary(env, n, &codes);
+  size_t *offs = rxpf_on && n > 0 ? malloc(n * sizeof *offs) : NULL;
+  if (offs)
+    for (size_t off = 0, i = 0; i < n; i++) {
+      offs[i] = off;
+      off += 8 + (in.data[off + 6] | (size_t)in.data[off + 7] << 8);
+    }
+  if (offs) {
+    for (size_t i = 0; i < RXPF_A && i < n; i++) rx_pf1(shard, in.data + offs[i], in.data + offs[i] + 4);
+    for (size_t i = 0; i < RXPF_B && i < n; i++) rx_pf2(shard, in.data + offs[i], in.data + offs[i] + 4);
+  }
   for (size_t off = 0, i = 0; i < n; i++) {
     const uint8_t *e = in.data + off;
     size_t len = e[6] | (size_t)e[7] << 8;
     uint32_t rn;
-    if (!rx_room(out, 12 + len)) return enif_make_badarg(env);
+    if (offs) {
+      if (i + RXPF_A < n) rx_pf1(shard, in.data + offs[i + RXPF_A], in.data + offs[i + RXPF_A] + 4);
+      if (i + RXPF_B < n) rx_pf2(shard, in.data + offs[i + RXPF_B], in.data + offs[i + RXPF_B] + 4);
+    }
+    if (!rx_room(out, 12 + len)) {
+      free(offs);
+      return enif_make_badarg(env);
+    }
     int code = rx_one(shard, now, e, e + 4, e + 8, len, &rn);
     c[i] = (uint8_t)code;
     if (code > RX_ACK) rx_decline(out, e, e + 4, e + 8, len, rn);
     off += 8 + len;
   }
+  free(offs);
   uint8_t *w = enif_make_new_binary(env, out->len, &blob);
   if (out->len) memcpy(w, out->p, out->len);
   return enif_make_tuple2(env, codes, blob);

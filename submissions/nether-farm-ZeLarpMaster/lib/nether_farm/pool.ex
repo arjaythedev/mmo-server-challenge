@@ -21,6 +21,8 @@ defmodule NetherFarm.Pool do
   alias NetherFarm.ViewNif
 
   @table :nf_p2_jobs
+  # NF_POOLTAB=0 gives back the old way (below)
+  @tabs :nf_p2_tables
   # chunks per shard and tick
   @chunks 12
   @wait 1_500
@@ -32,6 +34,8 @@ defmodule NetherFarm.Pool do
   @impl true
   def init(_opts) do
     :ets.new(@table, [:named_table, :public, :ordered_set, write_concurrency: true])
+    :ets.new(@tabs, [:named_table, :public, :set, read_concurrency: true])
+    :persistent_term.put({__MODULE__, :shared}, System.get_env("NF_POOLTAB") != "0")
     n = worker_count()
     IO.puts(:stderr, "pool: #{n} phase 2 workers (#{System.schedulers_online()} schedulers online)")
     workers = for i <- 1..n, do: spawn_link(fn -> worker(i) end)
@@ -80,12 +84,56 @@ defmodule NetherFarm.Pool do
       for {off, i} <- Enum.with_index(0..(byte_size(live) - 1)//size),
           do: {i, binary_part(live, off, min(size, byte_size(live) - off))}
 
+    # The tick's tables (16 pairs of binaries, the same for every shard and chunk) go into the table once, and a
+    # worker copies them once per tick: copying them into and out of every chunk's row was ~190 x 2 x 32 reference
+    # counts on a few shared cache lines per tick. NF_POOLTAB=0 puts them in every row again.
+    row_tables =
+      if :persistent_term.get({__MODULE__, :shared}, true) do
+        publish(tick, tables)
+        :shared
+      else
+        tables
+      end
+
     for {i, chunk} <- chunks do
-      :ets.insert(@table, {{i, ctx.idx}, me, ref, ctx, tick, tables, chunk})
+      :ets.insert(@table, {{i, ctx.idx}, me, ref, ctx, tick, row_tables, chunk})
     end
 
     for w <- :persistent_term.get({__MODULE__, :workers}), do: send(w, :wake)
     collect(ref, length(chunks), {0, 0, 0, 0}, [], ctx)
+  end
+
+  @doc "Drops the stored tables: a coordinator that starts again counts its ticks from 0, and must not find old ones."
+  def forget_tables do
+    if :ets.whereis(@tabs) != :undefined, do: :ets.delete_all_objects(@tabs)
+    :ok
+  end
+
+  # the first shard of a tick to get here stores the tables; rows of ticks before the previous one go. A second shard
+  # racing the first stores the same tables again, which is harmless.
+  defp publish(tick, tables) do
+    if not :ets.member(@tabs, tick) do
+      :ets.insert(@tabs, {tick, tables})
+      :ets.select_delete(@tabs, [{{:"$1", :_}, [{:<, :"$1", tick - 1}], [true]}])
+    end
+  end
+
+  # the tables of `tick` for this worker: copied from the table on the first chunk of a tick, then kept
+  defp tick_tables(tick) do
+    case Process.get(:nf_tabs) do
+      {^tick, tables} ->
+        tables
+
+      _ ->
+        case :ets.lookup(@tabs, tick) do
+          [{_, tables}] ->
+            Process.put(:nf_tabs, {tick, tables})
+            tables
+
+          [] ->
+            nil
+        end
+    end
   end
 
   # `left` is the number of chunks still out
@@ -130,7 +178,12 @@ defmodule NetherFarm.Pool do
       key ->
         case :ets.take(@table, key) do
           [{_, owner, ref, ctx, tick, tables, chunk}] ->
-            {prof, dead} = do_chunk(batch, chunk, ctx, tick, tables, key)
+            tables = if tables == :shared, do: tick_tables(tick), else: tables
+
+            # (no tables: the row of a tick long gone, a straggler; its viewers are surveyed again)
+            {prof, dead} =
+              if tables == nil, do: {{0, 0, 0, 0}, []}, else: do_chunk(batch, chunk, ctx, tick, tables, key)
+
             send(owner, {ref, prof, dead})
 
           # another worker got it first

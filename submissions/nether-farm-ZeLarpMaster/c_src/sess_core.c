@@ -57,6 +57,8 @@ typedef struct {
   uint32_t head, tail, cap;
 } sbuf;
 
+/* Line 1: what the viewer's call and the shard's calls touch (lock, flags, counters, the reliable queue); line 2: the
+ * peer's address (read once per send) and the events waiting. */
 typedef struct {
   _Atomic uint8_t lock;
   _Atomic uint8_t active;
@@ -64,11 +66,12 @@ typedef struct {
   uint8_t dead;
   uint8_t layer;
   uint8_t flags; /* the player's core `flags` byte, for TICK_END (p1_run sets it) */
-  uint8_t sa[16];
   uint32_t pid, sid, recv_next, next_seq, move_seq, qbytes;
   sbuf q;  /* unacked reliable bodies: seq u32, sent i32 (-1 never), len u32, body */
+  uint8_t sa[16] CL_ALIGN;
   sbuf ev; /* whole event frames, not yet queued */
-} sess_t;
+} CL_ALIGN sess_t;
+_Static_assert(!NF_PAD || sizeof(sess_t) == 128, "sess_t: two lines");
 
 static sess_t ss[MAX_SLOTS];
 static ErlNifResourceType *sbatch_type;
@@ -309,13 +312,24 @@ out:
 
 /* ------------------------------------------------------------------ pack: the bytes of Wire.pack_tick_spans */
 
+/* `total` is kept away from `size`: n_open stores `size` (8 bytes) and the compiler then reloads size and total as one
+ * 16-byte vector in the dry run's n_close, which the store cannot forward to (a stall in every datagram of the dry
+ * pass: 58% of n_close, ~1.7% of a bench run). -DNF_NPK_OLD=1 gives the old layout back. */
 typedef struct {
   batch_t *b;
   uint8_t *buf;
+#ifdef NF_NPK_OLD
   size_t size, total;
   unsigned nrel, seg, nseg;
   int dry;
   uint32_t session, ack, tick, rel_next;
+#else
+  size_t size;
+  unsigned nrel, seg, nseg;
+  int dry;
+  uint32_t session, ack, tick, rel_next;
+  size_t total;
+#endif
 } npk;
 
 static void n_open(npk *p) {
@@ -345,6 +359,23 @@ static void n_close(npk *p) {
   n_open(p);
 }
 
+/* NF_PADSEG (default on, =0 off). UDP GSO puts a viewer's datagrams in one kernel message only when all but the last
+ * have one size, DGRAM_SEG (a datagram of records alone). One that ends early because of reliable entries or TICK_END
+ * would go out as a message of its own, so: records stop at DGRAM_SEG instead of DGRAM_MAX, and a datagram that more
+ * follow and that is at most PAD_MAX short of it is filled with zeros (PROTOCOL.md: zero padding) */
+#define DGRAM_SEG (HDR + FRAME_HDR + ((DGRAM_MAX - HDR - FRAME_HDR) / REC) * REC)
+#define PAD_MAX 16
+static int padseg = 1;
+
+/* closes a datagram that another one follows */
+static void n_close_more(npk *p) {
+  if (padseg && p->size < DGRAM_SEG && DGRAM_SEG - p->size <= PAD_MAX) {
+    if (!p->dry) memset(p->buf + p->size, 0, DGRAM_SEG - p->size);
+    p->size = DGRAM_SEG;
+  }
+  n_close(p);
+}
+
 /* one pass; the dry run counts the datagrams and their bytes */
 static void n_run(npk *p, const nrel_t *rels, size_t nrels, const uint8_t *recs, size_t nrec, const uint8_t *te,
                   size_t telen) {
@@ -353,7 +384,7 @@ static void n_run(npk *p, const nrel_t *rels, size_t nrels, const uint8_t *recs,
   n_open(p);
   for (size_t i = 0; i < nrels; i++) {
     size_t need = REL_HDR + rels[i].len;
-    if (p->size + need > DGRAM_MAX && p->nrel > 0) n_close(p);
+    if (p->size + need > DGRAM_MAX && p->nrel > 0) n_close_more(p);
     if (!p->dry) {
       uint16_t len = (uint16_t)rels[i].len;
       memcpy(p->buf + p->size, &rels[i].seq, 4);
@@ -364,10 +395,11 @@ static void n_run(npk *p, const nrel_t *rels, size_t nrels, const uint8_t *recs,
     p->size += need;
   }
   size_t done = 0;
+  const long cap = padseg ? DGRAM_SEG : DGRAM_MAX;
   while (done < nrec) {
-    long fit = ((long)DGRAM_MAX - (long)p->size - FRAME_HDR) / REC;
+    long fit = (cap - (long)p->size - FRAME_HDR) / REC;
     if (fit <= 0) {
-      n_close(p);
+      n_close_more(p);
       continue;
     }
     size_t take = nrec - done < (size_t)fit ? nrec - done : (size_t)fit;
@@ -383,7 +415,7 @@ static void n_run(npk *p, const nrel_t *rels, size_t nrels, const uint8_t *recs,
     p->size += FRAME_HDR + take * REC;
     done += take;
   }
-  if (p->size + telen > DGRAM_MAX) n_close(p);
+  if (p->size + telen > DGRAM_MAX) n_close_more(p);
   if (!p->dry) memcpy(p->buf + p->size, te, telen);
   p->size += telen;
   n_close(p);
@@ -452,6 +484,63 @@ static int sess_viewer(ErlNifEnv *env, batch_t *b, int fd, shard_t *chunk, int64
   return 0;
 }
 
+/* Loads, ahead of use, what viewer i+2 and i+1 of the chunk will touch: the session (2 lines), the set's state (2), the
+ * record and the grid slot; for i+1 (whose lines were asked for one viewer ago) the set's bitmap, the events and the
+ * unacked bodies. Hints only: a stale or racy pointer read here costs a wasted load, never a fault. */
+static inline void sess_prefetch(const uint8_t *sl, size_t n, size_t i, int64_t tick) {
+  if (i + 4 < n) {
+    uint16_t b;
+    memcpy(&b, sl + i + 4, 2);
+    __builtin_prefetch(&ss[b], 1, 3);
+    __builtin_prefetch((const char *)&ss[b] + 64, 0, 3);
+    __builtin_prefetch(&vsa[b], 1, 3);
+    __builtin_prefetch((const char *)&vsa[b] + 64, 0, 3);
+    __builtin_prefetch(tab[tick & 1][b], 0, 3);
+    __builtin_prefetch(&selfloc[tick & 1][b], 0, 3);
+  }
+  if (i + 2 < n) {
+    uint16_t b;
+    memcpy(&b, sl + i + 2, 2);
+    const sess_t *s = &ss[b];
+    const vstate *v = &vsa[b];
+    if (v->bm) {
+      __builtin_prefetch(v->bm, 0, 3);
+      __builtin_prefetch((const char *)v->bm + 64, 0, 3);
+    }
+    if (s->ev.tail > s->ev.head) __builtin_prefetch(s->ev.p + s->ev.head, 0, 3);
+    if (s->q.tail > s->q.head) __builtin_prefetch(s->q.p + s->q.head, 0, 3);
+  }
+}
+
+#define LOCKB_MAX 32
+
+/* the two stages of sess_prefetch for viewer j (an index, not a byte offset) of a chunk of n; out of range is a no-op */
+static inline void sess_pf1(const uint8_t *sl, size_t n, size_t j, int64_t tick) {
+  if (j >= n) return;
+  uint16_t b;
+  memcpy(&b, sl + 2 * j, 2);
+  __builtin_prefetch(&ss[b], 1, 3);
+  __builtin_prefetch((const char *)&ss[b] + 64, 0, 3);
+  __builtin_prefetch(&vsa[b], 1, 3);
+  __builtin_prefetch((const char *)&vsa[b] + 64, 0, 3);
+  __builtin_prefetch(tab[tick & 1][b], 0, 3);
+  __builtin_prefetch(&selfloc[tick & 1][b], 0, 3);
+}
+
+static inline void sess_pf2(const uint8_t *sl, size_t n, size_t j) {
+  if (j >= n) return;
+  uint16_t b;
+  memcpy(&b, sl + 2 * j, 2);
+  const sess_t *s = &ss[b];
+  const vstate *v = &vsa[b];
+  if (v->bm) {
+    __builtin_prefetch(v->bm, 0, 3);
+    __builtin_prefetch((const char *)v->bm + 64, 0, 3);
+  }
+  if (s->ev.tail > s->ev.head) __builtin_prefetch(s->ev.p + s->ev.head, 0, 3);
+  if (s->q.tail > s->q.head) __builtin_prefetch(s->q.p + s->q.head, 0, 3);
+}
+
 /* sess_run(Batch, Fd, Tables, Tick, Slots, Prof) */
 static ERL_NIF_TERM sess_run(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
   (void)argc;
@@ -470,9 +559,55 @@ static ERL_NIF_TERM sess_run(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]
   uint64_t t_view = 0, t_pack = 0, t_send = 0;
   unsigned long errors = 0, skipped = 0;
   ERL_NIF_TERM dead = enif_make_list(env, 0);
+  if (lockb_n > 0 && pf_on) {
+    const size_t LOCKB_G = (size_t)lockb_n;
+    /* NF_LOCKB=0 turns this loop off (default 8: the group size, 1..32). The sessions of LOCKB_G viewers are locked together, then served: a locked
+     * exchange waits for the stores before it (the previous viewer's datagrams) to leave the store buffer, so it
+     * waits once per group instead of once per viewer (21% of sess_run's time in the replay bench). The lines
+     * are asked for in two stages a group apart (the session, set, record and grid slot of group k+2; the
+     * bitmap, events and unacked bodies of group k+1). A session another thread holds is skipped, as before. */
+    const size_t nv = slots.size / 2;
+    for (size_t g = 0; g < LOCKB_G * 2 && g < nv; g++) sess_pf1(slots.data, nv, g, tick);
+    for (size_t g = 0; g < LOCKB_G && g < nv; g++) sess_pf2(slots.data, nv, g);
+    for (size_t i0 = 0; i0 < nv; i0 += LOCKB_G) {
+      size_t i1 = i0 + LOCKB_G < nv ? i0 + LOCKB_G : nv;
+      for (size_t j = i0 + 2 * LOCKB_G; j < i1 + 2 * LOCKB_G; j++) sess_pf1(slots.data, nv, j, tick);
+      for (size_t j = i0 + LOCKB_G; j < i1 + LOCKB_G; j++) sess_pf2(slots.data, nv, j);
+      sess_t *got[LOCKB_MAX];
+      uint16_t gslot[LOCKB_MAX];
+      unsigned k = 0;
+      for (size_t j = i0; j < i1; j++) {
+        uint16_t slot;
+        memcpy(&slot, slots.data + 2 * j, 2);
+        sess_t *s = &ss[slot];
+        if (!atomic_load_explicit(&s->active, memory_order_acquire)) continue;
+        if (!s_try(s)) {
+          atomic_store_explicit(&s->skipped, 1, memory_order_relaxed);
+          skipped++;
+          continue;
+        }
+        got[k] = s;
+        gslot[k++] = slot;
+      }
+      for (unsigned m = 0; m < k; m++) {
+        sess_t *s = got[m];
+        if (atomic_load_explicit(&s->active, memory_order_acquire)) {
+          int r = sess_viewer(env, b, fd, chunk, tick, gslot[m], s, &t_view, &t_pack, prof);
+          if (r == 1) errors++;
+          if (r == 3) {
+            atomic_store_explicit(&s->skipped, 1, memory_order_relaxed);
+            skipped++;
+          }
+          if (s->dead) dead = enif_make_list_cell(env, enif_make_uint(env, gslot[m]), dead);
+        }
+        s_unlock(s);
+      }
+    }
+  } else
   for (size_t i = 0; i < slots.size; i += 2) {
     uint16_t slot;
     memcpy(&slot, slots.data + i, 2);
+    if (pf_on) sess_prefetch(slots.data, slots.size, i, tick);
     sess_t *s = &ss[slot];
     if (!atomic_load_explicit(&s->active, memory_order_acquire)) continue;
     if (!s_try(s)) {
@@ -782,6 +917,8 @@ static int sess_load(ErlNifEnv *env) {
   const char *v = getenv("NF_GSO");
   if (v && (strcmp(v, "0") == 0 || strcmp(v, "off") == 0 || strcmp(v, "false") == 0 || strcmp(v, "no") == 0))
     atomic_store(&gso_on, 0);
+  v = getenv("NF_PADSEG");
+  if (v && strcmp(v, "0") == 0) padseg = 0;
   bc_load_env();
   for (int i = 0; i < MAX_SLOTS; i++) {
     ss[i].recv_next = 1;

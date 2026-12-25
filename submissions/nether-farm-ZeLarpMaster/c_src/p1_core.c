@@ -43,7 +43,7 @@ typedef struct {
   /* the core `flags` byte: bit 0 swinging (while tick < swing_until), bits 1-5 `base` (rank, tool) */
   uint8_t flags, base;
   int32_t swing_until; /* a tick number, clamped to INT32_MAX (3.4 years of ticks); the struct stays one small record */
-} pl_t;
+} pl_t; /* dense on purpose: padded to a line, phase 1 took 0.05 ms longer a tick */
 
 /* what only the farming layer reads (p1_touch, p1_held, p1_open, p1_remove), kept out of `pl` so p1_run's
    walk over the players touches 40 bytes each, not 96 */
@@ -59,9 +59,11 @@ static plf_t plf[MAX_SLOTS];
 
 static inline int32_t swing_clamp(ErlNifSInt64 until) { return until > INT32_MAX ? INT32_MAX : until < 0 ? 0 : (int32_t)until; }
 static uint16_t shl[P1_SHARDS][MAX_SLOTS];
-static uint32_t shn[P1_SHARDS];
+/* per shard: its player count and the farm chunks its players hold; one line each, the shards write them from different cores */
+static struct {
+  uint32_t n, fheld;
+} CL_ALIGN shc[P1_SHARDS];
 static uint8_t tmask[P1_GRID * P1_GRID];
-static uint32_t fheld_n[P1_SHARDS]; /* chunks held by the players of each shard (farming layer, below) */
 
 static void farm_clear(void);
 static void rx_remove(unsigned slot); /* rx_core.c, included at the end */
@@ -132,9 +134,9 @@ static void p1_remove(unsigned slot) {
   if (!p->active) return;
   rx_remove(slot);
   for (int h = 0; h < 4; h++)
-    if (plf[slot].held[h]) fheld_n[p->shard]--;
+    if (plf[slot].held[h]) shc[p->shard].fheld--;
   memset(plf[slot].held, 0, sizeof plf[slot].held);
-  uint32_t n = --shn[p->shard];
+  uint32_t n = --shc[p->shard].n;
   uint16_t last = shl[p->shard][n];
   shl[p->shard][p->pos] = last;
   pl[last].pos = p->pos;
@@ -157,12 +159,12 @@ static ERL_NIF_TERM p1_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
   p->id = id;
   p->born = (uint32_t)phase_of(born); /* `fresh` lasts 4 ticks that run, like the survey turns */
   p->shard = (uint8_t)shard;
-  p->pos = (uint16_t)shn[shard];
+  p->pos = (uint16_t)shc[shard].n;
   p->active = 1;
   p->dirty = 1; /* TICK_END of the first tick says layer 0, move_seq 0 */
   memset(&plf[slot], 0, sizeof plf[slot]);
   plf[slot].fx = -1.0f; /* never looked at the farm chunks yet */
-  shl[shard][shn[shard]++] = (uint16_t)slot;
+  shl[shard][shc[shard].n++] = (uint16_t)slot;
   return enif_make_atom(env, "ok");
 }
 
@@ -194,7 +196,7 @@ static ERL_NIF_TERM p1_run(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) 
     if (!p->active || p->shard != shard) continue;
     p1_move(p, seq, dx, dy);
   }
-  uint32_t n = shn[shard];
+  uint32_t n = shc[shard].n;
   int64_t phase = phase_of(tick);
   ERL_NIF_TERM live;
   uint8_t *out = enif_make_new_binary(env, (size_t)n * 2, &live);
@@ -273,8 +275,7 @@ static ERL_NIF_TERM p1_reset(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]
   (void)argv;
   memset(pl, 0, sizeof pl);
   memset(plf, 0, sizeof plf);
-  memset(shn, 0, sizeof shn);
-  memset(fheld_n, 0, sizeof fheld_n);
+  memset(shc, 0, sizeof shc);
   farm_clear();
   rx_clear();
   memset(tmask, 1, sizeof tmask);
@@ -436,7 +437,7 @@ static ERL_NIF_TERM p1_touch(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]
   unsigned shard;
   if (!enif_get_uint(env, argv[0], &shard) || shard >= P1_SHARDS) return enif_make_badarg(env);
   ERL_NIF_TERM none;
-  if (atomic_load(&farm_n) == 0 && fheld_n[shard] == 0) {
+  if (atomic_load(&farm_n) == 0 && shc[shard].fheld == 0) {
     enif_make_new_binary(env, 0, &none);
     return none;
   }
@@ -447,7 +448,7 @@ static ERL_NIF_TERM p1_touch(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]
   farm_acquire();
   uint32_t ver = atomic_load(&farm_ver);
   const uint16_t *list = shl[shard];
-  for (uint32_t i = 0; i < shn[shard] && ok; i++) {
+  for (uint32_t i = 0; i < shc[shard].n && ok; i++) {
     unsigned slot = list[i];
     pl_t *p = &pl[slot];
     plf_t *f = &plf[slot];
@@ -462,7 +463,7 @@ static ERL_NIF_TERM p1_touch(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]
       farm_unkey(f->held[h], &cx, &cy);
       if (!farm_has(f->held[h]) || farm_dist2(p->x, p->y, cx, cy) > FARM_KEEP * FARM_KEEP) {
         f->held[h] = 0;
-        fheld_n[shard]--;
+        shc[shard].fheld--;
         ok = farm_emit(&out, &len, slot, 2, cx, cy);
       }
     }
@@ -482,7 +483,7 @@ static ERL_NIF_TERM p1_touch(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]
         }
         if (held || free_at < 0) continue;
         f->held[free_at] = k;
-        fheld_n[shard]++;
+        shc[shard].fheld++;
         ok = farm_emit(&out, &len, slot, 1, cx, cy);
       }
   }
@@ -515,7 +516,7 @@ static ERL_NIF_TERM p1_held(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
       memcpy(buf + len + 4, &cy, 4);
       len += 8;
       f->held[h] = 0;
-      fheld_n[p->shard]--;
+      shc[p->shard].fheld--;
     }
   ERL_NIF_TERM r;
   memcpy(enif_make_new_binary(env, len, &r), buf, len);

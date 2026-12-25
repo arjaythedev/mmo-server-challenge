@@ -129,6 +129,14 @@ defmodule NetherFarm.SessNativeTest do
 
   defp frames(<<>>, acc), do: Enum.reverse(acc)
 
+  # zero padding: nothing follows it
+  defp frames(<<0>>, acc), do: Enum.reverse(acc)
+
+  defp frames(<<0, 0, rest::binary>>, acc) do
+    assert rest == :binary.copy(<<0>>, byte_size(rest))
+    Enum.reverse(acc)
+  end
+
   defp frames(<<len::16-little, f::binary-size(len), rest::binary>>, acc),
     do: frames(rest, [f | acc])
 
@@ -145,6 +153,9 @@ defmodule NetherFarm.SessNativeTest do
   defp reject_frame(n), do: Wire.reject(3, rem(n, 200))
 
   # ------------------------------------------------------------------ the whole chunk against the Elixir path
+
+  # the pool pads its datagrams unless NF_PADSEG=0 (1395: header, frame header and whole records)
+  defp pad_seg, do: if(System.get_env("NF_PADSEG") != "0", do: 1395)
 
   # Two identical worlds, each viewer twice: world A through view/7 + the Elixir lane + pack_tick_spans,
   # world B through one sess_run per tick. Events, acks (random, so lost, repeated and out of order),
@@ -257,7 +268,7 @@ defmodule NetherFarm.SessNativeTest do
             te = Wire.tick_end(tick, p.move_seq, p.x, p.y, 0, p.layer)
 
             expected =
-              Wire.pack_tick_spans(v.sid, v.rn, tick, model.next_seq, rels, spans, te)
+              Wire.pack_tick_spans(v.sid, v.rn, tick, model.next_seq, rels, spans, te, pad_seg())
               |> Enum.map(&IO.iodata_to_binary/1)
 
             actual = Map.get(got, v.sid, [])
@@ -330,6 +341,12 @@ defmodule NetherFarm.SessNativeTest do
   test "the same without GSO, and with a crowd", ctx do
     ViewNif.sess_set_gso(false)
     differential(ctx, 40 * @scale, seed: 2, players: 90, viewers: 40, size: 250)
+  end
+
+  # enough players per cell that the views copy long runs of records
+  test "the same in a dense crowd", ctx do
+    ViewNif.sess_set_gso(true)
+    differential(ctx, 12 * @scale, seed: 3, players: 900, viewers: 24, size: 250)
   end
 
   # ------------------------------------------------------------------ the reliable lane

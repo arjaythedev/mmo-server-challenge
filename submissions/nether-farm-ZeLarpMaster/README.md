@@ -89,14 +89,16 @@ the crowd is thousands of records per tick. Everything below is aimed at that.
   move players and publish positions; then every player's view is built and sent.
 - **Phase 2 is a shared work queue.** Shards cut their players into chunks, and one worker per scheduler
   takes chunks until the queue is empty, so uneven shards even out over the 8 cores.
-- **View.** Positions are counting-sorted each tick into a grid of 32-unit cells. Each viewer keeps its
+- **View.** Positions are counting-sorted each tick into a grid of cells 8 units wide and 32 tall. A grid entry is 6
+  bytes. Players at the edge of the view are tested 64 at a time before any record is copied. Each viewer keeps its
   visible set between ticks as a bitmap by slot: most ticks read only the 50-unit ring, and the full
   150-unit survey runs every 4th tick per viewer, staggered (the rate the rules allow for far players).
   Cells wholly inside the disc are copied as one run without distance tests. INFO and LEAVE come from two
   bit operations on the old and new bitmaps.
 - **One native call per chunk** runs the view, queues reliable messages, packs datagrams (about 1.0-1.1 kB
   of the 1,400) and sends them with `sendmmsg`. Sessions live in native memory: only slot lists go in and
-  only counters come back.
+  only counters come back. A packet that is nearly full and has more behind it is zero-filled to 1,395 bytes, as
+  `docs/PROTOCOL.md` allows, so that more packets of one size go out in one GSO message (`NF_PADSEG=0` turns it off).
 - **Receive.** Each shard reads its own passive socket with `recvmmsg`, twice a tick, instead of taking
   `gen_udp` messages: 11% less CPU per datagram at 22,000 players, mostly because a socket the VM polls
   makes every transmitted datagram pay a wake-up. Acks and lone in-order MOVEs, 96% of what arrives, are
@@ -111,19 +113,26 @@ the crowd is thousands of records per tick. Everything below is aimed at that.
 - **The map has no walls.** `terrain.txt` only says where the Blessing may land: nine altars in a 3 x 3
   square, so every jump runs along a row or a column and the chasing crowd walks in a straight band.
   Walls, rivers and mazes all made the crowd denser in simulation.
+- **`build.sh` trains the compiler.** It builds the C code once with counters, plays a made-up crowd against it
+  on loopback for a few seconds, and builds it again with that profile (`pgo/`). It adds about 6 seconds. If anything
+  goes wrong it says so and ships the plain build; `NF_PGO=0` skips it.
 - **Farming costs the benchmark almost nothing.** Bots get `FARM_INFO` and `INV` from the same code path as
   humans, but tile snapshots go only to players near a chunk that holds tiles, and tile state lives in
   separate processes that a tick never waits on.
 
 ### `setup.sh` is not only sysctl (please read)
 
-`setup.sh` has one switch, `TX_LOCALITY`, on by default: it pins each transmit queue of the network card
+`setup.sh` has two switches, both on by default. `TX_LOCALITY` pins each transmit queue of the network card
 to one CPU (`xps_cpus`), puts that queue's interrupt on the same CPU, and stops `irqbalance`. The rules
 describe `setup.sh` as "for extra `sysctl` settings only", and this is not a sysctl. I think it is within
 the spirit: `ops/tune-linux.sh` writes the receive-side twin (per-queue RPS masks), and `docs/CORE.md`
 allows "anything else short of kernel bypass". It bought 13% less CPU per datagram in an A/B at 22,000
-players. If you read the rule strictly, change the `1` to `0` in the `TX_LOCALITY=${NF_XPS:-1}` line
-(nothing else depends on it), or tell me and I will.
+players. If you read the rule strictly, run `setup.sh` with `NF_XPS=0` in its environment, or change the `1` to `0`
+in the `TX_LOCALITY=${NF_XPS:-1}` line (nothing else depends on it), or tell me and I will.
+
+`TX_USECS=128` raises the card's transmit interrupt delay from 64 to 128 microseconds with a standard
+`ethtool -C`. In one A/B at 22,000 players it took 18% off the interrupts and 0.5 ms off the tick at the crowd
+peak. The same goes for it: `NF_TXUSECS=off` leaves the card alone. With both off, `setup.sh` changes nothing.
 
 ### Numbers
 

@@ -3,6 +3,7 @@ defmodule NetherFarm.WscanTest do
   # give the same bytes, records, INFO and LEAVE, with the switch off and on. The same seeded worlds run twice and
   # the hash of every call's whole result is compared.
   use ExUnit.Case, async: false
+  @moduletag timeout: 300_000
 
   alias NetherFarm.{ViewNif, ViewSim}
 

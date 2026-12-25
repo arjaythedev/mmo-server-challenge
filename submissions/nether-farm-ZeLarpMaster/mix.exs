@@ -32,6 +32,27 @@ defmodule Mix.Tasks.Compile.ViewNif do
   # each shared object and the files it is built from
   @sources %{"view_nif" => ["view_nif.c", "sess_core.c", "p1_core.c", "rx_core.c", "batch_core.h"], "send_nif" => ["send_nif.c", "batch_core.h"]}
 
+  @plain_opt ~w(-O2)
+  @base ~w(-fPIC -shared -Wall -Wextra -std=c11 -D_GNU_SOURCE)
+
+  # NF_COPT: the optimisation flags (default -O3 with a profile, -O2 without: measured); NF_PGO=gen|use (build.sh's profile-guided steps, the profile in NF_PGO_DIR)
+  # adds the instrumentation or the profile to them
+  defp opt_flags, do: (System.get_env("NF_COPT") || if(System.get_env("NF_PGO") in ["gen", "use"], do: "-O3", else: "-O2")) |> String.split()
+
+  defp pgo_flags do
+    dir = System.get_env("NF_PGO_DIR") || ""
+
+    case System.get_env("NF_PGO") do
+      "gen" -> ["-fprofile-generate=#{dir}", "-fprofile-update=prefer-atomic"]
+      "use" -> ["-fprofile-use=#{dir}", "-fprofile-correction", "-Wno-missing-profile", "-Wno-coverage-mismatch"]
+      _ -> []
+    end
+  end
+
+  defp flags_id, do: Enum.join(opt_flags() ++ pgo_flags(), " ")
+
+  defp flags_changed?(priv), do: System.get_env("NF_PGO") != nil and File.read(Path.join(priv, ".nif_flags")) != {:ok, flags_id()}
+
   @impl true
   def run(_args) do
     priv = Path.join(Mix.Project.app_path(), "priv")
@@ -40,18 +61,34 @@ defmodule Mix.Tasks.Compile.ViewNif do
       src = "c_src/#{name}.c"
       out = Path.join(priv, "#{name}.so")
 
-      if stale?(Enum.map(files, &Path.join("c_src", &1)), out) do
+      if stale?(Enum.map(files, &Path.join("c_src", &1)), out, flags_changed?(priv)) do
         cc = System.find_executable("cc") || System.find_executable("gcc") || Mix.raise("no C compiler (cc or gcc) found: install gcc and libc6-dev")
         include = Path.join([:code.root_dir(), "erts-#{:erlang.system_info(:version)}", "include"])
         File.mkdir_p!(priv)
-        args = ~w(-O2 -fPIC -shared -Wall -Wextra -std=c11 -D_GNU_SOURCE) ++ ["-I", include, "-o", out, src]
+        tail = ["-I", include, "-o", out, src]
 
-        case System.cmd(cc, args, stderr_to_stdout: true) do
-          {_, 0} -> :ok
-          {log, _} -> Mix.raise("compiling #{src} failed:\n#{log}")
+        # the tuned flags first; a compiler that refuses any of them gets today's flags, so the build never fails on them
+        case System.cmd(cc, @base ++ opt_flags() ++ pgo_flags() ++ tail, stderr_to_stdout: true) do
+          {_, 0} ->
+            :ok
+
+          {log, code} ->
+            if opt_flags() == @plain_opt and pgo_flags() == [] do
+              Mix.raise("compiling #{src} failed (#{code}):\n#{log}")
+            else
+              IO.puts("view_nif compiler: the tuned flags were refused for #{src}, building it with -O2")
+
+              case System.cmd(cc, @base ++ @plain_opt ++ tail, stderr_to_stdout: true) do
+                {_, 0} -> :ok
+                {log2, _} -> Mix.raise("compiling #{src} failed:\n#{log2}")
+              end
+            end
         end
       end
     end
+
+    # the flags this build used, so build.sh's switch of NF_PGO rebuilds (and nothing else does)
+    if System.get_env("NF_PGO"), do: File.write(Path.join(priv, ".nif_flags"), flags_id())
 
     {:ok, []}
   end
@@ -62,7 +99,9 @@ defmodule Mix.Tasks.Compile.ViewNif do
     :ok
   end
 
-  defp stale?(srcs, out) do
+  defp stale?(_srcs, _out, true), do: true
+
+  defp stale?(srcs, out, false) do
     case File.stat(out, time: :posix) do
       {:ok, o} -> Enum.any?(srcs, fn src -> match?({:ok, s} when s.mtime > o.mtime, File.stat(src, time: :posix)) end)
       _ -> true

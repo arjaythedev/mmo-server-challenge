@@ -73,12 +73,17 @@ typedef struct {
 } batch_t;
 
 static atomic_int gso_on = 1;
+/* a viewer's datagrams lie back to back in the arena: with NF_IOV1 (default; =0 turns it off) the neighbours of a GSO
+ * message share one iovec, so the kernel imports and walks fewer of them; the bytes and the segments are the same */
+static atomic_int bc_iov1 = 1;
 /* messages per sendmmsg call: SENDMMSG_VLEN, or env NF_VLEN (1..SENDMMSG_VLEN) read once at load */
 static atomic_uint bc_vlen = SENDMMSG_VLEN;
 
 /* NF_VLEN at NIF load: unset keeps SENDMMSG_VLEN; an invalid value falls back to it, with one stderr line */
 static inline void bc_load_env(void) {
-  const char *v = getenv("NF_VLEN");
+  const char *v = getenv("NF_IOV1");
+  if (v && strcmp(v, "0") == 0) atomic_store(&bc_iov1, 0);
+  v = getenv("NF_VLEN");
   if (!v || !*v) return;
   char *end = NULL;
   long n = strtol(v, &end, 10);
@@ -150,11 +155,17 @@ static inline void bc_count_send_error(batch_t *b, int e, unsigned dgrams) {
 /* message k, one sendto per datagram (the fallback when the kernel refuses a GSO message) */
 static inline void bc_send_plain(batch_t *b, unsigned k) {
   const meta_t *m = &b->meta[k];
-  for (unsigned j = 0; j < m->cnt; j++) {
-    const struct iovec *v = &b->iov[((struct iovec *)b->hdr[k].msg_hdr.msg_iov - b->iov) + j];
-    b->calls++;
-    if (sendto(b->fd, v->iov_base, v->iov_len, MSG_DONTWAIT, (const struct sockaddr *)b->addr[k], b->alen[k]) < 0)
-      bc_count_send_error(b, errno, 1);
+  const struct msghdr *h = &b->hdr[k].msg_hdr;
+  for (size_t j = 0; j < h->msg_iovlen; j++) {
+    const struct iovec *v = &h->msg_iov[j];
+    /* an iovec of a GSO message may hold several segments: all of the message but its last one are m->gso long */
+    for (size_t off = 0, n; off < v->iov_len; off += n) {
+      n = m->gso && v->iov_len - off > m->gso ? m->gso : v->iov_len - off;
+      b->calls++;
+      if (sendto(b->fd, (const uint8_t *)v->iov_base + off, n, MSG_DONTWAIT, (const struct sockaddr *)b->addr[k],
+                 b->alen[k]) < 0)
+        bc_count_send_error(b, errno, 1);
+    }
   }
 }
 
@@ -215,7 +226,13 @@ static inline void bc_flush(batch_t *b) {
 /* one message made of the viewer's datagrams idx[0..cnt) */
 static inline void bc_emit(batch_t *b, const unsigned *idx, unsigned cnt, uint16_t gso, const uint8_t *addr, socklen_t alen) {
   unsigned m = b->mn++, first = b->iovn;
+  int merge = gso && atomic_load_explicit(&bc_iov1, memory_order_relaxed);
   for (unsigned j = 0; j < cnt; j++) {
+    struct iovec *last = j ? &b->iov[b->iovn - 1] : NULL;
+    if (merge && last && (uint8_t *)last->iov_base + last->iov_len == b->dgp[idx[j]]) {
+      last->iov_len += b->dgl[idx[j]];
+      continue;
+    }
     b->iov[b->iovn].iov_base = b->dgp[idx[j]];
     b->iov[b->iovn].iov_len = b->dgl[idx[j]];
     b->iovn++;
@@ -230,7 +247,7 @@ static inline void bc_emit(batch_t *b, const unsigned *idx, unsigned cnt, uint16
   h->msg_name = b->addr[m];
   h->msg_namelen = alen;
   h->msg_iov = &b->iov[first];
-  h->msg_iovlen = cnt;
+  h->msg_iovlen = b->iovn - first;
   if (gso) {
     memset(b->cm[m], 0, CM_LEN);
     h->msg_control = b->cm[m];

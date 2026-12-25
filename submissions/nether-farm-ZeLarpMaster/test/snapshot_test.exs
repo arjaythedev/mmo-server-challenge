@@ -3,8 +3,8 @@ defmodule NetherFarm.SnapshotTest do
 
   alias NetherFarm.{Snapshot, ViewNif, Wire}
 
-  @cols 318
-  @strip_cells 20 * 318
+  @cols 1272 # 8-unit-wide cells (NF_CELL_W), 10176 units across
+  @strip_cells 20 * @cols
 
   setup do
     start_supervised!(Snapshot)
@@ -36,7 +36,7 @@ defmodule NetherFarm.SnapshotTest do
   defp entries(tables) do
     for {{idx, data}, strip} <- Enum.with_index(Tuple.to_list(tables)),
         byte_size(data) > 0,
-        n = div(byte_size(data), 29),
+        n = div(byte_size(data), 19),
         <<starts::binary-size(4 * (@strip_cells + 1)), fresh_pref::binary>> = idx,
         starts = for(<<s::32-little <- starts>>, do: s),
         fresh_pref = for(<<s::32-little <- fresh_pref>>, do: s),
@@ -45,18 +45,20 @@ defmodule NetherFarm.SnapshotTest do
         lo = Enum.at(starts, cell),
         hi = Enum.at(starts, cell + 1),
         i <- lo..(hi - 1)//1 do
-      <<id::32-little, xi::signed-32-little, yi::signed-32-little, s::16-little, fresh, 0>> =
-        binary_part(data, 16 * i, 16)
-
-      <<rid::32-little, x::float-32-little, y::float-32-little, _flags>> = binary_part(data, 16 * n + 13 * i, 13)
-      assert rid == id and trunc(x * 16) == xi and trunc(y * 16) == yi
+      # position word (x in grid sixteenths, y from the row's top, fresh) and slot, then the record
+      <<w::32-little, s::16-little>> = binary_part(data, 6 * i, 6)
+      <<id::32-little, x::float-32-little, y::float-32-little, _flags>> = binary_part(data, 6 * n + 13 * i, 13)
+      xi = Bitwise.band(w, 0x3FFFF) - 1024
+      yi = (div(cell, @cols) * 16 + strip) * 512 + Bitwise.band(Bitwise.bsr(w, 18), 0x1FFF) - 1024
+      fresh = Bitwise.bsr(w, 31)
+      assert trunc(x * 16) == xi and trunc(y * 16) == yi
       row = div(cell, @cols)
       key = {(row * 16 + strip) * @cols + rem(cell, @cols), cell}
       {key, id, x, y, fresh, s}
     end
   end
 
-  test "build puts every player in the 32-unit cell of its position, records in cell order" do
+  test "build puts every player in the 8 x 32 unit cell of its position, records in cell order" do
     ps = players(500)
     publish(ps, 100, 1)
     tables = List.to_tuple(for o <- 0..15, do: Snapshot.build(o))
@@ -68,7 +70,7 @@ defmodule NetherFarm.SnapshotTest do
     for {id, slot, x, y} <- ps do
       {{gcell, _}, gx, gy, 1, ^slot} = by_id[id]
       assert {gx, gy} == {x, y}
-      assert gcell == trunc((y * 16 + 1024) / 512) * @cols + trunc((x * 16 + 1024) / 512)
+      assert gcell == trunc((y * 16 + 1024) / 512) * @cols + trunc((x * 16 + 1024) / 128)
     end
 
     # only the players published for the last tick are in the grid

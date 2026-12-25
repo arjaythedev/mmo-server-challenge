@@ -232,12 +232,14 @@ defmodule NetherFarm.Wire do
   @doc """
   Like `pack_tick/7`, with the STATE records given as slices `[{count, binary}]`, each binary
   holding `count` whole 13-byte records (a slice is cut where a datagram fills up).
+  `seg` (the pool's `NF_PADSEG`, see `c_src/sess_core.c`): records stop at that size, and a datagram
+  that another follows and is at most 16 bytes short of it is filled with zeros.
   """
-  def pack_tick_spans(session, ack, tick, rel_next, rels, spans, tick_end) do
+  def pack_tick_spans(session, ack, tick, rel_next, rels, spans, tick_end, seg \\ nil) do
     cur = {[], 0, [], @data_hdr}
-    {closed, cur} = Enum.reduce(rels, {[], cur}, &add_rel/2)
-    {closed, cur} = add_spans(spans, tick, closed, cur)
-    {closed, cur} = add_tick_end(tick_end, closed, cur)
+    {closed, cur} = Enum.reduce(rels, {[], cur}, &add_rel(&1, &2, seg))
+    {closed, cur} = add_spans(spans, tick, closed, cur, seg)
+    {closed, cur} = add_tick_end(tick_end, closed, cur, seg)
     dgrams = Enum.reverse([cur | closed])
     nseg = length(dgrams)
 
@@ -253,12 +255,12 @@ defmodule NetherFarm.Wire do
   end
 
   # a datagram under construction: {reliable entries (reversed), count, unreliable frames (reversed), size}
-  defp add_rel({seq, body}, {closed, {_, nrel, unrel, size} = cur}) do
+  defp add_rel({seq, body}, {closed, {_, nrel, unrel, size} = cur}, seg) do
     need = @rel_hdr + byte_size(body)
 
     {closed, {rel, nrel, unrel, size}} =
       if size + need > @dgram_max and (nrel > 0 or unrel != []) do
-        {[cur | closed], {[], 0, [], @data_hdr}}
+        {[pad(cur, seg) | closed], {[], 0, [], @data_hdr}}
       else
         {closed, cur}
       end
@@ -266,18 +268,23 @@ defmodule NetherFarm.Wire do
     {closed, {[[<<seq::32-little, byte_size(body)::16-little>>, body] | rel], nrel + 1, unrel, size + need}}
   end
 
-  defp add_spans([], _tick, closed, cur), do: {closed, cur}
+  defp pad({rel, nrel, unrel, size}, seg) when seg != nil and size < seg and seg - size <= 16,
+    do: {rel, nrel, [<<0::size((seg - size) * 8)>> | unrel], seg}
 
-  defp add_spans(spans, tick, closed, {rel, nrel, unrel, size} = cur) do
+  defp pad(cur, _seg), do: cur
+
+  defp add_spans([], _tick, closed, cur, _seg), do: {closed, cur}
+
+  defp add_spans(spans, tick, closed, {rel, nrel, unrel, size} = cur, seg) do
     # a STATE frame has a 9-byte header, then 13 bytes a record
-    fit = div(@dgram_max - size - 9, 13)
+    fit = div((seg || @dgram_max) - size - 9, 13)
 
     if fit <= 0 do
-      add_spans(spans, tick, [cur | closed], {[], 0, [], @data_hdr})
+      add_spans(spans, tick, [pad(cur, seg) | closed], {[], 0, [], @data_hdr}, seg)
     else
       {taken, k, later} = take_records(spans, fit, [], 0)
       frame = [<<1 + 4 + 2 + 13 * k::16-little, 0x82, tick::32-little, k::16-little>> | :lists.reverse(taken)]
-      add_spans(later, tick, closed, {rel, nrel, [frame | unrel], size + 9 + 13 * k})
+      add_spans(later, tick, closed, {rel, nrel, [frame | unrel], size + 9 + 13 * k}, seg)
     end
   end
 
@@ -294,11 +301,11 @@ defmodule NetherFarm.Wire do
     end
   end
 
-  defp add_tick_end(frame, closed, {rel, nrel, unrel, size} = cur) do
+  defp add_tick_end(frame, closed, {rel, nrel, unrel, size} = cur, seg) do
     need = byte_size(frame)
 
     if size + need > @dgram_max do
-      {[cur | closed], {[], 0, [frame], @data_hdr + need}}
+      {[pad(cur, seg) | closed], {[], 0, [frame], @data_hdr + need}}
     else
       {closed, {rel, nrel, [frame | unrel], size + need}}
     end

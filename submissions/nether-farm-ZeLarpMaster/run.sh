@@ -38,12 +38,20 @@ export NF_RXDRAIN="${NF_RXDRAIN:-1}"
 #               instead of a map rebuild over all sessions in every shard (lib/nether_farm/shard.ex); same
 #               frames at the same time. Measured locally at 22,000 (2026-12-21): the jump tick, the worst
 #               of each minute, 22.5-23.5 -> 17-18 ms (NF_HSB=0 turns it off)
+#   NF_WSCAN=1  the view fetches a player's previous visible set into the cache before it needs it
+#               (c_src/view_nif.c). Same bytes sent; about 1% less view time locally (NF_WSCAN=0 turns it off)
 #   NF_SKIP=1   a tick that would start over 50 ms late (NF_SKIP_MS) is skipped instead of run late
 #               (lib/nether_farm/coordinator.ex). It trades lag for missed ticks, only when overloaded.
 #               Measured on the official pair at 25,000 players (2026-12-22, same run, same bots): tick p99
 #               270-296 -> 55 ms, for 0.58% missed ticks instead of 0 (NF_SKIP=0 turns it off)
+# On in the code itself, each off with =0 (same records sent either way; for A/B tests): NF_FUSE and NF_PF (c_src/view_nif.c),
+# NF_CELLKEY (c_src/view_nif.c), NF_LOCKB (c_src/sess_core.c), NF_RXPF (c_src/rx_core.c), NF_POOLTAB (lib/nether_farm/pool.ex).
+# The same way: NF_IOV1 (c_src/batch_core.h: neighbouring datagrams of a UDP GSO message go as one iovec; same bytes) and
+# NF_PADSEG (c_src/sess_core.c: a datagram that would be a few bytes short of the GSO segment size is filled with zeros, as
+# PROTOCOL.md allows, so a viewer's datagrams go in one kernel message).
 export NF_RXC="${NF_RXC:-1}"
 export NF_HSB="${NF_HSB:-1}"
+export NF_WSCAN="${NF_WSCAN:-1}"
 export NF_SKIP="${NF_SKIP:-1}"
 export NF_SKIP_PHASE="${NF_SKIP_PHASE:-1}"
 # +sbwt none: idle schedulers sleep instead of spinning (the bots share the box).
@@ -51,5 +59,5 @@ export NF_SKIP_PHASE="${NF_SKIP_PHASE:-1}"
 # before it sleeps; NF_SWT=very_low (or any value +swt takes) wakes sleeping schedulers sooner.
 # A caller's own ERL_AFLAGS replaces all of it.
 export ERL_AFLAGS="${ERL_AFLAGS:-+sbwt ${NF_SBWT:-none} +sbwtdcpu none +sbwtdio none +stbt ${NF_SBT:-db}${NF_SWT:+ +swt $NF_SWT}}"
-echo "run.sh: NF_DF=$NF_DF NF_VLEN=$NF_VLEN NF_RXDRAIN=$NF_RXDRAIN NF_RXC=$NF_RXC NF_HSB=$NF_HSB NF_SKIP=$NF_SKIP NF_SKIP_PHASE=$NF_SKIP_PHASE ERL_AFLAGS=$ERL_AFLAGS" >&2
+echo "run.sh: NF_DF=$NF_DF NF_VLEN=$NF_VLEN NF_RXDRAIN=$NF_RXDRAIN NF_RXC=$NF_RXC NF_HSB=$NF_HSB NF_WSCAN=$NF_WSCAN NF_SKIP=$NF_SKIP NF_SKIP_PHASE=$NF_SKIP_PHASE ERL_AFLAGS=$ERL_AFLAGS" >&2
 exec ./_build/prod/rel/nether_farm/bin/nether_farm start

@@ -2,3 +2,5 @@ _build/
 deps/
 erl_crash.dump
 data/
+_pgo/
+_pgo.log

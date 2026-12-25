@@ -39,10 +39,10 @@
  * The grid. Every tick `put_recs` writes the players' records into a table by slot (two tables by
  * tick parity: phase 1 of the next tick writes one while a slow phase 2 may still read the other;
  * only the players published for the tick are in its grid), then 16 `build` calls (one per strip, in
- * parallel) counting-sort that table into square cells of 32 units, row by row: a strip holds the
+ * parallel) counting-sort that table into cells 8 units wide and 32 tall (NF_CELL_W, NF_CELL_H), row by row: a strip holds the
  * cell rows `cy & 15 == strip`, so the cells of one row, side by side, are one run of entries, with
- * the 13-byte STATE records copied in the same order next to a 16-byte hot entry (id, position in
- * 1/16 units, slot, `fresh`). A viewer visits each row of cells its disc touches as up to three runs:
+ * the 13-byte STATE records copied in the same order next to a 6-byte hot entry (position word, slot;
+ * see POS_X). The id is the record's first 4 bytes. A viewer visits each row of cells its disc touches as up to three runs:
  * the cells wholly inside the disc (accepted without a distance test: the ring copies them as one
  * block, the survey only checks the set), and the rim cells on either side, tested entry by entry.
  * With a crowd of thousands the rims are a thin ring of cells, not the whole disc.
@@ -73,6 +73,18 @@
 #error "view_nif reads little-endian records with plain loads"
 #endif
 
+/* NF_PAD=1 (default; -DNF_PAD=0 for the old layout): the per-player session and view structs (sess_t, vstate; not pl_t and rxs_t, which phase 1 walks) and the
+ * per-shard counters sit on 64-byte lines of their own, so two cores writing neighbouring slots or shards never
+ * share one. The arrays are static, so the alignment of the type is the alignment of the array. */
+#ifndef NF_PAD
+#define NF_PAD 1
+#endif
+#if NF_PAD
+#define CL_ALIGN __attribute__((aligned(64)))
+#else
+#define CL_ALIGN
+#endif
+
 #define REC 13
 #define ENT 16
 #define MAX_SLOTS 65536
@@ -85,24 +97,79 @@
 #define AOI2 ((int64_t)AOI_I * AOI_I)
 #define SHARDS 16
 /*
- * The grid: square cells of 32 units, row-major, covering x, y in [-64, 10112) (the world is
+ * The grid: cells of NF_CELL_W x NF_CELL_H units, row-major, covering x, y in [-64, 10112) (the world is
  * [0, 10000]; a player outside the grid is not in any view). Cell row cy belongs to the strip
  * (shard) cy & 15, as its row cy >> 4; the strip's cells are numbered row by row, so the cells
  * cx..cx2 of one row are one run of the strip's entries.
  */
-#define CELL_SHIFT 9 /* 32 units = 512 sixteenths */
-#define CELL_I (1 << CELL_SHIFT)
+/* The cell is NF_CELL_W x NF_CELL_H units (compile-time, -D to change; a power of two takes a shift, the
+ * others a floored division by a constant). Narrower cells shrink the rim that is tested one entry at a
+ * time, but grow the index and shorten the runs; the height keeps the rows (and the strips) as they are. */
+#ifndef NF_CELL_W
+#define NF_CELL_W 8
+#endif
+#ifndef NF_CELL_H
+#define NF_CELL_H 32
+#endif
+#define CELL_W (NF_CELL_W * UNIT)
+#define CELL_H (NF_CELL_H * UNIT)
+#define GRID_SPAN (318 * 512) /* [-64, 10112) units, in sixteenths */
+static inline int64_t fdiv64(int64_t a, int64_t d) {
+  int64_t q = a / d;
+  return q - (a % d < 0);
+}
+#define CELL_DIV(v, d, sh) (((d) & ((d) - 1)) == 0 ? ((v) >> (sh)) : fdiv64((v), (d)))
+#define SHIFT_OF(d) ((d) >= 4096 ? 12 : (d) >= 2048 ? 11 : (d) >= 1024 ? 10 : (d) >= 512 ? 9 : (d) >= 256 ? 8 : (d) >= 128 ? 7 : (d) >= 64 ? 6 : 5)
+#define CELLX(v) CELL_DIV((int64_t)(v), (int64_t)CELL_W, SHIFT_OF(CELL_W))
+#define CELLY(v) CELL_DIV((int64_t)(v), (int64_t)CELL_H, SHIFT_OF(CELL_H))
 #define GRID_OFF (64 * UNIT)
-#define NCOL 318
-#define NROW 318
+#define NCOL ((GRID_SPAN + CELL_W - 1) / CELL_W)
+#define NROW ((GRID_SPAN + CELL_H - 1) / CELL_H)
 #define STRIP_ROWS ((NROW + SHARDS - 1) / SHARDS)
 #define STRIP_CELLS (STRIP_ROWS * NCOL)
-#define HOT 16 /* a grid entry: id u32, x i32, y i32 (1/16 units), slot u16, fresh u8, pad */
+/* A grid entry: the position word u32, then the slot u16. In the word: x in grid coordinates (1/16 units from
+ * -64) in bits 0..17, y from the top of the entry's cell row in bits 18..30, `fresh` in bit 31. The same
+ * integers as fx() gives, so nothing is rounded. Small, because the ring and the survey's rim read an entry
+ * for every player they test. */
+#define HOT 6
+#define POS_XBITS 18
+#define POS_YBITS 13
+#define POS_X(p) ((int32_t)((p) & ((1u << POS_XBITS) - 1)))
+#define POS_Y(p) ((int32_t)(((p) >> POS_XBITS) & ((1u << POS_YBITS) - 1)))
+_Static_assert(GRID_SPAN <= 1 << POS_XBITS && CELL_H <= 1 << POS_YBITS, "a position must fit the word");
 #define GRID_ENT (HOT + REC)
 #define LEAVE_CHUNK 300
 #define REL_MAX 1300
 #define VIEW_LIMIT ((int64_t)1 << 27)
 #define FAR_EVERY 4
+/* NF_RSEL: the near ring's rim is tested 64 entries at a time into a mask, then the ones inside are copied: the test
+ * passes about every other entry, so a branch on it mispredicts */
+#ifndef NF_RSEL
+#define NF_RSEL 1
+#endif
+/* NF_SSEL: the survey's rim goes by the same masks: records outside the disc are not read */
+#ifndef NF_SSEL
+#define NF_SSEL 1
+#endif
+/* NF_DIFF8: the survey's end skips 8 unchanged words of the bitmap at a time (most words don't change) */
+#ifndef NF_DIFF8
+#define NF_DIFF8 1
+#endif
+#if NF_DIFF8 && !defined(__SSE2__)
+#undef NF_DIFF8
+#define NF_DIFF8 0
+#endif
+#if NF_DIFF8
+#include <emmintrin.h>
+#endif
+/* NF_NOFRESH: a strip with no fresh player at all skips the per-run count (a cache miss a run) */
+#ifndef NF_NOFRESH
+#define NF_NOFRESH 1
+#endif
+/* NF_GSCAN: the grid build finds its strip's slots without a branch per slot */
+#ifndef NF_GSCAN
+#define NF_GSCAN 1
+#endif
 /* ticks a freed slot waits before it is handed out again (see the header) */
 #define QUARANTINE 200
 
@@ -190,6 +257,14 @@ static int sess_load(ErlNifEnv *env); /* sess_core.c, included at the end */
 /* NF_WSCAN=1 (read at load; `view_wscan/1` sets it for tests): do_survey starts loading the viewer's old bitmap
  * into the cache before it walks the cells, so the word diff at its end finds it there. Nothing else changes. */
 static int wscan_on;
+static int fuse_on = 1; /* NF_FUSE=0 turns the fused end of the survey off */
+/* NF_PF=0 turns the prefetching of sess_run off (read at load; default on; `view_pf/1` sets it for tests): while a worker
+ * runs viewer i of its chunk it loads the lines of viewers i+1 and i+2 (their session, set, record, bitmap, queues). */
+static int pf_on = 1;
+/* NF_CELLKEY=0 (read at load): see gsel below */
+static int cellkey_on = 1;
+/* NF_LOCKB=N (0..32, default 8; 0 = off) and NF_RXPF=0 (read at load): see sess_run's group locking, rx_drain's pipeline */
+static int lockb_n = 8, rxpf_on = 1;
 
 static int load(ErlNifEnv *env, void **priv, ERL_NIF_TERM info) {
   (void)priv;
@@ -198,6 +273,20 @@ static int load(ErlNifEnv *env, void **priv, ERL_NIF_TERM info) {
   slots_lock = enif_mutex_create("nether_farm_slots");
   const char *ws = getenv("NF_WSCAN");
   wscan_on = ws != NULL && strcmp(ws, "1") == 0;
+  const char *fu = getenv("NF_FUSE");
+  if (fu && fu[0] == '0') fuse_on = 0;
+  const char *pf = getenv("NF_PF");
+  pf_on = pf == NULL || strcmp(pf, "0") != 0;
+  const char *ck = getenv("NF_CELLKEY");
+  cellkey_on = ck == NULL || strcmp(ck, "0") != 0;
+  const char *e2 = getenv("NF_LOCKB"), *e3 = getenv("NF_RXPF");
+  if (e2 && *e2) {
+    char *end = NULL;
+    long g = strtol(e2, &end, 10);
+    if (*end == '\0' && g >= 0 && g <= 32) lockb_n = (int)g;
+    else fprintf(stderr, "view_nif: NF_LOCKB=%s is not in 0..32; using %d\n", e2, lockb_n);
+  }
+  rxpf_on = e3 == NULL || strcmp(e3, "0") != 0;
   return names_lock == NULL || slots_lock == NULL || sess_load(env);
 }
 
@@ -257,23 +346,26 @@ static ERL_NIF_TERM name_get(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]
 
 /* ------------------------------------------------------------------ slots, tables, sets */
 
+/* Two lines: the first holds what every call reads and writes (the set, its ticks, the busy flag, the delta's buffers),
+ * the second what a call touches only when it has a delta to keep or `lost` to check. */
 typedef struct {
   uint64_t *bm; /* the set: bit s is slot s */
   uint32_t bm_n, bm_cap; /* words in use, words allocated */
   uint32_t owner; /* the viewer's id; 0: none */
-  int64_t last_survey; /* the tick */
-  int64_t last_phase; /* the same, less the skipped ticks (`skew`) */
   uint8_t surveyed;
   _Atomic uint8_t busy;
+  int64_t last_survey; /* the tick */
+  int64_t last_phase; /* the same, less the skipped ticks (`skew`) */
+  int64_t d_tick;
   /* What the last call changed in the set, kept so a call whose result the caller threw away can be
    * undone (view_lost): the entries it added (their INFO) and removed (their LEAVE), as id << 32 | slot,
    * and its tick (-1: nothing to undo). `lost[t & 3]` is t when the caller reported the call of tick t lost (the
    * report can come before that call has even run, or while it runs; several in a row are kept). */
   uint64_t *da, *dr;
   uint32_t da_n, da_cap, dr_n, dr_cap;
-  int64_t d_tick;
   _Atomic int64_t lost[4];
-} vstate;
+} CL_ALIGN vstate;
+_Static_assert(!NF_PAD || sizeof(vstate) == 128, "vstate: two lines");
 
 static vstate vsa[MAX_SLOTS];
 static uint8_t used[MAX_SLOTS];
@@ -281,6 +373,15 @@ static uint8_t used[MAX_SLOTS];
 static uint8_t tab[2][MAX_SLOTS][ENT];
 /* where each slot's entry sits in the grid of the tick by parity: strip << 24 | index in the strip */
 static uint32_t selfloc[2][MAX_SLOTS];
+/* The grid cell of each record, worked out once when the record is written (rec_put) instead of by each of the 16
+ * strip builds: gsel is t16 << 16 | strip << 8 (strip 0xFF: outside the grid), gcell the entry's position and cell.
+ * A build scans gsel alone (4 bytes a slot) and reads the rest for the slots of its own strip. NF_CELLKEY=0 (load) goes
+ * back to each build converting every record. A slot freed or never written has id 0 in `tab`, which the build checks. */
+static uint32_t gsel[2][MAX_SLOTS];
+static struct gcell {
+  int32_t x, y;
+  uint32_t cell;
+} gcell[2][MAX_SLOTS];
 /* the tick the records in `tab` were last published for (all shards publish the same tick) */
 static _Atomic int64_t cur_tick;
 /* tick numbers skipped so far (view_skew; set between ticks, when no view runs) */
@@ -456,6 +557,17 @@ static ERL_NIF_TERM slot_free(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[
   return enif_make_atom(env, "ok");
 }
 
+/* the strip and the cell (in the strip) of a position in 1/16 units; 0 when it is outside the grid */
+static inline int cell_of(int64_t xi, int64_t yi, uint32_t *strip, uint32_t *cell) {
+  int64_t gx = xi + GRID_OFF, gy = yi + GRID_OFF;
+  if (gx < 0 || gy < 0) return 0;
+  int64_t cx = CELLX(gx), cy = CELLY(gy);
+  if (cx >= NCOL || cy >= NROW) return 0;
+  *strip = (uint32_t)(cy & (SHARDS - 1));
+  *cell = (uint32_t)((cy >> 4) * NCOL + cx);
+  return 1;
+}
+
 /* one player's record into the table of the tick (shared by put_recs and p1_run in p1_core.c) */
 static inline void rec_put(ErlNifSInt64 tick, unsigned slot, const uint8_t *rec, unsigned fresh) {
   uint8_t *e = tab[tick & 1][slot];
@@ -463,6 +575,17 @@ static inline void rec_put(ErlNifSInt64 tick, unsigned slot, const uint8_t *rec,
   e[13] = (uint8_t)fresh;
   uint16_t t16 = (uint16_t)tick;
   memcpy(e + 14, &t16, 2); /* the tick it was published for: the grid takes this tick's players only */
+  if (cellkey_on) {
+    int par = (int)(tick & 1);
+    int64_t xi = fx(rec + 4), yi = fx(rec + 8);
+    uint32_t strip, cell;
+    if (cell_of(xi, yi, &strip, &cell)) {
+      gcell[par][slot] = (struct gcell){(int32_t)xi, (int32_t)yi, cell};
+      gsel[par][slot] = (uint32_t)t16 << 16 | strip << 8;
+    } else {
+      gsel[par][slot] = (uint32_t)t16 << 16 | 0xFF00u;
+    }
+  }
 }
 
 static inline void rec_publish(ErlNifSInt64 tick) { atomic_store_explicit(&cur_tick, tick, memory_order_release); }
@@ -500,6 +623,46 @@ static ERL_NIF_TERM view_wscan(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv
   return enif_make_atom(env, was ? "true" : "false");
 }
 
+/* view_fuse(On) -> Previous (tests) */
+static ERL_NIF_TERM view_fuse(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+  (void)argc;
+  int was = fuse_on;
+  fuse_on = enif_is_identical(argv[0], enif_make_atom(env, "true"));
+  return enif_make_atom(env, was ? "true" : "false");
+}
+
+/* view_pf(On) -> Previous (tests) */
+static ERL_NIF_TERM view_pf(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+  (void)argc;
+  int was = pf_on;
+  pf_on = enif_is_identical(argv[0], enif_make_atom(env, "true"));
+  return enif_make_atom(env, was ? "true" : "false");
+}
+
+/* view_lockb(N) -> Previous (tests: NF_LOCKB at runtime) and view_rxpf(On) -> Previous (tests: NF_RXPF) */
+static ERL_NIF_TERM view_lockb(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+  (void)argc;
+  int n, was = lockb_n;
+  if (!enif_get_int(env, argv[0], &n) || n < 0 || n > 32) return enif_make_badarg(env);
+  lockb_n = n;
+  return enif_make_int(env, was);
+}
+
+static ERL_NIF_TERM view_rxpf(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+  (void)argc;
+  int was = rxpf_on;
+  rxpf_on = enif_is_identical(argv[0], enif_make_atom(env, "true"));
+  return enif_make_atom(env, was ? "true" : "false");
+}
+
+/* view_cellkey(On) -> Previous (tests: only between a reset and the first publish, the tables must agree with it) */
+static ERL_NIF_TERM view_cellkey(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+  (void)argc;
+  int was = cellkey_on;
+  cellkey_on = enif_is_identical(argv[0], enif_make_atom(env, "true"));
+  return enif_make_atom(env, was ? "true" : "false");
+}
+
 /* view_skew(N) -> ok: N tick numbers were skipped since the start. Called between ticks only. */
 static ERL_NIF_TERM view_skew(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
   (void)argc;
@@ -530,7 +693,7 @@ typedef struct {
   uint64_t *bmnew; /* the survey's bitmap of the set it is building (MAX_SLOTS / 64 words) */
   /* grid build scratch: the entries of the strip being built, and its counters */
   struct bent {
-    uint32_t cell, id;
+    uint32_t cell;
     int32_t x, y;
     uint16_t slot;
     uint8_t fresh;
@@ -538,6 +701,7 @@ typedef struct {
   uint32_t *cstart, *cfresh, *cfill;
   uint8_t *rbuf; /* the records of the call */
   size_t rlen, rcap;
+  uint16_t *gidx; /* NF_GSCAN: the slots of the strip being built */
 } tls_t;
 
 static __thread tls_t tl;
@@ -546,6 +710,10 @@ static int tls_init(tls_t *t) {
   if (!t->bmnew) {
     t->bmnew = calloc(MAX_SLOTS / 64, sizeof(uint64_t));
     if (!t->bmnew) return 0;
+  }
+  if (!t->gidx) {
+    t->gidx = calloc(MAX_SLOTS + 4, 2);
+    if (!t->gidx) return 0;
   }
   if (!t->bl) {
     t->bl = calloc(MAX_SLOTS, sizeof(*t->bl));
@@ -567,8 +735,8 @@ static int tls_init(tls_t *t) {
  *   Index: STRIP_CELLS + 1 u32 starts (entry numbers; the cells of a strip are numbered row by row, so a
  *          run of cells of a row is the entries from start[first] to start[last + 1]), then as many u32
  *          counts of `fresh` entries before each cell.
- *   Data:  n entries of 16 bytes (id u32, x i32, y i32 in 1/16 units, slot u16, fresh u8, pad), then
- *          the n 13-byte STATE records in the same order.
+ *   Data:  n entries of 6 bytes (position word u32, see POS_X; slot u16), then the n 13-byte STATE
+ *          records in the same order.
  * Every strip is built by one call, in parallel; a strip reads all of the table and keeps its rows.
  */
 static ERL_NIF_TERM grid_build(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
@@ -587,26 +755,62 @@ static ERL_NIF_TERM grid_build(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv
   memset(cstart, 0, (STRIP_CELLS + 1) * 4);
   memset(cfresh, 0, (STRIP_CELLS + 1) * 4);
   uint32_t m = 0;
-  for (uint32_t s = 0; s < ns; s++) {
-    const uint8_t *r = tb[s];
-    uint32_t id = (uint32_t)ld32(r);
-    if (!id || ld16(r + 14) != t16) continue;
-    int64_t xi = fx(r + 4), yi = fx(r + 8);
-    int64_t gx = xi + GRID_OFF, gy = yi + GRID_OFF;
-    if (gx < 0 || gy < 0) continue;
-    int64_t cx = gx >> CELL_SHIFT, cy = gy >> CELL_SHIFT;
-    if (cx >= NCOL || cy >= NROW || (unsigned)(cy & (SHARDS - 1)) != strip) continue;
-    uint32_t cell = (uint32_t)((cy >> 4) * NCOL + cx);
-    uint8_t fr = r[13] != 0;
-    bl[m].cell = cell;
-    bl[m].id = id;
-    bl[m].x = (int32_t)xi;
-    bl[m].y = (int32_t)yi;
-    bl[m].slot = (uint16_t)s;
-    bl[m].fresh = fr;
-    m++;
-    cstart[cell + 1]++;
-    cfresh[cell + 1] += fr;
+  if (cellkey_on) {
+    const uint32_t want = (uint32_t)t16 << 16 | strip << 8;
+    const uint32_t *gs = gsel[par];
+    const struct gcell *gc = gcell[par];
+#if NF_GSCAN
+    uint16_t *gi = t->gidx;
+    uint32_t ng = 0, s0 = 0;
+    for (; s0 + 4 <= ns; s0 += 4) {
+#pragma GCC unroll 4
+      for (uint32_t k = 0; k < 4; k++) {
+        gi[ng] = (uint16_t)(s0 + k);
+        ng += gs[s0 + k] == want;
+      }
+    }
+    for (; s0 < ns; s0++) {
+      gi[ng] = (uint16_t)s0;
+      ng += gs[s0] == want;
+    }
+    for (uint32_t g = 0; g < ng; g++) {
+      uint32_t s = gi[g];
+#else
+    for (uint32_t s = 0; s < ns; s++) {
+      if (gs[s] != want) continue;
+#endif
+      const uint8_t *r = tb[s];
+      uint32_t id = (uint32_t)ld32(r);
+      if (!id) continue;
+      uint32_t cell = gc[s].cell;
+      uint8_t fr = r[13] != 0;
+      bl[m].cell = cell;
+      bl[m].x = gc[s].x;
+      bl[m].y = gc[s].y;
+      bl[m].slot = (uint16_t)s;
+      bl[m].fresh = fr;
+      m++;
+      cstart[cell + 1]++;
+      cfresh[cell + 1] += fr;
+    }
+  } else {
+    for (uint32_t s = 0; s < ns; s++) {
+      const uint8_t *r = tb[s];
+      uint32_t id = (uint32_t)ld32(r);
+      if (!id || ld16(r + 14) != t16) continue;
+      int64_t xi = fx(r + 4), yi = fx(r + 8);
+      uint32_t st, cell;
+      if (!cell_of(xi, yi, &st, &cell) || st != strip) continue;
+      uint8_t fr = r[13] != 0;
+      bl[m].cell = cell;
+      bl[m].x = (int32_t)xi;
+      bl[m].y = (int32_t)yi;
+      bl[m].slot = (uint16_t)s;
+      bl[m].fresh = fr;
+      m++;
+      cstart[cell + 1]++;
+      cfresh[cell + 1] += fr;
+    }
   }
   for (uint32_t i = 0; i < STRIP_CELLS; i++) {
     cstart[i + 1] += cstart[i];
@@ -622,12 +826,11 @@ static ERL_NIF_TERM grid_build(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv
   for (uint32_t k = 0; k < m; k++) {
     uint32_t pos = cfill[bl[k].cell]++;
     uint8_t *h = hot + (size_t)pos * HOT;
-    memcpy(h, &bl[k].id, 4);
-    memcpy(h + 4, &bl[k].x, 4);
-    memcpy(h + 8, &bl[k].y, 4);
-    memcpy(h + 12, &bl[k].slot, 2);
-    h[14] = bl[k].fresh;
-    h[15] = 0;
+    int64_t gy = (int64_t)bl[k].y + GRID_OFF;
+    uint32_t w = (uint32_t)(bl[k].x + GRID_OFF) | (uint32_t)(gy - CELLY(gy) * CELL_H) << POS_XBITS |
+                 (uint32_t)bl[k].fresh << 31;
+    memcpy(h, &w, 4);
+    memcpy(h + 4, &bl[k].slot, 2);
     memcpy(recs + (size_t)pos * REC, tb[bl[k].slot], REC);
     selfloc[par][bl[k].slot] = (strip << 24) | pos;
   }
@@ -640,6 +843,7 @@ typedef struct {
   ERL_NIF_TERM term;
   const uint8_t *starts, *fresh, *hot, *recs;
   uint32_t n, self; /* entries; the viewer's own entry in this strip, or SELF_NONE */
+  uint32_t nfresh;  /* fresh entries in the whole strip */
   int loaded, empty;
 } shard_t;
 
@@ -697,6 +901,7 @@ static int chunk_load(ErlNifEnv *env, shard_t *ch) {
   ch->hot = bd.data;
   ch->recs = bd.data + (size_t)n * HOT;
   ch->n = n;
+  ch->nfresh = (uint32_t)ld32(ch->fresh + STRIP_CELLS * 4);
   ch->empty = n == 0;
   ch->loaded = 1;
   return RC_OK;
@@ -714,7 +919,7 @@ static int shard_get(ErlNifEnv *env, vctx *c, unsigned strip, shard_t **out) {
   }
   *s = *g;
   uint32_t sl = c->selfloc;
-  if ((sl >> 24) == strip && (sl & 0xFFFFFF) < s->n && (uint32_t)ld32(s->hot + (size_t)(sl & 0xFFFFFF) * HOT) == c->id)
+  if ((sl >> 24) == strip && (sl & 0xFFFFFF) < s->n && (uint32_t)ld32(s->recs + (size_t)(sl & 0xFFFFFF) * REC) == c->id)
     s->self = sl & 0xFFFFFF;
   return RC_OK;
 }
@@ -733,7 +938,7 @@ typedef struct {
 } rowplan;
 
 static inline int row_plan(const vctx *c, int64_t cy, int64_t r2, rowplan *rp) {
-  int64_t glo = cy << CELL_SHIFT, ghi = glo + CELL_I - 1;
+  int64_t glo = cy * CELL_H, ghi = glo + CELL_H - 1;
   int64_t dmin = c->gy < glo ? glo - c->gy : c->gy > ghi ? c->gy - ghi : 0;
   int64_t d1 = c->gy - glo, d2 = c->gy - ghi;
   if (d1 < 0) d1 = -d1;
@@ -742,7 +947,7 @@ static inline int row_plan(const vctx *c, int64_t cy, int64_t r2, rowplan *rp) {
   int64_t rem_out = r2 - dmin * dmin;
   if (rem_out < 0) return 0;
   int64_t hw = isqrt64(rem_out);
-  int64_t cx0 = (c->gx - hw) >> CELL_SHIFT, cx1 = (c->gx + hw) >> CELL_SHIFT;
+  int64_t cx0 = CELLX(c->gx - hw), cx1 = CELLX(c->gx + hw);
   if (cx0 < 0) cx0 = 0;
   if (cx1 > NCOL - 1) cx1 = NCOL - 1;
   if (cx0 > cx1) return 0;
@@ -750,7 +955,7 @@ static inline int row_plan(const vctx *c, int64_t cy, int64_t r2, rowplan *rp) {
   int64_t rem_in = r2 - dmax * dmax;
   if (rem_in >= 0) {
     int64_t hi = isqrt64(rem_in);
-    int64_t wa = (c->gx - hi + CELL_I - 1) >> CELL_SHIFT, wb = (c->gx + hi - (CELL_I - 1)) >> CELL_SHIFT;
+    int64_t wa = CELLX(c->gx - hi + CELL_W - 1), wb = CELLX(c->gx + hi - (CELL_W - 1));
     if (wa < cx0) wa = cx0;
     if (wb > cx1) wb = cx1;
     if (wa <= wb) a = wa, b = wb;
@@ -809,13 +1014,13 @@ static inline int emit_run(tls_t *t, const uint8_t *src, size_t n) {
 /* the bits of the entries [lo, hi) of a strip, and their records into the call's output (the survey
  * sends the whole disc): `test` is 0 for cells wholly inside the AOI, whose records go as one run
  * (but the viewer's own); a rim run writes every record and keeps only those inside */
-static inline int bits_emit(vctx *c, const shard_t *s, uint32_t lo, uint32_t hi, int test, uint64_t *bmn) {
+static inline int bits_emit(vctx *c, const shard_t *s, int64_t cy, uint32_t lo, uint32_t hi, int test, uint64_t *bmn) {
   if (lo >= hi) return RC_OK;
   tls_t *t = c->t;
   if (!reserve_recs(t, hi - lo)) return RC_NOMEM;
   if (!test) {
     for (uint32_t i = lo; i < hi; i++) {
-      uint32_t slot = ld16(s->hot + (size_t)i * HOT + 12);
+      uint32_t slot = ld16(s->hot + (size_t)i * HOT + 4);
       bmn[slot >> 6] |= 1ull << (slot & 63);
     }
     if (s->self != SELF_NONE && s->self >= lo && s->self < hi) {
@@ -828,10 +1033,32 @@ static inline int bits_emit(vctx *c, const shard_t *s, uint32_t lo, uint32_t hi,
     return RC_OK;
   }
   uint8_t *dst = t->rbuf + t->rlen;
+  const int64_t ox = c->gx, oy = c->gy - cy * CELL_H; /* the viewer, from the row's top */
+#if NF_SSEL
+  for (uint32_t b = lo; b < hi; b += 64) {
+    uint32_t n = hi - b < 64 ? hi - b : 64;
+    const uint8_t *hb = s->hot + (size_t)b * HOT;
+    uint64_t m = 0;
+    for (uint32_t k = 0; k < n; k++) {
+      uint32_t p = (uint32_t)ld32(hb + (size_t)k * HOT);
+      int64_t dx = POS_X(p) - ox, dy = POS_Y(p) - oy;
+      m |= (uint64_t)((uint64_t)(dx * dx + dy * dy) <= (uint64_t)AOI2) << k;
+    }
+    for (; m; m &= m - 1) {
+      uint32_t i = b + (uint32_t)__builtin_ctzll(m);
+      uint32_t slot = ld16(s->hot + (size_t)i * HOT + 4);
+      bmn[slot >> 6] |= 1ull << (slot & 63);
+      const uint8_t *r = s->recs + (size_t)i * REC;
+      memcpy(dst, r, 8);
+      memcpy(dst + 5, r + 5, 8);
+      dst += REC;
+    }
+  }
+#else
   for (uint32_t i = lo; i < hi; i++) {
     const uint8_t *h = s->hot + (size_t)i * HOT;
-    uint32_t slot = ld16(h + 12);
-    int64_t dx = (int64_t)ld32(h + 4) - c->xi, dy = (int64_t)ld32(h + 8) - c->yi;
+    uint32_t p = (uint32_t)ld32(h), slot = ld16(h + 4);
+    int64_t dx = POS_X(p) - ox, dy = POS_Y(p) - oy;
     uint64_t m = (uint64_t)(dx * dx + dy * dy) <= (uint64_t)AOI2;
     bmn[slot >> 6] |= m << (slot & 63);
     const uint8_t *r = s->recs + (size_t)i * REC;
@@ -839,6 +1066,7 @@ static inline int bits_emit(vctx *c, const shard_t *s, uint32_t lo, uint32_t hi,
     memcpy(dst + 5, r + 5, 8);
     dst += m * REC;
   }
+#endif
   t->rlen = (size_t)(dst - t->rbuf);
   return RC_OK;
 }
@@ -854,6 +1082,54 @@ static void drop_records(tls_t *t, uint32_t id) {
   }
   t->rlen = (size_t)(w - t->rbuf);
 }
+
+/* The rows of cells a disc touches, with their three runs' bounds, all worked out before any entry is read:
+ * the index loads of the rows then overlap instead of waiting behind each row's entry loop. */
+typedef struct {
+  const shard_t *s;
+  int64_t cy, a, b1;
+  uint32_t lo, l1, l2, hi; /* left rim [lo, l1), inside [l1, l2), right rim [l2, hi) */
+} rowrun;
+#define MAX_ROWS (2 * AOI_I / CELL_H + 3)
+
+static inline __attribute__((always_inline)) int rows_plan(ErlNifEnv *env, vctx *c, int64_t reach, int64_t r2,
+                                                           rowrun *rows, int *count) {
+  int64_t cy0 = CELLY(c->gy - reach), cy1 = CELLY(c->gy + reach);
+  if (cy0 < 0) cy0 = 0;
+  if (cy1 > NROW - 1) cy1 = NROW - 1;
+  int n = 0;
+  for (int64_t cy = cy0; cy <= cy1; cy++) {
+    rowplan rp;
+    if (!row_plan(c, cy, r2, &rp)) continue;
+    shard_t *s;
+    int rc = shard_get(env, c, (unsigned)(cy & (SHARDS - 1)), &s);
+    if (rc != RC_OK) return rc;
+    if (s->empty) continue;
+    int64_t j = cy >> 4;
+    rowrun *r = &rows[n++];
+    r->s = s;
+    r->cy = cy;
+    r->a = rp.a;
+    r->b1 = rp.b + 1;
+    if ((rc = run_of(s, j, rp.cx0, rp.a, &r->lo, &r->l1)) != RC_OK ||
+        (rc = run_of(s, j, rp.a, rp.b + 1, &r->l1, &r->l2)) != RC_OK ||
+        (rc = run_of(s, j, rp.b + 1, rp.cx1 + 1, &r->l2, &r->hi)) != RC_OK)
+      return rc;
+  }
+  *count = n;
+  return RC_OK;
+}
+
+#if NF_DIFF8
+/* 8 words of two bitmaps are equal */
+static inline int same8(const uint64_t *a, const uint64_t *b) {
+  __m128i x = _mm_setzero_si128();
+  for (int i = 0; i < 8; i += 2)
+    x = _mm_or_si128(x, _mm_xor_si128(_mm_loadu_si128((const __m128i *)(const void *)(a + i)),
+                                      _mm_loadu_si128((const __m128i *)(const void *)(b + i))));
+  return _mm_movemask_epi8(_mm_cmpeq_epi8(x, _mm_setzero_si128())) == 0xFFFF;
+}
+#endif
 
 /*
  * The survey: the new set is every player inside the AOI (the viewer itself aside), as a bitmap, and
@@ -871,86 +1147,145 @@ static int do_survey(ErlNifEnv *env, vctx *c) {
     const char *p = (const char *)vs->bm;
     for (uint32_t b = 0, n = vs->bm_n * 8; b < n; b += 64) __builtin_prefetch(p + b, 0, 1);
   }
-  int64_t cy0 = (c->gy - AOI_I) >> CELL_SHIFT, cy1 = (c->gy + AOI_I) >> CELL_SHIFT;
-  if (cy0 < 0) cy0 = 0;
-  if (cy1 > NROW - 1) cy1 = NROW - 1;
-  for (int64_t cy = cy0; cy <= cy1; cy++) {
-    rowplan rp;
-    if (!row_plan(c, cy, AOI2, &rp)) continue;
-    shard_t *s;
-    int rc = shard_get(env, c, (unsigned)(cy & (SHARDS - 1)), &s);
-    if (rc != RC_OK) return rc;
-    if (s->empty) continue;
-    int64_t j = cy >> 4;
-    uint32_t lo, hi;
-    if ((rc = run_of(s, j, rp.cx0, rp.a, &lo, &hi)) != RC_OK) return rc;
-    if ((rc = bits_emit(c, s, lo, hi, 1, bmn)) != RC_OK) return rc;
-    if ((rc = run_of(s, j, rp.a, rp.b + 1, &lo, &hi)) != RC_OK) return rc;
-    if ((rc = bits_emit(c, s, lo, hi, 0, bmn)) != RC_OK) return rc;
-    if ((rc = run_of(s, j, rp.b + 1, rp.cx1 + 1, &lo, &hi)) != RC_OK) return rc;
-    if ((rc = bits_emit(c, s, lo, hi, 1, bmn)) != RC_OK) return rc;
+  rowrun rows[MAX_ROWS];
+  int nr, rc = rows_plan(env, c, AOI_I, AOI2, rows, &nr);
+  if (rc != RC_OK) return rc;
+  for (int i = 0; i < nr; i++) {
+    const rowrun *r = &rows[i];
+    if ((rc = bits_emit(c, r->s, r->cy, r->lo, r->l1, 1, bmn)) != RC_OK ||
+        (rc = bits_emit(c, r->s, r->cy, r->l1, r->l2, 0, bmn)) != RC_OK ||
+        (rc = bits_emit(c, r->s, r->cy, r->l2, r->hi, 1, bmn)) != RC_OK)
+      return rc;
   }
   if ((c->slot >> 6) < nw) bmn[c->slot >> 6] &= ~(1ull << (c->slot & 63));
 
   const uint8_t(*tb)[ENT] = tab[c->tick & 1];
-  const uint64_t *bmo = vs->bm;
-  uint32_t on = vs->bm_n;
-  for (uint32_t w = 0; w < nw || w < on; w++) {
-    uint64_t n = w < nw ? bmn[w] : 0, o = w < on ? bmo[w] : 0;
-    uint64_t joined = n & ~o, left = o & ~n;
-    while (joined) {
-      uint32_t b = (uint32_t)__builtin_ctzll(joined), slot = w * 64 + b;
-      joined &= joined - 1;
-      uint32_t id = (uint32_t)ld32(tb[slot]);
-      if (!id) { /* freed since the grid was built: not a member, and its records go back out */
-        bmn[w] &= ~(1ull << b);
-        drop_records(c->t, slot_id[slot]);
-        continue;
+  if (fuse_on) {
+    /* the diff and the store in one pass: a word equal to the old one is neither stored nor looked at again. A
+       failure part way leaves the words before it stored, and every join among them is in c->infos (and every
+       leave in c->leaves), which is what view_lost takes back. */
+    uint32_t on = vs->bm_n;
+    if (nw > on && !bm_cover(vs, nw)) return RC_NOMEM;
+    uint64_t *bmo = vs->bm;
+    uint32_t top = nw > on ? nw : on;
+#if NF_DIFF8
+    const uint32_t both = nw < on ? nw : on; /* the words both sets have */
+#endif
+    for (uint32_t w = 0; w < top; w++) {
+#if NF_DIFF8
+      while (!(w & 7) && w + 8 <= both && same8(bmn + w, bmo + w)) w += 8;
+      if (w >= top) break;
+#endif
+      uint64_t n = w < nw ? bmn[w] : 0, o = bmo[w];
+      if (n == o) continue;
+      uint64_t joined = n & ~o, left = o & ~n;
+      while (joined) {
+        uint32_t b = (uint32_t)__builtin_ctzll(joined), slot = w * 64 + b;
+        joined &= joined - 1;
+        uint32_t id = (uint32_t)ld32(tb[slot]);
+        if (!id) { /* freed since the grid was built: not a member, and its records go back out */
+          n &= ~(1ull << b);
+          drop_records(c->t, slot_id[slot]);
+          continue;
+        }
+        if (!push64(&c->infos, (uint64_t)id << 32 | slot)) return RC_NOMEM;
       }
-      if (!push64(&c->infos, (uint64_t)id << 32 | slot)) return RC_NOMEM;
+      while (left) {
+        uint32_t slot = w * 64 + (uint32_t)__builtin_ctzll(left);
+        left &= left - 1;
+        if (!push64(&c->leaves, (uint64_t)slot_id[slot] << 32 | slot)) return RC_NOMEM;
+      }
+      bmo[w] = n;
     }
-    while (left) {
-      uint32_t slot = w * 64 + (uint32_t)__builtin_ctzll(left);
-      left &= left - 1;
-      if (!push64(&c->leaves, (uint64_t)slot_id[slot] << 32 | slot)) return RC_NOMEM;
+    vs->bm_n = nw;
+  } else {
+    const uint64_t *bmo = vs->bm;
+    uint32_t on = vs->bm_n;
+    for (uint32_t w = 0; w < nw || w < on; w++) {
+      uint64_t n = w < nw ? bmn[w] : 0, o = w < on ? bmo[w] : 0;
+      uint64_t joined = n & ~o, left = o & ~n;
+      while (joined) {
+        uint32_t b = (uint32_t)__builtin_ctzll(joined), slot = w * 64 + b;
+        joined &= joined - 1;
+        uint32_t id = (uint32_t)ld32(tb[slot]);
+        if (!id) { /* freed since the grid was built: not a member, and its records go back out */
+          bmn[w] &= ~(1ull << b);
+          drop_records(c->t, slot_id[slot]);
+          continue;
+        }
+        if (!push64(&c->infos, (uint64_t)id << 32 | slot)) return RC_NOMEM;
+      }
+      while (left) {
+        uint32_t slot = w * 64 + (uint32_t)__builtin_ctzll(left);
+        left &= left - 1;
+        if (!push64(&c->leaves, (uint64_t)slot_id[slot] << 32 | slot)) return RC_NOMEM;
+      }
     }
+    if (!bm_store(vs, bmn, nw)) return RC_NOMEM;
   }
-  if (!bm_store(vs, bmn, nw)) return RC_NOMEM;
   vs->surveyed = 1;
   vs->last_survey = c->tick;
   vs->last_phase = phase_of(c->tick);
   return RC_OK;
 }
 
+/* the ring's entry i, already known to be inside the near ring */
+static inline __attribute__((always_inline)) int ring_one(vctx *c, const shard_t *s, uint32_t i) {
+  const uint8_t *r = s->recs + (size_t)i * REC;
+  uint32_t id = (uint32_t)ld32(r);
+  if (id == c->id) return RC_OK;
+  const uint8_t *h = s->hot + (size_t)i * HOT;
+  if ((uint32_t)ld32(h) >> 31) {
+    /* new within the last ticks: maybe not in the set yet */
+    vstate *vs = c->vs;
+    uint32_t slot = ld16(h + 4);
+    if (!bm_get(vs, slot) && (!push64(&c->infos, (uint64_t)id << 32 | slot) || !bm_add(vs, slot))) return RC_NOMEM;
+  }
+  emit_nc(c->t, r);
+  return RC_OK;
+}
+
 /* the ring over the entries [lo, hi): each one tested against the near ring (`test`), or known to be inside */
-static inline __attribute__((always_inline)) int ring_range(vctx *c, const shard_t *s, uint32_t lo, uint32_t hi,
-                                                            int test) {
-  vstate *vs = c->vs;
+static inline __attribute__((always_inline)) int ring_range(vctx *c, const shard_t *s, int64_t cy, uint32_t lo,
+                                                            uint32_t hi, int test) {
   if (!reserve_recs(c->t, hi - lo)) return RC_NOMEM;
+  const int64_t ox = c->gx, oy = c->gy - cy * CELL_H;
+#if NF_RSEL
+  if (test) {
+    for (uint32_t b = lo; b < hi; b += 64) {
+      uint32_t n = hi - b < 64 ? hi - b : 64;
+      const uint8_t *h = s->hot + (size_t)b * HOT;
+      uint64_t m = 0;
+      for (uint32_t k = 0; k < n; k++) {
+        uint32_t p = (uint32_t)ld32(h + (size_t)k * HOT);
+        int64_t dx = POS_X(p) - ox, dy = POS_Y(p) - oy;
+        m |= (uint64_t)((uint64_t)(dx * dx + dy * dy) <= (uint64_t)NEAR2) << k;
+      }
+      for (; m; m &= m - 1)
+        if (ring_one(c, s, b + (uint32_t)__builtin_ctzll(m)) != RC_OK) return RC_NOMEM;
+    }
+    return RC_OK;
+  }
+#endif
   for (uint32_t i = lo; i < hi; i++) {
-    const uint8_t *h = s->hot + (size_t)i * HOT;
     if (test) {
-      int64_t dx = (int64_t)ld32(h + 4) - c->xi, dy = (int64_t)ld32(h + 8) - c->yi;
+      uint32_t p = (uint32_t)ld32(s->hot + (size_t)i * HOT);
+      int64_t dx = POS_X(p) - ox, dy = POS_Y(p) - oy;
       if ((uint64_t)(dx * dx + dy * dy) > (uint64_t)NEAR2) continue;
     }
-    uint32_t id = (uint32_t)ld32(h);
-    if (id == c->id) continue;
-    if (h[14]) {
-      /* new within the last ticks: maybe not in the set yet */
-      uint32_t slot = ld16(h + 12);
-      if (!bm_get(vs, slot) && (!push64(&c->infos, (uint64_t)id << 32 | slot) || !bm_add(vs, slot))) return RC_NOMEM;
-    }
-    emit_nc(c->t, s->recs + (size_t)i * REC);
+    if (ring_one(c, s, i) != RC_OK) return RC_NOMEM;
   }
   return RC_OK;
 }
 
 /* a run of entries wholly inside the ring: copied as it is, except the viewer and the fresh ones */
-static int ring_whole(vctx *c, const shard_t *s, int64_t j, int64_t ca, int64_t cb, uint32_t lo, uint32_t hi) {
+static int ring_whole(vctx *c, const shard_t *s, int64_t cy, int64_t ca, int64_t cb, uint32_t lo, uint32_t hi) {
   if (lo == hi) return RC_OK;
-  size_t base = (size_t)j * NCOL;
-  uint32_t f0 = (uint32_t)ld32(s->fresh + 4 * (base + (size_t)ca)), f1 = (uint32_t)ld32(s->fresh + 4 * (base + (size_t)cb));
-  if (f1 != f0) return ring_range(c, s, lo, hi, 0);
+  if (!NF_NOFRESH || s->nfresh) {
+    size_t base = (size_t)(cy >> 4) * NCOL;
+    uint32_t f0 = (uint32_t)ld32(s->fresh + 4 * (base + (size_t)ca)), f1 = (uint32_t)ld32(s->fresh + 4 * (base + (size_t)cb));
+    if (f1 != f0) return ring_range(c, s, cy, lo, hi, 0);
+  }
   if (s->self != SELF_NONE && s->self >= lo && s->self < hi) {
     if (!emit_run(c->t, s->recs + (size_t)lo * REC, s->self - lo) ||
         !emit_run(c->t, s->recs + (size_t)(s->self + 1) * REC, hi - s->self - 1))
@@ -962,22 +1297,14 @@ static int ring_whole(vctx *c, const shard_t *s, int64_t j, int64_t ca, int64_t 
 
 /* the other ticks: the near ring alone */
 static int do_ring(ErlNifEnv *env, vctx *c) {
-  int64_t cy0 = (c->gy - NEAR_I) >> CELL_SHIFT, cy1 = (c->gy + NEAR_I) >> CELL_SHIFT;
-  if (cy0 < 0) cy0 = 0;
-  if (cy1 > NROW - 1) cy1 = NROW - 1;
-  for (int64_t cy = cy0; cy <= cy1; cy++) {
-    rowplan rp;
-    if (!row_plan(c, cy, NEAR2, &rp)) continue;
-    shard_t *s;
-    int rc = shard_get(env, c, (unsigned)(cy & (SHARDS - 1)), &s);
-    if (rc != RC_OK) return rc;
-    if (s->empty) continue;
-    int64_t j = cy >> 4;
-    uint32_t lo, hi;
-    if ((rc = run_of(s, j, rp.cx0, rp.a, &lo, &hi)) != RC_OK || (rc = ring_range(c, s, lo, hi, 1)) != RC_OK) return rc;
-    if ((rc = run_of(s, j, rp.a, rp.b + 1, &lo, &hi)) != RC_OK || (rc = ring_whole(c, s, j, rp.a, rp.b + 1, lo, hi)) != RC_OK)
-      return rc;
-    if ((rc = run_of(s, j, rp.b + 1, rp.cx1 + 1, &lo, &hi)) != RC_OK || (rc = ring_range(c, s, lo, hi, 1)) != RC_OK)
+  rowrun rows[MAX_ROWS];
+  int nr, rc = rows_plan(env, c, NEAR_I, NEAR2, rows, &nr);
+  if (rc != RC_OK) return rc;
+  for (int i = 0; i < nr; i++) {
+    const rowrun *r = &rows[i];
+    if ((rc = ring_range(c, r->s, r->cy, r->lo, r->l1, 1)) != RC_OK ||
+        (rc = ring_whole(c, r->s, r->cy, r->a, r->b1, r->l1, r->l2)) != RC_OK ||
+        (rc = ring_range(c, r->s, r->cy, r->l2, r->hi, 1)) != RC_OK)
       return rc;
   }
   return RC_OK;
@@ -1208,7 +1535,7 @@ out:
 
 static ErlNifFunc funcs[] = {SESS_FUNCS, {"view", 7, view_bodies, 0}, {"build", 1, grid_build, 0}, {"reset", 0, reset_all, 0}, {"view_lost", 2, view_lost, 0},   {"slot_alloc", 1, slot_alloc, 0},
                              {"slot_free", 1, slot_free, 0}, {"put_recs", 2, put_recs, 0},
-                             {"view_set", 1, view_set, 0}, {"view_wscan", 1, view_wscan, 0}, {"view_skew", 1, view_skew, 0},   {"put_name", 2, put_name, 0},
+                             {"view_set", 1, view_set, 0}, {"view_wscan", 1, view_wscan, 0}, {"view_fuse", 1, view_fuse, 0}, {"view_pf", 1, view_pf, 0}, {"view_lockb", 1, view_lockb, 0}, {"view_rxpf", 1, view_rxpf, 0}, {"view_cellkey", 1, view_cellkey, 0}, {"view_skew", 1, view_skew, 0},   {"put_name", 2, put_name, 0},
                              {"drop_name", 1, drop_name, 0}, {"name", 1, name_get, 0}};
 
 ERL_NIF_INIT(Elixir.NetherFarm.ViewNif, funcs, load, NULL, NULL, NULL)

@@ -127,6 +127,26 @@ defmodule NetherFarm.ViewNif do
   @spec view_wscan(boolean) :: boolean
   def view_wscan(_on), do: :erlang.nif_error(:nif_not_loaded)
 
+  @doc "Turn the fused end of the survey (NF_FUSE) on or off (tests); returns the previous setting."
+  @spec view_fuse(boolean) :: boolean
+  def view_fuse(_on), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc "NF_PF at runtime (tests, benches): sess_run prefetches the next viewers' lines. Returns the previous value."
+  @spec view_pf(boolean) :: boolean
+  def view_pf(_on), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc "NF_LOCKB at runtime (tests): sess_run locks this many viewers' sessions at once (0 = one at a time, the old loop). Returns the previous value."
+  @spec view_lockb(0..32) :: 0..32
+  def view_lockb(_n), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc "NF_RXPF at runtime (tests): rx_drain/rx_feed prefetch the datagrams ahead. Returns the previous value."
+  @spec view_rxpf(boolean) :: boolean
+  def view_rxpf(_on), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc "NF_CELLKEY at runtime (tests): the grid cell of a record is worked out when it is published. Set it right after reset/0."
+  @spec view_cellkey(boolean) :: boolean
+  def view_cellkey(_on), do: :erlang.nif_error(:nif_not_loaded)
+
   @doc """
   The same frames queued for every slot of `slots` (u16 little-endian each), in one call. Returns the slots that
   did not take them (busy or inactive; u16 each): the caller keeps the frames for those.
