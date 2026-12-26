@@ -1,0 +1,19 @@
+[package]
+name = "snow-mans-land-server"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "snow-mans-land-server"
+path = "src/main.rs"
+
+[dependencies]
+tide = { path = "../common" }
+libc = "0.2"
+
+[dev-dependencies]
+serde_json = "1"
