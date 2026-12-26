@@ -1,0 +1,5 @@
+Code.require_file("view_sim.ex", __DIR__)
+Code.require_file("reliable_model.ex", __DIR__)
+Code.require_file("farm_net.ex", __DIR__)
+Code.require_file("shard_client.ex", __DIR__)
+ExUnit.start()
