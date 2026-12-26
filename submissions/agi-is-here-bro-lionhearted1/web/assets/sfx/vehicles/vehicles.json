@@ -1,0 +1,27 @@
+{
+ "about": "Vehicle engine loops for the city (built by assets/tools/build_vehicle_sfx.py). sounds: file, gain (0..1) and range (art pixels from the camera centre where it fades to nothing). vehicles: which sound each vehicle type uses, with an optional extra gain.",
+ "sounds": {
+  "scooter":  { "file": "scooter.wav",  "gain": 0.55, "range": 300 },
+  "car":      { "file": "car.wav",      "gain": 0.40, "range": 300 },
+  "truck":    { "file": "truck.wav",    "gain": 0.45, "range": 340 },
+  "sports":   { "file": "sports.wav",   "gain": 0.50, "range": 340 },
+  "limo":     { "file": "limo.wav",     "gain": 0.35, "range": 280 },
+  "electric": { "file": "electric.wav", "gain": 0.30, "range": 260 },
+  "heli":     { "file": "heli.wav",     "gain": 0.75, "range": 520, "air": true },
+  "drone":    { "file": "drone.wav",    "gain": 0.40, "range": 320, "air": true },
+  "prop":     { "file": "prop.wav",     "gain": 0.55, "range": 480, "air": true },
+  "jet":      { "file": "jet.wav",      "gain": 0.65, "range": 640, "air": true }
+ },
+ "vehicles": {
+  "scooter": "scooter",
+  "hatch_orange": "car", "hatch_teal": "car", "sedan_red": "car", "sedan_blue": "car", "sedan_green": "car", "sedan_grey": "car", "taxi": "car",
+  "van": "truck", "foodtruck": "truck", "bus": "truck",
+  "robotaxi": "electric",
+  "sports_red": "sports", "supercar_gold": "sports",
+  "limo": "limo",
+  "drone": "drone",
+  "prop": "prop", "blimp": ["prop", 0.45],
+  "heli": "heli", "heli_black": "heli",
+  "jet": "jet", "jet_gold": "jet"
+ }
+}

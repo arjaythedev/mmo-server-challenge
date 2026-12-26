@@ -1,0 +1,9 @@
+{
+  "_comment": "Crowd reactions for the pitch and the typing duel (Pixabay, see CREDITS.md). Played by name with sfx.play('crowd_...'); gain evens out the files' loudness (about -22 dB mean each).",
+  "sounds": {
+    "crowd_cheer": { "file": "cheer.mp3", "where": "a pitch or duel starts (also looped quietly under both)", "gain": 0.8 },
+    "crowd_yeah": { "file": "yeahh.mp3", "where": "pitching into the green; the seed round or Series A closes; LARPGOD; a pitch win; taking the lead or winning a duel", "gain": 0.4 },
+    "crowd_shocked": { "file": "shocked.mp3", "where": "pitching outside the green; a checkpoint missed; a typo or falling behind in a duel", "gain": 0.5 },
+    "crowd_boo": { "file": "boo.mp3", "where": "a flopped pitch; a lost duel", "gain": 0.3 }
+  }
+}

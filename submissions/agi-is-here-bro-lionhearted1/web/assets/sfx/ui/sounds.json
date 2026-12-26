@@ -1,0 +1,180 @@
+{
+ "about": "UI sounds, one file per sound, built by assets/tools/build_sfx.py (synthesized, our own). To swap a sound, replace its file (keep the name) or point \"file\" at a new one. gain (0..1, optional) sets its loudness in the game.",
+ "sounds": {
+  "cursor": {
+   "file": "cursor.wav",
+   "plays": "Pick in a list, +/-, volume sliders",
+   "seconds": 0.14
+  },
+  "select": {
+   "file": "select.wav",
+   "plays": "OK, confirm, most buttons",
+   "seconds": 0.25
+  },
+  "back": {
+   "file": "back.wav",
+   "plays": "Close, cancel, Esc",
+   "seconds": 0.25
+  },
+  "tab": {
+   "file": "tab.wav",
+   "plays": "Switch tabs",
+   "seconds": 0.17
+  },
+  "pad_open": {
+   "file": "pad_open.wav",
+   "plays": "Open the HypePad",
+   "seconds": 0.45
+  },
+  "pad_close": {
+   "file": "pad_close.wav",
+   "plays": "Close the HypePad",
+   "seconds": 0.31
+  },
+  "menu": {
+   "file": "menu.wav",
+   "plays": "A window opens",
+   "seconds": 0.38
+  },
+  "toggle_on": {
+   "file": "toggle_on.wav",
+   "plays": "A setting turns on",
+   "seconds": 0.2
+  },
+  "toggle_off": {
+   "file": "toggle_off.wav",
+   "plays": "A setting turns off",
+   "seconds": 0.2
+  },
+  "buy": {
+   "file": "buy.wav",
+   "plays": "Buy, buy shares, buy turf",
+   "seconds": 0.54
+  },
+  "sell": {
+   "file": "sell.wav",
+   "plays": "Sell shares",
+   "seconds": 0.44
+  },
+  "collect": {
+   "file": "collect.wav",
+   "plays": "Collect earnings",
+   "seconds": 0.77
+  },
+  "error": {
+   "file": "error.wav",
+   "plays": "Bad news toast, not now",
+   "seconds": 0.37
+  },
+  "equip": {
+   "file": "equip.wav",
+   "plays": "Arm or show an item",
+   "seconds": 0.37
+  },
+  "pickup": {
+   "file": "pickup.wav",
+   "plays": "HQ: pick up furniture",
+   "seconds": 0.23
+  },
+  "place": {
+   "file": "place.wav",
+   "plays": "HQ: set it down",
+   "seconds": 0.25
+  },
+  "store": {
+   "file": "store.wav",
+   "plays": "HQ: back to storage",
+   "seconds": 0.27
+  },
+  "bump": {
+   "file": "bump.wav",
+   "plays": "HQ: doesn't fit there",
+   "seconds": 0.2
+  },
+  "poke": {
+   "file": "poke.wav",
+   "plays": "HQ: tap a teammate",
+   "seconds": 0.16
+  },
+  "send": {
+   "file": "send.wav",
+   "plays": "Send a chat message",
+   "seconds": 0.23
+  },
+  "map_open": {
+   "file": "map_open.wav",
+   "plays": "The big map opens",
+   "seconds": 0.38
+  },
+  "map_close": {
+   "file": "map_close.wav",
+   "plays": "The big map closes",
+   "seconds": 0.26
+  },
+  "pin": {
+   "file": "pin.wav",
+   "plays": "Drop a pin on the map",
+   "seconds": 0.34
+  },
+  "book": {
+   "file": "book.wav",
+   "plays": "Book a Surge ride",
+   "seconds": 0.7
+  },
+  "emote": {
+   "file": "emote.wav",
+   "plays": "Send an emote",
+   "seconds": 0.2
+  },
+  "page": {
+   "file": "page.wav",
+   "plays": "Tutorial: next page",
+   "seconds": 0.2
+  },
+  "interact": {
+   "file": "interact.wav",
+   "plays": "E at a prompt",
+   "seconds": 0.28
+  },
+  "notify": {
+   "file": "notify.wav",
+   "plays": "Good news toast",
+   "seconds": 0.36
+  },
+  "fanfare": {
+   "file": "fanfare.wav",
+   "plays": "Promoted (gold toast)",
+   "seconds": 1.07
+  },
+  "start": {
+   "file": "start.wav",
+   "plays": "PLAY on the title screen",
+   "seconds": 0.83
+  },
+  "win": {
+   "file": "win.wav",
+   "plays": "You won a pitch, poach or duel",
+   "seconds": 1.43
+  },
+  "lose": {
+   "file": "lose.wav",
+   "plays": "You lost a pitch, poach or duel",
+   "seconds": 1.52
+  },
+  "trans_pitch": {
+   "file": "trans_pitch.wav",
+   "plays": "Into a pitch (with its wipe)",
+   "seconds": 1.32
+  },
+  "trans_poach": {
+   "file": "trans_poach.wav",
+   "plays": "Into a poach (with its wipe)",
+   "seconds": 1.26
+  },
+  "trans_duel": {
+   "file": "trans_duel.wav",
+   "plays": "Into a duel (with its face-off)",
+   "seconds": 2.04
+  }
+ }
+}

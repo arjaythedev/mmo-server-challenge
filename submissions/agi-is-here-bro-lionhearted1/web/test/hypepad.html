@@ -1,0 +1,58 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>HypePad demo</title>
+<style>html,body{margin:0;height:100%;background:#1d2b3a}</style></head>
+<body>
+<!-- HypePad's MARKET, TOP and energy bar with no server: a local pool, random trades, a fake board.
+     Serve web/ (e.g. the bridge's --web, or python3 -m http.server in web/) and open test/hypepad.html. -->
+<script type="module">
+import { Hud } from '../render/hud.js';
+import { UI } from '../render/ui.js';
+import { Chart } from '../game/chart.js';
+import { BUY, SELL, quote, cashFor, tooBig, dollars, tokens, units, TOKEN } from '../game/scam.js';
+
+const ui = new UI({ base: '../assets/' }), hud = new Hud({ base: '../assets/', ui }), chart = new Chart();
+const TFS = [60, 300, 3600, 86400], LABEL = ['1M', '5M', '1H', '1D'];
+const pool = { cash: 1_000_000n, tokens: 1_000_000n * TOKEN, feeBps: 30, maxMoveBps: 500 };
+const price = () => Number(pool.cash * TOKEN * 1_000_000_000n / pool.tokens);
+let tf = 0, cash = 500n, mine = 0n, tape = [], energy = 64;
+const ref = price(), hist = TFS.map(() => []);
+
+function fill(side, amountIn, t = Date.now() / 1000 | 0) {
+  const out = quote(pool, side, amountIn); if (!out || tooBig(pool, side, amountIn, out)) return null;
+  if (side === BUY) { pool.cash += amountIn; pool.tokens -= out; } else { pool.cash -= out; pool.tokens += amountIn; }
+  const p = dollars(price()), vol = Number(side === BUY ? amountIn : out) * 1000;
+  TFS.forEach((s, i) => { const b = t - t % s, h = hist[i], k = h[h.length - 1];
+    if (k && k.time === b) Object.assign(k, { high: Math.max(k.high, p), low: Math.min(k.low, p), close: p, volume: k.volume + vol });
+    else h.push({ time: b, open: k ? k.close : p, high: p, low: p, close: p, volume: vol }); });
+  tape.unshift({ t, side: side === BUY ? 'buy' : 'sell', price: p, qty: tokens(side === BUY ? out : amountIn) }); tape.length = Math.min(tape.length, 12);
+  return out;
+}
+// a few hours of history, then live random trades
+for (let t = (Date.now() / 1000 | 0) - 6 * 3600; t < Date.now() / 1000; t += 20) fill(Math.random() < 0.52 ? BUY : SELL, BigInt(1 + (Math.random() * 400 | 0)) * (Math.random() < 0.5 ? 1n : TOKEN / 1000n), t);
+
+const estimate = (side, qty) => {
+  const want = units(qty); if (want <= 0n) return { ok: false, text: '' };
+  if (side === 'buy') { const pay = cashFor(pool, want); return pay && pay <= cash ? { ok: true, text: `about $${Number(pay)}K` } : { ok: false, text: 'not enough cash' }; }
+  return want <= mine ? { ok: true, text: `about $${Number(quote(pool, SELL, want))}K` } : { ok: false, text: 'you do not own that many' };
+};
+const show = () => hud.set({
+  wallet: { name: 'Demo', cash: Number(cash) * 1000, rp: 420, energy, energy_max: 100, regen_s: 36 },
+  market: { scam: { sym: '$SCAM', price: dollars(price()), change: price() / ref - 1, mine: tokens(mine), tf, tfs: LABEL, tape, estimate } },
+});
+hud.setChartRenderer(el => chart.mount(el));
+hud.addEventListener('tf', e => { tf = e.detail.tf; chart.setData(hist[tf], TFS[tf]); show(); });
+hud.addEventListener('view', e => { if (e.detail.tab === 'market') chart.setData(hist[tf], TFS[tf]); });
+hud.addEventListener('trade', e => {
+  const want = units(e.detail.qty);
+  if (e.detail.side === 'buy') { const pay = cashFor(pool, want), out = pay && fill(BUY, pay); if (out) { cash -= pay; mine += out; } }
+  else { const out = fill(SELL, want); if (out) { mine -= want; cash += out; } }
+  energy = Math.max(0, energy - 10); chart.setData(hist[tf], TFS[tf]); show();
+});
+const names = ['Ada', 'Grace', 'Linus', 'Margaret', 'Ken', 'Barbara', 'Dennis', 'Frances'];
+const board = by => { const rows = names.map((n, i) => ({ id: i + 1, name: n, rank: i % 5, rp: 2000 - i * 230, cash: (9 - i) * 1.3e6, p: i % 4 }))
+  .sort((p, q) => by === 'cash' ? q.cash - p.cash : q.rp - p.rp); hud.set({ board: { by, top: rows.slice(0, 5), me: { ...rows[6], pos: 7 } } }); };
+hud.addEventListener('board', e => board(e.detail.by)); board('rp');
+setInterval(() => { fill(Math.random() < 0.5 ? BUY : SELL, BigInt(1 + (Math.random() * 50 | 0))); const h = hist[tf]; chart.update(h[h.length - 1]); energy = Math.min(100, energy + 1); show(); }, 1000);
+show(); hud.open('market');
+</script>
+</body></html>

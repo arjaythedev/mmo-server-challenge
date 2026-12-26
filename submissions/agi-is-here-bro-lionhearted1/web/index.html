@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#1d2b3a">
+<title>AGI is here, bro</title>
+<style>
+  @font-face{font-family:KenneyPixel;src:url(assets/fonts/KenneyPixel.ttf)} @font-face{font-family:KenneyMini;src:url(assets/fonts/KenneyMini.ttf)}
+  html,body{margin:0;height:100%;background:#1d2b3a;overflow:hidden;font:16px KenneyPixel,monospace;color:#fbf5e6;-webkit-font-smoothing:none}
+  #game{position:fixed;inset:0;touch-action:none}
+  #err{position:fixed;left:8px;bottom:8px;right:8px;color:#ff8080;white-space:pre-wrap;z-index:100;pointer-events:none}
+  #mini{position:fixed;right:10px;top:10px;width:240px;height:240px;z-index:19;image-rendering:pixelated;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.4);cursor:pointer}
+  #mini.full{left:0;top:0;right:0;bottom:0;width:100vw;height:100vh;border-radius:0;z-index:40}
+  #prompt{position:fixed;left:50%;bottom:22%;transform:translateX(-50%);z-index:21;padding:6px 14px;background:#262b44;border:2px solid #3f2631;box-shadow:inset 0 0 0 2px #fdbe53;
+    color:#fdbe53;font:16px KenneyMini;cursor:pointer;animation:pr-bob 1.2s ease-in-out infinite;white-space:nowrap}
+  @keyframes pr-bob{50%{transform:translate(-50%,-3px)}}
+  .mg-touch{position:fixed;left:0;right:0;bottom:12px;display:flex;justify-content:center;gap:12px;z-index:30;pointer-events:none}
+  .mg-touch button{pointer-events:auto;min-width:64px;height:56px;font:16px KenneyMini;color:#fff;background:#52607c;border:2px solid #3f2631;box-shadow:inset 0 -4px 0 #262b44;touch-action:none;user-select:none}
+  .mg-touch button.hold{min-width:150px;background:#479f4a}
+  .mg-touch button:active{transform:translateY(2px);box-shadow:none}
+  @media (hover:hover) and (pointer:fine){.mg-touch{opacity:.55}}
+  #game-menu{flex:0 0 44px;align-self:flex-start;width:44px;height:44px;display:grid;place-items:center;padding:0;
+    background:#262b44;border:2px solid #3f2631;box-shadow:inset 0 0 0 2px #52607c;color:#fdbe53;font:24px/1 system-ui,sans-serif;cursor:pointer}
+  #game-menu:hover,#game-menu:focus-visible{box-shadow:inset 0 0 0 2px #fdbe53}
+  #game-menu:focus-visible{outline:2px solid #fdbe53;outline-offset:2px}
+  #mini.full ~ .hc-bar #game-menu{visibility:hidden}
+  #maptag{position:fixed;right:16px;top:222px;z-index:20;font:bold 11px monospace;padding:3px 8px;border-radius:4px;border:1px solid #ffd54a;background:rgba(0,0,0,.7);color:#ffd54a;cursor:pointer}
+  #maptag:hover{background:#ffd54a;color:#222}
+  #maptag.full{top:12px;right:12px;z-index:41;font-size:13px;padding:6px 12px}
+  #ping{position:fixed;right:256px;top:10px;z-index:19;font:bold 11px monospace;padding:2px 7px;border-radius:4px;background:rgba(0,0,0,.55);color:#7dff8a;pointer-events:none;white-space:nowrap}
+  #ping.in-minigame{right:46px;top:17px;z-index:39}
+  #ping.warn{color:#ffd54a}
+  #ping.bad{color:#fff;background:#d33;animation:pingflash .8s steps(2) infinite}
+  @keyframes pingflash{50%{background:rgba(0,0,0,.55);color:#ff6b6b}}
+  @media (max-width:640px){#mini{width:120px;height:120px}#ping{right:136px;top:10px}#maptag:not(.full){top:104px;right:14px;font-size:9px;padding:2px 5px}}
+  /* start screen: painted before any game code arrives; render/boot.js fills the bar and opens it onto the city */
+  #boot{position:fixed;inset:0;z-index:95;overflow:hidden;background:linear-gradient(#141b2b 0%,#1d2b3a 55%,#2b3352 100%);color:#c0cbdc;font:16px KenneyMini,monospace;-webkit-font-smoothing:none;user-select:none}
+  #boot .bt-stars,#boot .bt-city{position:absolute;left:0;right:0}
+  #boot .bt-stars{top:0;bottom:30%} #boot .bt-stars i{position:absolute;width:2px;height:2px;background:#fbf5e6;animation:bt-tw 2.4s steps(2) infinite}
+  #boot .bt-city{bottom:0;height:34%;display:flex;align-items:flex-end;gap:4px;padding:0 6px;opacity:.9}
+  #boot .bt-city b{flex:1 0 auto;position:relative;background:#262b44;border:3px solid #3f2631;border-bottom:0;
+    background-image:radial-gradient(#fdbe53 0 3px,transparent 3.5px);background-size:16px 18px;background-position:4px 6px}
+  #boot .bt-city b.dim{background-image:radial-gradient(#52607c 0 3px,transparent 3.5px)}
+  #boot .bt-mid{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:22px;width:min(440px,calc(100vw - 40px))}
+  #boot .bt-logo{font:56px/56px KenneyMini,monospace;color:#fdbe53;text-align:center;text-shadow:4px 4px 0 #3f2631,-2px -2px 0 #3f2631,2px -2px 0 #3f2631,-2px 2px 0 #3f2631,0 8px 0 #c34b35;
+    animation:bt-drop .7s cubic-bezier(.2,1.5,.4,1) both,bt-bob 2.6s ease-in-out .7s infinite}
+  #boot .bt-logo small{display:block;font:16px/20px KenneyMini,monospace;color:#fff;text-shadow:2px 2px 0 #3f2631;margin-top:12px}
+  #boot .bt-bar{position:relative;width:100%;height:22px;margin-top:22px;background:#262b44;border:3px solid #3f2631;box-shadow:inset 0 0 0 2px #52607c,0 4px 0 rgba(20,22,40,.55);box-sizing:border-box}
+  #boot .bt-fill{position:absolute;left:2px;top:2px;bottom:2px;width:0;background:#fdbe53;box-shadow:inset 0 -4px 0 #e38628;max-width:calc(100% - 4px)}
+  /* the founder: the game's own starting character (its four run frames, cut from atlas.png into ui/boot_runner.png) */
+  #boot .bt-run{position:absolute;bottom:100%;left:0;width:48px;height:48px;margin:0 0 -2px -24px;background:url(assets/ui/boot_runner.png) 0 0/192px 48px no-repeat;image-rendering:pixelated;
+    transform-origin:50% 100%;animation:bt-runf .48s steps(4) infinite}
+  #boot.done .bt-run{animation:none;background-position:0 0}
+  @keyframes bt-runf{100%{background-position:-192px 0}}
+  #boot .bt-row{display:flex;width:100%;justify-content:space-between;gap:12px;margin-top:-10px} #boot .bt-tip{color:#c0cbdc;transition:opacity .2s} #boot .bt-pct{color:#fdbe53}
+  #boot .bt-fine{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);width:min(720px,calc(100vw - 32px));padding:6px 10px;box-sizing:border-box;
+    font:16px/15px KenneyPixel,monospace;color:#c0cbdc;text-align:center;background:#141b2b;border:2px solid #3f2631;box-shadow:inset 0 0 0 2px #262b44;letter-spacing:.3px;opacity:0;transition:opacity .4s}
+  #boot .bt-fine:not(:empty){opacity:1}
+  #boot .bt-ring{position:absolute;border-radius:50%;border:5px solid #fdbe53;box-shadow:0 0 0 3px #3f2631,inset 0 0 0 3px #3f2631;pointer-events:none;display:none}
+  #boot .bt-ring u{position:absolute;width:12px;height:12px;left:50%;top:50%;margin:-6px} #boot .bt-ring u:before,#boot .bt-ring u:after{content:'';position:absolute;background:#fbf5e6;left:5px;top:0;width:2px;height:12px} #boot .bt-ring u:after{left:0;top:5px;width:12px;height:2px}
+  @keyframes bt-tw{50%{opacity:.25}}
+  @keyframes bt-drop{0%{transform:translateY(-60px);opacity:0}100%{transform:none;opacity:1}}
+  @keyframes bt-bob{50%{transform:translateY(-4px)}}
+  @media (max-width:520px){#boot .bt-logo{font-size:36px;line-height:38px}}
+  @media (prefers-reduced-motion:reduce){#boot .bt-logo,#boot .bt-stars i{animation:none}}
+</style>
+<link rel="preload" href="assets/fonts/KenneyMini.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="assets/ui/boot_runner.png" as="image">
+</head>
+<body>
+<div id="boot" role="status" aria-label="Loading the city">
+  <div class="bt-stars"></div><div class="bt-city"></div>
+  <div class="bt-mid">
+    <div class="bt-logo">AGI IS HERE, BRO<small>larp. raise. poach. repeat.</small></div>
+    <div class="bt-bar"><i class="bt-fill"></i><span class="bt-run"></span></div>
+    <div class="bt-row"><span class="bt-tip"></span><span class="bt-pct">0%</span></div>
+  </div>
+  <div class="bt-fine"></div>
+  <div class="bt-ring"><u></u><u></u><u></u><u></u></div>
+</div>
+<script>
+// Start screen, drawn before the game code arrives: stars, a skyline, the founder running on the bar, and the
+// bar creeping forward while Phaser downloads. render/boot.js takes over the bar once the game code is running.
+(() => {
+  const el = document.getElementById('boot'), R = n => Math.random() * n;
+  el.querySelector('.bt-stars').innerHTML = Array.from({ length: 46 }, () => `<i style="left:${R(100)}%;top:${R(100)}%;animation-delay:-${R(2.4).toFixed(2)}s;opacity:${(0.4 + R(0.6)).toFixed(2)}"></i>`).join('');
+  el.querySelector('.bt-city').innerHTML = Array.from({ length: Math.ceil(innerWidth / 70) + 2 }, (_, i) =>
+    `<b class="${R(1) < 0.35 ? 'dim' : ''}" style="width:${40 + (R(50) | 0)}px;height:${30 + (R(65) | 0)}%;background-position:${4 + (i % 3) * 2}px ${6 + (i % 2) * 4}px"></b>`).join('');
+  // the tips and the small-print disclaimer come from assets/loading_screen.json (edit them there); a gentle crawl runs while the scripts download
+  const tip = el.querySelector('.bt-tip'), say = text => { tip.style.opacity = 0; setTimeout(() => { tip.textContent = text; tip.style.opacity = 1; }, 200); };
+  window.__bootTipsReady = fetch('assets/loading_screen.json').then(r => r.json()).then(cfg => {
+    if (typeof cfg.disclaimer === 'string') el.querySelector('.bt-fine').textContent = cfg.disclaimer;
+    const tips = (cfg.tips || []).filter(x => typeof x === 'string' && x);
+    if (cfg.shuffle) tips.sort(() => Math.random() - 0.5);
+    if (cfg.first) tip.textContent = cfg.first;
+    let t = 0; if (tips.length) window.__bootTips = setInterval(() => say(tips[t++ % tips.length]), Math.max(800, +cfg.interval_ms || 1900));
+    return cfg;
+  }).catch(() => ({}));
+  window.__bootSay = say;
+  let p = 0; window.__bootCrawl = () => p;
+  window.__bootCrawlTimer = setInterval(() => { if (window.__bootTook) return clearInterval(window.__bootCrawlTimer); p += (0.12 - p) * 0.06;
+    const pct = Math.round(p * 100); el.querySelector('.bt-fill').style.width = `calc(${p * 100}% - 4px)`; el.querySelector('.bt-run').style.left = `${p * 100}%`; el.querySelector('.bt-pct').textContent = pct + '%'; }, 100);
+})();
+</script>
+<div id="game"></div>
+<canvas id="mini" width="240" height="240" title="M: full map"></canvas>
+<button id="game-menu" type="button" aria-haspopup="dialog" title="Game menu" aria-label="Game menu" style="display:none">&#9881;&#65038;</button>
+<button id="maptag" title="Open the city map (M)">OPEN MAP (M)</button>
+<div id="ping" title="Round trip to the server, measured from your own moves">PING --</div>
+<div id="prompt" style="display:none"></div>
+<div id="err"></div>
+<script src="lib/phaser.min.js"></script>
+<script type="module" src="game/main.js"></script>
+</body>
+</html>

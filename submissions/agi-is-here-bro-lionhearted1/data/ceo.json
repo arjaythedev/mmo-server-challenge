@@ -1,0 +1,350 @@
+{
+  "_comment": "AGI is here, bro game config. The server reads it at startup and the browser fetches it from /data/ceo.json. Money is in $1K units. Per-rank arrays have 5 entries (rank 0..4). Balance: tuned Dec 2026 with a Monte Carlo session simulator (about 60 min to AGI Overlord for a skilled player, 95 to 110 for an average one).",
+
+  "ranks": [
+    { "title": "Garage Prompt Bro", "min_rp": 0, "stars": 3 },
+    { "title": "Seed-Stage Hustler", "min_rp": 100, "stars": 3 },
+    { "title": "Buzzword Rizzler", "min_rp": 500, "stars": 4 },
+    { "title": "Unicorn Glazer", "min_rp": 1500, "stars": 4 },
+    { "title": "AGI Overlord", "min_rp": 4500, "stars": 5, "star_rp": 2500 }
+  ],
+
+  "rewards": {
+    "_comment": "LP = LARP points (rank points). Demo Day multiplies positive pitch/raid rewards by a random whole number from hotspot_mult_min to hotspot_mult_max, rolled when the game starts.",
+    "hotspot_mult_min": 2,
+    "hotspot_mult_max": 3,
+    "pitch": {
+      "_comment": "Per rank, by grade [flop, 1 star, 2 stars, 3 stars].",
+      "lp": [[-3, 12, 16, 22], [-6, 17, 24, 32], [-10, 25, 36, 48], [-16, 37, 52, 70], [-25, 52, 72, 99]],
+      "cash": [[0, 20, 35, 60], [0, 35, 60, 100], [0, 60, 100, 170], [0, 100, 170, 280], [0, 160, 270, 450]]
+    },
+    "poach": {
+      "_comment": "A raid hires nobody by itself and pays LP only: the people caught wait, and each costs their own hire_cost (rolled from staff.tiers) when you hire them. Each lawsuit fines lawsuit_fine_pct of your cash, capped per rank by lawsuit_fine_max ($1K). Stars from score = interns + 3 x devs - 2 x lawsuits.",
+      "lawsuit_fine_pct": 5,
+      "lawsuit_fine_max": [10, 25, 60, 150, 400],
+      "star_scores": [12, 26, 40],
+      "lp": [[0, 7, 10, 13], [0, 10, 15, 20], [0, 15, 22, 29], [0, 22, 32, 42], [0, 32, 45, 58]]
+    },
+    "duel": {
+      "_comment": "LP: winner gains base + (loser LP - winner LP) / lp_per_point, clamped, and capped so the loser never loses more LP than they have (beating a player at 0 LP pays 0); the loser loses loss_pct of that (100 keeps duels zero-sum, so two friends can't farm LP). Cash: each player bets their own stake (0 to max_stake, $1K); the winner takes both, a draw refunds. At Demo Day the pot is multiplied by the Demo Day roll, but the extra (minted) cash a player can win is capped at mint_cap ($1K) per mint_window_secs (60 = per minute).",
+      "base": 25,
+      "lp_per_point": 100,
+      "min": 10,
+      "max": 60,
+      "loss_pct": 100,
+      "max_stake": 1000000,
+      "mint_cap": 200,
+      "mint_window_secs": 60
+    },
+    "_use_comment": "Core USE ('cold-email a VC') pays core.json's reward x use_cash into game cash. Core rewards average 27 per USE once a second, so keep this 0 until the economy is balanced.",
+    "use_cash": 0
+  },
+
+  "pitch": {
+    "max_steps": 5400,
+    "physics": {
+      "_comment": "Thousandths, per step (60 steps/s). rise: valuation per step while pitching. push: drift away from centre while pitching. noise_*: random shove. control: A/D force (+ control_gain at full valuation). damping: speed kept each step. volatility: how much harder it gets at full valuation (x(1 + volatility)). larp_gain: LARP Meter % per step while pitching in the green; larp_drain: % lost per step outside the green; larp_start: once the meter has reached this %, draining to 0 is a walkout; larp_stars: meter % at the end for 2 and 3 stars (plain percent, not thousandths). green_start / green_end: half-width of the green zone at the start and at full valuation; red_start / red_end: width of the red crash zone on each side, same two moments (gauge units, 300 = the whole gauge; plain numbers, not thousandths; red_end + green_start under 150).",
+      "rise": 850,
+      "push": 63,
+      "noise_raise": 190,
+      "noise_idle": 75,
+      "control": 170,
+      "control_gain": 85,
+      "damping": 865,
+      "volatility": 1000,
+      "larp_gain": 480,
+      "larp_drain": 120,
+      "larp_start": 10000,
+      "larp_stars": [60, 90],
+      "green_start": 16,
+      "green_end": 4,
+      "red_start": 18,
+      "red_end": 105
+    },
+    "meter_labels": ["Low", "Moderate", "High", "Extreme", "LARPGOD"],
+    "lines": {
+      "good": [
+        "Agentic AGI at scale!",
+        "10x ARR, zero humans!",
+        "Disrupting reality itself!",
+        "Hyper-scaling synergy!",
+        "Proprietary MoE architecture!",
+        "We are pre-revenue and proud!",
+        "Dinner reservations, but with AI!",
+        "We replaced our toaster with AI!",
+        "AGI is now only 6 months away",
+        "We hate open source models",
+        "We pay streamers to vibe code",
+        "Our coffee mug has a neural net!",
+        "We put AI inside our elevator!"
+      ],
+      "bad": [
+        "We deeply value user privacy...",
+        "We want modest, ethical profits.",
+        "We will never replace workers.",
+        "Our model needs user consent.",
+        "We pay our taxes.",
+        "We open-sourced all our weights.",
+        "We actually turned a profit.",
+        "We are giving GPUs to gamers!",
+        "Our servers are paid off.",
+        "We hired a normal CFO.",
+        "Our prices are very reasonable"
+      ],
+      "fatal": ["Honestly, we have no moat.", "The demo was pre-recorded.", "It is just an API wrapper.", "Our AGI is three interns.", "We accidentally became profitable.", "Free RAM for everyone"],
+      "_comment": "win: the CEO's line on a won pitch. cheers / gasps: what the crowd shouts (1-50 lines each). banners: the big toasts at key moments. memes: which meme pops at each key moment (ids from web/assets/memes_custom/list.json). All 1-40 plain characters (no emoji).",
+      "win": "...and that is why we are AGI.",
+      "cheers": [
+        "WOO!!",
+        "TAKE MY MONEY!",
+        "100X!!",
+        "UNICORN!",
+        "TO THE MOON!",
+        "IS IT AGENTIC?",
+        "SAY AGI AGAIN!",
+        "FOMO!!",
+        "SWARM IT!!",
+        "NO OPEN SOURCE!!"
+      ],
+      "gasps": ["GASP!", "BOO!", "SELL!", "YIKES!", "RUG PULL!", "SO... A WRAPPER?", "WHAT IS THE MOAT?", "MY LPS!", "DOWN ROUND!", "WAIT, WHAT?", "PROFITS?! EW!", "OPEN WEIGHTS?!", "FREE RAM?!", "ACTUAL REVENUE?!"],
+      "banners": { "seed": "SEED ROUND CLOSED!", "series_a": "SERIES A CLOSED!", "flat": "FLAT ROUND...", "larpgod": "LARPGOD!" },
+      "memes": { "seed": "cinema", "series_a": "gigachad", "flat": "smile_cry", "larpgod": "larp_meter", "win": "peak" }
+    }
+  },
+
+  "poach": {
+    "steps": 1200,
+    "max_hires": 6,
+    "sim": {
+      "_comment": "The golden vectors in web/test/vectors.json replay with these exact numbers: regenerate them (node web/test/vectors.mjs) after any change. The raid minigame runs at 60 steps a second (1200 steps = 20 s). first_spawn: steps before the first pop-up. Each pop-up is an intern with intern_permille/1000 odds, a dev with dev_permille/1000, otherwise HR. hp = bonks to hire; *_ticks = how long each stays up, shortened by up to speedup_permille/1000 by the end of the raid. Next pop-up after max(spawn_min, spawn_base - urgency x spawn_urgency + random x spawn_jitter) steps. Bonking HR stuns you for stun_ticks. Server and browser replay with these exact numbers.",
+      "first_spawn": 20,
+      "intern_permille": 520,
+      "dev_permille": 260,
+      "intern_hp": 1,
+      "dev_hp": 2,
+      "intern_ticks": 85,
+      "dev_ticks": 105,
+      "hr_ticks": 80,
+      "speedup_permille": 280,
+      "spawn_min": 14,
+      "spawn_base": 32,
+      "spawn_urgency": 16,
+      "spawn_jitter": 10,
+      "stun_ticks": 32
+    }
+  },
+
+  "duel": {
+    "words": [
+      "synergy",
+      "agentic",
+      "pivot",
+      "runway",
+      "moat",
+      "unicorn",
+      "tokens",
+      "GPU",
+      "pre-revenue",
+      "vibe",
+      "disrupt",
+      "scale",
+      "hype",
+      "roadmap",
+      "stealth",
+      "prompt",
+      "wrapper",
+      "pitch",
+      "deck",
+      "growth",
+      "founder",
+      "demo",
+      "series",
+      "seed",
+      "latency",
+      "alignment",
+      "inference",
+      "hustle"
+    ],
+    "passage_words": 18,
+    "range": 155,
+    "invite_ticks": 300,
+    "countdown_ticks": 60,
+    "timeout_ticks": 1800,
+    "max_wpm": 220
+  },
+
+  "opportunities": { "window_ticks": 600, "region": 250, "per_region": 1, "hotspot_extra": 8, "hotspot_spread": 180, "claim_range": 40, "finish_timeout_ticks": 3000 },
+
+  "scam": {
+    "_comment": "$SCAM trades against game cash in a constant-product pool (cash x tokens = k). Cash in $1K units, tokens whole (6 decimals on the wire). Starting price = pool_cash / pool_tokens ($1K per token here). A smaller pool makes the price swing harder. fee_bps stays in the pool. A trade that would move the price more than max_move_bps is rejected. min_trade/max_trade: cash in for a buy, cash out for a sell. timeframes in seconds; history = candles kept per timeframe; fills_kept = recent trades kept (and sent at most per push); ticker_ticks = how often every player gets the price ticker (20 = every second).",
+    "supply": 100000000,
+    "pool_cash": 500000,
+    "pool_tokens": 500000,
+    "fee_bps": 30,
+    "max_move_bps": 500,
+    "min_trade": 1,
+    "max_trade": 100000,
+    "cooldown_ticks": 20,
+    "timeframes": [60, 300, 3600, 86400],
+    "history": 500,
+    "fills_kept": 20,
+    "ticker_ticks": 20
+  },
+
+  "energy": {
+    "_comment": "Defaults for each player's energy stats (HQ items raise max and regen). Passive: +1 every regen_ticks (400 = 20 s, 180 an hour), capped at max. Raids cost more than pitches (25 vs 20) so they can't be spammed. The bigger bar (150) and strong HQ energy furniture keep players from sitting idle: early on a Cold Brew helps, later a coffee machine or counter keeps you going. Pitch and poach cost energy when the game starts; duels are free.",
+    "max": 150,
+    "regen_ticks": 400,
+    "pitch_cost": 20,
+    "poach_cost": 25
+  },
+
+  "shop": {
+    "_comment": "items = HQ furniture for sale, by hq_catalog.json id (add, reorder or delete rows freely, but keep rows whose free counts the starter layouts use; \"sale\": false hides one; web/test/shop.mjs checks the ids exist). price in $1K units; min_rank = rank title index needed to buy; free = how many come with every HQ (the starter layouts use them); you can place up to free + bought of each. effects work only while placed: seats (desks for staff), income_per_min ($1K/min) and energy_per_hour fill up to accrue_cap_minutes and are collected in the HQ tab; energy_max raises the cap; regen_pct speeds the refill; income_pct adds % to pitch cash, in total at most income_pct_cap (100 = double). consumables are used from ITEMS, once each: energy and/or cash ($1K). Never sell cash for less than it pays out (the old Angel Check did, which was free money).",
+    "accrue_cap_minutes": 20,
+    "income_pct_cap": 100,
+    "items": [
+      { "id": "desk", "price": 20, "min_rank": 0, "free": [0, 0, 0, 0, 0], "effects": { "seats": 1 } },
+      { "id": "desk_duo", "price": 35, "min_rank": 0, "free": [1, 2, 1, 0, 0], "effects": { "seats": 2 } },
+      { "id": "pod_4", "price": 80, "min_rank": 1, "free": [0, 1, 4, 0, 0], "effects": { "seats": 4 } },
+      { "id": "pod_6", "price": 130, "min_rank": 2, "free": [0, 0, 0, 4, 9], "effects": { "seats": 6 } },
+      { "id": "beanbag_red", "price": 10, "min_rank": 0, "free": [1, 0, 1, 0, 0], "effects": { "energy_per_hour": 40, "regen_pct": 10 } },
+      {
+        "id": "beanbag_blue",
+        "price": 10,
+        "min_rank": 0,
+        "free": [0, 0, 1, 0, 0],
+        "effects": { "energy_per_hour": 40, "regen_pct": 10 },
+        "sale": false
+      },
+      { "id": "sofa", "price": 30, "min_rank": 0, "free": [0, 0, 1, 0, 0], "effects": { "energy_max": 20 } },
+      { "id": "sofa_velvet", "price": 350, "min_rank": 3, "free": [0, 0, 0, 1, 2], "effects": { "income_pct": 2, "energy_max": 20 } },
+      { "id": "armchair", "price": 12, "min_rank": 0, "free": [0, 0, 0, 1, 0], "effects": { "energy_max": 8 } },
+      { "id": "gpu_rack", "price": 60, "min_rank": 0, "free": [0, 0, 2, 2, 0], "effects": { "income_per_min": 2 } },
+      { "id": "server_cabinet", "price": 200, "min_rank": 2, "free": [0, 0, 0, 0, 8], "effects": { "income_per_min": 6 } },
+      { "id": "coffee_machine", "price": 30, "min_rank": 0, "free": [1, 1, 1, 1, 1], "effects": { "energy_per_hour": 90, "regen_pct": 20 } },
+      { "id": "water_cooler", "price": 30, "min_rank": 1, "free": [0, 0, 1, 0, 1], "effects": { "energy_per_hour": 90, "regen_pct": 20 } },
+      { "id": "big_screen", "price": 450, "min_rank": 2, "free": [0, 0, 0, 0, 1], "effects": { "income_pct": 4 } },
+      { "id": "whiteboard", "price": 8, "min_rank": 0, "free": [0, 0, 1, 0, 0], "effects": {} },
+      { "id": "plant_small", "price": 3, "min_rank": 0, "free": [1, 1, 1, 1, 0], "effects": {} },
+      { "id": "plant_tall", "price": 3, "min_rank": 0, "free": [0, 1, 1, 1, 2], "effects": {}, "sale": false },
+      { "id": "monstera", "price": 3, "min_rank": 0, "free": [0, 1, 1, 1, 2], "effects": {}, "sale": false },
+      { "id": "poster_ship", "price": 5, "min_rank": 0, "free": [0, 1, 1, 0, 0], "effects": {}, "sale": false },
+      { "id": "poster_moon", "price": 5, "min_rank": 0, "free": [1, 0, 0, 0, 0], "effects": {} },
+      { "id": "poster_wrapper", "price": 5, "min_rank": 0, "free": [0, 0, 1, 0, 0], "effects": {}, "sale": false },
+      { "id": "clock", "price": 3, "min_rank": 0, "free": [1, 0, 0, 0, 0], "effects": {} },
+      { "id": "agi_sign", "price": 300, "min_rank": 2, "free": [0, 0, 0, 1, 1], "effects": { "income_pct": 3 } },
+      { "id": "gold_gpu", "price": 250, "min_rank": 2, "free": [0, 0, 0, 1, 1], "effects": { "income_pct": 2 } },
+      { "id": "marble_statue", "price": 250, "min_rank": 3, "free": [0, 0, 0, 1, 1], "effects": { "income_pct": 2 } },
+      { "id": "rug", "price": 10, "min_rank": 0, "free": [0, 1, 0, 1, 0], "effects": {}, "sale": false },
+      { "id": "rug_blue", "price": 10, "min_rank": 0, "free": [1, 0, 0, 0, 0], "effects": {} },
+      { "id": "bookshelf", "price": 10, "min_rank": 0, "free": [0, 0, 0, 0, 0], "effects": {}, "sale": false },
+      { "id": "pingpong", "price": 120, "min_rank": 2, "free": [0, 0, 0, 0, 1], "effects": {} },
+      { "id": "arcade", "price": 60, "min_rank": 1, "free": [0, 0, 0, 0, 5], "effects": {} },
+      { "id": "foosball", "price": 40, "min_rank": 1, "free": [0, 0, 1, 1, 1], "effects": {} },
+      { "id": "boiler", "price": 16, "min_rank": 0, "free": [1, 0, 0, 0, 0], "effects": {}, "sale": false },
+      { "id": "washer", "price": 8, "min_rank": 0, "free": [1, 0, 0, 0, 0], "effects": {}, "sale": false },
+      { "id": "floor_lamp", "price": 4, "min_rank": 0, "free": [1, 0, 0, 0, 0], "effects": {} },
+      { "id": "counter", "price": 100, "min_rank": 1, "free": [0, 1, 0, 0, 0], "effects": { "energy_per_hour": 220, "regen_pct": 25 } },
+      { "id": "chalkboard", "price": 8, "min_rank": 1, "free": [0, 1, 0, 0, 0], "effects": {}, "sale": false },
+      { "id": "cafe_table", "price": 6, "min_rank": 0, "free": [0, 2, 0, 0, 0], "effects": {} },
+      { "id": "control_desk", "price": 400, "min_rank": 4, "free": [0, 0, 0, 0, 1], "effects": { "seats": 2, "income_pct": 4 } },
+      { "id": "globe", "price": 250, "min_rank": 3, "free": [0, 0, 0, 1, 1], "effects": { "income_pct": 2 } },
+      { "id": "aquarium", "price": 400, "min_rank": 3, "free": [0, 0, 0, 1, 1], "effects": { "income_pct": 3 } },
+      { "id": "pool_table", "price": 700, "min_rank": 3, "free": [0, 0, 0, 1, 1], "effects": { "income_pct": 4 } },
+      { "id": "pickleball_court", "price": 900, "min_rank": 3, "free": [0, 0, 0, 1, 1], "effects": { "income_pct": 5 } },
+      { "id": "grand_piano", "price": 700, "min_rank": 3, "free": [0, 0, 0, 1, 1], "effects": { "income_pct": 4 } },
+      { "id": "champagne_tower", "price": 300, "min_rank": 3, "free": [0, 0, 0, 1, 1], "effects": { "income_pct": 2 } },
+      { "id": "throne", "price": 1500, "min_rank": 4, "free": [0, 0, 0, 0, 1], "effects": { "income_pct": 6 } },
+      { "id": "banner_wine", "price": 250, "min_rank": 3, "free": [0, 0, 0, 0, 2], "effects": { "income_pct": 1 } },
+      { "id": "banner_navy", "price": 250, "min_rank": 3, "free": [0, 0, 0, 0, 0], "effects": { "income_pct": 1 }, "sale": false },
+      { "id": "sconce", "price": 200, "min_rank": 3, "free": [0, 0, 0, 0, 2], "effects": { "income_pct": 1 } },
+      { "id": "red_carpet", "price": 300, "min_rank": 3, "free": [0, 0, 0, 2, 4], "effects": { "income_pct": 1 } },
+      { "id": "trophy_case", "price": 400, "min_rank": 3, "free": [0, 0, 0, 1, 1], "effects": { "income_pct": 3 } }
+    ],
+    "consumables": [
+      { "id": "cold_brew", "name": "Cold Brew", "price": 8, "min_rank": 0, "energy": 15, "cash": 0 },
+      { "id": "energy_drink", "name": "Founder Fuel", "price": 20, "min_rank": 0, "energy": 40, "cash": 0 }
+    ]
+  },
+
+  "staff": {
+    "_comment": "Your team. Seats = base_seats + the seats of the desks in your HQ (an unedited HQ is its room's starter set). Every person a raid catches is rolled into a tier: interns use intern_odds and devs use dev_odds, one row per rank title (0-4), one weight per tier. Each person rolls their own hire_cost ($1K, paid when they take a desk) and income_per_min ($1K) inside their tier's [min, max]; every tier pays back in about 15 to 25 minutes. A raid brings at most poach.max_hires people; nobody is hired or charged automatically: they wait (max_pending) until you hire them (paying their hire_cost) or ghost them. Free furniture is cumulative: what any room up to your rank gave stays yours. max_team caps desks + waiting.",
+    "base_seats": 0,
+    "max_pending": 50,
+    "max_team": 150,
+    "tiers": [
+      { "id": "intern", "name": "Burnt-out Intern", "hire_cost": [18, 30], "income_per_min": [1, 2] },
+      { "id": "junior", "name": "Junior Prompt Engineer", "hire_cost": [40, 60], "income_per_min": [2, 4] },
+      { "id": "senior", "name": "Senior Dev", "hire_cost": [100, 140], "income_per_min": [5, 8] },
+      { "id": "tenx", "name": "10x Cracked Dev", "hire_cost": [240, 320], "income_per_min": [11, 16] },
+      { "id": "unicorn", "name": "Unicorn Founder", "hire_cost": [600, 800], "income_per_min": [24, 34] }
+    ],
+    "intern_odds": [[80, 18, 2, 0, 0], [65, 28, 7, 0, 0], [50, 35, 13, 2, 0], [35, 38, 20, 7, 0], [20, 35, 28, 14, 3]],
+    "dev_odds": [[0, 55, 40, 5, 0], [0, 40, 48, 12, 0], [0, 25, 50, 22, 3], [0, 12, 45, 35, 8], [0, 5, 35, 45, 15]]
+  },
+
+  "client": {
+    "_comment": "Browser-only settings. day_minutes: real minutes per game day (day and night lighting).",
+    "day_minutes": 15
+  },
+
+  "rides": {
+    "_comment": "Anyone with the cash can rent any vehicle; fare in $1K units, paid once per ride. Every vehicle moves at the same speed (contest rule), so a ride only buys access: drive unlocks the avenues, fly unlocks the air (G-greenways: drive_layer 1 = avenues, fly_layer 2 = air) until the player is back on a free layer or disconnects. Fares go up by status: plain rides, then cyan-aura rides (robotaxi, sports_red, heli_black, jet), then gold-aura rides (limo, supercar_gold, jet_gold). Cars start only on an avenue; flights start anywhere, so a flight costs more than a car of the same status. types match web/render/rides.js. cooldown_ticks: at most one rental per 10 s (200 ticks).",
+    "cooldown_ticks": 200,
+    "drive_layer": 1,
+    "fly_layer": 2,
+    "vehicles": [
+      { "type": "scooter", "mode": "drive", "fare": 3 },
+      { "type": "taxi", "mode": "drive", "fare": 8 },
+      { "type": "robotaxi", "mode": "drive", "fare": 50 },
+      { "type": "sports_red", "mode": "drive", "fare": 70 },
+      { "type": "limo", "mode": "drive", "fare": 300 },
+      { "type": "supercar_gold", "mode": "drive", "fare": 400 },
+      { "type": "drone", "mode": "fly", "fare": 12 },
+      { "type": "prop", "mode": "fly", "fare": 18 },
+      { "type": "blimp", "mode": "fly", "fare": 25 },
+      { "type": "heli", "mode": "fly", "fare": 35 },
+      { "type": "heli_black", "mode": "fly", "fare": 120 },
+      { "type": "jet", "mode": "fly", "fare": 160 },
+      { "type": "jet_gold", "mode": "fly", "fare": 800 }
+    ]
+  },
+
+  "board": {
+    "_comment": "HypePad TOP tab: the top N online players by LP and by cash earned. request_gap_ticks: the shortest gap between one player's board requests (60 = 3 s).",
+    "top": 20,
+    "request_gap_ticks": 60
+  },
+
+  "chat": { "max_bytes": 120, "cooldown_ticks": 40 },
+
+  "names": { "min_chars": 2, "max_bytes": 16 },
+
+  "filter": {
+    "_comment": "Checked per word after lowercasing and leetspeak folding (0->o, 1->i, 3->e, 4->a, 5->s, 7->t, @->a, $->s); a letter may be repeated ('fuuuck' matches 'fuck'). 'banned' matches anywhere in a word; 'banned_exact' only whole words (so 'class' and 'assets' stay fine).",
+    "banned": [
+      "fuck",
+      "shit",
+      "bitch",
+      "cunt",
+      "pussy",
+      "whore",
+      "slut",
+      "bastard",
+      "nigger",
+      "nigga",
+      "faggot",
+      "retard",
+      "kike",
+      "chink",
+      "tranny",
+      "nazi",
+      "hitler",
+      "porn",
+      "molest",
+      "rapist"
+    ],
+    "banned_exact": ["ass", "asshole", "fag", "fags", "dick", "dicks", "cock", "cocks", "spic", "rape", "pedo", "twat", "wank", "wanker", "jizz", "cum", "kys"]
+  }
+}

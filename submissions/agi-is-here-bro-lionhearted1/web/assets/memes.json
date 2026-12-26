@@ -1,0 +1,311 @@
+{
+ "size": [
+  28,
+  28
+ ],
+ "frames": 3,
+ "memes": [
+  {
+   "id": "chad_cat",
+   "row": 0,
+   "moods": [
+    "neutral",
+    "ahead",
+    "cheer"
+   ],
+   "caption": "TRUST ME BRO",
+   "custom": true,
+   "bar": true,
+   "hd": 0
+  },
+  {
+   "id": "cinema",
+   "row": 1,
+   "moods": [
+    "cheer",
+    "win"
+   ],
+   "caption": "ABSOLUTE CINEMA",
+   "custom": true,
+   "bar": true,
+   "hd": 1
+  },
+  {
+   "id": "gigachad",
+   "row": 2,
+   "moods": [
+    "win",
+    "ahead",
+    "cheer"
+   ],
+   "caption": "YES I RAISED",
+   "custom": true,
+   "bar": true,
+   "hd": 2
+  },
+  {
+   "id": "peak",
+   "row": 3,
+   "moods": [
+    "win",
+    "cheer"
+   ],
+   "caption": "PEAK",
+   "custom": true,
+   "bar": true,
+   "hd": 3
+  },
+  {
+   "id": "larp_meter",
+   "row": 4,
+   "moods": [
+    "win",
+    "ahead"
+   ],
+   "caption": "LARPGOD",
+   "custom": true,
+   "bar": true,
+   "hd": 4
+  },
+  {
+   "id": "wallet",
+   "row": 5,
+   "moods": [
+    "cheer",
+    "win"
+   ],
+   "caption": "TAKE MY MONEY",
+   "custom": true,
+   "bar": true,
+   "hd": 5
+  },
+  {
+   "id": "shocked",
+   "row": 6,
+   "moods": [
+    "gasp"
+   ],
+   "caption": "NO WAY",
+   "custom": true,
+   "bar": true,
+   "hd": 6
+  },
+  {
+   "id": "smile_cry",
+   "row": 7,
+   "moods": [
+    "lose",
+    "behind"
+   ],
+   "caption": "MY RUNWAY",
+   "custom": true,
+   "bar": true,
+   "hd": 7
+  },
+  {
+   "id": "cant_prove",
+   "row": 8,
+   "moods": [
+    "gasp",
+    "neutral",
+    "behind"
+   ],
+   "caption": "CAN'T PROVE IT",
+   "custom": true,
+   "bar": true,
+   "hd": 8
+  },
+  {
+   "id": "ragebait",
+   "row": 9,
+   "moods": [
+    "gasp",
+    "lose"
+   ],
+   "caption": "RAGEBAIT",
+   "custom": true,
+   "bar": true,
+   "hd": 9
+  },
+  {
+   "id": "brain_yell",
+   "row": 10,
+   "moods": [
+    "neutral",
+    "ahead"
+   ],
+   "caption": "HEAR ME OUT",
+   "custom": true,
+   "bar": false,
+   "hd": 10
+  },
+  {
+   "id": "mask_smile",
+   "row": 11,
+   "moods": [
+    "behind",
+    "lose"
+   ],
+   "caption": "I AM FINE",
+   "custom": true,
+   "bar": false,
+   "hd": 11
+  },
+  {
+   "id": "hid_30_years",
+   "row": 12,
+   "moods": [
+    "neutral",
+    "behind"
+   ],
+   "caption": "STILL IN STEALTH",
+   "custom": true,
+   "bar": false,
+   "hd": 12
+  },
+  {
+   "id": "iq_high",
+   "row": 13,
+   "moods": [
+    "cheer",
+    "win"
+   ],
+   "caption": "AN IQ TOO HIGH?",
+   "custom": true,
+   "bar": false,
+   "hd": 13
+  },
+  {
+   "id": "larp",
+   "row": 14,
+   "moods": [
+    "gasp",
+    "lose"
+   ],
+   "caption": "LARP METER SNAPPED",
+   "custom": true,
+   "bar": false,
+   "hd": 14
+  },
+  {
+   "id": "truth",
+   "row": 15,
+   "moods": [
+    "lose",
+    "gasp"
+   ],
+   "caption": "WHY IS HE TELLING TRUTH",
+   "custom": true,
+   "bar": false,
+   "hd": 15
+  },
+  {
+   "id": "looks_at_larp",
+   "row": 16,
+   "moods": [
+    "gasp",
+    "behind"
+   ],
+   "caption": "*LOOKS AT LARP*",
+   "custom": true,
+   "bar": false,
+   "hd": 16
+  },
+  {
+   "id": "disappointed",
+   "row": 17,
+   "moods": [
+    "lose",
+    "behind"
+   ],
+   "caption": "DISAPPOINTED",
+   "custom": true,
+   "bar": false,
+   "hd": 17
+  },
+  {
+   "id": "impressed",
+   "row": 18,
+   "moods": [
+    "win",
+    "cheer"
+   ],
+   "caption": "IMPRESSED",
+   "custom": true,
+   "bar": false,
+   "hd": 18
+  },
+  {
+   "id": "please_bro",
+   "row": 19,
+   "moods": [
+    "behind",
+    "neutral"
+   ],
+   "caption": "JUST $20B MORE BRO",
+   "custom": true,
+   "bar": false,
+   "hd": 19
+  },
+  {
+   "id": "shorts_that_way",
+   "row": 20,
+   "moods": [
+    "neutral",
+    "ahead"
+   ],
+   "caption": "SHORTS IS THAT WAY",
+   "custom": true,
+   "bar": false,
+   "hd": 20
+  },
+  {
+   "id": "trash_vs_garbage",
+   "row": 21,
+   "moods": [
+    "lose",
+    "behind"
+   ],
+   "caption": "TRASH VS GARBAGE",
+   "custom": true,
+   "bar": false,
+   "hd": 21
+  },
+  {
+   "id": "trash_vs_treasure",
+   "row": 22,
+   "moods": [
+    "ahead",
+    "win"
+   ],
+   "caption": "TRASH VS TREASURE",
+   "custom": true,
+   "bar": false,
+   "hd": 22
+  },
+  {
+   "id": "treasure_vs_treasure",
+   "row": 23,
+   "moods": [
+    "win",
+    "cheer"
+   ],
+   "caption": "TREASURE VS TREASURE",
+   "custom": true,
+   "bar": false,
+   "hd": 23
+  },
+  {
+   "id": "yelling_cat",
+   "row": 24,
+   "moods": [
+    "gasp",
+    "neutral"
+   ],
+   "caption": "YELLING AT CAT",
+   "custom": true,
+   "bar": false,
+   "hd": 24
+  }
+ ]
+}

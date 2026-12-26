@@ -1,0 +1,116 @@
+{
+ "about": "City background music. Each track plays once, then fades into the next one for the time of day. first: the track every session starts with, whatever the time. To add a track, put its .mp3 here and list it.",
+ "parts": {
+  "morning": [
+   0.93,
+   0.18
+  ],
+  "day": [
+   0.18,
+   0.55
+  ],
+  "evening": [
+   0.55,
+   0.67
+  ],
+  "night": [
+   0.67,
+   0.93
+  ]
+ },
+ "tracks": [
+  {
+   "file": "morning.mp3",
+   "title": "Seedling Lane",
+   "parts": [
+    "morning"
+   ],
+   "gain": 0.88
+  },
+  {
+   "file": "kite.mp3",
+   "title": "Kite Hill",
+   "parts": [
+    "morning"
+   ],
+   "gain": 0.87
+  },
+  {
+   "file": "windmill.mp3",
+   "title": "Windmill Road",
+   "parts": [
+    "morning",
+    "evening"
+   ],
+   "gain": 0.82
+  },
+  {
+   "file": "tidepool.mp3",
+   "title": "Tidepool",
+   "parts": [
+    "morning"
+   ],
+   "gain": 0.77
+  },
+  {
+   "file": "day.mp3",
+   "title": "Porch Light",
+   "parts": [
+    "day"
+   ],
+   "gain": 0.97
+  },
+  {
+   "file": "market.mp3",
+   "title": "Market Day",
+   "parts": [
+    "day"
+   ],
+   "gain": 1.0
+  },
+  {
+   "file": "oak.mp3",
+   "title": "Under the Oak",
+   "parts": [
+    "day",
+    "evening"
+   ],
+   "gain": 0.9
+  },
+  {
+   "file": "lantern.mp3",
+   "title": "Lantern Walk",
+   "parts": [
+    "evening"
+   ],
+   "gain": 0.98
+  },
+  {
+   "file": "meadow_road.mp3",
+   "title": "Meadow Road",
+   "parts": [
+    "morning",
+    "day"
+   ],
+   "gain": 0.97
+  },
+  {
+   "file": "harbor_lights.mp3",
+   "title": "Harbor Lights",
+   "parts": [
+    "evening",
+    "night"
+   ],
+   "gain": 0.79
+  },
+  {
+   "file": "composer_wistful.mp3",
+   "title": "Wistful",
+   "parts": [
+    "night"
+   ],
+   "gain": 0.72
+  }
+ ],
+ "first": "windmill.mp3"
+}

@@ -1,0 +1,7 @@
+{
+  "blocked": ["fuck", "FuUuCk you", "sh1t", "a$$", "assss", "big dick energy", "n1gg3r"],
+  "clean": ["class", "assets", "as", "Nigeria", "hello there", "Peacock Labs", "Dickens", "grapes", "torpedo", "spicy"],
+  "masked": [["well fuck that, ok", "well **** that, ok"], ["sh1t happens", "**** happens"], ["clean text", "clean text"]],
+  "names_ok": [["Hype_Labs", "Hype_Labs"], [" Agentic.ai ", "Agentic.ai"], ["x-10", "x-10"]],
+  "names_bad": ["x", "Hype Labs", "<script>", "ShitCorp", "abcdefghijklmnopq", "naïve"]
+}

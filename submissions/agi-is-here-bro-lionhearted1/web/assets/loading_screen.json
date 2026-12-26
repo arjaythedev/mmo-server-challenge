@@ -1,0 +1,20 @@
+{
+  "_about": "The start screen's text. tips rotate under the bar every interval_ms (shuffle mixes them); first shows before the list arrives, ready when loading is done; disclaimer is the small print at the bottom of the screen.",
+  "first": "Booting the city...",
+  "ready": "Ready, founder!",
+  "interval_ms": 1900,
+  "shuffle": false,
+  "tips": [
+    "Raising a pre-seed for this loading bar...",
+    "Teaching the VCs to nod...",
+    "Hiring a 10x dev to draw the pixels...",
+    "Pivoting to AI...",
+    "Polishing the pitch deck...",
+    "Warning HR about the raids...",
+    "Backspacing the typos...",
+    "Booking Demo Day...",
+    "Adding blockchain, just in case...",
+    "Calculating your valuation, vibes-based..."
+  ],
+  "disclaimer": "AGI is here, bro is a work of parody and satire. All companies, founders, investors and events in it are fictional, and any resemblance to real people or companies is a coincidence. Not affiliated with or endorsed by any company or person named or implied."
+}

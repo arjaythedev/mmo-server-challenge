@@ -1,0 +1,1471 @@
+{
+ "tile": 16,
+ "wallRows": 3,
+ "themes": [
+  "basement",
+  "cafe",
+  "loft",
+  "penthouse",
+  "lair"
+ ],
+ "rooms": {
+  "basement": {
+   "name": "Mom's Basement",
+   "theme": "basement",
+   "w": 8,
+   "h": 6,
+   "desks": 3,
+   "rank": 0,
+   "windows": [
+    2
+   ],
+   "door": 6
+  },
+  "cafe": {
+   "name": "Corner Cafe Table",
+   "theme": "cafe",
+   "w": 10,
+   "h": 7,
+   "desks": 8,
+   "rank": 1,
+   "windows": [
+    1,
+    3,
+    6
+   ],
+   "door": 9
+  },
+  "cowork": {
+   "name": "CoWork Loft",
+   "theme": "loft",
+   "w": 14,
+   "h": 9,
+   "desks": 20,
+   "rank": 2,
+   "windows": [
+    1,
+    2,
+    5,
+    6
+   ],
+   "door": null,
+   "alias": "loft"
+  },
+  "penthouse": {
+   "name": "Glass Penthouse",
+   "theme": "penthouse",
+   "w": 18,
+   "h": 11,
+   "desks": 60,
+   "rank": 3,
+   "windows": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17
+   ],
+   "door": null
+  },
+  "volcano": {
+   "name": "Volcano Lair",
+   "theme": "lair",
+   "w": 32,
+   "h": 18,
+   "desks": 200,
+   "rank": 4,
+   "windows": [],
+   "door": 26,
+   "alias": "lair",
+   "lava": {
+    "row": 9,
+    "bridge": [
+     15,
+     16
+    ]
+   }
+  }
+ },
+ "items": {
+  "desk": {
+   "name": "Desk",
+   "cat": "desks",
+   "w": 2,
+   "h": 2,
+   "frames": 2,
+   "tags": [
+    "seats:1"
+   ],
+   "back": true,
+   "seats": [
+    [
+     12,
+     18,
+     "down"
+    ]
+   ],
+   "height": 32
+  },
+  "desk_duo": {
+   "name": "Twin Desk",
+   "cat": "desks",
+   "w": 3,
+   "h": 2,
+   "frames": 2,
+   "tags": [
+    "seats:2"
+   ],
+   "back": true,
+   "seats": [
+    [
+     12,
+     18,
+     "down"
+    ],
+    [
+     36,
+     18,
+     "down"
+    ]
+   ],
+   "height": 32
+  },
+  "pod_4": {
+   "name": "Desk Pod",
+   "cat": "desks",
+   "w": 4,
+   "h": 3,
+   "frames": 2,
+   "tags": [
+    "seats:4"
+   ],
+   "back": true,
+   "front": true,
+   "seats": [
+    [
+     16,
+     20,
+     "down"
+    ],
+    [
+     48,
+     20,
+     "down"
+    ],
+    [
+     16,
+     44,
+     "up"
+    ],
+    [
+     48,
+     44,
+     "up"
+    ]
+   ],
+   "height": 48
+  },
+  "pod_6": {
+   "name": "Hack Pod",
+   "cat": "desks",
+   "w": 6,
+   "h": 3,
+   "frames": 2,
+   "tags": [
+    "seats:6"
+   ],
+   "back": true,
+   "front": true,
+   "seats": [
+    [
+     16,
+     20,
+     "down"
+    ],
+    [
+     48,
+     20,
+     "down"
+    ],
+    [
+     80,
+     20,
+     "down"
+    ],
+    [
+     16,
+     44,
+     "up"
+    ],
+    [
+     48,
+     44,
+     "up"
+    ],
+    [
+     80,
+     44,
+     "up"
+    ]
+   ],
+   "height": 48
+  },
+  "beanbag_red": {
+   "name": "Beanbag",
+   "cat": "seating",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "boost:energy"
+   ],
+   "height": 16
+  },
+  "beanbag_blue": {
+   "name": "Beanbag",
+   "cat": "seating",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "boost:energy"
+   ],
+   "height": 16
+  },
+  "sofa": {
+   "name": "Sofa",
+   "cat": "seating",
+   "w": 3,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "seating"
+   ],
+   "height": 24
+  },
+  "sofa_velvet": {
+   "name": "Velvet Sofa",
+   "cat": "seating",
+   "w": 3,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "seating",
+    "vanity"
+   ],
+   "height": 24,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "armchair": {
+   "name": "Armchair",
+   "cat": "seating",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "seating"
+   ],
+   "height": 22
+  },
+  "gpu_rack": {
+   "name": "GPU Rack",
+   "cat": "tech",
+   "w": 1,
+   "h": 1,
+   "frames": 2,
+   "tags": [
+    "boost:income"
+   ],
+   "idle": "leds",
+   "height": 36
+  },
+  "server_cabinet": {
+   "name": "Server Cabinet",
+   "cat": "tech",
+   "w": 1,
+   "h": 1,
+   "frames": 2,
+   "tags": [
+    "boost:income"
+   ],
+   "idle": "leds",
+   "height": 38
+  },
+  "coffee_machine": {
+   "name": "Coffee Machine",
+   "cat": "tech",
+   "w": 1,
+   "h": 1,
+   "frames": 2,
+   "tags": [
+    "boost:energy"
+   ],
+   "idle": "steam",
+   "height": 26
+  },
+  "water_cooler": {
+   "name": "Water Cooler",
+   "cat": "tech",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "boost:energy"
+   ],
+   "height": 32
+  },
+  "big_screen": {
+   "name": "Big Screen",
+   "cat": "tech",
+   "w": 4,
+   "h": 2,
+   "frames": 2,
+   "tags": [
+    "vanity"
+   ],
+   "wall": true,
+   "idle": "screen",
+   "height": 32
+  },
+  "whiteboard": {
+   "name": "Whiteboard",
+   "cat": "decor",
+   "w": 2,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "wall": true,
+   "height": 28
+  },
+  "plant_small": {
+   "name": "Desk Plant",
+   "cat": "decor",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "height": 16
+  },
+  "plant_tall": {
+   "name": "Fiddle Fig",
+   "cat": "decor",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "height": 32
+  },
+  "monstera": {
+   "name": "Monstera",
+   "cat": "decor",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "height": 28
+  },
+  "poster_ship": {
+   "name": "Poster: Ship It",
+   "cat": "decor",
+   "w": 2,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "wall": true,
+   "height": 26
+  },
+  "poster_moon": {
+   "name": "Poster: To The Moon",
+   "cat": "decor",
+   "w": 2,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "wall": true,
+   "height": 26
+  },
+  "poster_wrapper": {
+   "name": "Poster: Is This A Wrapper?",
+   "cat": "decor",
+   "w": 2,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "wall": true,
+   "height": 26
+  },
+  "clock": {
+   "name": "Wall Clock",
+   "cat": "decor",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "wall": true,
+   "height": 16
+  },
+  "agi_sign": {
+   "name": "AGI Sign",
+   "cat": "decor",
+   "w": 3,
+   "h": 1,
+   "frames": 2,
+   "tags": [
+    "vanity"
+   ],
+   "wall": true,
+   "idle": "bulbs",
+   "height": 20
+  },
+  "gold_gpu": {
+   "name": "Golden GPU",
+   "cat": "decor",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "vanity"
+   ],
+   "sparkle": "gold",
+   "height": 26
+  },
+  "marble_statue": {
+   "name": "Marble Bust",
+   "cat": "decor",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "vanity"
+   ],
+   "sparkle": "white",
+   "height": 36,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "rug": {
+   "name": "Rug",
+   "cat": "decor",
+   "w": 3,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "flat": true,
+   "height": 32
+  },
+  "rug_blue": {
+   "name": "Blue Rug",
+   "cat": "decor",
+   "w": 3,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "flat": true,
+   "height": 32
+  },
+  "bookshelf": {
+   "name": "Bookshelf",
+   "cat": "decor",
+   "w": 2,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "height": 34
+  },
+  "pingpong": {
+   "name": "Ping-Pong Table",
+   "cat": "fun",
+   "w": 3,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "fun"
+   ],
+   "height": 32
+  },
+  "arcade": {
+   "name": "Arcade Cabinet",
+   "cat": "fun",
+   "w": 1,
+   "h": 1,
+   "frames": 2,
+   "tags": [
+    "fun"
+   ],
+   "idle": "screen",
+   "height": 36
+  },
+  "foosball": {
+   "name": "Foosball",
+   "cat": "fun",
+   "w": 2,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "fun"
+   ],
+   "height": 24
+  },
+  "boiler": {
+   "name": "Old Boiler",
+   "cat": "tech",
+   "w": 2,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "idle": "steam",
+   "height": 36,
+   "rooms": [
+    "basement"
+   ]
+  },
+  "washer": {
+   "name": "Washing Machine",
+   "cat": "tech",
+   "w": 1,
+   "h": 1,
+   "frames": 2,
+   "tags": [
+    "decor"
+   ],
+   "idle": "spin",
+   "height": 20,
+   "rooms": [
+    "basement"
+   ]
+  },
+  "floor_lamp": {
+   "name": "Floor Lamp",
+   "cat": "decor",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "height": 32
+  },
+  "counter": {
+   "name": "Cafe Counter",
+   "cat": "tech",
+   "w": 3,
+   "h": 1,
+   "frames": 2,
+   "tags": [
+    "boost:energy"
+   ],
+   "idle": "steam",
+   "height": 26,
+   "rooms": [
+    "cafe"
+   ]
+  },
+  "chalkboard": {
+   "name": "Chalkboard Menu",
+   "cat": "decor",
+   "w": 2,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "decor"
+   ],
+   "wall": true,
+   "height": 28,
+   "rooms": [
+    "cafe"
+   ]
+  },
+  "cafe_table": {
+   "name": "Cafe Table",
+   "cat": "seating",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "seating"
+   ],
+   "height": 22
+  },
+  "control_desk": {
+   "name": "Control Console",
+   "cat": "desks",
+   "w": 4,
+   "h": 2,
+   "frames": 2,
+   "tags": [
+    "seats:2",
+    "vanity"
+   ],
+   "back": true,
+   "seats": [
+    [
+     24,
+     18,
+     "down"
+    ],
+    [
+     40,
+     18,
+     "down"
+    ]
+   ],
+   "idle": "screen",
+   "height": 32,
+   "rooms": [
+    "lair"
+   ]
+  },
+  "globe": {
+   "name": "World Globe",
+   "cat": "decor",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "vanity"
+   ],
+   "height": 26,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "aquarium": {
+   "name": "Aquarium",
+   "cat": "decor",
+   "w": 2,
+   "h": 1,
+   "frames": 2,
+   "tags": [
+    "vanity"
+   ],
+   "idle": "fish",
+   "height": 30,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "pool_table": {
+   "name": "Pool Table",
+   "cat": "fun",
+   "w": 3,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "fun",
+    "vanity"
+   ],
+   "height": 36,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "pickleball_court": {
+   "name": "Pickleball Court",
+   "cat": "fun",
+   "w": 4,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "fun",
+    "vanity"
+   ],
+   "flat": true,
+   "height": 32,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "grand_piano": {
+   "name": "Grand Piano",
+   "cat": "fun",
+   "w": 2,
+   "h": 2,
+   "frames": 2,
+   "tags": [
+    "vanity"
+   ],
+   "idle": "bulbs",
+   "height": 38,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "champagne_tower": {
+   "name": "Champagne Tower",
+   "cat": "decor",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "vanity"
+   ],
+   "sparkle": "gold",
+   "height": 28,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "throne": {
+   "name": "Founder's Throne",
+   "cat": "seating",
+   "w": 1,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "vanity"
+   ],
+   "sparkle": "gold",
+   "height": 36,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "banner_wine": {
+   "name": "Velvet Banner",
+   "cat": "decor",
+   "w": 1,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "vanity"
+   ],
+   "wall": true,
+   "height": 32,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "banner_navy": {
+   "name": "Midnight Banner",
+   "cat": "decor",
+   "w": 1,
+   "h": 2,
+   "frames": 1,
+   "tags": [
+    "vanity"
+   ],
+   "wall": true,
+   "height": 32,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "sconce": {
+   "name": "Gold Sconce",
+   "cat": "decor",
+   "w": 1,
+   "h": 1,
+   "frames": 2,
+   "tags": [
+    "vanity"
+   ],
+   "wall": true,
+   "idle": "bulbs",
+   "height": 16,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "red_carpet": {
+   "name": "Red Carpet",
+   "cat": "decor",
+   "w": 1,
+   "h": 3,
+   "frames": 1,
+   "tags": [
+    "vanity"
+   ],
+   "flat": true,
+   "height": 48,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  },
+  "trophy_case": {
+   "name": "Trophy Case",
+   "cat": "decor",
+   "w": 2,
+   "h": 1,
+   "frames": 1,
+   "tags": [
+    "vanity"
+   ],
+   "sparkle": "gold",
+   "height": 28,
+   "rooms": [
+    "penthouse",
+    "lair"
+   ]
+  }
+ },
+ "layouts": {
+  "basement": [
+   {
+    "item": "boiler",
+    "x": 0,
+    "y": 0
+   },
+   {
+    "item": "washer",
+    "x": 2,
+    "y": 0
+   },
+   {
+    "item": "desk_duo",
+    "x": 4,
+    "y": 3
+   },
+   {
+    "item": "beanbag_red",
+    "x": 7,
+    "y": 1
+   },
+   {
+    "item": "plant_small",
+    "x": 7,
+    "y": 5
+   },
+   {
+    "item": "coffee_machine",
+    "x": 3,
+    "y": 0
+   },
+   {
+    "item": "floor_lamp",
+    "x": 0,
+    "y": 5
+   },
+   {
+    "item": "rug_blue",
+    "x": 3,
+    "y": 1
+   },
+   {
+    "item": "poster_moon",
+    "x": 4,
+    "y": 0
+   },
+   {
+    "item": "clock",
+    "x": 7,
+    "y": 0
+   }
+  ],
+  "cafe": [
+   {
+    "item": "counter",
+    "x": 0,
+    "y": 0
+   },
+   {
+    "item": "coffee_machine",
+    "x": 3,
+    "y": 0
+   },
+   {
+    "item": "chalkboard",
+    "x": 4,
+    "y": 0
+   },
+   {
+    "item": "desk_duo",
+    "x": 0,
+    "y": 4
+   },
+   {
+    "item": "desk_duo",
+    "x": 3,
+    "y": 4
+   },
+   {
+    "item": "pod_4",
+    "x": 6,
+    "y": 3
+   },
+   {
+    "item": "cafe_table",
+    "x": 8,
+    "y": 1
+   },
+   {
+    "item": "cafe_table",
+    "x": 6,
+    "y": 1
+   },
+   {
+    "item": "plant_tall",
+    "x": 9,
+    "y": 1
+   },
+   {
+    "item": "monstera",
+    "x": 8,
+    "y": 6
+   },
+   {
+    "item": "plant_small",
+    "x": 5,
+    "y": 6
+   },
+   {
+    "item": "poster_ship",
+    "x": 7,
+    "y": 0
+   },
+   {
+    "item": "rug",
+    "x": 4,
+    "y": 1
+   }
+  ],
+  "cowork": [
+   {
+    "item": "pod_4",
+    "x": 1,
+    "y": 2
+   },
+   {
+    "item": "pod_4",
+    "x": 6,
+    "y": 2
+   },
+   {
+    "item": "pod_4",
+    "x": 1,
+    "y": 6
+   },
+   {
+    "item": "pod_4",
+    "x": 6,
+    "y": 6
+   },
+   {
+    "item": "desk_duo",
+    "x": 11,
+    "y": 2
+   },
+   {
+    "item": "beanbag_red",
+    "x": 11,
+    "y": 6
+   },
+   {
+    "item": "beanbag_blue",
+    "x": 12,
+    "y": 6
+   },
+   {
+    "item": "sofa",
+    "x": 10,
+    "y": 5
+   },
+   {
+    "item": "coffee_machine",
+    "x": 0,
+    "y": 0
+   },
+   {
+    "item": "water_cooler",
+    "x": 11,
+    "y": 0
+   },
+   {
+    "item": "gpu_rack",
+    "x": 12,
+    "y": 0
+   },
+   {
+    "item": "gpu_rack",
+    "x": 13,
+    "y": 0
+   },
+   {
+    "item": "plant_tall",
+    "x": 0,
+    "y": 4
+   },
+   {
+    "item": "monstera",
+    "x": 13,
+    "y": 8
+   },
+   {
+    "item": "whiteboard",
+    "x": 7,
+    "y": 0
+   },
+   {
+    "item": "poster_ship",
+    "x": 3,
+    "y": 0
+   },
+   {
+    "item": "poster_wrapper",
+    "x": 9,
+    "y": 0
+   },
+   {
+    "item": "foosball",
+    "x": 11,
+    "y": 8
+   },
+   {
+    "item": "plant_small",
+    "x": 0,
+    "y": 8
+   }
+  ],
+  "penthouse": [
+   {
+    "item": "pod_6",
+    "x": 1,
+    "y": 2
+   },
+   {
+    "item": "pod_6",
+    "x": 1,
+    "y": 6
+   },
+   {
+    "item": "pod_6",
+    "x": 8,
+    "y": 2
+   },
+   {
+    "item": "pod_6",
+    "x": 8,
+    "y": 6
+   },
+   {
+    "item": "sofa_velvet",
+    "x": 14,
+    "y": 2
+   },
+   {
+    "item": "armchair",
+    "x": 17,
+    "y": 3
+   },
+   {
+    "item": "rug",
+    "x": 14,
+    "y": 4
+   },
+   {
+    "item": "marble_statue",
+    "x": 16,
+    "y": 0
+   },
+   {
+    "item": "gold_gpu",
+    "x": 17,
+    "y": 9
+   },
+   {
+    "item": "aquarium",
+    "x": 14,
+    "y": 8
+   },
+   {
+    "item": "coffee_machine",
+    "x": 0,
+    "y": 0
+   },
+   {
+    "item": "gpu_rack",
+    "x": 6,
+    "y": 0
+   },
+   {
+    "item": "gpu_rack",
+    "x": 7,
+    "y": 0
+   },
+   {
+    "item": "plant_tall",
+    "x": 0,
+    "y": 10
+   },
+   {
+    "item": "monstera",
+    "x": 13,
+    "y": 0
+   },
+   {
+    "item": "globe",
+    "x": 15,
+    "y": 9
+   },
+   {
+    "item": "plant_small",
+    "x": 7,
+    "y": 10
+   },
+   {
+    "item": "agi_sign",
+    "x": 7,
+    "y": 0
+   },
+   {
+    "item": "foosball",
+    "x": 3,
+    "y": 0
+   },
+   {
+    "item": "trophy_case",
+    "x": 9,
+    "y": 0
+   },
+   {
+    "item": "pickleball_court",
+    "x": 1,
+    "y": 9
+   },
+   {
+    "item": "pool_table",
+    "x": 9,
+    "y": 9
+   },
+   {
+    "item": "red_carpet",
+    "x": 7,
+    "y": 2
+   },
+   {
+    "item": "red_carpet",
+    "x": 7,
+    "y": 5
+   },
+   {
+    "item": "grand_piano",
+    "x": 16,
+    "y": 6
+   },
+   {
+    "item": "champagne_tower",
+    "x": 13,
+    "y": 10
+   }
+  ],
+  "volcano": [
+   {
+    "item": "control_desk",
+    "x": 14,
+    "y": 2
+   },
+   {
+    "item": "pod_6",
+    "x": 1,
+    "y": 6
+   },
+   {
+    "item": "pod_6",
+    "x": 8,
+    "y": 6
+   },
+   {
+    "item": "pod_6",
+    "x": 18,
+    "y": 6
+   },
+   {
+    "item": "pod_6",
+    "x": 25,
+    "y": 6
+   },
+   {
+    "item": "pod_6",
+    "x": 24,
+    "y": 3
+   },
+   {
+    "item": "pod_6",
+    "x": 1,
+    "y": 11
+   },
+   {
+    "item": "pod_6",
+    "x": 8,
+    "y": 11
+   },
+   {
+    "item": "pod_6",
+    "x": 18,
+    "y": 11
+   },
+   {
+    "item": "pod_6",
+    "x": 25,
+    "y": 11
+   },
+   {
+    "item": "server_cabinet",
+    "x": 0,
+    "y": 1
+   },
+   {
+    "item": "server_cabinet",
+    "x": 1,
+    "y": 1
+   },
+   {
+    "item": "server_cabinet",
+    "x": 2,
+    "y": 1
+   },
+   {
+    "item": "server_cabinet",
+    "x": 3,
+    "y": 1
+   },
+   {
+    "item": "server_cabinet",
+    "x": 28,
+    "y": 1
+   },
+   {
+    "item": "server_cabinet",
+    "x": 29,
+    "y": 1
+   },
+   {
+    "item": "server_cabinet",
+    "x": 30,
+    "y": 1
+   },
+   {
+    "item": "server_cabinet",
+    "x": 31,
+    "y": 1
+   },
+   {
+    "item": "gold_gpu",
+    "x": 12,
+    "y": 5
+   },
+   {
+    "item": "marble_statue",
+    "x": 19,
+    "y": 5
+   },
+   {
+    "item": "pickleball_court",
+    "x": 1,
+    "y": 3
+   },
+   {
+    "item": "aquarium",
+    "x": 7,
+    "y": 1
+   },
+   {
+    "item": "coffee_machine",
+    "x": 11,
+    "y": 1
+   },
+   {
+    "item": "globe",
+    "x": 19,
+    "y": 2
+   },
+   {
+    "item": "throne",
+    "x": 21,
+    "y": 3
+   },
+   {
+    "item": "trophy_case",
+    "x": 22,
+    "y": 1
+   },
+   {
+    "item": "big_screen",
+    "x": 14,
+    "y": 0
+   },
+   {
+    "item": "agi_sign",
+    "x": 4,
+    "y": 0
+   },
+   {
+    "item": "banner_wine",
+    "x": 12,
+    "y": 0
+   },
+   {
+    "item": "banner_wine",
+    "x": 19,
+    "y": 0
+   },
+   {
+    "item": "sconce",
+    "x": 11,
+    "y": 0
+   },
+   {
+    "item": "sconce",
+    "x": 20,
+    "y": 0
+   },
+   {
+    "item": "red_carpet",
+    "x": 15,
+    "y": 6
+   },
+   {
+    "item": "red_carpet",
+    "x": 16,
+    "y": 6
+   },
+   {
+    "item": "red_carpet",
+    "x": 15,
+    "y": 10
+   },
+   {
+    "item": "red_carpet",
+    "x": 16,
+    "y": 10
+   },
+   {
+    "item": "sofa_velvet",
+    "x": 14,
+    "y": 14
+   },
+   {
+    "item": "sofa_velvet",
+    "x": 17,
+    "y": 14
+   },
+   {
+    "item": "pingpong",
+    "x": 1,
+    "y": 15
+   },
+   {
+    "item": "foosball",
+    "x": 5,
+    "y": 16
+   },
+   {
+    "item": "pool_table",
+    "x": 9,
+    "y": 15
+   },
+   {
+    "item": "arcade",
+    "x": 13,
+    "y": 16
+   },
+   {
+    "item": "arcade",
+    "x": 14,
+    "y": 16
+   },
+   {
+    "item": "grand_piano",
+    "x": 20,
+    "y": 15
+   },
+   {
+    "item": "champagne_tower",
+    "x": 23,
+    "y": 16
+   },
+   {
+    "item": "arcade",
+    "x": 28,
+    "y": 16
+   },
+   {
+    "item": "arcade",
+    "x": 29,
+    "y": 16
+   },
+   {
+    "item": "arcade",
+    "x": 30,
+    "y": 16
+   },
+   {
+    "item": "plant_tall",
+    "x": 0,
+    "y": 17
+   },
+   {
+    "item": "monstera",
+    "x": 31,
+    "y": 17
+   },
+   {
+    "item": "monstera",
+    "x": 31,
+    "y": 8
+   },
+   {
+    "item": "plant_tall",
+    "x": 0,
+    "y": 10
+   },
+   {
+    "item": "water_cooler",
+    "x": 24,
+    "y": 1
+   }
+  ]
+ }
+}
