@@ -22,7 +22,7 @@ jobs:
           aws-region: us-east-2
       - name: Terminate stale boxes
         run: |
-          cutoff=$(date -u -d '6 hours 30 minutes ago' +%Y-%m-%dT%H:%M:%S)
+          cutoff=$(date -u -d '390 minutes ago' +%Y-%m-%dT%H:%M:%S)
           ids=$(aws ec2 describe-instances --filters "Name=tag-key,Values=mmo-bench" \
                 "Name=instance-state-name,Values=pending,running,stopping,stopped" \
                 --query "Reservations[].Instances[?LaunchTime<'$cutoff'].InstanceId" --output text)
