@@ -1,0 +1,17 @@
+[package]
+name = "lantern-server"
+version = "0.1.0"
+edition = "2021"
+
+# its own workspace: the submission builds on its own, outside the repo's
+[workspace]
+
+[dependencies]
+mio = { version = "1", features = ["os-poll", "net"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = 1
