@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B0A1A">
+<title>Ley Wars</title>
+<link rel="stylesheet" href="style.css?v=5">
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="vitals">
+    <div class="who"><span id="lvl" class="lvl">1</span><b id="myname">wizard</b><span id="plane" class="plane">Mortal</span></div>
+    <div class="bar hp"><i id="hp-fill"></i><span id="hp-txt">100 / 100</span></div>
+    <div class="bar xp"><i id="xp-fill"></i><span id="xp-txt">Level 1</span></div>
+    <div class="nums"><span>Mana <b id="mana">30</b></span><span>Wild Surge <b id="surge">0</b></span></div>
+  </div>
+
+  <div id="spells">
+    <div class="spell" id="sp-bolt"><kbd>LMB</kbd><b>Bolt</b><i></i></div>
+    <div class="spell" id="sp-ward"><kbd>RMB</kbd><b>Ward</b><i></i></div>
+    <div class="spell" id="sp-decoy"><kbd>E</kbd><b>Decoy</b><i></i></div>
+    <div class="spell" id="sp-blink"><kbd>1-4</kbd><b>Blink</b><i></i></div>
+    <div class="spell" id="sp-surge"><kbd>Space</kbd><b>Surge</b><i></i></div>
+  </div>
+
+  <div id="planes"></div>
+
+  <div id="offer" class="hidden">
+    <div class="offer-head">Level up! Choose an upgrade <span id="offer-left"></span></div>
+    <div id="cards"></div>
+  </div>
+
+  <div id="map"><canvas id="minimap" width="200" height="200"></canvas><div id="online"></div></div>
+  <div id="feed"></div>
+  <div id="banner"></div>
+  <div id="toast"></div>
+</div>
+
+<div id="join">
+  <form id="join-form">
+    <h1>Ley Wars</h1>
+    <p>A world of wizards and one wandering <b>Ley Nexus</b>. Stand in it to drink mana, bolt rivals to steal theirs, and blink between the Mortal, Astral, Shadow and Void planes to slip away. Every minute the Nexus jumps. Follow it.</p>
+    <div id="elements" role="radiogroup" aria-label="Bolt element">
+      <button type="button" data-el="1" class="el-fire"><i>🔥</i><b>Fire</b><span>Hits set wizards burning</span></button>
+      <button type="button" data-el="2" class="el-frost"><i>❄</i><b>Frost</b><span>Pierces one target</span></button>
+      <button type="button" data-el="3" class="el-storm"><i>⚡</i><b>Storm</b><span>Fastest; arcs to a second wizard</span></button>
+      <button type="button" data-el="4" class="el-arcane"><i>✦</i><b>Arcane</b><span>Curves toward enemies</span></button>
+    </div>
+    <input id="join-name" maxlength="16" placeholder="Your wizard name" autocomplete="off" required aria-label="Your name">
+    <button class="btn">Enter the ley</button>
+    <div class="keys"><span><kbd>WASD</kbd> move</span><span><kbd>Mouse</kbd> aim &amp; bolt</span><span><kbd>1-4</kbd> blink planes</span><span><kbd>Space</kbd> wild surge</span></div>
+  </form>
+</div>
+
+<script type="module" src="app.js?v=4"></script>
+</body>
+</html>
