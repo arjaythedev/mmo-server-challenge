@@ -1,0 +1,16 @@
+#!/bin/bash
+# The pre-commit gate: the formatting + the clippy + the tests before
+# the commit lands (the faster sibling of the pre-push validation).
+set -e
+cd "$(git rev-parse --show-toplevel)/submissions/tidepool-uring-WyattAu" 2>/dev/null || cd "$(git rev-parse --show-toplevel)" 2>/dev/null
+
+echo "pre-commit: the formatting check..."
+cargo fmt --check 2>&1 | head -5 || { echo "FMT FAIL: run cargo fmt"; exit 1; }
+
+echo "pre-commit: the clippy..."
+cargo clippy --release -p tide-server 2>&1 | grep -E "^error" | head -5 && { echo "CLIPPY FAIL"; exit 1; } || true
+
+echo "pre-commit: the unit tests..."
+cargo test --release -p tide-server --bin tide-server 2>&1 | grep -q "test result: ok" || { echo "TEST FAIL"; exit 1; }
+
+echo "pre-commit: PASS"

@@ -1,0 +1,4 @@
+# The pre-push hook: the validation gate. The hook lives in .git/hooks/
+# (not committed — the git's hooks dir is local). To install on a fresh
+# clone: cp tools/validate.sh .git/hooks/pre-push after the path fix,
+# or run: git config core.hooksPath .githooks && commit .githooks/

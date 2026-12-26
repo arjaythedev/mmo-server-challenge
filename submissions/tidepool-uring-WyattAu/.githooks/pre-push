@@ -1,0 +1,8 @@
+#!/bin/bash
+# The pre-push gate: the validation blocks the push on the failure.
+# Skip with: git push --no-verify (the emergency only).
+VALIDATE="$(git rev-parse --show-toplevel)/tools/validate.sh"
+if [ -f "$VALIDATE" ]; then
+  echo "pre-push: running the validation (~8 min)..."
+  bash "$VALIDATE" || { echo "PUSH BLOCKED: the validation failed"; exit 1; }
+fi
