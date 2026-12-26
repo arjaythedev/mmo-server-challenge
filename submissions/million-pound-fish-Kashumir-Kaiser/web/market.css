@@ -1,0 +1,118 @@
+/* The catch tray and order desk share one selection and one creel revision. */
+#scene #panel[data-panel=shop]{padding-bottom:12px}
+#scene #panel[data-panel=shop]>header{margin-bottom:0}
+#scene #panel #market-tabs{background:#142e42;padding:8px 0 6px}
+#scene #panel #market-tabs button{padding:6px 0;min-height:36px;box-shadow:inset 0 -2px #0a243955}
+#scene #panel #market-tabs button[aria-pressed=true]{color:#412536;background:#ffcf6a;border-color:#ffe4a3;box-shadow:inset 0 -3px #d78937}
+#scene #shop>.ledger-stats{margin:2px 0 9px;padding:0;border:1px solid #355e74}
+#scene #shop>.ledger-stats>span{flex-direction:row;gap:6px;padding:5px 2px}
+#scene #shop>.ledger-stats b{font:700 14px/1.3 system-ui;color:#ffda84}
+#scene #shop .market-counter{
+  display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:6px 12px;align-items:center;
+  padding:5px 10px 6px;background:linear-gradient(95deg,#285466,#17384e);border-left:3px solid #f1bb66;
+}
+#scene #shop #merchant-portrait{width:48px;height:54px;border:1px solid #d7995d}
+#scene #shop #market-identity{color:#afe6d7;font-size:12px}
+#scene #shop #market-heading{margin:1px 0 0;font-size:20px;color:#ffe6a9}
+#scene #shop .market-counter details{display:contents}
+#scene #shop .market-counter summary{font-size:13px;margin:0;padding:9px 0}
+#scene #shop #market-description{grid-column:2/-1;margin:0 0 4px;color:#d3e7ec;font-size:13px}
+#scene #shop .market-browse{display:flex;align-items:center;gap:7px;margin:8px 0}
+#scene #shop .market-browse select{min-width:0;min-height:36px;padding:5px 8px;font-size:13px}
+#scene #shop #market-select{flex:1}
+#scene #shop #market-sort{max-width:34%}
+#scene #shop .market-pagination{gap:6px}
+#scene #shop .market-pagination button{min-height:36px;width:39px;font:bold 25px/1 Georgia,serif;padding:0 0 4px}
+#scene #shop #market-empty{margin:10px auto;padding:20px 10px;text-align:center;color:#c0dfe3;background:#102b40;border:1px dashed #568394}
+#market-tray{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+#scene #market-tray button{
+  position:relative;display:grid;justify-items:center;align-content:center;gap:3px;
+  background:linear-gradient(#194461,#102b42);border:1px solid #46788e;
+  box-shadow:inset 0 2px #0b2338,inset 0 -3px #163652;padding:4px 2px 7px;touch-action:manipulation;
+}
+#scene #market-tray button[data-legend]{background:linear-gradient(#694055,#37263d);border-color:#ffcd75}
+#scene #market-tray button img{display:block;width:min(100%,92px);height:47px;object-fit:contain;image-rendering:pixelated}
+#scene #market-tray button strong{font:700 14px/1.15 system-ui;color:#fff2d1;font-variant-numeric:tabular-nums}
+#scene #market-tray button small{font-weight:700;color:#ffda7e;line-height:1.15}
+#scene #market-tray button small::before{content:"";display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:3px;background:url(badges.svg) 0 0/600% 100%;image-rendering:pixelated}
+#scene #market-tray button:enabled:hover{background:#275e74;outline:1px solid #82e7d5;outline-offset:-2px}
+#scene #market-tray button[aria-pressed=true]{
+  background:linear-gradient(#32665f,#1e4953);border-color:#ffe095;
+  box-shadow:inset 0 0 0 2px #f7c05e,inset 0 -5px #714932;
+}
+#market-tray button[aria-pressed=true]::after{
+  position:absolute;top:0;right:0;content:"✓";font:bold 13px/18px system-ui;
+  color:#30232f;background:#ffcf71;width:20px;height:19px;
+}
+#scene #shop #shop-catch-card{background:#22495b;border:0;border-left:3px solid #7ae4c9;min-height:48px;padding:6px 9px;margin-top:8px}
+#scene #shop #shop-catch-card.empty{display:none}
+#scene #shop #shop-catch-image img{background:none;width:76px;max-height:42px;object-fit:contain}
+#scene #shop #latest{font-weight:750;color:#ffe7a7;line-height:1.28}
+#scene #shop #market-yield{color:#cef1e9}
+#scene #shop #market-feedback{margin:7px 0 0;font-size:13px;color:#acead6}
+#scene #shop .market-actions{margin:8px 0 2px}
+#scene #shop .market-actions button{font-size:15px}
+#scene #shop .market-actions button:disabled{color:#aec7ce;background:#203e50;border-color:#466473;opacity:.8}
+#scene #shop #harvest:enabled{color:#cffcee;background:#24645e;border-color:#68ceaf}
+@media (max-width:630px){
+  #scene #panel #market-tabs{gap:4px;padding:5px 0}
+  #scene #panel #market-tabs button{min-height:33px;font-size:12px}
+  #scene #shop .market-counter{grid-template-columns:37px 1fr;gap:1px 9px;padding:6px}
+  #scene #shop #merchant-portrait{width:37px;height:42px}
+  #scene #shop #market-heading{font-size:17px}
+  #scene #shop #market-identity{font-size:11px}
+  #scene #shop .market-counter summary{grid-column:2;font-size:12px;padding:2px 0}
+  #scene #shop #market-description{grid-column:1/-1}
+  #scene #shop .market-pagination{gap:4px}
+  #scene #shop .market-browse{gap:4px;margin:6px 0}
+  #scene #shop .market-browse select{padding:6px 2px;font-size:12px}
+  #scene #shop .market-pagination button{width:31px}
+  #market-tray{gap:4px}
+  #scene #market-tray button img{height:39px}
+  #scene #market-tray button strong{font-size:11px}
+  #scene #market-tray button small{font-size:11px}
+  #scene #shop .market-actions button{padding:4px;font-size:13px}
+}
+@media(max-width:440px){
+  #scene #shop .market-browse:has(.market-pagination:not([hidden])){display:grid;grid-template-columns:1fr auto}
+  #scene #shop .market-browse:has(.market-pagination:not([hidden])) #market-select{grid-column:1/-1}
+  #scene #shop #market-sort{max-width:100%}
+}
+@media(max-width:350px){
+  #scene #market-tray button strong,#scene #market-tray button small{font-size:10px}
+  #scene #shop>.ledger-stats>span{flex-direction:column;gap:0}
+}
+@media(max-height:635px) and (min-width:631px){
+  #scene #shop .market-counter{grid-template-columns:32px 1fr auto;padding:3px 8px}
+  #scene #shop #merchant-portrait{width:32px;height:36px}
+  #scene #shop #market-heading{display:inline-block;font-size:17px;margin-left:8px}
+  #scene #shop .market-browse{margin:6px 0}
+  #scene #market-tray button{grid-template-columns:1fr 1fr;gap:2px;align-items:center;padding:6px}
+  #scene #market-tray button img{grid-row:span 2;height:40px}
+  #scene #market-tray button strong{font-size:12px}
+}
+#market-picker:has(#market-empty:not([hidden])) .market-browse{display:none}
+#scene #market-tray button:only-child{
+  grid-column:1/-1;grid-template-columns:minmax(62px,20%) minmax(0,1fr) auto;gap:6px 12px;
+  align-items:center;padding:10px 25px 10px 10px;justify-items:start;
+}
+#scene #market-tray button:only-child img{grid-column:1;grid-row:1/3}
+#scene #market-tray button:only-child::before{
+  content:attr(data-name);grid-column:2/4;grid-row:1;color:#ffdd91;line-height:1.15;text-align:left;
+}
+#scene #market-tray button:only-child strong{grid-column:2;grid-row:2}
+#scene #market-tray button:only-child small{grid-column:3;grid-row:2}
+#scene #market-tray button{min-width:0;overflow-wrap:anywhere}
+@media (max-height:635px) and (min-width:631px){
+  #scene #market-tray button:not(:only-child)[aria-pressed=true]::after{inset:0 auto auto 0;width:13px;line-height:13px;height:14px;font-size:11px}
+}
+@media (max-width:360px){
+  #scene #panel[data-panel=shop] #close kbd{display:none}
+  #scene #panel[data-panel=shop] h2{font-size:16px}
+  #scene #shop>.ledger-stats>span{flex-direction:row;gap:3px}
+  #scene #shop>.ledger-stats b,#scene #shop>.ledger-stats small{font-size:11px}
+  #scene #shop #market-heading{font-size:15px}
+  #scene #shop #shop-catch-image{display:none}
+}
+#scene #market-picker:has(#market-tray button:only-child) #shop-catch-card{min-height:0;padding:5px 9px}
+#scene #market-picker:has(#market-tray button:only-child) :is(#shop-catch-image,#latest){display:none}

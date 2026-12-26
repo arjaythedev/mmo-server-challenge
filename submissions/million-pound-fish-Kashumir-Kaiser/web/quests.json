@@ -1,0 +1,1385 @@
+[
+  {
+    "id": 1,
+    "master": 1,
+    "title": "A Rod Is Not Enough",
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 2,
+        "min_weight": 200,
+        "min_score": 0,
+        "label": "Land 2 fish weighing at least 200 lb in this school's waters."
+      }
+    ],
+    "coins": 25,
+    "materials": 2,
+    "prerequisites": [],
+    "category": "main",
+    "chapter": 1,
+    "brief": "See those two dents in the planks? That’s where I plant my heels. Try my stance on a couple of big fish.",
+    "active": "Fish here at Dragonhook. Two hundred pounds apiece will give those legs a proper workout.",
+    "complete": "Both boots still dry? You’re already doing better than I did. Come here, I’ll show you the Iron Stance Pull."
+  },
+  {
+    "id": 2,
+    "master": 2,
+    "title": "Still Water, Steady Hands",
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 2,
+        "min_weight": 0,
+        "max_misses": 0,
+        "min_score": 0,
+        "label": "Land 2 fish without any failed checks in this school's waters."
+      }
+    ],
+    "coins": 25,
+    "materials": 2,
+    "prerequisites": [],
+    "category": "main",
+    "chapter": 1,
+    "brief": "My first two pupils used to race each other. We spent a great deal of time untangling them. Shall we try two quiet catches?",
+    "active": "Stay in these waters and take each check as it comes. If you miss one, the next fish gives you a fresh start.",
+    "complete": "Two clean catches. I barely heard the reel turn. Let me show you how to ease the strain on your line."
+  },
+  {
+    "id": 3,
+    "master": 3,
+    "title": "Better Together",
+    "objectives": [
+      {
+        "kind": "crew_or_solo",
+        "goal": 3,
+        "label": "Help the owner land a fish as an invited helper with at least 5% contribution, or personally win 3 regional catches."
+      }
+    ],
+    "coins": 25,
+    "materials": 2,
+    "prerequisites": [],
+    "category": "main",
+    "chapter": 1,
+    "brief": "We’ve got room for one more on the crew! Want to help someone land a fish? You can also go solo and bring in three of your own.",
+    "active": "Wait for an invite and pitch in at least five percent. If it’s quiet out there, your own Jade Current catches count too.",
+    "complete": "Hey, you’ve got the rhythm! Come sit by me. I’ll teach you the pull we use when the whole crew’s on deck."
+  },
+  {
+    "id": 4,
+    "master": 4,
+    "title": "Earn the Right to Challenge",
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 1,
+        "min_weight": 350,
+        "min_score": 0,
+        "label": "Land 1 fish weighing at least 350 lb in this school's waters."
+      }
+    ],
+    "coins": 25,
+    "materials": 2,
+    "prerequisites": [],
+    "category": "main",
+    "chapter": 1,
+    "brief": "First day on my pier? I still remember mine. Three hundred and forty-nine pounds. See if you can beat that.",
+    "active": "Stay in Stormfang waters. One catch of 350 pounds or more will put you ahead of me.",
+    "complete": "You beat my first catch. Fair enough. Let me show you how to pick up a few extra points on the next one."
+  },
+  {
+    "id": 5,
+    "master": 1,
+    "title": "Reinforce the Grip",
+    "objectives": [
+      {
+        "kind": "equipment",
+        "goal": 1,
+        "min_blank": 1,
+        "min_line": 0,
+        "label": "Own rod blank level 2 or higher."
+      },
+      {
+        "kind": "catch",
+        "goal": 3,
+        "min_weight": 250,
+        "min_score": 0,
+        "label": "Land 3 fish weighing at least 250 lb in this school's waters."
+      }
+    ],
+    "coins": 40,
+    "materials": 3,
+    "prerequisites": [
+      1
+    ],
+    "category": "main",
+    "chapter": 2,
+    "brief": "I once snapped a rod right over my head. The crowd loved it. Get a stronger blank and let’s try it on three big fish.",
+    "active": "The blank is the long part of your rod. The workshop at our market can beef it up to level 2.",
+    "complete": "Now that’s a lovely bend! You can put some muscle into Dragon Coil without worrying about the ceiling."
+  },
+  {
+    "id": 6,
+    "master": 2,
+    "title": "Follow the Current",
+    "objectives": [
+      {
+        "kind": "equipment",
+        "goal": 1,
+        "min_blank": 0,
+        "min_line": 1,
+        "label": "Own fishing line level 2 or higher."
+      },
+      {
+        "kind": "catch",
+        "goal": 2,
+        "min_weight": 150,
+        "max_misses": 0,
+        "min_score": 0,
+        "label": "Land 2 fish weighing at least 150 lb without any failed checks in this school's waters."
+      }
+    ],
+    "coins": 40,
+    "materials": 3,
+    "prerequisites": [
+      2
+    ],
+    "category": "main",
+    "chapter": 2,
+    "brief": "Run a finger along your line. Feel that rough patch? A stronger line will help when the current carries a heavy fish away.",
+    "active": "The workshop can take your line to level 2. For both catches, aim for 150 pounds or more and a clean run.",
+    "complete": "I saw you give the fish a little room to turn. That’s the beginning of Returning Current."
+  },
+  {
+    "id": 7,
+    "master": 3,
+    "title": "The Working Harbor",
+    "objectives": [
+      {
+        "kind": "harvest",
+        "goal": 2,
+        "label": "Harvest 2 catches at this island's market."
+      },
+      {
+        "kind": "crew_or_solo",
+        "goal": 2,
+        "label": "Help the owner land a fish as an invited helper with at least 5% contribution, or personally win 2 regional catches."
+      }
+    ],
+    "coins": 40,
+    "materials": 3,
+    "prerequisites": [
+      3
+    ],
+    "category": "main",
+    "chapter": 2,
+    "brief": "We promised the harbor two fish and a spare pair of hands. Think you can help? I’ve got both of mine full of rope.",
+    "active": "Harvest two catches at our market. For the fishing, help on an invitation or win two here yourself.",
+    "complete": "You even got the supplies sorted! Let’s practice Shared Line. It’s a good way to look after a friend."
+  },
+  {
+    "id": 8,
+    "master": 4,
+    "title": "Measured Challenge",
+    "objectives": [
+      {
+        "kind": "equipment",
+        "goal": 1,
+        "min_blank": 1,
+        "min_line": 0,
+        "label": "Own rod blank level 2 or higher."
+      },
+      {
+        "kind": "catch",
+        "goal": 2,
+        "min_weight": 300,
+        "min_score": 0,
+        "label": "Land 2 fish weighing at least 300 lb in this school's waters."
+      }
+    ],
+    "coins": 40,
+    "materials": 3,
+    "prerequisites": [
+      4
+    ],
+    "category": "main",
+    "chapter": 2,
+    "brief": "One good catch gets my attention. Two tell me how you fish. Strengthen your blank and give me a pair I can measure.",
+    "active": "Check your blank at the market. Level 2 will do. I want both fish at 300 pounds or better.",
+    "complete": "Good, you can repeat it. Now we’ll put that streak to work with Rising Thunder."
+  },
+  {
+    "id": 9,
+    "master": 1,
+    "title": "Trial of the Iron Stance",
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 3,
+        "min_weight": 350,
+        "min_score": 0,
+        "label": "Land 3 fish weighing at least 350 lb in this school's waters."
+      },
+      {
+        "kind": "catch",
+        "goal": 1,
+        "min_weight": 300,
+        "max_misses": 0,
+        "min_score": 0,
+        "label": "Land one Emberfin Carp (at least 300 lb) without a failed check in Dragonhook waters. Equivalent tide specimens count.",
+        "species": 6
+      }
+    ],
+    "coins": 95,
+    "materials": 6,
+    "prerequisites": [
+      5
+    ],
+    "min_blank": 1,
+    "unlock": 1,
+    "category": "main",
+    "chapter": 3,
+    "brief": "An Emberfin can turn on a coin. I want to see you follow one without missing a beat, and land three real heavyweights.",
+    "active": "Caught a Solar Flare Carp? That’s an Emberfin too. Keep every check clean and it’ll count.",
+    "complete": "Ha! The whole pier felt that one. Here’s your Power seal. Ready to learn how to open Heaven’s Gate?"
+  },
+  {
+    "id": 10,
+    "master": 2,
+    "title": "Trial of Still Water",
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 3,
+        "min_weight": 200,
+        "max_misses": 0,
+        "min_score": 0,
+        "label": "Land 3 fish weighing at least 200 lb without any failed checks in this school's waters."
+      },
+      {
+        "kind": "catch",
+        "goal": 1,
+        "species": 9,
+        "min_weight": 0,
+        "max_misses": 0,
+        "label": "Land one Silver Taiji Koi without a failed check in Yin-Yang waters. Equivalent tide specimens count."
+      }
+    ],
+    "coins": 95,
+    "materials": 6,
+    "prerequisites": [
+      6
+    ],
+    "min_line": 1,
+    "unlock": 2,
+    "category": "main",
+    "chapter": 3,
+    "brief": "When a Silver Taiji Koi turns, its flank flashes like a little mirror. Can you bring one in cleanly? I’d like three heavier catches, too.",
+    "active": "Take care with each check. Returning Current can mend the line, though it can’t erase a miss.",
+    "complete": "There’s a silver flash I know well. You’ve earned the Control seal. Today we’ll work on the Twofold Taiji Ward."
+  },
+  {
+    "id": 11,
+    "master": 3,
+    "title": "Trial of the Jade Crew",
+    "objectives": [
+      {
+        "kind": "crew_or_solo",
+        "goal": 5,
+        "label": "Help the owner land a fish as an invited helper with at least 5% contribution, or personally win 5 regional catches."
+      },
+      {
+        "kind": "harvest",
+        "goal": 3,
+        "label": "Harvest three Jade Shoalfish at Jade Current's market. Equivalent tide specimens count.",
+        "species": 11
+      }
+    ],
+    "coins": 95,
+    "materials": 6,
+    "prerequisites": [
+      7
+    ],
+    "unlock": 3,
+    "category": "main",
+    "chapter": 3,
+    "brief": "The night crew’s coming home hungry. Can you harvest three Jade Shoalfish and take a turn fishing? I’ll get the pot going.",
+    "active": "One good shift as an invited helper covers the fishing. Going solo? Five wins here will do. Save the Shoalfish for our market.",
+    "complete": "First bowl’s yours! And here’s your Cooperation seal. Wait till you see what we can do with Jade Fleet Harmony."
+  },
+  {
+    "id": 12,
+    "master": 4,
+    "title": "Trial of the Stormfang",
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 2,
+        "min_weight": 300,
+        "min_score": 100,
+        "label": "Land 2 fish weighing at least 300 lb with at least 100 contribution points per catch in this school's waters."
+      },
+      {
+        "kind": "catch",
+        "goal": 1,
+        "min_weight": 350,
+        "max_misses": 0,
+        "min_score": 0,
+        "label": "Land one Thunderjaw Pike (at least 350 lb) without a failed check in Stormfang waters. Equivalent tide specimens count.",
+        "species": 15
+      }
+    ],
+    "coins": 95,
+    "materials": 6,
+    "prerequisites": [
+      8
+    ],
+    "min_blank": 1,
+    "unlock": 4,
+    "category": "main",
+    "chapter": 3,
+    "brief": "I’m watching your score today. Two strong catches, and I’d like to see you handle a Thunderjaw Pike without a slip.",
+    "active": "Each of the two catches needs 100 points. Use Stormfang Precision on a check you know you can hit well.",
+    "complete": "Clean work on that pike. You’ve earned the Competition seal. Ready to try Heaven-Splitting Thunder?"
+  },
+  {
+    "id": 13,
+    "master": 1,
+    "title": "Dragonhook Supply Commission",
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 2,
+        "min_weight": 200,
+        "min_score": 0,
+        "label": "Land 2 fish weighing at least 200 lb in this school's waters."
+      }
+    ],
+    "coins": 12,
+    "materials": 1,
+    "prerequisites": [
+      9
+    ],
+    "repeat_ticks": 1200,
+    "category": "commission",
+    "chapter": 0,
+    "brief": "The workshop needs two hefty fish to test the new scales. Last time they made me stand on the blasted things.",
+    "active": "Two Dragonhook catches, two hundred pounds each or better. I’ll keep the scales warm.",
+    "complete": "The needle’s back at zero and I’m off the hook. Much obliged, cousin!"
+  },
+  {
+    "id": 14,
+    "master": 2,
+    "title": "Yin-Yang Practice Commission",
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 2,
+        "min_weight": 0,
+        "max_misses": 0,
+        "min_score": 0,
+        "label": "Land 2 fish without any failed checks in this school's waters."
+      }
+    ],
+    "coins": 12,
+    "materials": 1,
+    "prerequisites": [
+      10
+    ],
+    "repeat_ticks": 1200,
+    "category": "commission",
+    "chapter": 0,
+    "brief": "The children are here for their lesson. Would you let them watch you land two fish without a single miss?",
+    "active": "Don’t worry about the size. The little ones are watching your hands.",
+    "complete": "One of them has been copying your every move with a twig. I think you’ve found yourself a pupil."
+  },
+  {
+    "id": 15,
+    "master": 3,
+    "title": "Jade Current Provision Commission",
+    "objectives": [
+      {
+        "kind": "harvest",
+        "goal": 3,
+        "label": "Harvest 3 catches at this island's market."
+      }
+    ],
+    "coins": 12,
+    "materials": 1,
+    "prerequisites": [
+      11
+    ],
+    "repeat_ticks": 1200,
+    "category": "commission",
+    "chapter": 0,
+    "brief": "We’re down to half a sack of rice and a very confident cook. Could you harvest three catches to go with it?",
+    "active": "Any three fish will do. Just choose Harvest here at the Jade Current market.",
+    "complete": "The cook sends his thanks. I can smell the ginger from here!"
+  },
+  {
+    "id": 16,
+    "master": 4,
+    "title": "Stormfang Challenge Commission",
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 2,
+        "min_weight": 250,
+        "min_score": 75,
+        "label": "Land 2 fish weighing at least 250 lb with at least 75 contribution points per catch in this school's waters."
+      }
+    ],
+    "coins": 12,
+    "materials": 1,
+    "prerequisites": [
+      12
+    ],
+    "repeat_ticks": 1200,
+    "category": "commission",
+    "chapter": 0,
+    "brief": "The rain washed half the chalk off our board. Help me fill two lines with catches worth watching.",
+    "active": "Seventy-five points on each catch. The fish both need to weigh at least 250 pounds.",
+    "complete": "Two good entries, written in wax this time. Let’s see the rain take those."
+  },
+  {
+    "id": 17,
+    "master": 1,
+    "title": "Open the Heavenly Gate",
+    "category": "main",
+    "chapter": 4,
+    "prerequisites": [
+      9
+    ],
+    "objectives": [
+      {
+        "kind": "technique",
+        "goal": 3,
+        "skill": 9,
+        "label": "Successfully apply One Cast Opens Heaven's Gate in 3 completed local catches (as winner or qualifying invited helper)."
+      },
+      {
+        "kind": "catch",
+        "goal": 1,
+        "species": 6,
+        "label": "Land 1 Emberfin Carp in local waters. Equivalent tide specimens count."
+      }
+    ],
+    "coins": 130,
+    "materials": 7,
+    "parts": 2,
+    "brief": "The first time I opened Heaven’s Gate I yelled so loud the gulls left for a week. Try it on three catches. Save me an Emberfin story, too.",
+    "active": "Equip One Cast Opens Heaven’s Gate in Skills. Get a good hit with it in each fight and see the catch through.",
+    "complete": "Did you hear that rumble? Even the Horned Dragon Carp heard you. Let’s get you ready to meet it."
+  },
+  {
+    "id": 18,
+    "master": 2,
+    "title": "Two Currents, One Mind",
+    "category": "main",
+    "chapter": 4,
+    "prerequisites": [
+      10
+    ],
+    "objectives": [
+      {
+        "kind": "technique",
+        "goal": 3,
+        "skill": 10,
+        "label": "Successfully apply Twofold Taiji Ward in 3 completed local catches (as winner or qualifying invited helper)."
+      },
+      {
+        "kind": "catch",
+        "goal": 1,
+        "species": 9,
+        "label": "Land 1 Silver Taiji Koi in local waters. Equivalent tide specimens count."
+      }
+    ],
+    "coins": 130,
+    "materials": 7,
+    "parts": 2,
+    "brief": "See the two ripples crossing by the steps? That’s how the ward works. Practice it on three catches and look for a Silver Taiji Koi.",
+    "active": "Equip Twofold Taiji Ward. It guards this round and the next. You can practice while helping an angler who invited you.",
+    "complete": "You held the ward even as the current changed. I think it’s time we spoke of the Twin-Soul Koi."
+  },
+  {
+    "id": 19,
+    "master": 3,
+    "title": "One Rhythm, Many Lines",
+    "category": "main",
+    "chapter": 4,
+    "prerequisites": [
+      11
+    ],
+    "objectives": [
+      {
+        "kind": "technique",
+        "goal": 3,
+        "skill": 11,
+        "label": "Successfully apply Jade Fleet Harmony in 3 completed local catches (as winner or qualifying invited helper)."
+      },
+      {
+        "kind": "harvest",
+        "goal": 2,
+        "species": 12,
+        "label": "Harvest 2 Lantern Ray at this island's market. Equivalent tide specimens count."
+      }
+    ],
+    "coins": 130,
+    "materials": 7,
+    "parts": 2,
+    "brief": "I’ve taught the crew our new rhythm. Give Jade Fleet Harmony a try on three catches. We need two Lantern Rays for the harbor, too.",
+    "active": "Equip Harmony and land a hit while it’s active. You can lead or help by invitation. Harvest the rays here at our market.",
+    "complete": "I heard the crews keeping time all the way across the bay. I wish you could’ve seen their faces!"
+  },
+  {
+    "id": 20,
+    "master": 4,
+    "title": "Thunder Without Hesitation",
+    "category": "main",
+    "chapter": 4,
+    "prerequisites": [
+      12
+    ],
+    "objectives": [
+      {
+        "kind": "technique",
+        "goal": 3,
+        "skill": 12,
+        "label": "Win 3 local catches as owner or intruder, successfully using Heaven-Splitting Thunder in each."
+      },
+      {
+        "kind": "catch",
+        "goal": 1,
+        "species": 15,
+        "label": "Land 1 Thunderjaw Pike in local waters. Equivalent tide specimens count."
+      }
+    ],
+    "coins": 130,
+    "materials": 7,
+    "parts": 2,
+    "brief": "Heaven-Splitting Thunder can cost you a line if you rush it. Show me three good uses and land a Thunderjaw Pike.",
+    "active": "Cast your own line and aim for quality 120 or higher with Thunder. A miss costs extra line damage. Pick your moment.",
+    "complete": "You waited for the right opening every time. If I were the shark, I’d be worried."
+  },
+  {
+    "id": 21,
+    "master": 1,
+    "title": "The Horned Dragon's Invitation",
+    "category": "main",
+    "chapter": 5,
+    "prerequisites": [
+      17
+    ],
+    "objectives": [
+      {
+        "kind": "equipment",
+        "goal": 1,
+        "min_blank": 2,
+        "min_line": 1,
+        "label": "Own rod blank level 3 and fishing line level 2 or higher."
+      },
+      {
+        "kind": "catch",
+        "goal": 4,
+        "species": 7,
+        "label": "Land a Crimson Hornfish for all 4 marks, or earn 1 mark per flawless local catch of 250 lb or more.",
+        "clean_alternative": 250
+      }
+    ],
+    "coins": 180,
+    "materials": 8,
+    "parts": 3,
+    "brief": "Four marks and a sound rod will get you a crack at the Horned Dragon Carp. A single Crimson Hornfish earns the lot.",
+    "active": "No Hornfish yet? Each clean local catch of 250 lb or more gets a mark. Check your blank and line at the market, too.",
+    "complete": "Here’s your Dragonhook permit. When that great carp comes up, give it my regards. It’s still got one of my boots.",
+    "permit": true
+  },
+  {
+    "id": 22,
+    "master": 2,
+    "title": "The Twin-Soul Invitation",
+    "category": "main",
+    "chapter": 5,
+    "prerequisites": [
+      18
+    ],
+    "objectives": [
+      {
+        "kind": "equipment",
+        "goal": 1,
+        "min_blank": 1,
+        "min_line": 2,
+        "label": "Own rod blank level 2 and fishing line level 3 or higher."
+      },
+      {
+        "kind": "catch",
+        "goal": 4,
+        "species": 10,
+        "label": "Land a Moon Mirrorfish for all 4 marks, or earn 1 mark per flawless local catch of 250 lb or more.",
+        "clean_alternative": 250
+      }
+    ],
+    "coins": 180,
+    "materials": 8,
+    "parts": 3,
+    "brief": "My teacher gave me four little stones when I earned my invitation. I’ve kept them for the day I could pass them on.",
+    "active": "You’ll need a strong line. A Moon Mirrorfish earns all four marks, or you can earn them one clean catch at a time.",
+    "complete": "The stones are yours, along with a Yin-Yang permit. When you meet the Twin-Soul Koi, remember to breathe.",
+    "permit": true
+  },
+  {
+    "id": 23,
+    "master": 3,
+    "title": "The Guardian's Invitation",
+    "category": "main",
+    "chapter": 5,
+    "prerequisites": [
+      19
+    ],
+    "objectives": [
+      {
+        "kind": "equipment",
+        "goal": 1,
+        "min_blank": 2,
+        "min_line": 1,
+        "label": "Own rod blank level 3 and fishing line level 2 or higher."
+      },
+      {
+        "kind": "catch",
+        "goal": 4,
+        "species": 13,
+        "label": "Land an Emerald Shellback for all 4 marks, or earn 1 mark per flawless local catch of 250 lb or more.",
+        "clean_alternative": 250
+      }
+    ],
+    "coins": 180,
+    "materials": 8,
+    "parts": 3,
+    "brief": "Something big bumped the bottom of our boat. The Jadeback Guardian’s back! Let’s check your tackle and get you four marks.",
+    "active": "An Emerald Shellback earns all four. Otherwise, each clean catch here weighing at least 250 pounds earns one.",
+    "complete": "You’ve got a Jade Current permit! If the Guardian gives you trouble, there’s a whole harbor full of us to call on.",
+    "permit": true
+  },
+  {
+    "id": 24,
+    "master": 4,
+    "title": "The Thunderjaw Invitation",
+    "category": "main",
+    "chapter": 5,
+    "prerequisites": [
+      20
+    ],
+    "objectives": [
+      {
+        "kind": "equipment",
+        "goal": 1,
+        "min_blank": 2,
+        "min_line": 1,
+        "label": "Own rod blank level 3 and fishing line level 2 or higher."
+      },
+      {
+        "kind": "catch",
+        "goal": 4,
+        "species": 16,
+        "label": "Land a Stormcrest Shark for all 4 marks, or earn 1 mark per flawless local catch of 250 lb or more.",
+        "clean_alternative": 250
+      }
+    ],
+    "coins": 180,
+    "materials": 8,
+    "parts": 3,
+    "brief": "The Thunderjaw Shark has a habit of testing every weak spot in a rod. Let’s check yours while you work on those four marks.",
+    "active": "A Stormcrest Shark earns all four. A clean local catch of at least 250 pounds earns one. Either route suits me.",
+    "complete": "Here’s your Stormfang permit. You’ve earned my place on the pier. I’ll be down here watching for your boat.",
+    "permit": true
+  },
+  {
+    "id": 25,
+    "master": 1,
+    "title": "Dragonhook Field Notes",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      1
+    ],
+    "objectives": [
+      {
+        "kind": "discovery",
+        "goal": 1,
+        "species": 5,
+        "label": "Discover Bronze Dragon Carp in the fish atlas (previous discoveries count). Equivalent tide specimens count."
+      },
+      {
+        "kind": "discovery",
+        "goal": 1,
+        "species": 6,
+        "label": "Discover Emberfin Carp in the fish atlas (previous discoveries count). Equivalent tide specimens count."
+      }
+    ],
+    "coins": 30,
+    "materials": 2,
+    "parts": 2,
+    "brief": "Our youngest student thinks all carp are brown. Will you show the class a Bronze Dragon and an Emberfin in your atlas?",
+    "active": "Have a look at your old entries first. Pictures of their tide varieties will do just fine.",
+    "complete": "Well, now she wants a whole box of red pencils. I’d call that a good lesson."
+  },
+  {
+    "id": 26,
+    "master": 2,
+    "title": "Yin-Yang Field Notes",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      2
+    ],
+    "objectives": [
+      {
+        "kind": "discovery",
+        "goal": 1,
+        "species": 8,
+        "label": "Discover Cloudveil Koi in the fish atlas (previous discoveries count). Equivalent tide specimens count."
+      },
+      {
+        "kind": "discovery",
+        "goal": 1,
+        "species": 9,
+        "label": "Discover Silver Taiji Koi in the fish atlas (previous discoveries count). Equivalent tide specimens count."
+      }
+    ],
+    "coins": 30,
+    "materials": 2,
+    "parts": 2,
+    "brief": "The ink has faded on two pages of the school atlas. May I borrow your entries for the Cloudveil and Silver Taiji Koi?",
+    "active": "Any sightings already recorded in your atlas count. Their tide varieties are quite welcome, too.",
+    "complete": "That pale patch on the Cloudveil is exactly as I remember it. Thank you for bringing the old page back to life."
+  },
+  {
+    "id": 27,
+    "master": 3,
+    "title": "Jade Current Field Notes",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      3
+    ],
+    "objectives": [
+      {
+        "kind": "discovery",
+        "goal": 1,
+        "species": 11,
+        "label": "Discover Jade Shoalfish in the fish atlas (previous discoveries count). Equivalent tide specimens count."
+      },
+      {
+        "kind": "discovery",
+        "goal": 1,
+        "species": 12,
+        "label": "Discover Lantern Ray in the fish atlas (previous discoveries count). Equivalent tide specimens count."
+      }
+    ],
+    "coins": 30,
+    "materials": 2,
+    "parts": 2,
+    "brief": "We’re painting a big sign for the docks. Can we copy the Jade Shoalfish and Lantern Ray from your atlas?",
+    "active": "Check your old pages before you cast. Tide varieties work too. More colors for the sign!",
+    "complete": "That ray’s going right over the door. I’ll make sure the crew knows who helped us get the fins right."
+  },
+  {
+    "id": 28,
+    "master": 4,
+    "title": "Stormfang Field Notes",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      4
+    ],
+    "objectives": [
+      {
+        "kind": "discovery",
+        "goal": 1,
+        "species": 14,
+        "label": "Discover Slate Mackerel in the fish atlas (previous discoveries count). Equivalent tide specimens count."
+      },
+      {
+        "kind": "discovery",
+        "goal": 1,
+        "species": 15,
+        "label": "Discover Thunderjaw Pike in the fish atlas (previous discoveries count). Equivalent tide specimens count."
+      }
+    ],
+    "coins": 30,
+    "materials": 2,
+    "parts": 2,
+    "brief": "I’ve had two challengers mix up a Slate Mackerel and a Thunderjaw Pike. I’d like your atlas entries for the next briefing.",
+    "active": "Old entries count. If you’ve recorded a tide variety instead, I’ll use that.",
+    "complete": "There. I’ve circled the pike’s teeth. That should settle the matter."
+  },
+  {
+    "id": 29,
+    "master": 1,
+    "title": "The Scale Merchant",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      5
+    ],
+    "objectives": [
+      {
+        "kind": "harvest",
+        "goal": 2,
+        "species": 6,
+        "label": "Harvest 2 Emberfin Carp at this island's market. Equivalent tide specimens count."
+      }
+    ],
+    "coins": 45,
+    "materials": 3,
+    "parts": 3,
+    "brief": "The smith’s making a new set of grips. She’s short on Emberfin scales. Could you harvest a couple here?",
+    "active": "Pick Harvest at the Dragonhook market. Sell the fish and the scales sail away with it.",
+    "complete": "Just look at that red! She’ll be able to spot a dropped handle from the far end of the pier."
+  },
+  {
+    "id": 30,
+    "master": 2,
+    "title": "Pearls for the Pavilion",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      6
+    ],
+    "objectives": [
+      {
+        "kind": "harvest",
+        "goal": 2,
+        "species": 9,
+        "label": "Harvest 2 Silver Taiji Koi at this island's market. Equivalent tide specimens count."
+      }
+    ],
+    "coins": 45,
+    "materials": 3,
+    "parts": 3,
+    "brief": "A storm knocked the pearl fringe off the pavilion lamps. The restorer needs two Silver Taiji Koi from our market.",
+    "active": "Harvest the koi here on Yin-Yang. Golden Eclipse Koi will give the restorer what she needs, too.",
+    "complete": "The lamps will catch the evening light again. Do come by at dusk sometime."
+  },
+  {
+    "id": 31,
+    "master": 3,
+    "title": "Lanterns for the Harbor",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      7
+    ],
+    "objectives": [
+      {
+        "kind": "harvest",
+        "goal": 2,
+        "species": 12,
+        "label": "Harvest 2 Lantern Ray at this island's market. Equivalent tide specimens count."
+      }
+    ],
+    "coins": 45,
+    "materials": 3,
+    "parts": 3,
+    "brief": "We’re hanging lanterns along the quay so the late boats can find us. Can you harvest two Lantern Rays for the workshop?",
+    "active": "Take them to the Jade Current market and choose Harvest. Sunpetal Rays work beautifully too.",
+    "complete": "Thanks, cousin. It gets awfully dark on that last stretch home. Those lights will mean a lot."
+  },
+  {
+    "id": 32,
+    "master": 4,
+    "title": "Spines for the Arena",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      8
+    ],
+    "objectives": [
+      {
+        "kind": "harvest",
+        "goal": 2,
+        "species": 15,
+        "label": "Harvest 2 Thunderjaw Pike at this island's market. Equivalent tide specimens count."
+      }
+    ],
+    "coins": 45,
+    "materials": 3,
+    "parts": 3,
+    "brief": "The arena needs new scoring pins. Pike spines hold up well in all this weather. Could you harvest two Thunderjaw Pike?",
+    "active": "Harvest them at the Stormfang market. A Violet Arc Pike will do the job just as well.",
+    "complete": "Fine, straight pins. I’ll put the first one by your name."
+  },
+  {
+    "id": 33,
+    "master": 1,
+    "title": "The Dragonbone Artisan",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      9
+    ],
+    "objectives": [
+      {
+        "kind": "fitting",
+        "goal": 1,
+        "fitting": 1,
+        "label": "Own the Dragonbone Reel. Discover its rare-fish blueprint and forge it at the local market."
+      }
+    ],
+    "coins": 75,
+    "materials": 4,
+    "parts": 3,
+    "brief": "You hear that little purr when I wind in? That’s a Dragonbone Reel. I’d love to see one of your own.",
+    "active": "A rare catch can give you the blueprint. Forge the reel at our market, or show me the one you already own.",
+    "complete": "Give it a spin. Oh, that sounds better than mine! Keep it, cousin. Here’s a little extra for your next project."
+  },
+  {
+    "id": 34,
+    "master": 2,
+    "title": "The Mirror-Pearl Artisan",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      10
+    ],
+    "objectives": [
+      {
+        "kind": "fitting",
+        "goal": 1,
+        "fitting": 2,
+        "label": "Own the Mirror-Pearl Guide. Discover its rare-fish blueprint and forge it at the local market."
+      }
+    ],
+    "coins": 75,
+    "materials": 4,
+    "parts": 3,
+    "brief": "My line once frayed on a guide so rough it caught my sleeve. I’m rather fond of the Mirror-Pearl Guide now. May I see yours?",
+    "active": "Look for the blueprint in a rare catch and forge the guide at our market. One you already own will do.",
+    "complete": "Smooth all the way around. Keep it on hand, and take these supplies for the next repair."
+  },
+  {
+    "id": 35,
+    "master": 3,
+    "title": "The Jade Harness Artisan",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      11
+    ],
+    "objectives": [
+      {
+        "kind": "fitting",
+        "goal": 1,
+        "fitting": 3,
+        "label": "Own the Jade Crew Harness. Discover its rare-fish blueprint and forge it at the local market."
+      }
+    ],
+    "coins": 75,
+    "materials": 4,
+    "parts": 3,
+    "brief": "My old harness pinches every time I lean back. Can I see how the straps fit on a Jade Crew Harness?",
+    "active": "If you’ve already got one, bring it along. Otherwise, find the blueprint in a rare catch and forge it at our market.",
+    "complete": "Oh, the buckle goes on the other side! You’ve saved my ribs. Keep your harness and take these supplies."
+  },
+  {
+    "id": 36,
+    "master": 4,
+    "title": "The Storm-Spine Artisan",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      12
+    ],
+    "objectives": [
+      {
+        "kind": "fitting",
+        "goal": 1,
+        "fitting": 4,
+        "label": "Own the Storm-Spine Grip. Discover its rare-fish blueprint and forge it at the local market."
+      }
+    ],
+    "coins": 75,
+    "materials": 4,
+    "parts": 3,
+    "brief": "My grip slipped once in a squall. The rod went farther than the bait. Have you tried a Storm-Spine Grip?",
+    "active": "Find the blueprint in a rare catch and forge the grip at our market. If you own one already, show me.",
+    "complete": "I’d trust that grip in rough weather. Keep it. You’ve earned the spare materials, too."
+  },
+  {
+    "id": 37,
+    "master": 1,
+    "giver": 5,
+    "title": "Mountain Road Trial",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      5
+    ],
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 2,
+        "label": "Win two local catches of at least 600 lb.",
+        "min_weight": 600
+      }
+    ],
+    "coins": 65,
+    "materials": 3,
+    "parts": 2,
+    "brief": "Every tool in that pack came down the mountain on my back. Show me you can handle a pair of six-hundred-pound fish and I’ll open it for you.",
+    "active": "Two catches here at Dragonhook. Each needs to weigh at least 600 pounds. I’ve got the pack unbuckled.",
+    "complete": "You’ve earned a look at my stock. Take my Mountain Road Primer, too. That black thumbprint on the cover is mine.",
+    "manual_reward": "Mountain Road Primer"
+  },
+  {
+    "id": 38,
+    "master": 2,
+    "giver": 6,
+    "title": "The Quiet Pavilion",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      2
+    ],
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 2,
+        "label": "Win two local catches without a failed check.",
+        "max_misses": 0
+      },
+      {
+        "kind": "discovery",
+        "goal": 1,
+        "label": "Record the Moon Mirrorfish in your atlas. Equivalent tide specimens count.",
+        "species": 10
+      }
+    ],
+    "coins": 75,
+    "materials": 4,
+    "parts": 3,
+    "brief": "I set out two cups every morning. My guest lives in the pond. Will you show him two clean catches and a Moon Mirrorfish in your atlas?",
+    "active": "Watch each check closely. If the mirrorfish is already in your atlas, you can leave it in peace.",
+    "complete": "He raised his cup to you. That’s a first. Take the Northern Stillwater Manuscript. There’s more to his story.",
+    "manual_reward": "Northern Stillwater Manuscript"
+  },
+  {
+    "id": 39,
+    "master": 3,
+    "giver": 7,
+    "title": "An Apprentice's Log",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      3
+    ],
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 3,
+        "label": "Win three local catches of at least 350 lb.",
+        "min_weight": 350
+      },
+      {
+        "kind": "discovery",
+        "goal": 1,
+        "label": "Record a Lantern Ray in the atlas. Equivalent tide specimens count.",
+        "species": 12
+      }
+    ],
+    "coins": 55,
+    "materials": 3,
+    "parts": 2,
+    "brief": "Would you sign my log? I leave a page for each angler I meet. There’s space for three good catches and a sketch of a Lantern Ray.",
+    "active": "Let’s aim for 350 pounds apiece here in Jade Current. An old Lantern Ray entry in your atlas works for the sketch.",
+    "complete": "I’m putting your page right by my chart. When we see that glow under the boat, the new crew will know what it is."
+  },
+  {
+    "id": 40,
+    "master": 4,
+    "giver": 8,
+    "title": "The Rival's Record",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      4
+    ],
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 2,
+        "label": "Win two local catches of 600 lb or more with contribution of at least 140.",
+        "min_weight": 600,
+        "min_score": 140
+      }
+    ],
+    "coins": 65,
+    "materials": 3,
+    "parts": 2,
+    "brief": "See the smudge on the board? Someone’s been adding a zero to their catch. I’d like two honest entries. Think you can manage?",
+    "active": "Six hundred pounds and 140 points. Both times. Any number of tries. My ink’s still wet.",
+    "complete": "You’ve earned a line on the board. Two, actually. I’ll write your name large enough to read from the pier."
+  },
+  {
+    "id": 41,
+    "master": 1,
+    "giver": 5,
+    "title": "Forged in the Mountains",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      37,
+      9
+    ],
+    "objectives": [
+      {
+        "kind": "fitting",
+        "goal": 1,
+        "label": "Own the Dragonbone Reel.",
+        "fitting": 1
+      },
+      {
+        "kind": "harvest",
+        "goal": 2,
+        "label": "Harvest two Crimson Hornfish at Dragonhook's market. Equivalent tide specimens count.",
+        "species": 7
+      }
+    ],
+    "coins": 110,
+    "materials": 5,
+    "parts": 4,
+    "brief": "The first Dragonbone Reel took me a winter to build. Let’s see yours. My forge could use two Crimson Hornfish, too.",
+    "active": "Keep the reel. Harvest the Hornfish at Dragonhook’s market. The scales are what I’m after.",
+    "complete": "That reel would do my old teacher proud. Here’s his Mountain-Splitting Scroll. I’ve tucked in some supplies for you.",
+    "manual_reward": "Mountain-Splitting Scroll"
+  },
+  {
+    "id": 42,
+    "master": 2,
+    "giver": 6,
+    "title": "The Secret of Four Tides",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      38,
+      22
+    ],
+    "objectives": [
+      {
+        "kind": "boss_clear",
+        "goal": 4,
+        "label": "Earn first-clear records for all four regional guardians."
+      },
+      {
+        "kind": "discovery",
+        "goal": 1,
+        "label": "Record the Million-Pound Fish in the atlas.",
+        "species": 17
+      }
+    ],
+    "coins": 500,
+    "materials": 12,
+    "parts": 8,
+    "brief": "Four currents meet in the northwest trench. My guest wants to know what lives there. Show him your four guardian victories and the Leviathan.",
+    "active": "You already keep the proof. Check your first victories on all four islands and the Million-Pound Fish entry in your atlas.",
+    "complete": "For once, my reflection and I agree. You’ve earned the title Four Tides Adept. We’d like you to have the Four Tides Immortal Scripture.",
+    "secret": true,
+    "title_reward": "Four Tides Adept",
+    "manual_reward": "Four Tides Immortal Scripture"
+  },
+  {
+    "id": 43,
+    "master": 3,
+    "giver": 7,
+    "title": "Provisions for the Voyage",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      39,
+      7
+    ],
+    "objectives": [
+      {
+        "kind": "harvest",
+        "goal": 3,
+        "label": "Harvest three Lantern Rays at Jade Current's market. Equivalent tide specimens count.",
+        "species": 12
+      },
+      {
+        "kind": "equipment",
+        "goal": 1,
+        "label": "Own at least blank level 2 and line level 2.",
+        "min_blank": 1,
+        "min_line": 1
+      }
+    ],
+    "coins": 90,
+    "materials": 5,
+    "parts": 4,
+    "brief": "The tide’s nearly right for my next crossing. Mind helping me stock up on Lantern Rays? I’d like to check your gear before I go, too.",
+    "active": "Harvest three rays here at the market. Your blank and line should both be level 2 by now. I can wait while you visit the workshop.",
+    "complete": "The hold’s full and your gear looks sound. Keep my copy of the Voyager’s Breath Manual. The good bits are in the margins.",
+    "manual_reward": "Voyager's Breath Manual"
+  },
+  {
+    "id": 44,
+    "master": 4,
+    "giver": 8,
+    "title": "The Unbroken Record",
+    "category": "side",
+    "chapter": 0,
+    "prerequisites": [
+      40,
+      12
+    ],
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 2,
+        "label": "Win two local catches of at least 1,000 lb, 180 contribution and no failed check.",
+        "min_weight": 1000,
+        "min_score": 180,
+        "max_misses": 0
+      }
+    ],
+    "coins": 120,
+    "materials": 5,
+    "parts": 4,
+    "brief": "I’ve kept the top line for years. Two clean catches of a thousand pounds or more might give me a reason to move down.",
+    "active": "Exactly 1,000 pounds counts. So does exactly 180 points. A missed check costs you that entry, so take your time.",
+    "complete": "I moved my name down this morning. Had a feeling. Take the Rival’s Forbidden Record. I’d like to see what you do with it.",
+    "manual_reward": "Rival's Forbidden Record"
+  },
+  {
+    "id": 45,
+    "master": 1,
+    "giver": 5,
+    "title": "The Solar Forge Order",
+    "category": "commission",
+    "chapter": 0,
+    "prerequisites": [
+      37
+    ],
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 1,
+        "species": 23,
+        "min_weight": 600,
+        "label": "Win a Solar Flare Carp of at least 600 lb during Dragonhook high tide."
+      },
+      {
+        "kind": "harvest",
+        "goal": 1,
+        "species": 23,
+        "label": "Harvest a Solar Flare Carp at Dragonhook's market."
+      }
+    ],
+    "coins": 75,
+    "materials": 3,
+    "parts": 2,
+    "repeat_ticks": 3600,
+    "brief": "Watch what happens when a Solar Flare Carp scale hits hot iron. I need a big one from high tide, and the workshop needs one harvested here.",
+    "active": "Only a Solar Flare Carp will do. If yours weighs at least 600 pounds, harvest that same fish at our market.",
+    "complete": "See those little sparks? They’ll burn for three minutes. Come back when they fade and I’ll have another order."
+  },
+  {
+    "id": 46,
+    "master": 2,
+    "giver": 6,
+    "title": "The Two Reflections",
+    "category": "commission",
+    "chapter": 0,
+    "prerequisites": [
+      38
+    ],
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 1,
+        "species": 25,
+        "max_misses": 0,
+        "label": "Win a Misty Ribbon Koi without a failed check during Yin-Yang rising tide."
+      },
+      {
+        "kind": "catch",
+        "goal": 1,
+        "species": 27,
+        "label": "Win a Nightglass Mirrorfish during Yin-Yang ebb tide; try the rare shoal."
+      }
+    ],
+    "coins": 105,
+    "materials": 4,
+    "parts": 3,
+    "repeat_ticks": 3600,
+    "brief": "At rising tide I see a ribbon of mist. At ebb, a little piece of night. Will you catch the two fish that cast those reflections?",
+    "active": "Land the Misty Ribbon Koi cleanly on the rise. Try the rare shoal for a Nightglass Mirrorfish on the ebb.",
+    "complete": "Clouds on one page, stars on the other. I’ll leave the book open to dry for three minutes. Join me again then."
+  },
+  {
+    "id": 47,
+    "master": 3,
+    "giver": 7,
+    "title": "The Turning-Tide Expedition",
+    "category": "commission",
+    "chapter": 0,
+    "prerequisites": [
+      39
+    ],
+    "objectives": [
+      {
+        "kind": "harvest",
+        "goal": 2,
+        "species": 28,
+        "label": "Harvest two Verdant Needlefish at Jade Current's market (rising tide specimens)."
+      },
+      {
+        "kind": "catch",
+        "goal": 1,
+        "species": 29,
+        "label": "Win a Sunpetal Ray during Jade Current high tide."
+      }
+    ],
+    "coins": 80,
+    "materials": 3,
+    "parts": 2,
+    "repeat_ticks": 3600,
+    "brief": "I’d like to test an old entry in my log. Two Verdant Needlefish on the rising tide, then a Sunpetal Ray at high water. What do you think?",
+    "active": "Harvest the Needlefish at Jade Current’s market. For the ray, all I need is a catch at high tide.",
+    "complete": "That settles it. My old notes were right after all. Give me three minutes to copy them out for the next trip."
+  },
+  {
+    "id": 48,
+    "master": 4,
+    "giver": 8,
+    "title": "The Ghostfin Wager",
+    "category": "commission",
+    "chapter": 0,
+    "prerequisites": [
+      40
+    ],
+    "objectives": [
+      {
+        "kind": "catch",
+        "goal": 1,
+        "species": 32,
+        "min_weight": 700,
+        "min_score": 140,
+        "label": "Win a Violet Arc Pike of at least 700 lb with 140 contribution during Stormfang high tide."
+      },
+      {
+        "kind": "catch",
+        "goal": 1,
+        "species": 33,
+        "max_misses": 1,
+        "label": "Win a Ghostfin Shark with at most one failed check during Stormfang ebb tide; try the rare shoal."
+      }
+    ],
+    "coins": 125,
+    "materials": 5,
+    "parts": 3,
+    "repeat_ticks": 3600,
+    "brief": "Fancy a wager on two tides? The Violet Arc Pike tests your score at high water. The Ghostfin Shark tests your nerve on the ebb.",
+    "active": "Seven hundred pounds and 140 points for the pike. I’ll allow one miss on the shark. Try the rare shoal as the tide falls.",
+    "complete": "I owe you a fresh page. Give me three minutes to find one and we’ll see if you can do it again."
+  }
+]

@@ -1,0 +1,337 @@
+/* Field instruments. Keep the middle of the view free, both on land
+   and at sea. The tide log travels with the adventure menu. */
+#scene{
+  --slate:#112c40f2;--light:#fff4d4;--brass:#f1b75c;--tide:#8af5d6;
+  --instrument-edge:inset 0 2px #597285,inset 0 -3px #071932,0 0 0 2px #152033,0 4px #1420347a;
+}
+.sea-icon{display:inline-block;width:32px;height:32px;flex:none;image-rendering:pixelated;background:url(bearings.svg) 0 0 / 1000% 100%}
+.sea-icon.map{background-position:11.111% 0}
+.sea-icon.pack{background-position:22.222% 0}
+.sea-icon.star{background-position:33.333% 0}
+.sea-icon.hat{background-position:44.444% 0}
+.sea-icon.fish{background-position:55.556% 0}
+.sea-icon.crew{background-position:66.667% 0}
+.sea-icon.ship{background-position:77.778% 0}
+.sea-icon.medal{background-position:88.889% 0}
+.sea-icon.log{background-position:100% 0}
+
+#scene :is(.location,#messages,#bearing,#map-toggle){
+  background:var(--slate);border:0;box-shadow:var(--instrument-edge);color:var(--light);text-align:left
+}
+#scene .helm .location:has(#place){display:grid;grid-template-columns:auto auto;align-items:center;padding:0 12px 0 0;min-width:0;border-radius:24px 5px 5px 24px}
+#scene .identity{gap:9px;min-width:0}
+#scene .location #place,#scene #bearing #objective,#scene #messages #activity{font:18px/1.2 var(--letter);color:var(--light);text-shadow:1px 0 currentColor,0 2px #0c1929}
+#scene .location #helm-portrait{
+ display:block;flex:none;width:50px;height:54px;object-fit:contain;border-radius:45%;border:3px solid #ffd686;box-shadow:0 0 0 2px #362636,inset 0 3px #fffabb44
+}
+#scene .location #island-time{display:block;color:#c6e1dd;font:600 12px/1.4 system-ui,sans-serif;margin-top:1px}
+#scene #island-time::before{display:none}
+#scene .helm .sailing{display:block;padding:0;margin:0 0 0 12px;border:0;box-shadow:none}
+#scene .location #purse{color:#ffdb80;font-size:13px;line-height:18px}
+#scene .location #stacked:not(:empty){grid-column:1/-1;color:#a8f9d4;padding:3px 0 7px 24px}
+#scene #map-toggle{padding:5px;min-width:0;border-radius:4px;box-shadow:inset 0 0 0 2px #f5bf6e,0 0 0 2px #221b30,0 5px #1721388a}
+#scene #minimap{width:100px;height:100px;border:0;box-shadow:none}
+#scene #map-toggle b{top:6px;right:9px;line-height:1.2;color:#fff0b0;text-shadow:1px 1px #0d2130}
+#scene #map-toggle .map-heading{position:absolute;left:50%;bottom:-9px;transform:translateX(-50%);background:#183344;padding:1px 6px 3px;gap:6px;margin:0;border:1px solid var(--brass);box-shadow:0 0 0 1px #10182a}
+#scene .map-heading small{font-size:16px;text-transform:none}
+#scene .map-key{display:none}
+#scene #bearing{
+  top:var(--top);right:calc(126px + var(--right));bottom:auto;
+  display:flex;gap:10px;padding:8px 12px;border-radius:5px 24px 24px 5px;cursor:zoom-in;
+  pointer-events:auto;max-width:min(322px,37vw);text-align:right
+}
+#scene #bearing>div{display:grid;grid-template-columns:auto auto;gap:2px 8px;min-width:0;justify-items:end;align-items:center}
+#scene #bearing #objective{grid-column:1/-1;grid-row:1;font-size:17px;color:#ffdf88}
+#scene #bearing small{font-size:12px;color:#dae6e3;line-height:1.2}
+#scene #bearing #bearing-direction{color:var(--tide)}
+#scene #bearing .compass-disc{
+  order:2;width:37px;height:37px;flex:none;background:repeating-conic-gradient(#274b61 0deg 22.5deg,#16374c 22.5deg 45deg);
+  border-color:#f6c670;box-shadow:0 0 0 2px #0c1c31,inset 0 0 0 1px #0f2235
+}
+#scene #arrow{font-size:0;width:12px;height:32px;position:relative}
+#scene #arrow::before,#scene #arrow::after{content:"";position:absolute;inset:0 0 50%;background:#ffbb55;clip-path:polygon(50% 0,100% 100%,50% 85%,0 100%)}
+#scene #arrow::after{inset:50% 0 0;transform:rotate(180deg);background:#eceada}
+#scene .instrument #tools{
+ position:fixed;inset:auto auto var(--bottom) var(--left);width:max-content;max-width:none;
+ align-items:center;gap:2px;background:var(--slate);border-radius:5px;box-shadow:var(--instrument-edge);padding:3px
+}
+#scene #tools button{
+ gap:5px;height:44px;border:0;background:none;box-shadow:none;padding:5px 9px;border-radius:4px;
+ color:var(--light);text-shadow:0 1px #121d2e;font:650 14px/1.1 system-ui,sans-serif
+}
+#scene #tools button:hover{background:#306271}
+#scene #tools kbd{background:none;border:0;box-shadow:none;padding:0;color:#b6d7da;margin:0 2px 0 1px}
+#scene #tools #adventure-toggle{background:#235763;box-shadow:inset 0 2px #52949a,inset 0 -2px #123849;color:#ffe19d}
+#scene #adventure-toggle .sea-icon{margin-left:-2px}
+#scene #tools #adventure-toggle kbd{color:#bef4e9}
+#scene #messages{
+ padding:8px 12px;border-radius:2px;max-width:min(460px,48vw);
+ border-left:3px solid var(--brass);box-shadow:0 2px #16263c77;gap:9px
+}
+#scene #messages #guide-icon{width:37px;height:auto;border-radius:4px}
+#scene #messages #activity{color:#ffdb86}
+#scene #messages #career-hud-title{color:#98f0db}
+#scene #messages #notice{color:#fff7df;font-size:14px;line-height:1.35;margin:1px 0}
+#scene #messages[data-kind=note] #activity,#scene #messages[data-kind=note]:has(#notice:empty):has(#career-hud-title[hidden]){display:none}
+#scene #messages[data-kind=note]{border-color:#8ae4d6}
+#scene .actions{gap:8px}
+#scene :is(.actions,#dpad) button{
+  padding:8px 12px;border:0;box-shadow:var(--instrument-edge);background:var(--slate);border-radius:4px;
+  color:var(--light);text-shadow:0 1px #0d192e
+}
+#scene .actions #cast{order:1;min-height:50px;padding:6px 12px;border-radius:5px}
+#scene .actions #talk:enabled{border:0;background:#1b616b;box-shadow:var(--instrument-edge)}
+#scene .actions #use{font-weight:650}
+#scene .actions #cast:disabled{background:#25404cdf;color:#e1e9e3;border:0;box-shadow:var(--instrument-edge);opacity:1;text-shadow:none;font:650 15px/1.1 system-ui,sans-serif}
+#scene .actions :is(#boat,#deep):enabled{color:#a6f6e6}
+#scene .actions :is(#boss-challenge,#ascended-challenge,#roamer-challenge):enabled{background:#9d382b;color:#fff2bf}
+#scene .actions #talk[data-radio]{color:#ffe99b}
+@media(pointer:fine) and (min-width:701px) and (min-height:481px){
+ #scene .helm .instrument{max-width:min(420px,44vw)}
+ #scene .actions{left:auto;right:var(--right);justify-content:flex-end;max-width:calc(100vw - 490px)}
+ #scene:not(.fighting) #messages{bottom:calc(var(--bottom) + 62px)}
+ #scene .actions:not(.expanded) #use{order:2}
+ #scene:has(#catch-result:not([hidden])) #bearing{visibility:hidden}
+}
+@media(pointer:fine) and (max-width:1130px) and (min-width:701px) and (min-height:481px){
+ #scene .actions{max-width:calc(100vw - 330px)}
+ #scene .actions button{padding:5px 8px}
+ #scene #tools .tool-name{display:none}
+ #scene #tools button{padding:5px 7px}
+ #scene #tools kbd{display:none}
+ #scene #messages{max-width:290px}
+}
+@media(pointer:coarse),(max-width:700px),(max-height:480px){
+ #scene .helm{gap:7px;grid-template-columns:minmax(0,1fr) 74px}
+ #scene .helm .instrument{position:static;gap:7px;max-width:none}
+ #scene .helm .location{width:100%;padding-right:7px;grid-template-columns:minmax(0,1fr) auto}
+ #scene .location #helm-portrait{width:36px;height:41px}
+ #scene .location #place{font:700 13px/1.15 system-ui,sans-serif;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;text-shadow:none}
+ #scene .identity{gap:6px}
+ #scene .location #island-time,#scene .location #purse{font-size:11px}
+ #scene .helm .sailing{margin-left:5px}
+ #scene #purse::before{width:14px;height:14px;vertical-align:-2px;margin-right:2px}
+ #scene #map-toggle{padding:4px;position:relative;top:0;right:0}
+ #scene #minimap{width:66px;height:66px}
+ #scene #map-toggle b{top:5px;right:7px}
+ #scene #map-toggle .map-heading{bottom:-11px;padding:1px 4px}
+ #scene #map-toggle kbd{display:none}
+ #scene .instrument #tools{position:static;padding:1px;gap:0;max-width:100%;flex-wrap:nowrap}
+ #scene #tools .tool-name{display:none}
+ #scene #tools #adventure-toggle{padding:3px 6px;font-size:13px}
+ #scene #adventure-toggle .sea-icon{width:24px;height:24px}
+ #scene .helm #bearing{position:static;padding:4px 6px;max-width:100%;border-radius:15px 3px 3px 15px;min-height:36px;gap:7px}
+ #scene #bearing .compass-disc{order:-1;width:26px;height:26px}
+ #scene #arrow{width:9px;height:22px}
+ #scene #bearing>div{display:flex;gap:6px}
+ #scene #bearing #objective{font:700 13px/1.2 system-ui,sans-serif;text-shadow:none;min-width:0}
+ #scene #bearing small{font-size:11px}
+ #scene #messages{max-width:calc(100vw - var(--left) - var(--right));padding:5px 8px}
+ #scene #messages #notice{font-size:12px}
+ #scene #messages #activity{font-size:15px}
+ #scene .actions{gap:6px}
+ #scene .actions :is(button,#more-actions),#scene .actions #cast,#scene .actions #cast:disabled{padding:3px;min-height:44px;font:700 13px/1.1 system-ui,sans-serif}
+ #scene .actions #cast{order:initial}
+ #scene #dpad button{font:700 24px/1 system-ui,sans-serif;padding:0;background:#17374ed9}
+ #scene .actions #more-actions{color:var(--tide);padding:2px;white-space:nowrap}
+}
+@media(max-width:355px){
+ #scene #tools #adventure-toggle{font-size:12px;padding:1px 4px}
+ #scene #adventure-toggle .sea-icon{display:none}
+ #scene .location #purse{max-width:64px}
+ #scene #bearing #bearing-direction{display:none}
+}
+@media(max-height:480px) and (min-width:621px){
+ #scene .helm{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 74px}
+ #scene #map-toggle{grid-column:3}
+ #scene .helm #bearing{grid-column:2;grid-row:1;justify-self:end}
+ #scene #messages{max-width:44vw}
+}
+
+/* A portable sea chest for places in the logbook and the wider game. */
+#adventure{
+  color:var(--light);background:#163347;padding:0 16px 16px;overscroll-behavior:contain;touch-action:pan-y;
+  width:min(566px,100% - 36px);max-height:calc(100dvh - 42px);scrollbar-color:#c9975f #102235;
+  border:8px solid transparent;border-image:var(--wood);box-shadow:0 9px 0 4px #10162788
+}
+#adventure::backdrop{background:#0817278a}
+#adventure header{display:flex;gap:9px;align-items:center;position:sticky;top:0;z-index:1;padding:11px 14px;margin:0 -16px 14px;background:#ffe1a4;border-bottom:4px solid #bd7f44}
+#adventure h2{color:#492733;font:26px/1 var(--letter);text-shadow:1px 0 currentColor,0 2px #fffbc7}
+#adventure-back{margin-left:auto;font-size:13px;background:#7a3c30;border:2px solid #a65530;color:#fff3bd;box-shadow:inset 0 2px #e99d58,0 0 0 2px #462b30}
+#adventure-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+#adventure-links button{
+  text-align:left;display:grid;grid-template-columns:36px 1fr auto;gap:2px 7px;align-items:center;
+  padding:9px;background:#234b5c;border:1px solid #437083;box-shadow:inset 0 2px #34677b,inset 0 -3px #153149
+}
+#adventure-links button:hover,#adventure-links button:focus-visible{background:#286369;border-color:#ffda81}
+#scene #adventure-links button:focus-visible{outline-offset:0}
+#adventure-links .sea-icon{grid-row:1/3}
+#adventure-links strong{font:19px/1.05 var(--letter);color:#ffdf98;text-shadow:0 2px #112741}
+#adventure-links small{grid-column:2/-1;font:500 12px/1.35 system-ui,sans-serif;color:#d4e9e0}
+#adventure-links kbd{grid-column:3;grid-row:1}
+#adventure .voyage-info{background:#102b3e;margin-top:12px;padding:8px 12px;line-height:1.5;border-left:3px solid #55baaf}
+#adventure .voyage-info small{font:500 13px/1.4 system-ui,sans-serif;display:block;color:#f2dcad}
+#adventure #connection{float:right;color:#83e6c8}
+#adventure #travel-mode{font-size:14px}
+#adventure #field-notes{margin:10px 0 0}
+#adventure summary{font:650 14px/1.5 system-ui;color:var(--tide);padding:5px 0;cursor:pointer}
+#adventure #field-notes p{font:500 14px/1.5 system-ui,sans-serif}
+@media(max-width:500px){
+ #adventure{padding:0 9px 9px;width:calc(100% - 24px);border-width:6px;border-image-width:10px;border-image-outset:3px}
+ #adventure header{margin:0 -9px 9px;padding:7px 10px}
+ #adventure h2{font-size:20px}
+ #adventure-links{gap:5px}
+ #adventure-links button{grid-template-columns:25px auto;gap:1px 5px;padding:7px}
+ #adventure-links .sea-icon{width:24px;height:24px;grid-row:auto}
+ #adventure-links strong{font-size:16px;white-space:nowrap}
+ #adventure-links small{grid-column:1/-1;font-size:11px}
+ #adventure kbd{display:none}
+ #adventure #field-notes kbd{display:inline}
+ #adventure #connection{font-size:11px}
+}
+
+/* The fish, line and angler use three separate resource bars. A pale
+   border marks a counter. A solid turquoise key is the selected move. */
+#scene #fight-hud,#scene #check{
+ background:#112d42f5;border:2px solid #779891;border-radius:4px;
+ box-shadow:0 0 0 2px #101b31,0 4px #142034a6,inset 0 2px #194358
+}
+#scene #fight-hud{padding:8px 10px}
+#scene #fight-hud.legend{border-color:#efae52}
+#scene #fight-hud header{padding-bottom:6px;border-bottom:0}
+#scene #fight-hud #fish-target{border:0;background:none;box-shadow:none;width:77px}
+#scene #fight-hud #fight-title{color:var(--light);font:700 16px/1.15 system-ui,sans-serif}
+#scene #fight-hud #fight-weight{font-size:21px;line-height:1.15}
+#scene #fight-hud:has(#combat-hud:not([hidden])) #fight-pulls{display:none}
+#scene #fight-contrib:empty,#scene #fight-contrib:has(.crew-card:only-child){display:none}
+#scene #fight-hud #combat-hud{border-top:2px solid #3b6070;padding:6px 0 0;margin-top:0}
+#scene #fight-hud .combat-meter{gap:6px;margin:6px 0;grid-template-columns:86px minmax(0,1fr) 65px}
+#scene #fight-hud .combat-meter small{font-size:13px;color:#dfebdf}
+#scene #fight-hud .combat-meter b{font-size:12px;color:#ffe8b0}
+#scene #fight-hud .combat-meter progress{height:13px}
+#scene #combat-hud .combat-tactics button{font-size:14px;font-weight:700;min-height:43px}
+#scene #combat-hud .combat-tactics button small{display:block;color:#d4ebe2;font-size:11px;line-height:1.25}
+#scene #combat-hud .combat-tactics button[data-counter=true]{border:2px solid #ffcf66}
+#scene #combat-hud .combat-tactics button[data-active=true]{background:#1c7269}
+#scene #combat-hud .combat-tactics button[data-active=true]:disabled{opacity:.95}
+#scene #combat-hud .combat-status{margin:3px 0 7px}
+#scene #combat-hud #combat-cue{margin:6px 0;color:#ffd67c;font:650 13px/1.25 system-ui,sans-serif}
+#scene #combat-cue:empty,#scene #combat-attack[data-attack=steady],#scene #combat-counter:empty,#scene #combat-reaction:empty{display:none}
+#scene .combat-telegraph:has([data-attack=steady]):has(#combat-reaction:empty):has(#combat-opening[hidden]){display:none}
+#scene #combat-hud #combat-attack{color:#ffa67f;letter-spacing:0;font-size:15px}
+#scene #combat-hud #combat-counter{color:#ffdd81;font:650 14px/1.2 system-ui,sans-serif}
+#scene #combat-counter::before{content:"Counter   ";color:#a7d0d5}
+#scene #attack-info{font-size:12px;color:#ceebeb;pointer-events:auto}
+#scene #attack-info summary{cursor:pointer;padding:2px 0;color:#9bced6}
+#scene #fight-phases{display:flex;align-items:center;gap:5px;margin-top:0}
+#scene #fight-phases span{font-size:0;min-width:9px;flex:1;height:9px;padding:0;background:#0d2237}
+#scene #fight-phases span[data-phase=done]{background:#78d7ba}
+#scene #fight-phases span[data-phase=current]{flex:none;width:auto;height:auto;background:#ffd17a;padding:2px 6px;font-size:13px}
+#scene #check{padding:10px 12px;border-color:#edb65d}
+#scene #check .check-head{border:0;padding-bottom:0;gap:8px}
+#scene #check #check-title{font-size:21px;line-height:1.1;color:#ffda8a}
+#scene #check[data-kind=strike] .check-emblem{background:url(bearings.svg) 55.556% 0 / 1000% 100%;width:30px;height:30px}
+#scene #check #cue{font-weight:600;margin:6px 0 10px;line-height:1.3;min-height:2.6em}
+#scene #check[data-kind=strike] #cue{min-height:1.4em}
+#scene #check[data-state=miss]{border-color:#ff8365}
+#scene #check[data-state=hit]{border-color:#89efc9}
+#scene #check #gauge{height:26px;border-color:#7eb5c1}
+#scene #gauge i{background:#ffb133;box-shadow:inset 0 3px #fff090,inset 0 -3px #d97e2e}
+#scene #gauge b{height:32px;box-shadow:0 0 0 2px #13283f}
+#scene #check .check-time-track{margin:8px 0;height:5px}
+#scene #check .fight-options button{padding:5px 8px;min-height:28px;background:#1c4256}
+#scene #check .fight-options #leave-line{color:#ffcbbb}
+#scene #check #pads button:enabled{font-size:22px;background:#245a71;box-shadow:inset 0 2px #467d90,inset 0 -3px #153149}
+#scene #check #pads button:enabled:hover{background:#247768}
+#scene #check #pads button:disabled{opacity:.68}
+#scene #skill-feedback:empty{display:none}
+@media(min-width:701px) and (min-height:481px){
+ #scene.fighting #fight-hud{max-height:calc(100dvh - 170px);overflow-y:auto;pointer-events:auto;scrollbar-width:thin}
+ #scene #skill-wheel{
+   left:var(--left);right:auto;bottom:var(--bottom);width:min(348px,40vw);height:auto;
+   background:var(--slate);padding:8px 10px;box-shadow:var(--instrument-edge);border-radius:5px;
+   display:grid;grid-template-columns:74px 1fr;gap:4px 10px
+ }
+ #scene #skill-wheel .skill-ring{width:auto;height:auto;display:flex;gap:6px;box-shadow:none;border:0;background:none}
+ #scene #skill-wheel .skill-core{display:none}
+ #scene #skill-wheel .skill-ring::before{display:none}
+ #scene #skill-wheel .skill-slot{position:static;transform:none;flex:1;min-width:30px;width:44px;height:46px;border-radius:4px}
+ #scene #skill-wheel .skill-slot span{font-size:19px}
+ #scene #skill-wheel .skill-slot small{font-size:11px}
+ #scene #skill-wheel .skill-wheel-label{width:74px;padding:0;display:grid;gap:6px;justify-items:center}
+ #scene #skill-wheel .skill-wheel-label progress{width:72px;height:10px}
+ #scene #skill-wheel :is(#skill-wheel-status,#skill-feedback){position:static;grid-column:1/-1;width:auto;max-width:100%;padding:2px;background:none;font-size:12px}
+}
+@media(max-width:700px),(max-height:480px){
+ #scene #fight-hud,#scene #check{padding:6px}
+ #scene #fight-hud #fight-title{font-size:14px}
+ #scene #fight-hud #fight-weight,#scene #check #check-title{font-size:17px}
+ #scene #fight-hud header{padding-bottom:3px}
+ #scene #fight-hud #fish-target{width:61px}
+ #scene #fight-hud #combat-hud{padding-top:4px}
+ #scene #fight-hud .combat-meter{gap:2px;margin:1px 0}
+ #scene #fight-hud .combat-meter small,#scene #fight-hud .combat-meter b{font-size:11px}
+ #scene #fight-hud .combat-meter progress{height:10px}
+ #scene #combat-hud .combat-status{margin:2px 0}
+ #scene #combat-hud .combat-tactics button{min-height:35px;font-size:12px}
+ #scene #combat-hud .combat-tactics button small{font-size:10px}
+ #scene #combat-hud #combat-attack,#scene #combat-hud #combat-counter,#scene #combat-hud #combat-cue{font-size:12px}
+ #scene #combat-hud #combat-cue{margin:2px}
+ #scene #check #cue{margin:4px 0 6px;font-size:12px}
+ #scene #check .check-time-track{margin:6px 0}
+ #scene #skill-wheel{border-radius:4px;box-shadow:var(--instrument-edge)}
+}
+@media(max-height:480px){
+ #scene #combat-hud .combat-tactics button small{display:none}
+ #scene #check #cue{font-size:11px}
+ #scene #check #check-title{font-size:15px}
+ #scene #check .check-time-track{margin:3px 0}
+}
+
+/* On short phones the turn controls should stay in reach while the crew
+   and attack notes scroll behind them. */
+@media(max-width:700px),(max-height:480px){
+ #scene #combat-hud>.combat-tactics{position:sticky;bottom:-4px;z-index:1;background:#112d42;box-shadow:0 2px #112d42}
+}
+@media(max-width:700px) and (max-height:670px){
+ #scene #fight-hud #combat-hud{padding-top:2px}
+ #scene #fight-hud header{display:flex;align-items:center;padding:0}
+ #scene #fight-hud #fish-target{width:42px}
+ #scene #fight-hud header div{display:flex;align-items:center;justify-content:space-between;gap:4px}
+ #scene #fight-hud #fight-title{font-size:12px}
+ #scene #fight-hud #fight-weight{font-size:15px;white-space:nowrap}
+ #scene #fight-hud #combat-hud .combat-meter{display:flex;gap:2px}
+ #scene #fight-hud #combat-hud .combat-meter b{font-size:10px}
+ #scene #fight-hud #combat-hud .combat-meter progress{height:7px}
+ #scene #combat-hud .combat-tactics button small{display:none}
+ #scene #fight-hud .combat-telegraph{margin:0}
+ #scene #fight-hud .combat-telegraph #combat-attack{font-size:12px}
+ #scene #fight-phases span[data-phase=current]{font-size:11px;padding:0 3px}
+ #scene #combat-hud .combat-status{margin:0}
+ #scene #check #strike{height:38px}
+ #scene #check[data-kind=strike] .check-emblem{width:21px;height:21px}
+ #scene #check #gauge{margin-bottom:8px}
+ #scene #check .fight-options button{min-height:27px;padding:4px 7px}
+}
+@media(max-height:480px) and (min-width:740px){
+ #scene.fighting #fight-hud{width:30vw}
+ #scene.fighting #check[data-kind=strike]{width:214px}
+}
+@media(max-width:700px) and (max-height:700px){
+ /* Show the active counter and all three resources before the phase
+    notes. Longer notes and crew reports remain available by scrolling. */
+ #scene.fighting #fight-hud:not([hidden]){display:flex;flex-direction:column;gap:2px}
+ #scene #fight-hud>*{flex:none}
+ #scene #fight-hud header{order:-3}
+ #scene #fight-hud #combat-hud{order:-1}
+ #scene #fight-hud #fight-phases{order:-2}
+ #scene #fight-hud .combat-telegraph{grid-template-columns:auto auto;justify-content:space-between;align-items:center;gap:1px}
+ #scene #fight-hud .combat-telegraph #combat-counter{grid-column:1/-1;grid-row:2}
+ #scene #fight-hud .combat-telegraph #attack-info:not([open]){grid-column:2;grid-row:1;font-size:11px}
+ #scene #fight-hud .combat-telegraph :is(#attack-info[open],#combat-reaction,#combat-opening){grid-column:1/-1}
+ #scene #fight-hud #combat-hud{gap:2px 5px}
+ #scene #fight-hud #combat-hud .combat-status{order:2}
+ #scene #combat-hud #combat-cue{order:3}
+}
+#scene #catch-progress:empty{display:none}
+#scene #catch-progress{color:#ffda80;max-width:32ch;white-space:normal}

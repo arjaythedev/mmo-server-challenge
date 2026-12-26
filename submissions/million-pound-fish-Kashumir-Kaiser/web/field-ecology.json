@@ -1,0 +1,125 @@
+{
+  "secret_radius": 50,
+  "secret_chance": 20,
+  "shoal_radius": 75,
+  "cycle_ticks": 4800,
+  "leg_ticks": 1200,
+  "frenzy_ticks": 400,
+  "migration_bonus": 8,
+  "frenzy_bonus": 18,
+  "grounds": [
+    {
+      "region": 1,
+      "species": 54,
+      "name": "Crimson Dragon Spring",
+      "clue": "Follow the western coast of Dragonhook southward into the quiet waters beyond the rocky headland.",
+      "cell": [
+        145,
+        255
+      ],
+      "rank": 3,
+      "blank": 2,
+      "mastery": 1,
+      "route": [
+        [
+          163,
+          217
+        ],
+        [
+          183,
+          217
+        ],
+        [
+          183,
+          273
+        ]
+      ],
+      "offset": 0
+    },
+    {
+      "region": 2,
+      "species": 55,
+      "name": "Hidden Moon Mirror",
+      "clue": "Seek the waters northwest of Yin-Yang, where the island's reflection lies furthest from the southern harbor.",
+      "cell": [
+        225,
+        143
+      ],
+      "rank": 3,
+      "blank": 2,
+      "mastery": 1,
+      "route": [
+        [
+          208,
+          180
+        ],
+        [
+          225,
+          197
+        ],
+        [
+          245,
+          197
+        ]
+      ],
+      "offset": 1200
+    },
+    {
+      "region": 3,
+      "species": 56,
+      "name": "Jade Dragon Vein",
+      "clue": "Search the southeastern offshore current of Jade Current, beyond the shelter of the island.",
+      "cell": [
+        127,
+        185
+      ],
+      "rank": 4,
+      "blank": 3,
+      "mastery": 2,
+      "route": [
+        [
+          87,
+          165
+        ],
+        [
+          107,
+          185
+        ],
+        [
+          127,
+          125
+        ]
+      ],
+      "offset": 2400
+    },
+    {
+      "region": 4,
+      "species": 57,
+      "name": "Heavenly Thunder Pool",
+      "clue": "Sail northeast of Stormfang, well beyond the island's northern coast, and listen for the stillness between storms.",
+      "cell": [
+        210,
+        66
+      ],
+      "rank": 4,
+      "blank": 3,
+      "mastery": 2,
+      "route": [
+        [
+          174,
+          102
+        ],
+        [
+          190,
+          118
+        ],
+        [
+          210,
+          118
+        ]
+      ],
+      "offset": 3600
+    }
+  ],
+  "spirit_chance": 40
+}

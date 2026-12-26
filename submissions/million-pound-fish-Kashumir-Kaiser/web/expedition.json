@@ -1,0 +1,16 @@
+{
+  "workshop": [
+    {"lessons":0,"seals":0},
+    {"lessons":0,"seals":0},
+    {"lessons":1,"seals":0},
+    {"lessons":1,"seals":1}
+  ],
+  "stages": [
+    {"rank":1,"blank":2,"line":1,"seals":1,"skills":0,"guardians":0,"title":"Chart the shelf","task":"Land a Sunscale Mud Carp or Silverblade Whitefish on the shelf."},
+    {"rank":2,"blank":3,"line":2,"seals":1,"skills":1,"guardians":0,"title":"Into the kelp","task":"Follow the green fronds. Land a fish in the Kelp gardens."},
+    {"rank":3,"blank":3,"line":3,"seals":2,"skills":2,"guardians":0,"title":"The second school","task":"Find the violet coral and land a fish on the Twilight reef."},
+    {"rank":3,"blank":4,"line":3,"seals":2,"skills":2,"guardians":1,"title":"The guardian's wake","task":"Land a fish in the Abyssal basin, just outside the lair."},
+    {"rank":4,"blank":4,"line":3,"seals":2,"skills":2,"guardians":1,"title":"The final cast","task":"Enter the lair and defeat all five forms of the Leviathan."}
+  ],
+  "skill_xp":10
+}

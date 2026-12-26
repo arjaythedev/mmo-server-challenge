@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import {SKIFF_ITEMS,validSkiff,skiffState,createSkiffUI} from '../web/skiff-ui.js';
+assert.equal(SKIFF_ITEMS.length,7);
+assert.equal(SKIFF_ITEMS.reduce((n,d)=>n+d.coins,0),1810);
+assert.equal(SKIFF_ITEMS.reduce((n,d)=>n+d.materials,0),48);
+assert(validSkiff([127,4,7,0xffffffff]));
+for(const r of [[128,0,0,0],[0,1,0,0],[127,7,0,0],[127,0,4,0],[127,0,0,-1],[127,0,0,0x100000000]])assert(!validSkiff(r));
+const inv={boat:true,kit:[0,[0,0,0,0],0,8],cash:1000,material:50,ferry_ticket:null};
+for(const d of SKIFF_ITEMS){
+  const r=[0,0,0,0],s=skiffState(inv,r,d);
+  assert(s.canBuy);assert(!s.canEquip);
+  assert(!skiffState({...inv,boat:false},r,d).canBuy);assert(!skiffState({...inv,ferry_ticket:1},r,d).canBuy);
+  assert(!skiffState({...inv,cash:d.coins-1},r,d).canBuy);
+  assert(!skiffState({...inv,kit:[0,[],0,d.min_rank-1]},r,d).canBuy);
+  if(d.materials)assert(!skiffState({...inv,material:d.materials-1},r,d).canBuy);
+  const owned=[1<<(d.id-1),0,0,1];assert(!skiffState(inv,owned,d).canBuy);assert(skiffState(inv,owned,d).canEquip);
+  owned[d.slot+1]=d.id;assert(!skiffState(inv,owned,d).canEquip);
+}
+const node=()=>({children:[],dataset:{},style:{},append(...v){this.children.push(...v)},replaceChildren(...v){this.children=v}});
+globalThis.document={createElement:node};const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);};
+let now=0;const actions=[],ui=createSkiffUI($,(op,args)=>actions.push({op,...args}),()=>now);
+ui.reset();ui.receiveInventory(inv);assert(ui.receive([0,0,0,0]));
+let btn=$('skiff-list').children[0].children[2].children[3];btn.onclick();btn.onclick();assert.deepEqual(actions,[{op:'buy_skiff_item',item:1,revision:0}]);
+assert(ui.receive([1,0,0,1]));btn=$('skiff-list').children[0].children[2].children[3];assert.equal(btn.textContent,'Install');btn.onclick();assert.deepEqual(actions.at(-1),{op:'equip_skiff_item',slot:0,item:1,revision:1});
+assert(ui.receive([1,1,0,2]));assert($('skiff-summary').textContent.includes('Reef Echo Sounder'));
+assert(!ui.receive([0,0,0,1]));assert(ui.receive([17,1,5,3]));assert.equal(ui.trimColor(),'#65c6b4');
+assert.equal(SKIFF_ITEMS.filter(d=>d.slot===1).length,3);assert(SKIFF_ITEMS.filter(d=>d.slot===1).every(d=>/^#[0-9a-f]{6}$/.test(d.color)&&!d.effects));
+const before=$('skiff-list').children;ui.tick();assert.equal($('skiff-list').children,before);
+$('skiff-list').children[0].children[1].onclick();assert.equal(actions.at(-1).item,0);now=8001;ui.tick();assert(!$('skiff-list').children[0].children[1].disabled);
+ui.receiveInventory({...inv,ferry_ticket:1});assert($('skiff-list').children[0].children[1].disabled);ui.reset();assert.equal(ui.trimColor(),null);
+console.log('Seven skiff items, ownership, rank and ferry gates, revision-safe equipment, local paint and timeout passed.');

@@ -1,0 +1,186 @@
+{
+  "radius": 36,
+  "labor_percent": 90,
+  "sites": [
+    {
+      "id": 0,
+      "region": 0,
+      "name": "Bram's Rodworks",
+      "host": "Bram",
+      "role": "Rodsmith",
+      "kind": "rod",
+      "cell": [
+        370,
+        305
+      ],
+      "layer": 0,
+      "actor": 1,
+      "job": 1,
+      "description": "Let me see that rod. There’s a little twist in the grain. I can work with that.",
+      "tip": "A stronger blank brings fish in faster. Good line buys you room for a mistake.",
+      "reply": {
+        "commission": "Five seconds. Hold this end while I wind.",
+        "collect": "Give it a flex. Feel how it springs back?"
+      }
+    },
+    {
+      "id": 1,
+      "region": 0,
+      "name": "Southshore Bait Kitchen",
+      "host": "Sela",
+      "role": "Bait mixer",
+      "kind": "bait",
+      "cell": [
+        371,
+        369
+      ],
+      "layer": 0,
+      "actor": 34,
+      "job": 5,
+      "description": "Sniff this. Too much garlic? Good. I’m feeding fish.",
+      "tip": "Bring me materials from a harvested catch. I’ll mix three baits to a batch.",
+      "reply": {
+        "produce": "Lids on tight! Last time I could smell the ferry coming half a mile off."
+      }
+    },
+    {
+      "id": 2,
+      "region": 1,
+      "name": "Dragon Gate Ironworks",
+      "host": "Qiao Shan",
+      "role": "Master blacksmith",
+      "kind": "forge",
+      "cell": [
+        166,
+        243
+      ],
+      "layer": 3,
+      "actor": 301,
+      "job": 1,
+      "description": "Turn the handle. Hear that little tick? That’s a whole tooth out of line.",
+      "tip": "I cut the gears here, so you save a little on a reel or a refinement.",
+      "reply": {
+        "forge": "Try it at the market. Count the clicks if you like. Every tooth is mine.",
+        "refine": "There. Put your ear to it now. Smooth as a millstone."
+      }
+    },
+    {
+      "id": 3,
+      "region": 2,
+      "name": "Moon Dew Apothecary",
+      "host": "Wen Yu",
+      "role": "Apothecary",
+      "kind": "medicine",
+      "cell": [
+        238,
+        163
+      ],
+      "layer": 3,
+      "actor": 302,
+      "job": 6,
+      "description": "Your hands are still curled around that rod. Open them for me. Both of them.",
+      "tip": "Tea to focus, elixir for stamina, salve for a tight line. I make three at a time.",
+      "reply": {
+        "produce": "Three doses. I’ve wrapped them in waxed cloth in case you take a swim."
+      }
+    },
+    {
+      "id": 4,
+      "region": 3,
+      "name": "Jade Sail Shipyard",
+      "host": "Luo Hai",
+      "role": "Shipwright",
+      "kind": "shipyard",
+      "cell": [
+        129,
+        162
+      ],
+      "layer": 3,
+      "actor": 303,
+      "job": 3,
+      "description": "I’d know that hull anywhere. See the little scar under the bow? Good timber there.",
+      "tip": "I sell skiff fittings for less than the market. Bring them back and I’ll fit them free.",
+      "reply": {
+        "buy_skiff": "Yours. Say the word and I’ll fit it while the tide’s up.",
+        "install_skiff": "All snug. If anything rattles, it’ll be the coins in your pocket."
+      }
+    },
+    {
+      "id": 5,
+      "region": 4,
+      "name": "Thunder Thread Workshop",
+      "host": "Feng Lan",
+      "role": "Rigging smith",
+      "kind": "forge",
+      "cell": [
+        193,
+        90
+      ],
+      "layer": 3,
+      "actor": 304,
+      "job": 1,
+      "description": "I keep a jar of hooks that came back straight. Yours had better stay out of it.",
+      "tip": "I forge and refine hooks right here. Saves you a few coins on the work.",
+      "reply": {
+        "forge": "Fit that at the market. Careful with the point. You only get ten fingers.",
+        "refine": "It held through my test. Now let a shark have a go."
+      }
+    }
+  ],
+  "recipes": [
+    {
+      "id": 1,
+      "item": 1,
+      "quantity": 3,
+      "coins": 20,
+      "materials": 2,
+      "rank": 1,
+      "kind": "bait"
+    },
+    {
+      "id": 2,
+      "item": 2,
+      "quantity": 3,
+      "coins": 45,
+      "materials": 3,
+      "rank": 2,
+      "kind": "bait"
+    },
+    {
+      "id": 3,
+      "item": 3,
+      "quantity": 3,
+      "coins": 110,
+      "materials": 5,
+      "rank": 4,
+      "kind": "bait"
+    },
+    {
+      "id": 4,
+      "item": 4,
+      "quantity": 3,
+      "coins": 60,
+      "materials": 2,
+      "rank": 1,
+      "kind": "medicine"
+    },
+    {
+      "id": 5,
+      "item": 5,
+      "quantity": 3,
+      "coins": 80,
+      "materials": 3,
+      "rank": 2,
+      "kind": "medicine"
+    },
+    {
+      "id": 6,
+      "item": 6,
+      "quantity": 3,
+      "coins": 90,
+      "materials": 3,
+      "rank": 2,
+      "kind": "medicine"
+    }
+  ]
+}

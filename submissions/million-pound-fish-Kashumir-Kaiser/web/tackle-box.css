@@ -1,0 +1,57 @@
+/* Lacquered wood and brass fittings, matching the main tackle bag. */
+#scene .actions #use::before{display:none}
+#scene #use img,#market-clock img{width:26px;height:22px;image-rendering:pixelated;vertical-align:middle}
+#scene #use[data-ready=yes]{color:#ffdd86;background:#275346}
+#scene #bait-box{
+ width:min(430px,94vw);max-height:91dvh;color:#fff0d1;padding:14px;
+ border:3px solid #5b3021;border-radius:4px;
+ background:#132f41;box-shadow:0 0 0 2px #e1a45b,inset 0 0 0 2px #e1a45b,0 7px #1019309c;
+ font:15px/1.35 system-ui;scrollbar-color:#c79753 #132f41;
+}
+#bait-box::backdrop{background:#0d1b33a3}
+#bait-box h2{font:26px/1.15 var(--letter);color:#ffdb87;margin:0;text-shadow:1px 0 currentColor}
+#bait-box header,#bait-box .trap{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#bait-box button,#scene #market-clock button{border:1px solid #638886;color:#fff6ce;background:#214a5b;box-shadow:inset 0 -3px #14293c;border-radius:3px;padding:8px 10px;font:600 14px/1.25 system-ui}
+#bait-box button:enabled:is(:focus-visible,:hover),#scene #market-clock button:enabled:hover{background:#396572;outline:2px solid #ffdc91;outline-offset:-1px}
+#bait-box button:disabled{opacity:.65}
+#bait-box .trap{border-block:2px solid #b28453;background:repeating-linear-gradient(0deg,#295568 0 9px,#305b6b 10px 11px);margin:12px -10px;padding:12px}
+#bait-box .trap>div:first-child{display:grid;text-align:center;color:#ffe08a;flex-shrink:0}
+#bait-box .trap img{width:56px;height:45px;image-rendering:pixelated;filter:drop-shadow(1px 3px #15273c)}
+#bait-box .trap>div:nth-child(2){flex:1}
+#bait-box .trap progress{display:block;width:100%;height:7px;margin:6px 0 0;accent-color:#8dffd6}
+#bait-box small{display:block;color:#c8e2e2;font-size:13px;line-height:1.37;margin-top:3px;font-weight:450}
+#bait-box :is(#bait-haul,#bait-cast):enabled{background:linear-gradient(#ffdb78,#ffb439);border:1px solid #ffebae;color:#372331;box-shadow:inset 0 -3px #b75c2b,0 2px #0f1b30}
+#bait-box #bait-cast{width:100%;padding:12px}
+#bait-box #bait-haul{max-width:32%;min-height:44px}
+#bait-options{display:grid;gap:6px}
+#bait-options button{display:grid;grid-template-columns:1fr auto;text-align:left;column-gap:10px}
+#bait-options strong{font-weight:700}
+#bait-options small{grid-row:2}
+#bait-options span{grid-area:1 / 2 / 3;align-self:center;color:#98e3d0;font-size:12px}
+#bait-options [aria-pressed=true]{border:2px solid #ecbf68;color:#ffdb87;background:#225550}
+#bait-box #bait-outcome{font-size:13px;min-height:2.7em;margin:12px 2px;color:#ffdeb1}
+#scene #fight-hud header #hooked-bait{color:#9ef1c0;display:block;font:600 11px/1.2 system-ui}
+#scene #fight-hud header #hooked-bait[hidden]{display:none}
+#scene #market-clock{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap;background:#162f41;padding:8px 10px;border-left:3px solid #fdc853;margin:5px 0 9px;color:#ffdb80}
+#market-clock strong{font:19px/1.12 var(--letter)}
+#market-clock small{font-size:12px;color:#cfe5dc;display:block}
+#market-clock b{font-variant-numeric:tabular-nums}
+#scene #market-clock button{display:flex;align-items:center;gap:6px;min-height:40px}
+#scene #market-clock button:disabled{opacity:.75}
+#scene #market-tray [data-premium=yes] small{color:#aaffcb}
+#scene #market-tray [data-premium=yes] small:after{content:' ↑'}
+@media(max-width:580px){
+ #scene #market-clock{padding:6px;gap:4px}
+ #scene #market-clock button{font-size:12px;padding:5px}
+ #scene #use img{width:18px;height:16px}
+ #bait-box .trap img{width:34px;height:27px}
+ #bait-box .trap{gap:8px;padding:9px}
+ #bait-box .trap #bait-haul{padding:4px 6px}
+}
+#scene #catch-result[data-tone=loss]{background:#422736;border-color:#fc955b;max-width:min(410px,86vw)}
+#scene #catch-result[data-tone=loss] #catch-title{font:23px/1.23 var(--letter);color:#ffd29c;letter-spacing:0;text-transform:none}
+#scene #catch-result[data-tone=loss] #catch-detail{color:#ffebce;white-space:normal}
+@media(prefers-reduced-motion:no-preference){
+ #scene #fight-hud.slipped{animation:missed-pull .54s ease-out}
+ @keyframes missed-pull{0%,60%{box-shadow:inset 0 0 0 3px #ff9463,0 0 0 2px #68261f}24%{background:#6d3740}}
+}

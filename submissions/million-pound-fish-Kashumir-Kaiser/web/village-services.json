@@ -1,0 +1,314 @@
+{
+  "window_ticks": 6000,
+  "standing_cap": 99,
+  "tiers": [
+    {
+      "name": "Visitor",
+      "required": 0
+    },
+    {
+      "name": "Trusted",
+      "required": 3
+    },
+    {
+      "name": "Patron",
+      "required": 8
+    },
+    {
+      "name": "Honorary resident",
+      "required": 20
+    }
+  ],
+  "villages": [
+    {
+      "region": 0,
+      "name": "Ternhaven",
+      "market": "Ternhaven fish cooperative",
+      "merchant": "Maris and the village market keepers",
+      "role": "Fishmonger",
+      "specialty": "Our cooks, smokers and ferry crews share one order book along this coast.",
+      "offers": [
+        {
+          "id": 1,
+          "tier": 0,
+          "name": "Galley provisions",
+          "client": "Village cooks",
+          "species": [
+            1,
+            2
+          ],
+          "bonus": 8,
+          "materials": 0,
+          "standing": 1,
+          "required": 0,
+          "note": "Can you spare one for the chowder pot? The boats are due at dusk."
+        },
+        {
+          "id": 2,
+          "tier": 1,
+          "name": "Smokehouse order",
+          "client": "Net shed and smokehouse",
+          "species": [
+            2,
+            3
+          ],
+          "bonus": 20,
+          "materials": 1,
+          "standing": 2,
+          "required": 3,
+          "note": "The racks are ready and the alder’s smoking. Send one over while it’s hot."
+        },
+        {
+          "id": 3,
+          "tier": 2,
+          "name": "Village feast",
+          "client": "Village head",
+          "species": [
+            3,
+            4
+          ],
+          "bonus": 40,
+          "materials": 2,
+          "standing": 3,
+          "required": 8,
+          "note": "Every family brings a dish. We’ve a platter the length of a bench to fill."
+        }
+      ],
+      "greeting": "Set your basket by the scales. The cooks sent another list.",
+      "inspect": "The cooks will be glad to see that.",
+      "thanks": "I’ll send word to the kitchen."
+    },
+    {
+      "region": 1,
+      "name": "Dragonhook",
+      "market": "Dragon Gate forge exchange",
+      "merchant": "Han Tie",
+      "role": "Forge provisioner",
+      "specialty": "The trainees eat the carp, the smiths take the oil and every scale goes to the artisans.",
+      "offers": [
+        {
+          "id": 4,
+          "tier": 0,
+          "name": "Training hall supper",
+          "client": "Training hall cooks",
+          "species": [
+            5,
+            22
+          ],
+          "bonus": 20,
+          "materials": 0,
+          "standing": 1,
+          "required": 0,
+          "note": "Thirty students. Thirty bowls. The last one up the hill does the dishes."
+        },
+        {
+          "id": 5,
+          "tier": 1,
+          "name": "Forge oil stock",
+          "client": "Mountain smiths",
+          "species": [
+            6,
+            23
+          ],
+          "bonus": 50,
+          "materials": 1,
+          "standing": 2,
+          "required": 3,
+          "note": "Our hinges are shrieking louder than the bellows. We need oil."
+        },
+        {
+          "id": 6,
+          "tier": 2,
+          "name": "Dragon-scale commission",
+          "client": "Dragon Gate artisans",
+          "species": [
+            7,
+            24
+          ],
+          "bonus": 100,
+          "materials": 2,
+          "standing": 3,
+          "required": 8,
+          "note": "The gate’s missing a patch of red scales. Pick us a bright one."
+        }
+      ],
+      "greeting": "Put it on the iron scale. The wooden one caught fire.",
+      "inspect": "Good weight. You’ll hear my cooks cheering up the hill.",
+      "thanks": "I’ll ring the dinner bell. Stand clear of the stairs."
+    },
+    {
+      "region": 2,
+      "name": "Yin-Yang",
+      "market": "Mirrorwater apothecary",
+      "merchant": "Lin Su",
+      "role": "Apothecary and koi buyer",
+      "specialty": "The pavilion takes my broth. The healers ask me to save the scales for their tinctures.",
+      "offers": [
+        {
+          "id": 7,
+          "tier": 0,
+          "name": "Meditation broth",
+          "client": "Tea pavilion",
+          "species": [
+            8,
+            25
+          ],
+          "bonus": 20,
+          "materials": 0,
+          "standing": 1,
+          "required": 0,
+          "note": "A pot of clear broth for the students, please. They’ve been up all night."
+        },
+        {
+          "id": 8,
+          "tier": 1,
+          "name": "Balancing tincture",
+          "client": "Island apothecary",
+          "species": [
+            9,
+            26
+          ],
+          "bonus": 50,
+          "materials": 1,
+          "standing": 2,
+          "required": 3,
+          "note": "We’re down to the last brown bottle. One fish will do for the next batch."
+        },
+        {
+          "id": 9,
+          "tier": 2,
+          "name": "Mirror-scale remedy",
+          "client": "Sanctuary healers",
+          "species": [
+            10,
+            27
+          ],
+          "bonus": 100,
+          "materials": 2,
+          "standing": 3,
+          "required": 8,
+          "note": "The children can watch their faces in these scales while we dress their cuts."
+        }
+      ],
+      "greeting": "Gently, please. I’ve just got the two pans level.",
+      "inspect": "A clean glint in the eye. Very fresh.",
+      "thanks": "I’ll put your name beside the remedy. It’s a short list."
+    },
+    {
+      "region": 3,
+      "name": "Jade Current",
+      "market": "Jade tide chandlery",
+      "merchant": "Shen Hai",
+      "role": "Ship chandler",
+      "specialty": "We feed the crew first. After that, the sailmakers ask for ray skin and the yard needs shell.",
+      "offers": [
+        {
+          "id": 10,
+          "tier": 0,
+          "name": "Crew provisions",
+          "client": "Harbor galley",
+          "species": [
+            11,
+            28
+          ],
+          "bonus": 20,
+          "materials": 0,
+          "standing": 1,
+          "required": 0,
+          "note": "A crew of six can empty the galley before we clear the breakwater."
+        },
+        {
+          "id": 11,
+          "tier": 1,
+          "name": "Ray membrane order",
+          "client": "Sailmakers",
+          "species": [
+            12,
+            29
+          ],
+          "bonus": 50,
+          "materials": 1,
+          "standing": 2,
+          "required": 3,
+          "note": "That rip in the topsail is bigger than our youngest hand. We need a strong patch."
+        },
+        {
+          "id": 12,
+          "tier": 2,
+          "name": "Jade shell plates",
+          "client": "Boat builders",
+          "species": [
+            13,
+            30
+          ],
+          "bonus": 100,
+          "materials": 2,
+          "standing": 3,
+          "required": 8,
+          "note": "We’re lining the bow of a new pilot boat. Bring us a shell without a crack."
+        }
+      ],
+      "greeting": "Come aboard. Yes, I know it’s a shop. Old habits.",
+      "inspect": "Plenty here for a long crossing.",
+      "thanks": "Stowed and signed for. That’s one less worry when we cast off."
+    },
+    {
+      "region": 4,
+      "name": "Stormfang",
+      "market": "Thunder harbor outfitters",
+      "merchant": "Lei Fen",
+      "role": "Storm outfitter",
+      "specialty": "We send rations to the light, pike oil to the ropewalk and shark hide to the riggers.",
+      "offers": [
+        {
+          "id": 13,
+          "tier": 0,
+          "name": "Storm-watch rations",
+          "client": "Lighthouse watch",
+          "species": [
+            14,
+            31
+          ],
+          "bonus": 20,
+          "materials": 0,
+          "standing": 1,
+          "required": 0,
+          "note": "We’ve another night in the tower and half a biscuit between us."
+        },
+        {
+          "id": 14,
+          "tier": 1,
+          "name": "Weatherproofing oil",
+          "client": "Rope makers",
+          "species": [
+            15,
+            32
+          ],
+          "bonus": 50,
+          "materials": 1,
+          "standing": 2,
+          "required": 3,
+          "note": "Wet lines freeze stiff on the rail. A coat of pike oil keeps them moving."
+        },
+        {
+          "id": 15,
+          "tier": 2,
+          "name": "Stormhide reinforcement",
+          "client": "Stormfang riggers",
+          "species": [
+            16,
+            33
+          ],
+          "bonus": 100,
+          "materials": 2,
+          "standing": 3,
+          "required": 8,
+          "note": "The last squall split our winch straps. We’ll cut the next set from hide."
+        }
+      ],
+      "greeting": "Hook the door behind you. The wind’s after my receipts.",
+      "inspect": "That’ll stand up to the trip to the tower.",
+      "thanks": "Packed dry. The watch can come down for it at dawn."
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+[
+  {
+    "id": 1,
+    "species": 18,
+    "title": "The Dragonhook Vanguard",
+    "target": "Horned Dragon Carp",
+    "coins": 120,
+    "materials": 3,
+    "combo": false
+  },
+  {
+    "id": 2,
+    "species": 19,
+    "title": "Twin Souls, One Line",
+    "target": "Twin-Soul Koi",
+    "coins": 140,
+    "materials": 4,
+    "combo": false
+  },
+  {
+    "id": 3,
+    "species": 20,
+    "title": "Guardians of the Jade Tide",
+    "target": "Jadeback Guardian",
+    "coins": 160,
+    "materials": 4,
+    "combo": false
+  },
+  {
+    "id": 4,
+    "species": 21,
+    "title": "Thunder over the Eastern Sea",
+    "target": "Thunderjaw Shark",
+    "coins": 180,
+    "materials": 5,
+    "combo": false
+  },
+  {
+    "id": 5,
+    "species": 50,
+    "title": "The Mountain-Breaking Expedition",
+    "target": "Mountain-Breaking Catfish",
+    "coins": 220,
+    "materials": 5,
+    "combo": false
+  },
+  {
+    "id": 6,
+    "species": 51,
+    "title": "Moon in the Mirror",
+    "target": "Moon-Devouring Mirror Koi",
+    "coins": 260,
+    "materials": 6,
+    "combo": false
+  },
+  {
+    "id": 7,
+    "species": 52,
+    "title": "The Golden Dragon Covenant",
+    "target": "Ancient Golden Dragon Sturgeon",
+    "coins": 350,
+    "materials": 8,
+    "combo": true
+  },
+  {
+    "id": 8,
+    "species": 53,
+    "title": "Sever the Heavens",
+    "target": "Heaven-Splitting Shark King",
+    "coins": 450,
+    "materials": 10,
+    "combo": true
+  },
+  {
+    "id": 9,
+    "species": 17,
+    "title": "One Million Pounds, One Heart",
+    "target": "Million-Pound Fish",
+    "coins": 600,
+    "materials": 12,
+    "combo": true
+  }
+]

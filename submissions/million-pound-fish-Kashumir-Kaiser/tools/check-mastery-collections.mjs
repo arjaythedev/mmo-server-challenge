@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {SKILLS,skillGroup} from '../web/skill-catalog.js';
+import {CODEX,validSealMask,codexState,validCollectionResult,createMasteryCollectionsUI} from '../web/mastery-collections-ui.js';
+assert.equal(CODEX.length,7);assert.deepEqual(CODEX.map(g=>g.required),[6,6,6,6,4,4,32]);
+const complete={learned_skills:0xffffffff,boat:true},p={technique_xp:Array(32).fill(75)};
+const locked={learned_skills:0,boat:true};
+for(let id=1;id<=6;id++){
+ const group=SKILLS.filter(s=>skillGroup(s)===id);assert.equal(group.length,CODEX[id-1].required);
+ const mask=group.reduce((m,s)=>(m|(1<<(s.id-1)))>>>0,0);
+ assert(codexState(id,{learned_skills:mask},p,0).ready);
+ assert(!codexState(id,{learned_skills:(mask&~(1<<(group[0].id-1)))>>>0},p,0).ready);
+ const below={technique_xp:p.technique_xp.slice()};below.technique_xp[group[0].id-1]=74;
+ assert(!codexState(id,complete,below,0).ready);assert(codexState(id,complete,p,1<<(id-1)).sealed);
+ assert(!codexState(id,locked,p,0).ready);
+}
+assert(!codexState(5,locked,p,0).revealed);assert(!codexState(6,locked,p,0).revealed);
+assert(codexState(5,{learned_skills:1<<24},p,0).revealed);assert(codexState(6,{learned_skills:1<<31},p,0).revealed);
+assert(!codexState(7,complete,p,31).ready);assert(codexState(7,complete,p,63).ready);
+assert(!codexState(7,{learned_skills:0x7fffffff},p,63).ready);
+assert(codexState(7,complete,p,127).sealed);assert(!codexState(7,complete,p,127).ready);
+for(let m=0;m<=127;m++)assert.equal(validSealMask(m),m<64||m===127);
+assert(!validSealMask(128));assert(!validSealMask(-1));
+const result=(request,collection,claimed,ok=true,message='Claimed')=>({type:'mastery_collection_result',request,collection,claimed,ok,message});
+assert(validCollectionResult(result(1,1,1)));assert(!validCollectionResult(result(1,2,1)));assert(!validCollectionResult(result(1,7,64)));assert(!validCollectionResult(result(1,0,0,false)));
+const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);};
+let now=0;const actions=[],ui=createMasteryCollectionsUI($,(op,args)=>actions.push({op,...args}),()=>now);
+ui.open(locked,p,true);assert($('codex-claim-1').disabled);assert.equal($('codex-name-5').textContent,'Undiscovered lineage codex');assert(!ui.claim(1));
+ui.update(complete,p,false);assert(!ui.claim(1));ui.update(complete,p,true);assert(ui.claim(1));assert(!ui.claim(2));
+assert.deepEqual(actions.at(-1),{op:'claim_mastery_collection',collection:1,request:1});
+assert(!ui.receive(result(0,1,1)));assert(!ui.receive(result(1,2,2)));assert(ui.setClaimed(1));assert(ui.receive(result(1,1,1)));assert.equal($('codex-claim-1').textContent,'Seal claimed');assert(!ui.claim(1));
+assert(ui.claim(2));ui.close();assert(ui.receive(result(2,2,3)));ui.open(complete,p,true);assert.equal($('codex-seal-count').textContent,'2 / 7 seals');
+assert(ui.claim(3));now=9000;ui.update(complete,p,true,now);assert($('codex-feedback').textContent.includes('No confirmation'));assert(!ui.receive(result(3,3,7)));
+assert(ui.setClaimed(63));assert(ui.claim(7));assert(ui.receive(result(4,7,127)));assert.equal($('codex-seal-count').textContent,'7 / 7 seals');assert(!ui.claim(7));ui.reset();ui.open(complete,p,true);assert.equal($('codex-seal-count').textContent,'0 / 7 seals');
+console.log('All six exact technique groups, seven seal claims, hidden lineage display, stale replies and reconnect state passed.');

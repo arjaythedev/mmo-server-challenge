@@ -1,0 +1,296 @@
+// Short exchanges belong to people, not to their occupations. Each walker
+// has an opening line on the route, its reply here, and two later encounters.
+// These are keyed by name so changing a path never hands a story to a neighbor.
+const neighbors={
+  // Northgrove
+  Ash:['My boy goes along to count the bumps.', 'He counted forty on the way to the pier. Slept through the ride back.', 'I saved a smooth board for his first sled. Now we need snow.'],
+  May:['The crack lets just enough water out.', 'Found a tomato the size of my fist. It’s still green as a frog.', 'We had that big tomato on toast. A slice filled the whole plate.'],
+  Della:['The dog had a bun. You can guess what the others wanted.', 'The boys came back with brooms. That was a nice surprise.', 'I keep a crust in my pocket now. The gull and I have an agreement.'],
+  Ori:['Don’t point. It sees fingers!', 'It can fly straight if it wants to. It just likes going in circles.', 'I call her Penny. She shines when she turns.'],
+  Val:['Three hundred, if you sit on the lid.', 'I opened the box. I’m still finding corks in my hair.', 'The little ones make good feet for a wobbly table.'],
+  Willa:['Hold this leaf up to the hills. See how blue they look?', 'I tried mixing in a bit of yellow. Now the trees look seasick.', 'There. Pine green for the hills, pea green for the kitchen doors.'],
+  Moss:['I used to carry my little sister up to the lowest branch.', 'My sister still sends me a pear on my birthday.', 'She sent two this year. I suspect she wants a visit.'],
+  Kite:['Do you think it counts if I slide across the finish?', 'Wren says sliding counts. Good thing I wore my old trousers.', 'We tied! I’ve still got grass down my socks.'],
+  Alma:['That little red one? Too tart. You’d make a face.', 'I put a pin in the pie crust so I know which one has ginger.', 'My brother buys the cider and brings the empty jug back full of milk.'],
+  Porter:['Frogs, mostly. She was less pleased about the crabs.', 'See that gap in the lid? That’s where the last crab got out.', 'Ma still checks my pockets before she hangs up my coat.'],
+  Gale:['My sister wanted the pin back. I gave her the fish instead.', 'I still use that old cork float. It’s got my teeth marks in it.', 'When I close my eyes I can feel the tiniest tug. Try it.'],
+
+  // The inland road
+  Alby:['I licked a boot once to check. One lick was plenty.', 'Hold still a moment. That blue one’s coming in to land.', 'I put some salt on a stone. Now I can watch them sitting down.'],
+  Bay:['It gets a little rain and none of the glare.', 'Look how tight that new frond curls. Like a fist on a baby.', 'I tried keeping a fern on a skiff. It lasted about a week.'],
+  Perry:['If I trip, do me a favor and catch the box first.', 'The lid’s tied shut. I checked twice since you went by.', 'I found a hook in my cuff. Three cheers for thick sleeves.'],
+  Walt:['At sea I could tell who was on watch by the way the deck tilted.', 'You walk like my old mate Kit. Always in a hurry to get somewhere.', 'Sometimes I stand on a loose root and let it roll under my foot.'],
+  Del:['I chased the same leaf all the way to the orchard yesterday.', 'There it is again. I know that little bite on the edge.', 'I’ve tucked it behind my ear. We can both go home now.'],
+  Piers:['She wants the handle shaped like a duck’s head.', 'I’ve finished the beak. Do you reckon a duck needs eyebrows?', 'The skipper loves it. Her dog keeps barking at the duck.'],
+  Bryn:['That sweet smell means a pear’s fallen somewhere.', 'Found the pear. A whole army of ants got there first.', 'My granddad used to ripen pears in his sock drawer. Clean socks, mind.'],
+  Etta:['What if it lays an egg? I can’t wear this shirt forever.', 'It flew off. Can you see any eggs on my elbow?', 'I drew a flower on the other sleeve. Now I can take two at a time.'],
+
+  // Ternhaven
+  Polly:['She pinches off the tips for tea. I sneak a few for the peas.', 'The mint’s through the bottom of the pot. I did warn Nessa.', 'The whole path smells of peppermint when it rains.'],
+  Drew:['You listen for the whistle. I’ll run.', 'I made it to the door! Then I remembered I’d forgotten the cups.', 'Nessa says I have time for one more lap before tea.'],
+  Basil:['After three days of salt fish you’ll thank me.', 'I peel mine in one long curl. Bet you can’t.', 'My coat smells of oranges. Even the lining.'],
+  Lars:['I leave them on the inn counter in case somebody asks.', 'A girl came looking for a copper with a hole in it. Found it!', 'She’s wearing it on a string now. That coin’s going nowhere.'],
+  Bea:['Sometimes I hide it under the compass rose.', 'Poppy found my fish in three seconds. I’ll need a smaller brush.', 'Try the tail of the big letter S. Look closely.'],
+  Sage:['See this pale strip? Shells from the fishing pier, east past Maris.', 'Hold one up to your ear. Mine sounds like a kettle about to boil.', 'I put the biggest shell by the door. Biscuit drinks rain out of it.'],
+  Holly:['Pippin tries too. Watch her whiskers when a butterfly comes close.', 'She’s by the sign near Old Tern. Try a little scratch under her chin.', 'Pippin winked at me! I think that means we’re friends.'],
+  Iris:['If you see her, I’ve left it with Old Tern just south of the green.', 'It was a blue marble with a streak like a wave. My favorite kind.', 'Poppy came back for it. She showed me how to shoot left-handed.'],
+  Otto:['His dog Biscuit, over by the well, catches better than either of us.', 'Scratch behind Biscuit’s ears and he’ll forget all about the ball.', 'Old Tern still owes me a ball. Blamed the wind. On a perfectly calm day.'],
+  Rue:['Her fish stall’s on the pier. Save the cooks their share before you sell.', 'Maris sent back a basket of ice. Guess who’s making plum sorbet?', 'I saved the last spoonful for her. Nearly ate it on the way over.'],
+  Marl:['A little frog moved into the barrel. We’ve had to share.', 'I hear him singing when I water the beans.', 'Two frogs now. I’m going to need a bigger barrel.'],
+  Dot:['A hook for the fishing pier, a little sail for the ferry. Clear enough?', 'A gull stepped in the blue paint. We’ve got a third symbol now.', 'I’m leaving the footprints. The children follow them all the way home.'],
+  Cas:['I tap each nail before I try my weight on it.', 'That squeak was my left shoe. The boards are fine.', 'I can hear Kai coming by the sound of his boots on my planks.'],
+  Otis:['I wonder if it would fit on a crab.', 'The crab took it! Now we’ve got two captains.', 'Captain Crab went overboard. Good thing he can swim.'],
+  Nell:['Orin can take you and your skiff to any of the four schools.', 'I write the island on every side. The boxes arrive upside down half the time.', 'Orin’s got a system. Heavy stuff first, my lunch on top.'],
+
+  // Orchard lanes
+  Jem:['Cedar whispers. Pine squeaks when you hit a knot.', 'I’ve got a pocket full of cedar curls for my mother’s linen chest.', 'That smell takes me straight back to her kitchen.'],
+  Miri:['Rinse off the salt first. Learned that the hard way.', 'The basil has forgiven me. The parsley’s still thinking it over.', 'I let a little of the mint go to seed. It brings the bees.'],
+  Liv:['I’d know it anywhere. One wing has a spot like a star.', 'It stopped on my hand! My fingers are all dusty now.', 'There’s another one with two spots. I’m naming them after the twins.'],
+  Fenn:['The glass is wrapped in every pair of socks I own.', 'No rattling so far. My toes are freezing, though.', 'They’ve hung one in my window so I can see my way up the steps.'],
+  Ari:['I lay them on a bed of straw and hope for the best.', 'Try smelling the stem. A ripe pear smells a bit like honey.', 'There’s one with a little dent exactly the shape of my thumb. Breakfast!'],
+  Kit:['I’ve seen those knots. I’m taking the shortcut.', 'I won, but I went back to help anyway. That net was a mess.', 'We found a little wooden horse tied up in it. How’d that get there?'],
+  Vera:['That purple patch hums so loudly it puts me to sleep.', 'One bee crawled right into a bellflower and spent the night.', 'I was going to trim the hedge. The bees have other plans.'],
+  Ines:['I leave a patch for the little ones to kick through.', 'There’s a petal on your shoulder. Here, let me get it.', 'We pressed a few between the pages of the old village register.'],
+  Ivor:['I always ask how the skipper picked it.', 'One fellow named his boat after his cat. The cat hated water.', 'The longest name took me round the stern and halfway up the side.'],
+  Gus:['Down the lane, mind you. I’ve never been much of a swimmer.', 'Beat it once when the captain stopped to wave at his sweetheart.', 'She married him. Ruined my chances of ever winning again.'],
+  Jo:['Lean over a little. You’re casting a shadow right where I need one.', 'I had this lane all wrong until I walked it backward.', 'A coffee ring landed on the page. Now the pond’s the right size.'],
+  Len:['I have to start over when someone says a number.', 'Ninety-eight, ninety-nine… Oh! There you are.', 'I’m counting in tens now. I ran out of fingers.'],
+  Nico:['You can tell by how early the beans come up.', 'First pod of the season! I’m saving the seeds for my sister.', 'She lives up north. Her beans need all the help they can get.'],
+  Tori:['The trick is to eat one every time your arm gets tired.', 'Six peaches left. I’d better switch arms.', 'I’ve got a stone in each pocket. Think I could grow a tree?'],
+
+  // Southshore and the market squares
+  Tilda:['I’ve got plenty of green. How green would you say that water is?', 'I borrowed some blue from the sign painter. It smells like a boat.', 'I left a little green in the shallows. It looks right from here.'],
+  Plum:['They say “on your marks” and that’s when I go.', 'They made me wait for “go” this time. I still beat Gran.', 'Gran wants a rematch. She’s taken off her good shoes.'],
+  Gran:['I like the view from the kitchen best. There’s a chair.', 'My kettle whistles in the same key as the wind round that corner.', 'When the spray reaches my sill I know it’s time to fetch the washing.'],
+  Ula:['If I get there while it’s hot, the butter melts right through.', 'I can carry four loaves on each arm. Five if I skip the rolls.', 'The baker saved me the heel. That’s the bit with all the crunch.'],
+  Elio:['Each one gets a scrap of my old shirt for a sail.', 'Pip’s boat keeps turning left. I’m shaving a little off the keel.', 'Straight as an arrow now. We had to run to keep up.'],
+  Syl:['When it folds its wings it looks just like a dead leaf.', 'Elder Mira keeps a saucer of water out for it.', 'I put a pebble in the saucer so it has somewhere dry to stand.'],
+  Kira:['Pip’s been saving up luck in a jam jar.', 'We’re down to one pink shell. Pip gave the rest to the boat crews.', 'There’s a note in the jar. “Keep this one for Kira.”'],
+  Cora:['All those boots bringing the beach home with them.', 'I put a brush by the steps. Somebody used it to scrub a fish.', 'I took my boots off and emptied half the beach right here.'],
+  Auden:['I count the stones under my feet. Helps me keep a steady pace.', 'Twelve bottles in a box. One cork that won’t sit still.', 'All twelve made it. I’m ready to put my feet up.'],
+  Solly:['Two, if she lets me count the one that fell back in.', 'Iona’s offered to lend me her lucky hook. That’s how far behind I am.', 'Caught one on my own hook! She cheered louder than I did.'],
+  Nan:['That loud one pinched my lunch on my wedding day.', 'I always leave him the corner of my sandwich now.', 'My husband swears it’s a different gull. Same manners, though.'],
+  Remy:['I’ve got a page full of feet and one excellent beak.', 'Nan lent me a crust. Now I’ve got more models than I can handle.', 'I’ll give her the first sketch. I caught that greedy look just right.'],
+  Ava:['I slip a bit of lemon in when nobody’s looking.', 'I’ve got jam on both elbows. Don’t ask me how.', 'We had enough for one extra jar. I’m taking it to Gran.'],
+  Nia:['She puts them by the till where she can see them from the kitchen.', 'Aster’s got a blue jug that makes the yellow really sing.', 'I tucked a sprig of thyme in there. She’ll find it when she makes soup.'],
+  Joss:['They only make six and Wren knows when they come out.', 'Got the last one! We split it down the middle.', 'I let Wren pick a half. I knew which side had the raisins.'],
+  Hettie:['Flour! Hard to make a pie without that.', 'I wrote a list this time. Anyone seen a little scrap of paper?', 'The list was under the eggs. I forgot to put eggs on it.'],
+  Ned:['Grab the dry end if you want to see how heavy it is.', 'I can hear a little river running down the back of my cart.', 'At least the trip home is always lighter.'],
+  Dara:['My first customer was a goat. Ate half the stock.', 'I’ve put up a fence. The sweet peas have climbed right over it.', 'I keep the daisies for myself. They last a week in a cup.'],
+  Beck:['She can spot a soft potato from across the room.', 'I’ve got the onions. If I start crying, that’s why.', 'Nessa says the secret is a second helping of butter.'],
+  Elsie:['Follow the yellow one. I bet it’s found a split peach.', 'It went for a plum instead. Shows what I know.', 'I ate the peach. Somebody had to.'],
+
+  // Dragonhook
+  Aiko:['I shook out my apron last night and painted the cat red.', 'The cat’s clean. Now I’ve got little red paw prints to sweep up.', 'White socks on this island? That’s brave.'],
+  Jin:['Watch for the shadow. That’s how you spot a red butterfly.', 'One landed on the gate. I nearly walked right past it.', 'I shut one eye when they fly in pairs. Easier to follow.'],
+  Thyme:['Some of them eat the core. I wish they’d save me the seeds.', 'The smallest trainee just asked for a fourth pear.', 'I put the soft ones aside for stewing. They go well with ginger.'],
+  Tobin:['I’ve got the arms right. Still sorting out which foot goes where.', 'Left, then right. I can do it if nobody watches.', 'I tried it in front of the window and scared myself silly.'],
+  Jojo:['I had to fold out a flap just for the dragon’s whiskers.', 'I counted the teeth twice. I get a different number each time.', 'There’s a swallow nesting in the dragon’s mouth. I drew her too.'],
+  Arden:['I know because I was sitting in the cart.', 'We took turns pulling on the way down. My turn was awfully short.', 'These days I let the youngsters haul me. I’m valuable ballast.'],
+  Clio:['Touch one leaf, then smell your fingers. Peppery already.', 'Three ripe chilies. I only need half of one for the whole pot.', 'The smith asked for seconds. Went through a jug of water, though.'],
+  Hazel:['A little chip at the mouth makes a fine set of jaws.', 'Look at the stripes on this one. It could breathe fire.', 'I keep them nose to tail on the windowsill. A whole parade.'],
+  Ellis:['Try listening for the little tap before the big swing.', 'They stopped for lunch and I nearly cut a board too short.', 'I taught the new smith to whistle my favorite tune.'],
+  Ted:['Want a turn? You can have the uphill bit.', 'I swapped the handles around. Now my other arm gets a workout.', 'I’m carrying an empty box back. Don’t tell the trainees.'],
+  Pike:['They asked for six. I had to count with the lid on.', 'One of them slapped the lid right out of my hands.', 'The cook wants trout next time. Do trout kick?'],
+  Umi:['I paint those first. Gives the sailors something to steer toward.', 'I mix a bit of brown into the red for the older houses.', 'See that little roof with a crooked edge? That’s where I live.'],
+  Eden:['I brush it off with a feather. A rag bruises the tender ones.', 'I’ve worn a feather right down to the quill.', 'A gull dropped a lovely long one by my feet. Back to work!'],
+  Ceci:['I’m sanding off the splinters. You only have to miss one.', 'The old post has a dent the size of my knee. Ask me how I know.', 'I put my initials on the bottom. Nobody’ll see them for years.'],
+  Leif:['I took one off to scratch my nose and nearly lost it.', 'A trainee used my glove to pick up a hot bun.', 'Smells of cinnamon now. Makes every delivery a bit easier.'],
+  Buck:['If I can land quietly, I get to do it off the step.', 'Did you hear that? Me neither!', 'I got so good at it I sneaked up on the cat. Once.'],
+  Vivi:['Then it changes its mind and puts the lot back.', 'I wet the broom a little. Let the wind try shifting that.', 'Clean all the way to the end of the dock. I’m taking a break.'],
+  Faye:['One box of nails, two of rope… who ordered a single sock?', 'Found the other sock. Somebody packed the teapot in it.', 'I sent a note home asking for the rest of the tea set.'],
+  Esme:['When the forge goes quiet I know I’ve missed lunch.', 'I can feel the beat in the handle of my rod.', 'A fish tugged between blows. I almost missed the difference.'],
+
+  // Yin-Yang
+  Lark:['I let them skitter a little way before I sweep them up.', 'Hear that soft rattle? There’s a dry one caught in my broom.', 'I took a few home to put in a paper fan.'],
+  Amie:['I chased the one in the water. Got both sleeves wet.', 'This time I’m watching the one that casts a shadow.', 'They landed together. Four wings above, four below.'],
+  Nina:['One bite between sips. Anything bigger makes a mess.', 'I chill them in a bowl of water. The skins go crisp.', 'Someone hid a pear in my empty teacup. I know who did it.'],
+  Skip:['How long do you think he meant? It’s been ages.', 'I got all the way to twelve before my nose itched.', 'I stood still so long a bird landed right on my shoe.'],
+  Ana:['Start in the middle and follow that little curve with your eye.', 'I’ve spotted a stone turned the wrong way. Now it’s all I can see.', 'I put the crooked stone in my drawing. I’m fond of it now.'],
+  Bud:['Cloudy nights, I followed the smell of tea smoke.', 'My deckhand could tell a cloud from a hill in the dark. A rare gift.', 'I still leave a little lamp in my window for the boats.'],
+  Uma:['We mark its height on a stick after breakfast.', 'It’s past the top mark. I’ll need a longer stick.', 'Next year I’ll just stand beside it and see who wins.'],
+  Skye:['I lay them in a row from the thinnest crescent to the full moon.', 'One spot left in the middle. I need a fat half shell.', 'Found it under my heel at low tide. A whole month in my pocket.'],
+  Rey:['Hear it creak? Leave a little give or it’ll split.', 'I’ve been trying the new seat. Lost track of the time.', 'My wife wants one for the kitchen. The skiff can wait.'],
+  Ren:['Hear them chattering in there? I’ve packed them with rice straw.', 'I sneezed and every cup rang at once.', 'I got them there in one piece. Even the one with two handles.'],
+  Simon:['They want the heads too. Makes the broth nice and rich.', 'The steam cleared my nose before I had a single spoonful.', 'I learned to skim the pot with half a shell. Works a treat.'],
+  Clary:['A damp brush does the same thing on paper.', 'Leave the page white where the water catches the light.', 'Sometimes I keep the mist in the picture long after it’s gone.'],
+  Marta:['I sit with them when I’ve finished the picking.', 'The first two leaves on a stem go in the little teapot.', 'I made a pot just for myself and ended up sharing it with six people.'],
+  Leo:['I try each new bench with a bucket on either side.', 'One bucket leaked. For a moment I thought I’d built a crooked boat.', 'The bench passed. That bucket’s going to be a planter.'],
+  Oren:['It’s the toasted sort. Smells a little like bread, doesn’t it?', 'I can tell the green tea from the black with my eyes closed.', 'Someone packed dried mint in a tea box. Threw me right off.'],
+  Zak:['I’ve got a whole game worked out if you want to play.', 'Two hops on the dark, one on the light. Then you have to turn.', 'I tried it backward and sat down rather suddenly.'],
+  Penny:['The first cup’s too hot, so I warm my hands around it.', 'My broom’s taller than me. Makes it easy to find on a foggy day.', 'I can clear the whole pier before my tea gets cold.'],
+  Fran:['Each lid has a tiny picture of the herb that goes inside.', 'This one looks like a fern. Or a fish bone. I’d better ask.', 'It was a fern. I’m glad somebody here knows their herbs.'],
+  Yue:['You get a few quiet minutes all to yourself.', 'The ripples went all the way round my float and left it standing.', 'I dreamt about that float last night. It went under and I woke up.'],
+
+  // Jade Current
+  June:['Even Little Cousin. Especially after a muddy practice.', 'Guess who left a trail of wet footprints? Me, on my way back.', 'Two minutes till I hand off the broom. Lovely seeing you.'],
+  Lulu:['We swap colors when one of us gets too far ahead.', 'She counted your hat. I said it has to have wings.', 'We saw a blue one with yellow spots. We both got a point.'],
+  Mali:['I slip an extra one to whoever has to do the peeling.', 'Half the crew likes the sour ones. Can you believe my luck?', 'They bring the peels back for the garden. Hardly a scrap goes to waste.'],
+  Tully:['I take the outside on the bends. My legs are longer.', 'I can tell when my partner’s tired. His laces start to drag.', 'We finished a lap in perfect step. Even our hiccups matched.'],
+  Paz:['The fourth one’s going to have to draw a copy.', 'Every skipper adds a mark. There’s a good little cove on here now.', 'That star by the cove means somebody caught a very big dinner.'],
+  Liam:['One tug on the rope meant pull. Two meant wait.', 'The silence ended at supper. You should’ve heard the singing.', 'I can still pick out our cook’s voice from a crowded pier.'],
+  Joy:['I’m on watering today. Best job of the lot.', 'I left a dipper by the beans so the next person can have a drink too.', 'Looks like somebody weeded my row for me. I’ll do theirs next.'],
+  Neri:['That flash of pink is the inside of a mussel shell.', 'I found a bit with just the right curve for the letter C.', 'They let me set the last piece myself. Look how it catches the light.'],
+  Sen:['A palm-sized piece will cover a surprising number of holes.', 'I’ve got a little oak and a great deal of pine. Take your pick.', 'The last scrap went into a toy boat. All that’s left is sawdust.'],
+  Rill:['They’re so light the hardest part is keeping the lid on.', 'There’s a squeak in here like a nest full of mice.', 'It’s two corks rubbing together. I checked. Twice.'],
+  Cleo:['I packed extra ginger just in case.', 'One fellow gets queasy before we even cast off.', 'He’s the best sailor of the lot once he’s had a biscuit.'],
+  Dotty:['I count the masts first, then fit the boats underneath.', 'A mast went missing halfway through my sketch. The ferry left.', 'I’m leaving a gap for the ferry. I know just where it’ll go.'],
+  Mari:['The vines climb the knots like little ladders.', 'One bean went straight through a mesh. We’ll have to eat it here.', 'I’m saving a length of net for the peas next year.'],
+  Sandra:['Could you lean on that end a moment? There, nice and snug.', 'I’ve been showing the apprentices how to clamp a stubborn board.', 'They made me a set of clamps with my name burnt into the handles.'],
+  Jade:['I know whose is whose by the number of pickles.', 'One pickle for Sen, three for Sandra. The rest are mine.', 'Sandra traded me a pickle for a piece of cake. Good day’s work.'],
+  Arielle:['You want the loose end on top. Otherwise it’s a long walk back.', 'I nearly roped a fruit seller. Sorry, Mali!', 'We’re using a much shorter rope until I get the hang of it.'],
+  Nori:['A bright piece helps you find a mended spot later.', 'I’ve got enough blue twine here to tie back my hair.', 'The crew can spot my blue knots from halfway down the pier.'],
+  Calla:['There’s enough canvas here for a sail and a very small hat.', 'I’m holding out for a hat with a brim.', 'They measured my head with a piece of string. I think I’m getting one!'],
+  Dory:['That’s my mark in the wood. A little hook with two dots.', 'I put a foot on the mark when the line gets tight. Keeps me steady.', 'My crew added a third dot. Said I’d earned it.'],
+
+  // Stormfang
+  Dawn:['Last time it made it to the dock before I did.', 'I’ve looped a bit of cord round my wrist. Clever, eh?', 'Now when the broom takes off I go with it.'],
+  Fox:['They tuck themselves behind the wall. I fit back there too.', 'I found three under one leaf. All facing the same way.', 'I’m practicing folding my coat the way they fold their wings.'],
+  Juno:['I cut it in long strips so they can fish it out with a spoon.', 'They asked for a little honey in the next pot.', 'I can smell that tea from the foot of the watchtower.'],
+  Rune:['If you see me come round again, hold up a finger for each lap.', 'I lost a whole second chasing my cap.', 'Took the cap off. Best time all week!'],
+  Echo:['If you stand just there you can block the worst of the wind.', 'I’ve drawn the same headland on three different scraps of paper.', 'I stitched the scraps together. Looks like a little sail.'],
+  Ashby:['The panes would shake so hard the putty fell out.', 'You learn to sleep through the noise. It’s the quiet that wakes you.', 'I still count the seconds between flashes from my pillow.'],
+  Rain:['I plant the young ones a little crooked to give them a head start.', 'That one’s bent low enough to sit on. Please don’t.', 'The needles make a soft bed. A dog’s found it already.'],
+  Ever:['Run your thumb over it. You can feel every little turn.', 'I held it up to the light. The bolt went bright as gold.', 'I’m keeping it in a pouch so the edges stay sharp.'],
+  Rook:['I check the joints after every blow. My ears do half the work.', 'Hear that low groan? That’s the wood settling back into place.', 'One quiet beam worried me. Turned out a gull had packed it with grass.'],
+  Lane:['They weigh twice as much when they’re wet.', 'I’ve got a pattern of rope pressed into my shoulder.', 'The riggers showed me a way to carry it over both arms. What a relief.'],
+  Meg:['The innkeeper leaves one burning for the late boats.', 'I can pick out that warm little square from way down the road.', 'There’s always a mug waiting by the lamp when I come in.'],
+  Teal:['I used to draw a great big eye on the hill behind them.', 'Now the kids ask me to draw the rest of the monster.', 'I gave it a long tail curling right round the island.'],
+  Roan:['Loose knots, though. They still need room to grow.', 'That sapling’s taller than its stake now. Look at it go.', 'Time to take the stake out. I feel like a nervous parent.'],
+  Star:['I’ve left one space wide enough for a truly enormous reel.', 'A trainee measured the whole rack with a fishing line.', 'They’re arguing over the wide spot already. I’ll make another one.'],
+  Silas:['No dents, no leaks, and both boots still dry.', 'I stepped in a puddle with the very last step.', 'I’ll settle for a dry left boot.'],
+  Fern:['Open your coat on the way back and you’ve got a sail.', 'I flew right past the turn. Did you see?', 'My brother’s making me a little flag to wear on my back.'],
+  Cove:['I’m considering drawing a line and calling this half the beach.', 'My boots are full again. That’s one way to move the sand.', 'I’ve made a little hill. The crabs can have it.'],
+  Axel:['First knot came loose when I sneezed. Second one’s holding.', 'I can’t get the lid off now. Have you got a minute?', 'Freed it! I’m sticking to a bow next time.'],
+  Elle:['I weighed it three times in case the scale changed its mind.', 'I can feel another good one out there. Just a tap now and then.', 'My arm aches in exactly the spot it did after my biggest catch.']
+};
+
+// Residents keep their two-line first visit on the actor for the art layer.
+export function residentLines(name,hello){
+  return [hello,neighbors[name][0]];
+}
+
+const mainland={
+  Kai:['Mind your toes! There’s a whole lot of ice under this crate.',
+    'Here to fish? Try the pier by the blue awning. Stop walking before you cast.',
+    'Hear that? The ferry bell. I’ve got six more crates to shift.',
+    'My first cast went straight into a box of onions. Give yourself room.'],
+  Luma:['I’m matching these shells in pairs. See how the little spirals go?',
+    'I’m one short. I think I left its twin on the green.',
+    'Poppy found my shell. She’d been using it as a hat for a walnut.',
+    'My grandmother could thread a necklace with her eyes shut. I’m still trying.'],
+  Finn:['Race you to the green! First one there gets to throw.',
+    'Biscuit’s meant to bring the ball back. We’re still working on that.',
+    'He brought me a stick this time. It’s a start.',
+    'Poppy says we should teach him to throw and let me fetch.'],
+  Poppy:['See that gull? Old Tern says it used to ride on his hat.',
+    'Ask him yourself! He’s just south of the green, by the gold badge.',
+    'He says he’s still got the hat. I want to try it on.',
+    'Finn tried balancing a bun on his head. The gull took the bun.'],
+  Mara:['Could you rub this leaf between your fingers? What does it smell like?',
+    'Lemon! Nessa puts a handful in the tea at the inn.',
+    'Nessa saved me a seat by the kitchen. I can smell the bread from there.',
+    'I’m growing herbs in an old boot. You’d be amazed how well it drains.'],
+  Hugh:['I pick the low fruit first. Gives me time to think about that ladder.',
+    'The gardens are inland if you want a walk away from the salt.',
+    'I can see the whole harbor from the top rung. Both eyes open this time.',
+    'The prettiest apple always grows one branch above my head.'],
+  Agnes:['I rowed people across before the ferry started running.',
+    'The way back was best. Just me and the sound of the oars.',
+    'My old boat’s growing flowers now. I go down and talk to her sometimes.',
+    'The garden’s quietest just before supper. That’s when I miss the waves.'],
+  Ada:['Save me a bit of room on the quay, will you?',
+    'I’ve got bread for the crew, then it’s north to the fish market.',
+    'The captain always asks for a loaf with a really dark crust.',
+    'I draw a little anchor in the flour so I know which loaf is his.'],
+  Tobias:['I’m cutting shingles. Hold one up to the light and look for cracks.',
+    'Bram sharpens my tools. I keep the rain out of his workshop.',
+    'That last storm took one shingle. Straight off my own roof.',
+    'I promised my wife I’d fix it before I touched another roof.'],
+  Theo:['Quick, come this way. I found a secret path to the orchard.',
+    'My sister thinks I’ve got a map. I just follow the smell.',
+    'She got there first! How did she know?',
+    'Turns out there’s another path. We’ve agreed to swap secrets.'],
+  Mina:['Hold out your finger. A butterfly might sit on it.',
+    'That’s how I met the little yellow one in our garden.',
+    'I think it likes your sleeve better. What a good color!',
+    'My sister says they taste things with their feet. Imagine dinner!'],
+  Rowan:['See where my line goes in? There’s a little eddy there.',
+    'You can cast here too. The ferry quay gets too much traffic.',
+    'I thought I had a bite. All that fuss over a scrap of ribbon.',
+    'I tied the ribbon to my rod. Now I can see which way the wind’s blowing.'],
+  Ivy:['I’m taking these apples to market. Have a smell.',
+    'That’s the orchard in a basket, right there.',
+    'I’m learning to juggle with the bruised ones.',
+    'I can do three now if somebody catches the third.'],
+  Bess:['I grow the vegetables for half the kitchens in Northgrove.',
+    'You’d think somebody besides me would like a turn at weeding.',
+    'Wren came to help. We spent the whole morning digging up worms.',
+    'The cooks sent me a pie. I recognized every carrot in it.'],
+  Wren:['Can you see Kite from here? We’re racing to the grove.',
+    'If I look back I’ll trip. Happened twice already.',
+    'Kite slid the last few steps on purpose. I’m trying that next.',
+    'We’re racing on one foot now. It takes ages.'],
+  Iona:['I keep finding holes in this net just wide enough for a fish.',
+    'Solly thinks I ought to leave one open. Give him a chance to catch up.',
+    'I showed Solly my best knot. He’s tied his sleeves together.',
+    'We’ve agreed whoever catches the next fish has to cook it.'],
+  Pip:['Do you think a pink shell still works if it’s chipped?',
+    'Kira says they’re lucky. I’ve got a whole jar at home.',
+    'I gave a shell to every sailor I could find on the beach.',
+    'I kept one for Kira. She’s got a big test tomorrow.'],
+  Hana:['I buy my bread first, while my hands are still clean.',
+    'Once I’m in the garden there’s dirt right up to my elbows.',
+    'The baker gave me some poppy seeds. I’m going to plant a row.',
+    'Just imagine picking the seeds for next year’s bread!'],
+  Ewan:['I come early for the little fish. Everybody else wants the big ones.',
+    'A pan of little ones gets crisp all the way to the edges.',
+    'The fishmonger saves me a handful of tails for the cat.',
+    'That cat can tell the sound of my basket from a street away.'],
+  Nora:['My family’s out fishing. I’m the one they trust to do the selling.',
+    'Dad gets talking and comes home with a story and no money.',
+    'He traded two fish for a song once. A good song, to be fair.',
+    'I caught myself humming it on my way to market.']
+};
+
+export function mainlandLines(name){return mainland[name]?.slice(0,2);}
+
+const hints={
+  Gale:'Got your first fish? Take it to Elder Rowan here in Northgrove.',
+  Solly:'I’d show that catch to Elder Mira. She has a reward for your first fish.',
+  Esme:'Your first one! Show a village head back home when you take the ferry.',
+  Yue:'That fish is worth a visit to a village head. They reward your first catch.',
+  Dory:'Tell a village head about your first catch. You’ve earned a reward.',
+  Elle:'Keep that first fish safe till you’ve seen a village head back home.',
+  Moss:'The ferry captain’s at the far end of our pier if you fancy a trip.',
+  Walt:'Ready to go farther? The captain can take you to a school island.',
+  Otto:'Find Orin at the ferry quay. Tell him I still owe him a game of catch.',
+  Gus:'Think you could beat the ferry? Try the captain at the end of the pier.',
+  Gran:'I’d take the ferry for a change of view. Ask Captain Sol on the pier.',
+  Nan:'The captain can get you to the islands. Those gulls will follow you all the way.',
+  Arden:'Heading home? Our captain takes you back to Ternhaven for free.',
+  Bud:'You’ll find the ferry captain east of the square. No fare for the trip home.',
+  Liam:'When you’re ready to sail, the captain’s out on the pier with the crew.',
+  Ashby:'I’d let the captain handle the crossing. The ferry’s out on the pier.',
+};
+
+// One memory per local per game session. Only starting a new conversation
+// changes it. Advancing a line or walking out never changes world state.
+export function createResidentTalk(){
+  const visits=new Map(),heard=new Set();
+  return function residentTalk(npc,inventory){
+    const {name,lines}=npc.character;
+    const neighbor=neighbors[name],local=mainland[name];
+    if(!neighbor&&!local)return [...lines];
+    const visit=visits.get(name)??0;
+    visits.set(name,(visit+1)%3);
+    const pages=visit===0?(local?local.slice(0,2):[...lines]):[local?local[visit+1]:neighbor[visit]];
+    if(!heard.has(name)&&hints[name]&&(
+      (npc.resident==='fish'&&inventory?.quest==='ready')||
+      (npc.resident==='retired'&&inventory?.quest==='complete')
+    )){
+      heard.add(name);pages.push(hints[name]);
+    }
+    return pages;
+  };
+}

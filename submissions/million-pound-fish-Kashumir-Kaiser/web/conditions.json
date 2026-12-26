@@ -1,0 +1,50 @@
+{
+  "tick_ms": 50,
+  "day_ticks": 14400,
+  "phase_names": [
+    "Night",
+    "Dawn",
+    "Day",
+    "Dusk"
+  ],
+  "phase_starts": [
+    2880,
+    4320,
+    10080,
+    12096
+  ],
+  "phase_bonus": [
+    8,
+    4,
+    0,
+    6
+  ],
+  "weather_modes": [
+    "clear",
+    "cloudy",
+    "rain",
+    "fog",
+    "storm"
+  ],
+  "weather_bonus": [
+    0,
+    2,
+    5,
+    6,
+    10
+  ],
+  "favored_weather": [
+    0,
+    3,
+    2,
+    4
+  ],
+  "affinity_bonus": 4,
+  "max_bonus": 20,
+  "depth_scale": [
+    50,
+    25,
+    0,
+    0
+  ]
+}

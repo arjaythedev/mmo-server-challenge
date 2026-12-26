@@ -1,0 +1,115 @@
+/* The nine tier crests appear on the chart, angler page and field instrument. */
+.crest{
+  display:inline-block;flex:none;width:32px;height:32px;
+  background:url(rank-crests.svg) var(--crest,0) 0/900% 100% no-repeat;
+  image-rendering:pixelated;vertical-align:middle;
+}
+.crest-1{--crest:12.5%}.crest-2{--crest:25%}.crest-3{--crest:37.5%}.crest-4{--crest:50%}
+.crest-5{--crest:62.5%}.crest-6{--crest:75%}.crest-7{--crest:87.5%}.crest-8{--crest:100%}
+#scene .helm .instrument .location:has(#rank-toggle:not([hidden])){
+  padding:0;grid-template-columns:minmax(0,1fr) auto;border-radius:24px 5px 5px 5px;
+  min-width:min(315px,100%);max-width:100%;
+}
+#scene .location .sailing{margin-right:10px}
+#scene .location .identity>div{min-width:0}
+#scene .location #place{overflow:hidden;text-overflow:ellipsis}
+#scene .location #island-time{white-space:normal;text-wrap:balance;line-height:1.2}
+#scene #rank-toggle{
+  grid-column:1/-1;pointer-events:auto;touch-action:manipulation;position:relative;
+  display:grid;grid-template-columns:32px minmax(0,1fr) auto 8px;grid-template-rows:auto 6px;
+  align-items:center;width:100%;min-height:42px;gap:4px 8px;
+  color:#ffde90;background:linear-gradient(100deg,#285065,#16344c);
+  border:none;border-radius:0 0 4px 4px;border-top:1px solid #597a89;box-shadow:inset 0 -3px #102035;
+  font:700 13px/1.25 system-ui;text-align:left;padding:5px 11px 8px 6px;
+}
+#rank-hud-icon{grid-row:1/3}
+#rank-hud-name{text-shadow:0 1px #1a1d31}
+#rank-hud-xp{font-size:12px;color:#f2f5e4;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+#rank-hud-action{height:8px;width:8px;transform:rotate(-45deg);border:solid #9acbc7;border-width:0 2px 2px 0;grid-column:4;grid-row:1/3}
+.xp-track{
+  overflow:hidden;height:100%;box-shadow:0 0 0 1px #0c2134,inset 0 2px #071828;
+  background:#0e263d;position:relative;grid-column:2/4;
+}
+.xp-track i{display:block;height:100%;background:#47ddbe;box-shadow:inset 0 2px #9af8dc,inset 0 -2px #29a397;transform-origin:left}
+.xp-track::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(to right,transparent 0 calc(10% - 1px),#091b3470 calc(10% - 1px) 10%)}
+#scene #rank-toggle:enabled:hover{background:#285669;outline:2px solid #ffda91}
+#scene #rank-toggle.can-advance{
+  background:linear-gradient(110deg,#675039,#683a28);border-color:#ffd67c;
+  grid-template-columns:32px minmax(0,1fr) auto auto;
+}
+.can-advance #rank-hud-action{
+  transform:none;border:none;color:#382635;font:750 12px/1.25 system-ui;white-space:nowrap;
+  width:auto;height:auto;background:#ffce63;padding:5px 7px;box-shadow:inset 0 2px #ffeda4,inset 0 -3px #ce8134;
+}
+.can-advance .xp-track i,#rank-trial.ready .xp-track i{background:#ffbd44;box-shadow:inset 0 2px #fff4ab,inset 0 -2px #be6a28}
+#scene .location #stacked:not(:empty){padding:3px 9px 5px;font-size:11px}
+@media(max-width:950px),(pointer:coarse),(max-height:480px){
+  #scene .helm .instrument .location:has(#rank-toggle:not([hidden])){min-width:0;width:100%}
+  #scene #rank-toggle,#scene #rank-toggle.can-advance{
+    font-size:12px;padding:4px 7px 6px 4px;min-height:38px;gap:4px 6px;
+    grid-template-columns:25px minmax(0,1fr) auto auto;
+  }
+  #rank-hud-icon{width:25px;height:25px}
+  #rank-hud-xp{font-size:11px}
+  #scene .location .sailing{margin-right:6px}
+}
+@media(max-width:440px),(max-height:480px){
+  #scene #rank-toggle,#scene #rank-toggle.can-advance{
+    grid-template-columns:25px minmax(0,1fr) auto;grid-template-rows:auto auto;
+    min-height:39px;gap:2px 6px;
+  }
+  #rank-hud-name{grid-column:2;grid-row:1;line-height:1.08}
+  #rank-hud-xp{grid-column:2;grid-row:2;text-align:left}
+  #rank-hud-action{grid-column:3;grid-row:1/3}
+  #rank-toggle .xp-track{grid-column:1/-1;grid-row:3;height:4px}
+  #scene #rank-toggle{padding-bottom:5px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .xp-track i{transition:transform .5s ease-out}
+  #rank-toggle.can-advance #rank-hud-icon{animation:crest-bob 1.35s steps(4,end) 3}
+  @keyframes crest-bob{50%{transform:translateY(-3px)}}
+}
+
+/* Live progress, current requirements and each permanent threshold. */
+#scene #ledger-appearance .angler-rank{
+  display:grid;grid-template-columns:68px minmax(0,1fr) 64px;gap:14px;margin:10px 0 0;
+  background:linear-gradient(115deg,#274e62,#194159 62%,#23555f);
+  border:1px solid #47748a;box-shadow:inset 0 2px #38677c;padding:10px 12px;
+}
+#scene #ledger-appearance #inventory-portrait{width:68px;height:auto}
+#scene #rank-crest{width:64px;height:64px;filter:drop-shadow(0 4px #09182e99)}
+#scene .rank-banner .rank-top{display:flex;align-items:baseline;justify-content:space-between;gap:3px 8px;flex-wrap:wrap}
+#scene #ledger-appearance #rank-tier{font-size:13px;color:#acdede}
+#scene #ledger-appearance #rank-name{margin:3px 0 7px;font:700 20px/1.15 system-ui,sans-serif;letter-spacing:-.02em}
+#scene #rank-xp{font:750 13px/1.2 system-ui;color:#fff0be;font-variant-numeric:tabular-nums}
+#scene #ledger-appearance .rank-banner small{margin:6px 0 0}
+#ledger-appearance .xp-track{height:10px}
+#scene #ledger-appearance #rank-trial{
+  margin:0 0 10px;padding:12px 14px;border:1px solid #43798a;border-top:0;
+  box-shadow:inset 0 -3px #0c2439;background:#102e42;
+}
+#scene #ledger-appearance #rank-trial.ready{border-color:#f2b664;background:#345049}
+#scene #rank-breakthrough{padding:9px 13px;min-height:42px}
+#scene #rank-breakthrough:disabled{color:#bbd3df;background:#213c53;opacity:1;border:1px solid #436375}
+#scene #ledger-appearance .training-row{margin:4px 0}
+#scene #ledger-appearance .training-row summary{min-height:43px}
+#scene #ledger-appearance #rank-guide table{border-collapse:collapse;width:calc(100% - 24px);font-size:13px;text-align:right;line-height:1.3}
+#rank-list th,#rank-guide thead th:first-child{text-align:left}
+#rank-guide caption{font-weight:700;color:#ffda94;text-align:left;margin:10px 0 6px}
+#rank-guide :is(td,th){padding:5px 7px;border-bottom:1px solid #375368}
+#rank-guide thead{color:#94d5d5;background:#0e2941}
+#rank-list tr[aria-current]{background:#2e6267;color:#ffedb3;box-shadow:inset 3px 0 #f8bc4a}
+#rank-list tr.earned{color:#91ebd0}
+#rank-list .crest{margin-right:8px}
+#scene #ledger-appearance #rank-guide p{font-size:13px;line-height:1.45}
+@media(max-width:575px){
+  #scene #ledger-appearance .angler-rank{grid-template-columns:44px minmax(0,1fr);padding:8px;gap:6px 10px}
+  #scene #ledger-appearance #inventory-portrait{width:44px;align-self:end}
+  #scene #ledger-appearance .rank-banner{grid-row:1/3;grid-column:2}
+  #scene #rank-crest{width:40px;height:40px;grid-row:2;grid-column:1}
+  #scene #ledger-appearance #rank-tier,#scene #rank-xp{font-size:12px}
+  #scene #ledger-appearance #rank-name{font-size:17px;overflow-wrap:anywhere}
+  #rank-list .crest{width:22px;height:22px;margin-right:3px}
+  #scene #ledger-appearance #rank-guide table{font-size:12px}
+  #rank-guide :is(td,th){padding:5px 3px}
+}

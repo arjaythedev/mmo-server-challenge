@@ -1,0 +1,10 @@
+{
+  "ticks": 1800,
+  "buyers": [
+    {"name":"Lantern Grill","want":"Fish under 230 lb","min":0,"max":229,"bonus":35,"shrimp":2,"cost":5},
+    {"name":"Pier Smokehouse","want":"Fish from 230 lb","min":230,"max":1000000,"bonus":25,"shrimp":3,"cost":8},
+    {"name":"Harbor Festival","want":"All fish","min":0,"max":1000000,"bonus":15,"shrimp":4,"cost":10},
+    {"name":"The Blue Kettle","want":"Fish under 500 lb","min":0,"max":499,"bonus":25,"shrimp":3,"cost":6},
+    {"name":"Saltwind Co-op","want":"Fish from 350 lb","min":350,"max":1000000,"bonus":30,"shrimp":2,"cost":4}
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "max_stock": 99,
+  "encounter_limit": 2,
+  "items": [
+    {
+      "id": 1,
+      "name": "Kelp Chum",
+      "short": "Kelp",
+      "kind": "bait",
+      "coins": 12,
+      "min_rank": 1,
+      "uncommon": 18,
+      "rare": 0,
+      "description": "Shift 18 percentage points from common to uncommon regional fish. Also shifts 18 points toward the rarer fish in ordinary underwater pools."
+    },
+    {
+      "id": 2,
+      "name": "Pearl Scent Lure",
+      "short": "Pearl",
+      "kind": "bait",
+      "coins": 28,
+      "min_rank": 2,
+      "uncommon": 0,
+      "rare": 10,
+      "description": "Shift 10 percentage points from common to rare regional fish. Also shifts 10 points toward the rarer fish in ordinary underwater pools."
+    },
+    {
+      "id": 3,
+      "name": "Abyssal Trophy Chum",
+      "short": "Trophy",
+      "kind": "bait",
+      "coins": 65,
+      "min_rank": 4,
+      "uncommon": 0,
+      "rare": 18,
+      "description": "Shift 18 percentage points from common to rare regional fish. Also shifts 18 points toward the rarer fish in ordinary underwater pools."
+    },
+    {
+      "id": 4,
+      "name": "Spirit Tea",
+      "short": "Tea",
+      "kind": "focus",
+      "coins": 35,
+      "min_rank": 1,
+      "amount": 25,
+      "description": "Restore up to 25 focus before the current check."
+    },
+    {
+      "id": 5,
+      "name": "Saltwater Elixir",
+      "short": "Elixir",
+      "kind": "endurance",
+      "coins": 45,
+      "min_rank": 2,
+      "amount": 35,
+      "description": "Restore up to 35 personal endurance before the current check."
+    },
+    {
+      "id": 6,
+      "name": "Cooling Salve",
+      "short": "Salve",
+      "kind": "tension",
+      "coins": 50,
+      "min_rank": 2,
+      "amount": 30,
+      "description": "Remove up to 30 existing line tension before the current check."
+    },
+    {
+      "id": 7,
+      "name": "Crimson Dragon Incense",
+      "short": "Crimson",
+      "kind": "bait",
+      "coins": 0,
+      "min_rank": 3,
+      "uncommon": 0,
+      "rare": 18,
+      "spirit_region": 1,
+      "description": "Craft-only regional spirit bait. +18 rare percentage points in its home region; doubles its hidden-ground exclusive roll from 20% to 40%. Other regions, underwater casts and bosses do not consume it."
+    },
+    {
+      "id": 8,
+      "name": "Moon-Mirror Spirit Chum",
+      "short": "Moon-Mirror",
+      "kind": "bait",
+      "coins": 0,
+      "min_rank": 3,
+      "uncommon": 0,
+      "rare": 18,
+      "spirit_region": 2,
+      "description": "Craft-only regional spirit bait. +18 rare percentage points in its home region; doubles its hidden-ground exclusive roll from 20% to 40%. Other regions, underwater casts and bosses do not consume it."
+    },
+    {
+      "id": 9,
+      "name": "Jade Vein Incense",
+      "short": "Jade",
+      "kind": "bait",
+      "coins": 0,
+      "min_rank": 4,
+      "uncommon": 0,
+      "rare": 18,
+      "spirit_region": 3,
+      "description": "Craft-only regional spirit bait. +18 rare percentage points in its home region; doubles its hidden-ground exclusive roll from 20% to 40%. Other regions, underwater casts and bosses do not consume it."
+    },
+    {
+      "id": 10,
+      "name": "Heavenly Thunder Chum",
+      "short": "Heavenly",
+      "kind": "bait",
+      "coins": 0,
+      "min_rank": 4,
+      "uncommon": 0,
+      "rare": 18,
+      "spirit_region": 4,
+      "description": "Craft-only regional spirit bait. +18 rare percentage points in its home region; doubles its hidden-ground exclusive roll from 20% to 40%. Other regions, underwater casts and bosses do not consume it."
+    }
+  ]
+}

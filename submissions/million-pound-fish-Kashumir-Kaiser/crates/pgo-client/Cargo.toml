@@ -1,0 +1,10 @@
+[package]
+name = "tide-pgo-client"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+tide = { path = "../common" }
+mio = { version = "1", features = ["os-poll", "net"] }
+serde_json = "1"

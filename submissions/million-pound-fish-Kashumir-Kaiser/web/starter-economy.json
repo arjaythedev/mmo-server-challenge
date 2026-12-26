@@ -1,0 +1,143 @@
+{
+  "window_ticks": 12000,
+  "villages": [
+    {
+      "id": 0,
+      "name": "Ternhaven",
+      "head": "Old Tern",
+      "merchant": "Maris",
+      "role": "Fishmonger",
+      "market": "Ternhaven fish cooperative",
+      "description": "I pay extra for the ferry crew’s orders. Check the board before you sell me the lot.",
+      "guide": "Maris needs a silverfin for the ferry crew. Take her a good one once you’ve finished your first catch.",
+      "intro": {
+        "name": "A Supper for the Fleet",
+        "story": "The late ferry’s bringing six hungry sailors. I’ve got potatoes for twelve and fish for none.",
+        "species": 1,
+        "min_weight": 30,
+        "bonus": 12,
+        "materials": 1,
+        "complete": "Six clean plates and a little left for the gull. What else have you caught?"
+      },
+      "orders": [
+        {
+          "name": "Ferry galley order",
+          "species": 2,
+          "min_weight": 230,
+          "bonus": 24,
+          "materials": 0,
+          "item": 0,
+          "quantity": 0,
+          "rank": 0,
+          "note": "The ferry cook wants bream this time. Says he’s invented a sauce."
+        },
+        {
+          "name": "Smokehouse special",
+          "species": 3,
+          "min_weight": 350,
+          "bonus": 32,
+          "materials": 0,
+          "item": 0,
+          "quantity": 0,
+          "rank": 0,
+          "note": "My smokehouse is down to its last hook. I saved it for a spineback."
+        }
+      ],
+      "greeting": "Watch that gull, love. She’s had two breakfasts already.",
+      "inspect": "Now that one I can sell before the ice melts.",
+      "thanks": "That’s supper sorted. You can put the gull down as a witness."
+    },
+    {
+      "id": 1,
+      "name": "Northgrove",
+      "head": "Elder Rowan",
+      "merchant": "Elin",
+      "role": "Growers’ market keeper",
+      "market": "Northgrove growers' exchange",
+      "description": "The orchard hands trade spare materials for fish. They get so tired of apple pie.",
+      "guide": "Take a silverfin to Elin at the growers’ market after your first catch. She trades in materials.",
+      "intro": {
+        "name": "The Orchard Workers' Meal",
+        "story": "The pickers started at dawn. A silverfin for lunch might keep them up the trees until supper.",
+        "species": 1,
+        "min_weight": 30,
+        "bonus": 5,
+        "materials": 2,
+        "complete": "They sent the platter back polished clean. I’ve put you in the orchard book."
+      },
+      "orders": [
+        {
+          "name": "Farmhouse provisions",
+          "species": 1,
+          "min_weight": 80,
+          "bonus": 0,
+          "materials": 2,
+          "item": 0,
+          "quantity": 0,
+          "rank": 0,
+          "note": "My sister’s cooking at the farmhouse. She likes silverfin crisp at the edges."
+        },
+        {
+          "name": "Woodworkers' lunch",
+          "species": 2,
+          "min_weight": 230,
+          "bonus": 0,
+          "materials": 3,
+          "item": 0,
+          "quantity": 0,
+          "rank": 0,
+          "note": "The sawyers will trade three bundles of materials for a good bream."
+        }
+      ],
+      "greeting": "Wipe your boots on the sack. The apples bruise if you look at them.",
+      "inspect": "That’ll feed a whole row of pickers.",
+      "thanks": "Lovely. I’ll ring the orchard bell and call them in for a bite."
+    },
+    {
+      "id": 2,
+      "name": "Southshore",
+      "head": "Elder Mira",
+      "merchant": "Tess",
+      "role": "Bait trader",
+      "market": "Southshore bait & fish market",
+      "description": "After the first basket, I swap the catch on my list for two baits. Cash sales go through the scales.",
+      "guide": "Tess buys silverfin for Sela’s bait kitchen. She’ll show you how the barter stall works after your first catch.",
+      "intro": {
+        "name": "The Bait Kitchen's First Basket",
+        "story": "Sela swears the trick is fresh silverfin. Bring one round and I’ll let you in on our little trade.",
+        "species": 1,
+        "min_weight": 30,
+        "bonus": 8,
+        "materials": 1,
+        "complete": "Did you see those gulls dive? That’s how we know the batch is ready."
+      },
+      "orders": [
+        {
+          "name": "Kelp chum barter",
+          "species": 1,
+          "min_weight": 80,
+          "bonus": 0,
+          "materials": 0,
+          "item": 1,
+          "quantity": 2,
+          "rank": 1,
+          "note": "One hefty silverfin gets you two portions of kelp chum. Hold your nose."
+        },
+        {
+          "name": "Pearl lure barter",
+          "species": 3,
+          "min_weight": 350,
+          "bonus": 0,
+          "materials": 0,
+          "item": 2,
+          "quantity": 2,
+          "rank": 2,
+          "note": "Sela wants spineback for the new batch. I’ll trade you two pearl lures."
+        }
+      ],
+      "greeting": "Sela’s got a fresh pot on. Trust me, you don’t want a taste.",
+      "inspect": "Set it there. I’ll fetch the tongs.",
+      "thanks": "Look at us. Making a living feeding fish to fish."
+    }
+  ]
+}

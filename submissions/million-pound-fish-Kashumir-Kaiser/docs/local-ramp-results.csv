@@ -1,0 +1,25 @@
+run,profile,seed,players,verdict,tick_p95_ms,tick_p99_ms,visibility,server_sha256,failures
+aoi-runs-io4-8to10k,aoi-batch-runs,42,8000,pass,34,49,1,7b2d5e201a998d5605e40133370116e06a52f15d9e00c0f8fec8518ecfe1b401,
+aoi-runs-io4-8to10k,aoi-batch-runs,42,9000,void,856,1014,0.999821021521781,7b2d5e201a998d5605e40133370116e06a52f15d9e00c0f8fec8518ecfe1b401,VOID: load generator overloaded (100.0% slow loop iterations) | tick p95 856ms | tick p99 1014ms | input latency p95 372ms | input latency p99 536ms | missed ticks 2.32% + dropped connections 0.00% | USE answered late 10437/29751
+aoi-shared-io4-10k,aoi-batch-shared,42,10000,void,345,539,1,7b2d5e201a998d5605e40133370116e06a52f15d9e00c0f8fec8518ecfe1b401,VOID: load generator overloaded (2.1% slow loop iterations) | tick p95 345ms | tick p99 539ms | input latency p95 127ms | input latency p99 176ms | missed ticks 1.02% + dropped connections 0.00%
+aoi-shared-io4-10k,default,42,10000,void,136,218,1,7b2d5e201a998d5605e40133370116e06a52f15d9e00c0f8fec8518ecfe1b401,VOID: load generator overloaded (2.1% slow loop iterations) | tick p95 136ms | tick p99 218ms | input latency p95 134ms | input latency p99 206ms | USE answered late 255/33205
+baseline-10k,default,42,10000,void,135,192,1,7b2d5e201a998d5605e40133370116e06a52f15d9e00c0f8fec8518ecfe1b401,VOID: load generator overloaded (3.2% slow loop iterations) | tick p95 135ms | tick p99 192ms | input latency p95 141ms | input latency p99 199ms | USE answered late 415/33683
+default-io4-8to10k,default,42,8000,pass,31,42,1,7b2d5e201a998d5605e40133370116e06a52f15d9e00c0f8fec8518ecfe1b401,
+default-io4-8to10k,default,42,9000,void,345,471,0.9998761169948605,7b2d5e201a998d5605e40133370116e06a52f15d9e00c0f8fec8518ecfe1b401,VOID: load generator overloaded (82.5% slow loop iterations) | tick p95 345ms | tick p99 471ms | input latency p95 300ms | input latency p99 482ms | USE answered late 7484/30550
+fanout-split-diagnostic-8k,default,42,8000,pass,44,65,1,3fd961fad815d5f7541fa783f14dece6bd1805009d645932e4089784381783c4,
+fanout-split-diagnostic-8k-instrumented-run,default,42,8000,pass,48,60,1,3fd961fad815d5f7541fa783f14dece6bd1805009d645932e4089784381783c4,
+scatter-diagnostic-8k,tx-scatter,42,8000,fail,57,84,1,dd0d2845d834c734d61013fe882d6f576d4811c3629cac51218ad45f69ca6254,tick p95 57ms
+seed42-avx512-subcell-io4-8k,aoi-batch-avx512,42,8000,pass,33,45,1,dd0d2845d834c734d61013fe882d6f576d4811c3629cac51218ad45f69ca6254,
+seed42-direct-pack-io4-8k,default,42,8000,void,35,48,1,fc7f221611453c86ad632b5fb6a1cae66fef4442f376e18edf4f501e9efe3f62,VOID: load generator overloaded (1.3% slow loop iterations)
+seed42-direct-pack-io4-8k,tx-direct-pack,42,8000,pass,47,77,1,fc7f221611453c86ad632b5fb6a1cae66fef4442f376e18edf4f501e9efe3f62,
+seed42-direct-pack-weighted-io4-8k,tx-direct-pack,42,8000,pass,35,45,1,fc7f221611453c86ad632b5fb6a1cae66fef4442f376e18edf4f501e9efe3f62,
+seed42-info-cache-io4-8k,default,42,8000,pass,30,39,1,dd0d2845d834c734d61013fe882d6f576d4811c3629cac51218ad45f69ca6254,
+seed42-info-cache-io4-8k,info-cache,42,8000,pass,41,63,1,dd0d2845d834c734d61013fe882d6f576d4811c3629cac51218ad45f69ca6254,
+seed42-quiet-owner-io4-8k,default,42,8000,pass,35,46,1,dd0d2845d834c734d61013fe882d6f576d4811c3629cac51218ad45f69ca6254,
+seed42-quiet-owner-io4-8k,tx-quiet-owner,42,8000,pass,36,55,1,dd0d2845d834c734d61013fe882d6f576d4811c3629cac51218ad45f69ca6254,
+seed42-workers2-io4-8k,default,42,8000,pass,35,50,1,3fd961fad815d5f7541fa783f14dece6bd1805009d645932e4089784381783c4,
+seed42-workers3-io4-8k,default,42,8000,pass,38,52,1,3fd961fad815d5f7541fa783f14dece6bd1805009d645932e4089784381783c4,
+seed617-direct-pack-io4-8to9k,default,617,8000,void,80,119,1,fc7f221611453c86ad632b5fb6a1cae66fef4442f376e18edf4f501e9efe3f62,VOID: load generator overloaded (1.6% slow loop iterations) | tick p95 80ms | tick p99 119ms | input latency p95 103ms
+seed617-direct-pack-io4-8to9k,tx-direct-pack,617,8000,void,51,72,1,fc7f221611453c86ad632b5fb6a1cae66fef4442f376e18edf4f501e9efe3f62,VOID: load generator overloaded (1.0% slow loop iterations) | tick p95 51ms
+tx-queued-scatter-io4-6k,default,42,6000,pass,21,28,1,7b2d5e201a998d5605e40133370116e06a52f15d9e00c0f8fec8518ecfe1b401,
+tx-queued-scatter-io4-6k,tx-queued-scatter,42,6000,pass,21,28,1,7b2d5e201a998d5605e40133370116e06a52f15d9e00c0f8fec8518ecfe1b401,

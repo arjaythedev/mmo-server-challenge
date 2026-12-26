@@ -1,0 +1,80 @@
+{
+  "day_ticks": 36000,
+  "week_ticks": 252000,
+  "daily": [
+    {
+      "name": "The Daily Haul",
+      "goal": 6,
+      "coins": 90,
+      "materials": 2
+    },
+    {
+      "name": "Waters of the Day",
+      "goal": 3,
+      "coins": 140,
+      "materials": 3
+    }
+  ],
+  "weekly": {
+    "name": "Myriad Waters",
+    "goal": 12,
+    "coins": 350,
+    "materials": 8
+  },
+  "bounties": [
+    {
+      "species": 18,
+      "goal": 1,
+      "coins": 260,
+      "materials": 6
+    },
+    {
+      "species": 19,
+      "goal": 1,
+      "coins": 280,
+      "materials": 6
+    },
+    {
+      "species": 20,
+      "goal": 1,
+      "coins": 300,
+      "materials": 7
+    },
+    {
+      "species": 21,
+      "goal": 1,
+      "coins": 320,
+      "materials": 7
+    },
+    {
+      "species": 50,
+      "goal": 1,
+      "coins": 400,
+      "materials": 8
+    },
+    {
+      "species": 51,
+      "goal": 1,
+      "coins": 450,
+      "materials": 9
+    },
+    {
+      "species": 52,
+      "goal": 1,
+      "coins": 500,
+      "materials": 10
+    },
+    {
+      "species": 53,
+      "goal": 1,
+      "coins": 560,
+      "materials": 11
+    },
+    {
+      "species": 17,
+      "goal": 1,
+      "coins": 650,
+      "materials": 12
+    }
+  ]
+}

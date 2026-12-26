@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="42" height="42" viewBox="0 0 42 42" shape-rendering="crispEdges">
+ <path fill="#2e2025" fill-rule="evenodd" d="M0 0h42v42H0zM10 10v22h22V10z"/>
+ <path fill="#84442c" fill-rule="evenodd" d="M2 2h38v38H2zM8 8v26h26V8z"/>
+ <path fill="#cb793b" d="M2 2h38v4H6v32H2zM8 34h28V8h2v28H8z"/>
+ <path fill="#ffc263" d="M10 2h22v2H10zM2 10h2v22H2zM30 34h2v2h-2zM14 34h10v2H14z"/>
+ <path fill="#ac582e" d="M16 4h5v2h-5zM4 17h2v7H4zM36 20h2v5h-2z"/>
+ <g id="pin">
+  <path fill="#412328" d="M0 0h12v8H8v4H0z"/>
+  <path fill="#e89939" d="M2 2h8v4H6v4H2z"/>
+  <path fill="#ffdd79" d="M2 2h8v2H4v4H2z"/>
+  <path fill="#fff7ba" d="M2 2h3v3H2z"/>
+  <path fill="#8e4b34" d="M4 4h2v2H4z"/>
+ </g>
+ <use href="#pin" transform="translate(42 0) scale(-1 1)"/>
+ <use href="#pin" transform="translate(0 42) scale(1 -1)"/>
+ <use href="#pin" transform="translate(42 42) scale(-1 -1)"/>
+</svg>

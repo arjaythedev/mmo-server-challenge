@@ -1,0 +1,225 @@
+/* Ternhaven's carved instruments and printed labels. */
+@font-face{font-family:Tern;src:url(tern.woff) format("woff");font-display:swap}
+:root{
+ --sea:#183449;--ink:#102238;--cream:#fff2cc;--foam:#82ead5;--gold:#ffd269;--muted:#c8d9d5;
+ --line:#416274;--rim:#8ea4a4;--mahogany:#38232b;--paper:#ffdf9d;--print:#40222a;
+ --wood:url(gunwale.svg) 14 / 14px / 6px round;
+ --letter:Tern,ui-monospace,monospace;
+ --lift:inset 0 2px #ffffff35,inset 0 -3px #101e32a3,0 0 0 1px #0f1e32;
+}
+#scene :is(button,kbd,select,input),#scene #panel :is(article,section,details,summary,div),#scene #panel canvas{border-radius:0}
+#scene button:not(.skill-slot,#rhythm-target,.hat-options button):focus-visible{outline:2px solid #fff8bc;outline-offset:3px}
+#scene button:active:enabled{filter:brightness(.92)}
+#scene kbd{background:#1c2339;color:#ffecbd;border:1px solid #896447;border-bottom:2px solid #604132;font:700 11px/1.2 monospace;box-shadow:0 1px #16172a}
+#scene :is(.location,#messages,#bearing,#map-toggle,#panel,#check,#fight-hud,#catch-result,#npc-dialogue,.boarding){
+  border:8px solid transparent;border-image:var(--wood);border-radius:0;
+  box-shadow:0 6px 0 4px #221f3180;background:#163448;
+}
+#scene :is(.location,#messages,#bearing,#npc-dialogue){
+  color:var(--print);background-color:#ffe3a5;
+  background-image:linear-gradient(#ffedbd 0 3px,transparent 3px calc(100% - 3px),#ebba73 calc(100% - 3px));
+}
+#scene :is(.location,#messages,#bearing) strong,#scene #npc-name{font:20px/1.12 var(--letter);color:var(--print);text-shadow:0 2px #fff7c1;letter-spacing:0}
+#scene .location small,#scene #bearing small,#messages #notice{color:#633b30;font:600 12px/1.34 system-ui,sans-serif}
+#scene #messages #notice{color:#3c2b32;font-weight:550;font-size:13px}
+#scene #connection,#scene #bearing #bearing-direction,#scene .location #frenzy,#scene .location #stacked{color:#085b56}
+#scene .location :is(#frenzy,#stacked,#local-tide,#local-field,#local-conditions):empty{display:none}
+#scene .location #purse{font-weight:800;color:#733623}
+#scene #purse::before,#scene .actions :is(#talk,#use,#boat)::before,#scene #island-time::before,#scene #panel-title::before{
+ content:"";display:inline-block;background: url(badges.svg) 0 0 / 600% 100%;image-rendering:pixelated;
+ border:none;border-radius:0;box-shadow:none;width:18px;height:18px;vertical-align:-4px;margin-right:4px
+}
+#scene #island-time::before{background-position:60% 0;width:14px;height:14px;vertical-align:-2px}
+#scene .actions #talk::before{background-position:20% 0}
+#scene .actions #use::before{background-position:40% 0}
+#scene .actions #boat::before{background-position:100% 0}
+#scene #panel-title::before{background-position:80% 0;width:26px;height:26px;margin-right:10px}
+#scene .instrument{gap:14px}
+#scene .location{padding:4px 7px;min-width:236px}
+#scene .sailing{border-top:2px solid #ce954f;box-shadow:inset 0 1px #fff8c4;padding:3px 0 0;margin:5px 0 0;gap:9px}
+#scene :is(#helm-portrait,#login-portrait,#guide-icon,#inventory-portrait,#npc-portrait){
+ background:linear-gradient(#68b6ca 0 46%,#fedb88 46% 55%,#338a9f 55% 75%,#23748d 75%);border:2px solid #452633;
+ box-shadow:0 0 0 1px #f5af57,inset 0 -3px #18384f55;border-radius:0
+}
+#scene #messages,#scene #bearing{padding:5px 7px}
+#scene #bearing strong{font-size:17px}
+#scene #bearing .compass-disc{border-radius:50%;border:2px solid #ffbc44;background:repeating-conic-gradient(#274b61 0deg 22.5deg,#16374c 22.5deg 45deg);box-shadow:0 0 0 2px #512633,inset 0 0 0 2px #692f2a}
+#arrow{color:#ffdc68;text-shadow:2px 1px #122238}
+#scene #map-toggle{padding:3px 4px 4px}
+#scene #minimap{border:2px solid #081d33;border-radius:0;box-shadow:0 0 0 1px #a97a46;background:#163448}
+#scene .map-heading small{font:17px/1 var(--letter);letter-spacing:0;color:var(--gold)}
+#scene .map-key{margin-top:6px;color:#ffeabe}
+#scene :is(#tools,.actions,#dpad) button,#scene #panel button#close{
+ background:#85452e;border:2px solid #c98043;box-shadow:inset 0 2px #f4ae59,inset 0 -3px #5c3028,0 0 0 2px #291c2c,0 4px #30152599;
+ color:#fff0ba;text-shadow:0 1px #442228;font-weight:750
+}
+#scene #tools button{padding:5px 8px;background:#245367;border-color:#db8d41;box-shadow:inset 0 2px #6ba9a8,inset 0 -3px #0f2a42,0 0 0 2px var(--mahogany),0 4px #30152599}
+#tools kbd{margin-right:-2px}
+#scene .actions{gap:9px}
+#scene .actions button{font-size:14px;min-height:44px}
+#scene .actions #cast,#scene #strike,#scene #login #enter-harbor,#scene #panel button.primary{
+ background:#ffbf46;color:#46232a;font:20px/1.12 var(--letter);border:2px solid #ea882d;
+ box-shadow:inset 0 3px #ffeca2,inset 0 -4px #e68b22,0 0 0 2px #36202b,0 4px #38212a92;
+ text-shadow:0 2px #ffda79;
+}
+#scene .actions #cast{min-height:49px}
+#scene .actions button:disabled,#scene .actions #cast:disabled{background:#59434a;border-color:#937056;color:#e0ccc0;box-shadow:inset 0 2px #a9835c,0 0 0 2px #301c28;text-shadow:none}
+#scene :is(#tools,.actions,.boarding) button:enabled:hover{filter:brightness(1.17);outline:none}
+#scene .actions #talk[data-radio]{background:#24625d;border-color:#ffc669}
+#scene #npc-dialogue{z-index:5;font:600 14px/1.35 system-ui,sans-serif;padding:6px 7px;gap:11px}
+#scene #npc-dialogue small{color:#783b2a}
+#scene #npc-dialogue::after{border-top-color:#733d2a}
+#scene #npc-dialogue.below::after{border-bottom-color:#733d2a}
+#scene .boarding{padding:13px 18px;background:#18374b}
+#scene #login label,#scene #login .appearance-picker small{color:#ffd77c;font:17px/1.2 var(--letter);text-transform:none;letter-spacing:0}
+#scene #name{background:#ffe6ad;color:#442435;border:2px solid #b26936;box-shadow:inset 0 3px #e5b46a}
+#scene #login .hat-options button{border-color:#b67635;background:#30232c}
+#scene #login .hat-options button[aria-pressed=true]{outline:2px solid #ffda77;outline-offset:1px}
+#scene #login .hat-options button::before{border-radius:0}
+#scene #login #enter-harbor{margin-top:5px;border-radius:0}
+
+/* Menus use a parchment title strip, recessed trays and brass tabs. */
+#scene #panel{background:#142e42;scrollbar-color:#bc7b44 #0c2236}
+#scene #panel>header{
+ background:linear-gradient(#ffedb9 0 3px,#ffdfa2 3px calc(100% - 4px),#d4934f calc(100% - 4px));
+ padding:9px 15px 11px;margin:0 -20px 13px;border-bottom:2px solid #4b2826;box-shadow:0 3px #0b1f3455
+}
+#scene #panel>header small{display:none}
+#scene #panel>header h2{color:#422333;font:24px/1.1 var(--letter);letter-spacing:0;text-shadow:1px 0 #422333,0 2px #fff0bc}
+#scene #panel h3,#scene :is(#check-title,#fight-weight,#catch-weight,#catch-title){font:20px/1.16 var(--letter);letter-spacing:0;color:var(--gold);text-shadow:0 2px #102032}
+#scene #panel h3{margin:10px 0 7px}
+#scene #panel .merchant-banner h3{font-size:23px;margin:2px 0;color:#fff1bd}
+#scene #panel .merchant-banner{background:#234959;border:2px solid #427077;box-shadow:inset 0 2px #38606e}
+#scene #panel .merchant-banner canvas,#scene #school-quest-list canvas{border:2px solid #e49f4c;box-shadow:0 0 0 2px #372330;background:#2a6174}
+#scene #panel .ledger-stats{gap:0;background:#102339;border:2px solid #355062}
+#scene #panel .ledger-stats>span{border:0;border-right:1px solid #385769;border-radius:0;padding:7px 5px}
+#scene #panel .ledger-stats>span:last-child{border-right:0}
+#scene #panel .ledger-stats b{font:20px/1.1 var(--letter)}
+#scene #panel #cash::before{content:"";display:inline-block;width:18px;height:18px;vertical-align:-3px;margin-right:4px;image-rendering:pixelated;background:url(badges.svg) 0 0/600% 100%}
+#scene #panel .ledger-tabs{margin:12px 0;gap:6px}
+#scene #panel :is([data-ledger],.switcher button,.chat-tabs button,#crew-nav button){color:#ffebc0;background:#285265;border:1px solid #4e7b87;font-weight:700}
+#scene #panel :is([data-ledger],.switcher button,.chat-tabs button,#crew-nav button)[aria-pressed=true],#scene #panel :is(#claim,#sell,#quest-action,#ferry-go,#master-quest-action):enabled{
+ color:#3a2131;background:#ffbf51;border-color:#ffdb6c;box-shadow:inset 0 2px #ffedaa,inset 0 -3px #cf8335,0 0 0 1px #492128
+}
+#scene #panel :is(#head-speech,#master-speech,#inn-speech,#specialist-speech,.empty-ledger){
+ background:#ffe3ac;border:2px solid #b67741;color:#40252b;border-radius:0;font:550 15px/1.42 system-ui,sans-serif
+}
+#scene #panel .record-section{background:#173849;border:0;border-left:4px solid #386877}
+#scene #panel :is(.gear-display,.item-card){background:#1a384c;border:2px solid #38596b;box-shadow:inset 0 2px #112940}
+#scene #inventory .item-slot{
+ background:#0c2438;border:2px solid #3d6171;box-shadow:inset 0 3px #08182e;opacity:1;
+}
+#scene #inventory .item-slot.occupied{background:#28546a;border-color:#609399;box-shadow:inset 0 2px #417185,inset 0 -3px #1b3d59}
+#scene #inventory .item-slot.legend-slot{background:#6f472e;border-color:#f7c25d}
+#scene #inventory .item-slot[aria-pressed=true]{outline:2px solid #ffce55;outline-offset:0;border-color:#ffe6a0;background:#32675f}
+#scene #panel :is(.technique-glyph,.skill-loadout-slot){border:2px solid #b17c47;box-shadow:0 0 0 2px #0b2235;border-radius:0}
+#scene #skill-schools article[data-state=equipped]{border-color:#80dcc7}
+#scene #panel button:enabled:hover{filter:brightness(1.18)}
+#scene #panel button:disabled:not(.item-slot){opacity:.65}
+#scene #panel #quest-steps span{border-radius:0}
+
+/* The reel challenge card and meters reserve the waterline between them. */
+#scene #fight-hud{padding:6px 10px;background:#122d42}
+#scene #fight-hud header{border-bottom:2px solid #365e70;padding-bottom:6px}
+#scene #fish-target,#scene #catch-art{background:#24516a;border:2px solid #37677b;box-shadow:inset 0 3px #19364d;border-radius:0;image-rendering:pixelated}
+#scene #fight-title{font:18px/1.13 var(--letter);color:#fff1b9;letter-spacing:0}
+#scene #fight-pulls{border:0;border-left:2px solid #447483;border-radius:0;background:none;color:#99efd0;padding:3px 6px;font-size:12px}
+#scene #fight-hud .crew-card{border-radius:0}
+#scene #fight-hud .combat-meter progress,#scene #check :is(.check-time-track,#gauge),#scene #panel progress{
+ border-radius:0;box-shadow:0 0 0 1px #081b30,0 1px 0 1px #3e5d6c
+}
+#scene .combat-meter progress::-webkit-progress-value{box-shadow:inset 0 2px #ffffff57,inset 0 -2px #15233755}
+#scene #check{padding:9px 11px}
+#scene .check-head{border-bottom:2px solid #40626c}
+#scene #check[data-kind=strike] .check-emblem{
+ background:url(badges.svg) 40% 0 / 600% 100%;image-rendering:pixelated;box-shadow:none;border:0;border-radius:0
+}
+#scene #check[data-kind=strike] .check-emblem::after{display:none}
+#scene #gauge{border-color:#659399}
+#scene #check #rhythm-target{border-radius:50%}
+#scene .fight-options button,#scene .combat-tactics button:not([data-active=true]),#scene #flow-reset{background-color:#234f66;border-color:#578393;color:#fff1c3}
+#scene .combat-tactics button[data-active=true]{background:#227068;border-color:#88efda;color:#eaffc8}
+#scene #combat-hud #combat-attack{font:700 13px/1.25 system-ui,sans-serif}
+#scene #check #pads button{font:20px/1 var(--letter);color:#ffe5ad}
+@media(min-width:701px) and (min-height:481px){
+ #scene .skill-ring{background:#112b40;box-shadow:0 0 0 2px #45243a,0 0 0 4px #b66433,0 0 0 6px #392236}
+}
+#scene #skill-wheel{border-radius:0}
+#scene button.skill-slot{border-radius:50%}
+#scene #skill-wheel :is(.skill-wheel-label,#skill-wheel-status,#skill-feedback){border-radius:0}
+#scene #catch-title{font-size:17px;text-transform:none}
+#scene #catch-weight{color:#fff8d9}
+#scene #career-hud-title{color:#853e2d}
+#scene .location strong,#scene #messages #activity,#scene #bearing strong,#scene .actions #cast,#scene #strike{
+ text-shadow:1px 0 currentColor,0 2px #fff1bf;letter-spacing:.1px
+}
+#scene .location #place{font-size:18px}
+#scene #messages #activity{font-size:18px}
+#scene .actions kbd,#scene #strike kbd,#scene #enter-harbor kbd{text-shadow:none}
+#scene #dpad button{font-size:22px;line-height:1}
+#scene #map-toggle b{top:39px;right:15px}
+@media(pointer:fine) and (min-width:971px) and (min-height:481px){
+ #scene .instrument{max-width:min(348px,40vw)}
+ #scene #messages{bottom:calc(var(--bottom) + 69px)}
+ #scene:has(#boss-challenge:not([hidden]),#ascended-challenge:not([hidden]),#roamer-challenge:not([hidden]),#ferry-resume:not([hidden])) #messages{bottom:calc(var(--bottom) + 123px)}
+}
+@media(pointer:coarse),(max-width:700px),(max-height:480px){
+ #scene :is(.location,#messages,#bearing,#map-toggle,#check,#fight-hud,#catch-result,#npc-dialogue){border-width:6px;border-image-width:10px;border-image-outset:3px}
+ #scene .helm .instrument{gap:9px;min-width:0}
+ #scene .location{min-width:0;padding:3px 4px}
+ #scene .location #place{font-size:15px;text-shadow:0 1px #fff2bb;overflow-wrap:anywhere}
+ #scene .location small,#scene #bearing small{font-size:11px}
+ #scene #tools button{padding:4px 5px}
+ #scene #bearing{padding:3px 5px}
+ #scene #bearing strong,#scene #messages #activity{font-size:16px}
+ #scene #messages{padding:4px 6px;bottom:calc(var(--bottom) + 109px)}
+ #scene #messages #notice{font-size:12px}
+ #scene #map-toggle{padding:2px}
+ #scene #map-toggle b{top:33px;right:11px}
+ #scene .actions{gap:6px}
+ #scene .actions button,#scene .actions #cast{padding:4px;min-height:44px;font:700 13px/1.1 system-ui,sans-serif;text-shadow:none;overflow-wrap:anywhere}
+ #scene .actions #talk::before,#scene .actions #boat::before{display:none}
+ #scene .actions:not(.expanded):has(#talk:enabled:not([hidden])) #talk{display:block}
+ /* A pier can offer both a local conversation and a boat. Keep both in reach. */
+ #scene .actions:not(.expanded):has(#talk:enabled:not([hidden])):has(:is(#boat,#deep):not([hidden])) #cast{grid-row:3}
+ #scene .actions:not(.expanded):has(#talk:enabled:not([hidden])):has(:is(#boat,#deep):not([hidden])) #more-actions{grid-row:1/4}
+ #scene .actions:not(.expanded):has(#talk:enabled:not([hidden])) :is(#boat,#deep){grid-row:2}
+ #scene .actions:not(.expanded):has(#talk[data-radio]) #boat:not([hidden]),#scene .actions:not(.expanded):has(#talk[data-radio]):not(:has(#boat:not([hidden]))) #deep:not([hidden]){display:block}
+ #scene #panel>header{margin:0 -12px 10px;padding:6px 10px 9px}
+ #scene #panel>header h2{font-size:19px;overflow-wrap:anywhere}
+ #scene #panel h3,#scene #panel .merchant-banner h3{font-size:18px}
+ #scene #panel .ledger-tabs{gap:4px}
+ #scene #inventory .item-slot{border-width:1px}
+ #scene #check,#scene #fight-hud{padding:6px}
+ #scene #fight-title,#scene #fight-weight,#scene #check-title{font-size:16px}
+ #scene #strike{font-size:18px}
+ #scene #dpad button{min-width:0}
+ #scene #login .appearance-picker small{font-size:15px}
+ #scene .boarding{padding:12px}
+}
+@media(max-height:480px){
+ #scene #messages{bottom:calc(var(--bottom) + 104px)}
+ #scene #fight-hud,#scene #check{padding:4px}
+ #scene .boarding{padding:6px 11px}
+ #scene #npc-dialogue{font-size:12px}
+}
+@media(pointer:coarse),(max-width:700px),(max-height:480px){
+ #scene:has(.actions:not(.expanded) #talk:enabled:not([hidden])):has(.actions :is(#boat,#deep):not([hidden])) #messages{bottom:calc(var(--bottom) + 159px)}
+}
+
+/* Keep the teacher, the assignment and the main action together on short screens. */
+@media(min-width:650px) and (max-height:840px){
+ #scene #panel:has(#master-chat:not([hidden])){width:min(610px,94vw)}
+ #scene #master-chat .master-banner{padding:5px 8px;margin:4px 0}
+ #scene #master-chat #master-portrait{width:64px;height:72px}
+ #scene #master-chat #master-speech{margin:7px 0;padding:8px 11px;line-height:1.35}
+ #scene #master-chat .master-quest p{margin:5px 0}
+ #scene #master-chat .ferry-select-label{margin-top:7px}
+}
+#scene #journey{border-left-color:#dfa353}
+#scene #journey .school-ledger-row{padding:10px 12px;margin:6px 0;background:#142e42;border:0;border-left:4px solid #396071;opacity:1}
+#scene #journey .school-ledger-row p{white-space:pre-line;line-height:1.55;margin:4px 0 0}
+#scene #journey [data-state=locked] strong{color:#b5cbd1}
+#scene #journey [data-state=complete]{border-color:#59c7a1;color:#8be0ba}
+#scene #journey [data-next=true]{background:#1d4254;border-color:#ffc768}
+#scene #journey [data-next=true] strong{color:#ffda8e}

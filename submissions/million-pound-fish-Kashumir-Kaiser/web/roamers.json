@@ -1,0 +1,267 @@
+{
+  "cycle_ticks": 4800,
+  "leg_ticks": 900,
+  "radius": 50,
+  "hunts": [
+    {
+      "species": 50,
+      "region": 1,
+      "name": "Mountain-Breaking Catfish",
+      "weight": 22000,
+      "value": 3200,
+      "parts": 6,
+      "materials": 28,
+      "rank": 5,
+      "blank": 3,
+      "line": 3,
+      "mastery": 2,
+      "cleared": 1,
+      "offset": 0,
+      "route": [
+        [
+          144,
+          238
+        ],
+        [
+          173,
+          216
+        ],
+        [
+          202,
+          236
+        ],
+        [
+          173,
+          274
+        ]
+      ],
+      "phases": [
+        {
+          "name": "Mountain pressure",
+          "pulls": 26,
+          "quality": 110,
+          "weak_cap": 2,
+          "bonus": 0,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Weak checks remove at most two stamina."
+        },
+        {
+          "name": "Iron whiskers",
+          "pulls": 32,
+          "quality": 115,
+          "weak_cap": 1,
+          "bonus": 1,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Quality 115+ adds one pull; counter the rending strikes."
+        },
+        {
+          "name": "Mountain-breaking fury",
+          "pulls": 40,
+          "quality": 120,
+          "weak_cap": 1,
+          "bonus": 1,
+          "miss_damage": 1,
+          "crew_bonus": 0,
+          "description": "Quality 120+ adds one pull. Misses cause additional line damage."
+        }
+      ]
+    },
+    {
+      "species": 51,
+      "region": 2,
+      "name": "Moon-Devouring Mirror Koi",
+      "weight": 36000,
+      "value": 4200,
+      "parts": 7,
+      "materials": 30,
+      "rank": 6,
+      "blank": 3,
+      "line": 3,
+      "mastery": 3,
+      "cleared": 2,
+      "offset": 1200,
+      "route": [
+        [
+          207,
+          163
+        ],
+        [
+          235,
+          142
+        ],
+        [
+          263,
+          161
+        ],
+        [
+          235,
+          198
+        ]
+      ],
+      "phases": [
+        {
+          "name": "Moon reflection",
+          "pulls": 30,
+          "quality": 110,
+          "weak_cap": 2,
+          "bonus": 0,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Weak checks remove at most two stamina."
+        },
+        {
+          "name": "Twin currents",
+          "pulls": 38,
+          "quality": 120,
+          "weak_cap": 1,
+          "bonus": 1,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Quality 120+ adds one pull. Interrupt regeneration with a strong Reel."
+        },
+        {
+          "name": "Devouring moon",
+          "pulls": 46,
+          "quality": 120,
+          "weak_cap": 1,
+          "bonus": 2,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Quality 120+ adds two pulls. Manage focus and endurance."
+        }
+      ]
+    },
+    {
+      "species": 52,
+      "region": 3,
+      "name": "Ancient Golden Dragon Sturgeon",
+      "weight": 120000,
+      "value": 6200,
+      "parts": 8,
+      "materials": 35,
+      "rank": 7,
+      "blank": 4,
+      "line": 4,
+      "mastery": 4,
+      "cleared": 15,
+      "offset": 2400,
+      "route": [
+        [
+          86,
+          148
+        ],
+        [
+          117,
+          124
+        ],
+        [
+          148,
+          146
+        ],
+        [
+          117,
+          186
+        ]
+      ],
+      "phases": [
+        {
+          "name": "Golden scutes",
+          "pulls": 36,
+          "quality": 120,
+          "weak_cap": 1,
+          "bonus": 1,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Quality 120+ adds one pull. Counter armored defense."
+        },
+        {
+          "name": "Dragon formation",
+          "pulls": 46,
+          "quality": 115,
+          "weak_cap": 1,
+          "bonus": 1,
+          "miss_damage": 0,
+          "crew_bonus": 2,
+          "description": "Owner and invited helper landing productive checks remove two additional stamina once per round."
+        },
+        {
+          "name": "Ascending dragon",
+          "pulls": 60,
+          "quality": 125,
+          "weak_cap": 1,
+          "bonus": 2,
+          "miss_damage": 1,
+          "crew_bonus": 2,
+          "description": "Quality 125+ adds two pulls. Allied paired hits add two; misses damage the line."
+        }
+      ]
+    },
+    {
+      "species": 53,
+      "region": 4,
+      "name": "Heaven-Splitting Shark King",
+      "weight": 380000,
+      "value": 8500,
+      "parts": 10,
+      "materials": 40,
+      "rank": 7,
+      "blank": 4,
+      "line": 4,
+      "mastery": 4,
+      "cleared": 15,
+      "offset": 3600,
+      "route": [
+        [
+          173,
+          85
+        ],
+        [
+          200,
+          65
+        ],
+        [
+          227,
+          83
+        ],
+        [
+          200,
+          119
+        ]
+      ],
+      "phases": [
+        {
+          "name": "Storm wake",
+          "pulls": 42,
+          "quality": 115,
+          "weak_cap": 1,
+          "bonus": 1,
+          "miss_damage": 0,
+          "crew_bonus": 0,
+          "description": "Quality 115+ adds one pull; Release follows its dive."
+        },
+        {
+          "name": "Heaven-rending jaws",
+          "pulls": 54,
+          "quality": 120,
+          "weak_cap": 1,
+          "bonus": 1,
+          "miss_damage": 1,
+          "crew_bonus": 0,
+          "description": "Quality 120+ adds one pull. Misses cause additional line damage."
+        },
+        {
+          "name": "Shark king ascension",
+          "pulls": 70,
+          "quality": 125,
+          "weak_cap": 1,
+          "bonus": 2,
+          "miss_damage": 1,
+          "crew_bonus": 0,
+          "description": "Quality 125+ adds two pulls. Interrupt regeneration and counter lightning or risk line damage."
+        }
+      ]
+    }
+  ]
+}

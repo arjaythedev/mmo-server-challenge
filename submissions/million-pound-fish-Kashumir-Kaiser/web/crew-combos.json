@@ -1,0 +1,94 @@
+[
+  {
+    "id": 1,
+    "name": "Taiji–Jade Aegis",
+    "owner": [
+      2,
+      10,
+      18,
+      22
+    ],
+    "helper": [
+      7
+    ],
+    "owner_quality": 100,
+    "helper_quality": 100,
+    "advanced_only": true,
+    "tactic": "defensive",
+    "effect": "tension",
+    "amount": 15,
+    "description": "Both partners reduce their existing tension by up to 15 before attack settlement. Brace or Release."
+  },
+  {
+    "id": 2,
+    "name": "Twin Current Restoration",
+    "owner": [
+      6,
+      14,
+      18,
+      22
+    ],
+    "helper": [
+      19
+    ],
+    "owner_quality": 110,
+    "helper_quality": 110,
+    "advanced_only": true,
+    "tactic": "defensive",
+    "effect": "endurance",
+    "amount": 12,
+    "description": "Both partners recover up to 12 existing endurance before attack settlement. Brace or Release."
+  },
+  {
+    "id": 3,
+    "name": "Dragon–Jade Resonance",
+    "owner": [
+      1,
+      5,
+      9,
+      13,
+      17,
+      21
+    ],
+    "helper": [
+      3,
+      11,
+      15,
+      23
+    ],
+    "owner_quality": 110,
+    "helper_quality": 100,
+    "advanced_only": false,
+    "tactic": "offensive",
+    "effect": "pull",
+    "amount": 1,
+    "description": "One extra raw owner pull, subject to phase, armor and endurance rules. Both Reel against advanced fish."
+  },
+  {
+    "id": 4,
+    "name": "Thunder Dragon Severance",
+    "owner": [
+      4,
+      8,
+      12,
+      16,
+      20,
+      24
+    ],
+    "helper": [
+      1,
+      5,
+      9,
+      13,
+      17,
+      21
+    ],
+    "owner_quality": 120,
+    "helper_quality": 110,
+    "advanced_only": false,
+    "tactic": "offensive",
+    "effect": "score",
+    "amount": 15,
+    "description": "The two partners gain 15 percentage points of contribution bonus this round. Both Reel against advanced fish."
+  }
+]

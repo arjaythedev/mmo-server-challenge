@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import {RANKS,rankView,buildView,schoolMastery,techniqueMastery,techniqueCost,createProgressionUI} from '../web/progression-ui.js';
+assert.equal(RANKS.length,9);
+for(let i=0;i<RANKS.length;i++){
+  const r=RANKS[i];assert.equal(r.id,i);
+  if(i>0){assert(r.xp>RANKS[i-1].xp);assert(r.weight>RANKS[i-1].weight);}
+}
+const base={xp:0,rank:0,catches:0,shares:0,best:0,crew_best:0};
+assert.equal(rankView(null).current.name,'Novice');
+assert(!rankView({...base,xp:80,best:99}).ready);
+assert(!rankView({...base,xp:79,best:100}).ready);
+assert(rankView({...base,xp:80,crew_best:100}).ready);
+assert.equal(rankView({...base,xp:40}).progress,.5);
+assert.equal(rankView({...base,rank:8,xp:16000}).next,null);
+const dom=new Map(),$=id=>{if(!dom.has(id))dom.set(id,{style:{}});return dom.get(id);};
+const actions=[],ui=createProgressionUI($,(op,args)=>actions.push({op,...args}));
+ui.reset();assert($('rank-breakthrough').disabled);assert($('rank-toggle').hidden);
+// The field meter and the ledger must agree, including excess XP held for a missing catch.
+for(const rank of RANKS){
+  ui.receive({...base,xp:rank.xp,best:rank.weight,rank:rank.id});
+  assert(!$('rank-toggle').hidden);
+  assert.equal($('rank-hud-name').textContent,'Rank '+(rank.id+1)+' · '+rank.name);
+  assert.equal($('rank-hud-icon').className,'crest crest-'+rank.id);
+  assert.equal($('rank-hud-xp').textContent,$('rank-xp').textContent);
+  assert.equal($('rank-hud-bar').style.transform,$('rank-bar').style.transform);
+  assert.equal($('rank-hud-action').textContent,'');
+}
+ui.receive({...base,xp:100,best:99});
+assert.equal($('rank-hud-bar').style.transform,'scaleX(1)');
+assert.match($('rank-conditions').textContent,/99 \/ 100 lb/);
+assert.equal($('rank-hud-action').textContent,'');
+ui.receive({...base,xp:79,crew_best:100});
+assert.match($('rank-conditions').textContent,/1 XP to go/);
+ui.receive({...base,xp:80,crew_best:100});
+assert.equal($('rank-hud-action').textContent,'Rank up');
+ui.receive({...base,xp:100,best:200,catches:3});assert(!$('rank-breakthrough').disabled);
+$('rank-breakthrough').onclick();$('rank-breakthrough').onclick();
+assert.deepEqual(actions,[{op:'breakthrough',rank:1}]);assert($('rank-breakthrough').disabled);
+ui.notice('Rank: Stand still outside a fishing encounter.');assert(!$('rank-breakthrough').disabled);
+$('rank-breakthrough').onclick();
+ui.receive({...base,xp:100,rank:1,best:200,catches:3});assert($('rank-breakthrough').disabled);
+assert.equal($('rank-name').textContent,'Apprentice');
+ui.receive({...base,rank:8,xp:16000,best:1000000});assert($('rank-breakthrough').hidden);
+ui.reset();assert.equal($('rank-name').textContent,'Novice');
+const build={...base,rank:8,xp:16000,attributes:[4,4,4,4,4],build_revision:3};
+assert.equal(buildView(build).free,4);
+assert.deepEqual(buildView({...build,attributes:[8,8,8,0,0]}).effects.slice(0,3),['+2 pulls at quality 110+','+24% contribution','+2 line damage capacity']);
+ui.receive(build);assert(!$('attribute-add-0').disabled);
+$('attribute-add-0').onclick();$('attribute-add-0').onclick();
+assert.deepEqual(actions.at(-1),{op:'set_build',revision:3,attributes:[5,4,4,4,4]});
+assert($('attribute-add-0').disabled);
+ui.receive({...build,attributes:[5,4,4,4,4],build_revision:4});
+$('attribute-reset').onclick();
+assert.deepEqual(actions.at(-1),{op:'set_build',revision:4,attributes:[0,0,0,0,0]});
+ui.notice('Rank: Visit a village head or market to refund points.');
+assert(!$('attribute-reset').disabled);
+ui.receive({...build,attributes:[8,8,8,0,0],build_revision:5});
+assert($('attribute-add-3').disabled);assert($('attribute-add-0').disabled);
+ui.reset();assert($('attribute-reset').disabled);
+const mastered={...build,school_xp:[10,150,30,0],technique_xp:[5,75,0,0,0,0,0,0,0,0,0,0],stance:2};
+assert.equal(schoolMastery(mastered,1).description,'+1 pull at quality 140+');
+assert.equal(schoolMastery(mastered,2).description,'+2 line damage capacity · +8 starting focus');
+assert.equal(schoolMastery(mastered,3).tier,2);assert.equal(schoolMastery(mastered,4).tier,0);
+assert.equal(techniqueMastery(mastered,1).discount,1);
+assert.equal(techniqueCost(mastered,{id:2,cost:20}),16);
+assert.equal(techniqueCost(null,{id:2,cost:20}),20);
+ui.receive(mastered);assert.equal($('mastery-active').textContent,'Yin-Yang');
+assert($('mastery-equip-2').disabled);assert($('mastery-equip-4').disabled);
+$('mastery-equip-1').onclick();$('mastery-equip-3').onclick();
+assert.deepEqual(actions.at(-1),{op:'set_stance',revision:3,school:1});assert($('mastery-clear').disabled);
+ui.receive({...mastered,stance:1,build_revision:4});
+$('mastery-clear').onclick();assert.deepEqual(actions.at(-1),{op:'set_stance',revision:4,school:0});
+ui.reset();assert($('mastery-clear').disabled);assert.equal($('mastery-active').textContent,'None');
+console.log('Nine ranks, milestone gates, attribute allocation, mastery stances, proficiency and replay UI passed.');

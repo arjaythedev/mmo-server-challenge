@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {CREW_COMBOS,comboById,alliedRoster,validPlan,possibleCombo,validResult,createCrewUI} from '../web/crew-ui.js';
+import {skillById} from '../web/skill-catalog.js';
+assert.equal(CREW_COMBOS.length,4);
+for(const r of CREW_COMBOS){
+ assert.equal(comboById(r.id),r);assert(r.owner_quality>=100&&r.helper_quality>=100);
+ for(const a of r.owner)for(const b of r.helper){assert(skillById(a).roles&2);assert(skillById(b).roles&4);assert.notEqual(skillById(a).school,skillById(b).school);}
+}
+assert.equal(comboById(0),null);
+const fight=(extra={})=>({owner:1,round:50,members:[[1,1,10],[2,2,0],[3,2,0],[4,3,0]],...extra});
+const f=fight(),allies=alliedRoster(f,1);
+assert.deepEqual(allies,[[1,1],[2,2],[3,2]]);assert.equal(alliedRoster(f,4),null);
+assert.equal(alliedRoster(fight({duel:true}),1),null);assert.equal(alliedRoster(fight({members:[[1,1,0],[4,3,0]]}),1),null);
+assert.equal(alliedRoster(fight({members:[[1,1],[1,2]]}),1),null);
+const plans=[[1,1],[2,3],[3,11]];
+assert(validPlan(plans,allies));assert(!validPlan([[1,1],[2,4],[3,0]],allies));
+assert(!validPlan([[1,1],[2,3],[4,1]],allies));assert(!validPlan([[1,1],[2,3],[2,3]],allies));
+assert(!validPlan([[1,1],[2,3]],allies));assert(!validPlan([[1,1],[2,99],[3,0]],allies));
+assert.equal(possibleCombo(f,allies,plans).recipe.id,3);assert.equal(possibleCombo(f,allies,plans).helper,2);
+assert.equal(possibleCombo(f,allies,[[1,2],[2,7],[3,0]]),null);
+const boss=fight({combat:{},round:51});assert.equal(possibleCombo(boss,allies,[[1,2],[2,7],[3,0]]).recipe.id,1);
+assert.equal(possibleCombo(boss,allies,[[1,6],[2,19],[3,0]]).recipe.id,2);
+const thunder=possibleCombo(boss,allies,[[1,24],[2,17],[3,0]]);
+assert.equal(thunder.recipe.id,4);assert.equal(thunder.ownerQuality,140);assert.equal(thunder.helperQuality,120);
+const m={type:'crew_result',round:50,combo:3,owner:1,helper:2};
+assert(validResult(m,f,allies));assert(!validResult({...m,helper:4},f,allies));assert(!validResult({...m,round:49},f,allies));assert(!validResult({...m,combo:1},f,allies));
+const node=()=>({children:[],append(...a){this.children.push(...a);},replaceChildren(...a){this.children=a;}});
+globalThis.document={createElement:node};
+const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);};
+const u=createCrewUI($,id=>id===1?'You':'Angler '+id);
+u.guide();u.guide();assert.equal($('crew-recipes').children.length,4);
+assert(u.begin(f,1));assert(!$('crew-resonance').hidden);assert($('crew-prepared').textContent.includes('No allied'));
+assert(!u.plan({type:'crew_plan',round:49,plans}));assert(u.plan({type:'crew_plan',round:50,plans}));
+assert($('crew-hint').textContent.includes('Dragon–Jade Resonance'));assert($('crew-prepared').textContent.includes('Angler 2'));
+assert(u.result(m));assert(!u.result(m));assert($('crew-last').textContent.includes('Dragon–Jade Resonance'));
+u.begin(boss,1);assert($('crew-last').textContent.includes('Dragon–Jade'));assert($('crew-prepared').textContent.includes('No allied'));
+assert(!u.plan({type:'crew_plan',round:50,plans}));
+u.begin(fight({round:51,members:[[1,1],[3,2],[4,3]],crew_plan:[[1,1],[3,11]]}),1);
+assert($('crew-hint').textContent.includes('Dragon–Jade'));assert(!$('crew-prepared').textContent.includes('Angler 2'));
+assert(!u.begin(f,4));assert($('crew-resonance').hidden);assert(!u.result(m));u.reset();
+console.log('Crew recipe catalog, allied role isolation, native quality hints and round correlation passed.');

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 216 24" width="216" height="24" shape-rendering="crispEdges">
+  <!-- Nine 24px insignia. Copper and silver pins grow fins, a crown and a halo. -->
+  <defs>
+    <g id="pin">
+      <path fill="#111a31" d="M8 3h8v2h3v2h2v9h-2v2h-2v2h-3v2h-4v-2H7v-2H5v-2H3V7h2V5h3z"/>
+      <path fill="#b06031" d="M8 5h8v2h3v8h-2v2h-2v2H9v-2H7v-2H5V7h3zM11 19h2v2h-2z"/>
+      <path fill="#ffc257" d="M8 4h8v2h2v2h2v6h-2v2h-2v2H8v-2H6v-2H4V8h2V6h2z"/>
+      <path fill="#fff6bc" d="M8 4h8v1H8zM6 6h2v2H6zM4 8h2v4H4zM15 16h2v1h-2z"/>
+      <path fill="#562f3b" d="M9 6h6v2h2v2h1v4h-2v2H8v-2H6v-4h1V8h2z"/>
+      <path d="M9 7h6v2h2v4h-2v2H9v-2H7V9h2z"/>
+      <path fill="#fff" opacity=".27" d="M9 7h6v2h-2v2h-2v2H7V9h2z"/>
+      <path fill="#11143d" opacity=".25" d="M15 11h2v2h-2v2H9v-1h4v-1h2z"/>
+    </g>
+    <g id="fin">
+      <path fill="#14182a" d="M0 6h3v1h3v2h3v9H5v-2H3v-3H1v-3H0z"/>
+      <path d="M1 8h2v1h3v2h2v4H5v-3H3v-2H1z"/>
+      <path fill="#fff3b0" d="M1 7h2v1H1zM3 8h3v1H3zM3 12h2v1H3z"/>
+    </g>
+    <g id="fins"><use href="#fin"/><use href="#fin" transform="translate(24) scale(-1 1)"/></g>
+    <g id="sail">
+      <path fill="#111a31" d="M0 2h2v2h2v2h2v1h3v7H5v-2H3v-2H1V8H0z"/>
+      <path d="M1 4h1v1h2v2h3v3H5V9H3V8H1z"/>
+      <path fill="#fff6c1" d="M1 4h1v2H1zM4 7h2v1H4z"/>
+    </g>
+    <g id="wings"><use href="#fins" transform="translate(0 3)"/><use href="#sail"/><use href="#sail" transform="translate(24) scale(-1 1)"/></g>
+    <g id="star">
+      <path fill="#ffe685" d="M11 7h2v2h1v1h2v2h-2v1h-1v2h-2v-2h-1v-1H8v-2h2V9h1z"/>
+      <path fill="#fff9d6" d="M11 8h2v2h2v1h-3v2h-1v-2H9v-1h2z"/>
+    </g>
+    <g id="crown">
+      <path fill="#321f35" d="M6 1h2v2h2V1h1V0h2v1h1v2h2V1h2v5h-2v1H8V6H6z"/>
+      <path fill="#ffe280" d="M7 2h1v2h2V3h1V1h2v2h1v1h2V2h1v3h-1v1H8V5H7z"/>
+      <path fill="#fa624a" d="M11 3h2v2h-2z"/>
+    </g>
+  </defs>
+  <g transform="translate(2 2) scale(.83)">
+    <use href="#pin" fill="#be7145"/><path fill="#fff0bc" d="M9 10h1V9h3v1h1v2h-1v1h-3v-1H9zM14 10h1V9h1v4h-1v-1h-1z"/>
+  </g>
+  <g transform="translate(24)">
+    <use href="#pin" fill="#6a91b0"/><path fill="#f3fcff" d="M12 8h2v5h-1v1h-3v-1H9v-3h2v2h1z"/>
+  </g>
+  <g transform="translate(48)">
+    <use href="#fins" fill="#89c0df"/><use href="#pin" fill="#0c9d88"/>
+    <path fill="#b4ffca" d="M11 8h2v1h1v1h1v2h-1v1h-1v1h-2v-1h-1v-1H9v-2h1V9h1z"/><path fill="#fff" d="M11 9h1v2h-2v-1h1z"/>
+  </g>
+  <g transform="translate(72)">
+    <use href="#fins" fill="#f4aa4c"/><use href="#pin" fill="#3076be"/><use href="#star"/>
+  </g>
+  <g transform="translate(96)">
+    <use href="#wings" fill="#a9dcfc"/><use href="#pin" fill="#7755c6"/><use href="#star"/>
+    <path fill="#fecd46" d="M11 0h2v3h-2zM7 2h2v1H7zM15 2h2v1h-2z"/>
+  </g>
+  <g transform="translate(120)">
+    <use href="#fins" fill="#ffbd4d"/><use href="#pin" fill="#ce363e"/><use href="#star"/><use href="#crown"/>
+  </g>
+  <g transform="translate(144)">
+    <use href="#wings" fill="#3ef1dc"/><use href="#pin" fill="#337dcc"/><use href="#star"/><use href="#crown"/>
+    <path fill="#89fffa" d="M3 19h2v2H3zM19 19h2v2h-2zM11 20h2v2h-2z"/>
+  </g>
+  <g transform="translate(168)">
+    <use href="#wings" fill="#ffbe47"/><use href="#pin" fill="#b3265a"/><use href="#star"/><use href="#crown"/>
+    <path fill="#ffd359" d="M4 17h2v1h2v2H5v-1H4zM16 18h2v-1h2v2h-1v1h-3zM10 20h4v2h-1v1h-2v-1h-1z"/>
+  </g>
+  <g transform="translate(192)">
+    <path fill="#f8adff" d="M4 0h2v2H4zM18 0h2v2h-2zM1 17h2v2h2v2H3v-1H1zM19 19h2v-2h2v3h-2v1h-2zM9 21h6v2H9z"/>
+    <use href="#wings" fill="#ed96ff"/><use href="#pin" fill="#7322b4"/><use href="#star"/><use href="#crown"/>
+    <path fill="#a4ffff" d="M0 4h2v2H0zM22 4h2v2h-2zM11 10h2v2h-2zM5 19h3v2H5zM16 19h3v2h-3zM11 20h2v4h-2z"/>
+  </g>
+</svg>

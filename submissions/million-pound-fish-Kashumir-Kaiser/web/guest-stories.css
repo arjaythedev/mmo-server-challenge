@@ -1,0 +1,33 @@
+#scene #panel #guest-trails{margin:10px 0;background:#102d41;border-color:#497182;overflow:hidden}
+#guest-trails summary small{margin-inline-start:6px;color:#a5d6ce;font:650 12px system-ui}
+#whisper-tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:6px 0}
+#scene #panel #whisper-tabs button,#scene #panel #whisper-book button{
+ display:flex;align-items:center;justify-content:center;gap:4px;padding:6px;margin:0;
+ background:#173f57;border:1px solid #436880;font:650 13px/1.2 system-ui;color:#e1f4ee;
+ min-height:40px;border-radius:4px;box-shadow:inset 0 1px #ffffff0a
+}
+#scene #panel #whisper-tabs button[aria-pressed=true],#scene #panel #whisper-book button:first-child{
+ background:#ffdc91;color:#16354b;border-color:#ffecb9;box-shadow:inset 0 -3px #d99a59
+}
+#scene #panel #guest-trails button:is(:hover,:focus-visible){outline:2px solid #90ffe1;outline-offset:-2px}
+#whisper-tabs canvas,#panel #whisper-mark{width:26px;height:26px;image-rendering:pixelated;flex:none}
+#panel #whisper-mark{float:right;margin:0 0 4px 7px;width:36px;height:36px}
+#scene #panel #whisper-book{border:1px solid #375366;border-left:3px solid var(--ink-sign);padding:13px 15px;background:linear-gradient(125deg,#19475a,#132e43);border-radius:3px}
+#whisper-book>div,#whisper-book>footer{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+#whisper-book>footer{gap:7px}
+#scene #panel #whisper-book button{padding:8px 12px}
+#panel #whisper-book h3{font:700 20px/1.2 Georgia,serif;color:#fff3c9;margin:0}
+#panel #whisper-book small{font:650 13px/1.4 system-ui;color:#abd7db}
+#panel #whisper-book #whisper-phase{color:var(--ink-sign);margin-inline-start:auto}
+#panel #whisper-book #whisper-location{display:block;margin-top:3px}
+#panel #whisper-book #whisper-story{font:italic 17px/1.4 Georgia,serif;color:#fff0d2;margin:10px 0}
+#panel #whisper-book #whisper-next{font:600 14px/1.45 system-ui;color:#d1f2ed;padding-top:8px;border-top:1px dashed #6793a277;margin:8px 0 10px}
+#panel .parley #whisper-advice{border-left:4px solid var(--ink-sign);padding-left:9px;margin-top:12px;color:#234768;font:600 14px/1.4 system-ui}
+@media(max-width:600px){
+ #whisper-tabs{grid-template-columns:repeat(2,1fr)}
+ #scene #panel #whisper-book{padding:10px}
+ #scene #panel #whisper-book button{flex:auto}
+ #panel #whisper-book #whisper-phase{margin:0}
+}
+#scene #panel #legendary-reward:empty{display:none}
+#panel .speech #whisper-tip{font:600 14px/1.4 system-ui;color:#254a5c}

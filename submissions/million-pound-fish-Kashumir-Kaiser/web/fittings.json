@@ -1,0 +1,86 @@
+[
+  {
+    "id": 1,
+    "region": 1,
+    "name": "Dragonbone Reel",
+    "blueprint_species": 7,
+    "part_name": "Dragon scales",
+    "coins": 150,
+    "materials": 6,
+    "parts": 5,
+    "min_blank": 1,
+    "min_line": 0,
+    "effect": "power",
+    "bonus": 1,
+    "quality": 120,
+    "description": "A verified check of quality 120+ removes one additional pull.",
+    "colors": [
+      "#87503d",
+      "#e1b36a",
+      "#bc694f"
+    ]
+  },
+  {
+    "id": 2,
+    "region": 2,
+    "name": "Mirror-Pearl Guide",
+    "blueprint_species": 10,
+    "part_name": "Mirror pearls",
+    "coins": 150,
+    "materials": 6,
+    "parts": 5,
+    "min_blank": 0,
+    "min_line": 1,
+    "effect": "guard",
+    "bonus": 1,
+    "quality": 0,
+    "description": "Absorbs one line-damage penalty per encounter. The failed check still counts as a miss for training quests.",
+    "colors": [
+      "#46615e",
+      "#d1e8d7",
+      "#9eafd8"
+    ]
+  },
+  {
+    "id": 3,
+    "region": 3,
+    "name": "Jade Crew Harness",
+    "blueprint_species": 13,
+    "part_name": "Jade shell fragments",
+    "coins": 150,
+    "materials": 6,
+    "parts": 5,
+    "min_blank": 1,
+    "min_line": 0,
+    "effect": "helper_score",
+    "bonus": 20,
+    "quality": 0,
+    "description": "Invited helpers gain 20% more contribution from successful checks. Does not change catch ownership rules.",
+    "colors": [
+      "#2f6655",
+      "#b6d98e",
+      "#e4cf9b"
+    ]
+  },
+  {
+    "id": 4,
+    "region": 4,
+    "name": "Storm-Spine Grip",
+    "blueprint_species": 16,
+    "part_name": "Storm spines",
+    "coins": 150,
+    "materials": 6,
+    "parts": 5,
+    "min_blank": 1,
+    "min_line": 0,
+    "effect": "challenger_score",
+    "bonus": 15,
+    "quality": 100,
+    "description": "Owners and intruders earn 15% more contribution from verified checks of quality 100+.",
+    "colors": [
+      "#495370",
+      "#d5dbe8",
+      "#e5bd74"
+    ]
+  }
+]

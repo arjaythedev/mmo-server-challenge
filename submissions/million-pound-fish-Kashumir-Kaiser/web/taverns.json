@@ -1,0 +1,488 @@
+{
+  "window_ticks": 6000,
+  "chart_standing": 3,
+  "radius": 44,
+  "inns": [
+    {
+      "id": 0,
+      "region": 0,
+      "name": "The Salt & Lantern",
+      "host": "Nessa",
+      "cell": [
+        367,
+        295
+      ],
+      "layer": 0,
+      "actor": 2,
+      "favors": [
+        {
+          "title": "A Light in the Window",
+          "species": 1,
+          "weight": 60,
+          "goal": 2,
+          "max_misses": 3,
+          "standing": 0,
+          "coins": 15,
+          "materials": 1,
+          "brief": "Dad used to light that lamp when the silverfin boats came in. Tell me how you land a pair, would you?",
+          "complete": "You caught two! Dad would flick the shutter twice for that. Look, like this.",
+          "active": "I’ve trimmed the wick. Come back when you’ve caught both."
+        },
+        {
+          "title": "The Empty Table",
+          "species": 2,
+          "weight": 250,
+          "goal": 1,
+          "max_misses": 0,
+          "standing": 3,
+          "coins": 35,
+          "materials": 2,
+          "brief": "The crew at that table could land a bream without spilling their tea. Can you do it without a slip?",
+          "complete": "A clean catch. I haven’t heard a story like that at this table since we lost them.",
+          "active": "Take your time over that bream. I’ve got plenty of tea."
+        },
+        {
+          "title": "Lantern of Remembrance",
+          "species": 3,
+          "weight": 365,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 65,
+          "materials": 3,
+          "brief": "They carved a spineback under their table. Land a big one and I’ll show you where they signed it.",
+          "complete": "See that gap by the tail? Here’s my penknife. Put your name beside theirs.",
+          "active": "Mind those spines, dear. I’d like you back with all your fingers."
+        }
+      ],
+      "greeting": "Come warm your hands. I’ll turn the lamp up so you can see what’s in the pot.",
+      "welcome_back": "There you are. I’ve kept your place by the window.",
+      "report": "The pier east of the market is a good place to start. Silverfin bite close to shore."
+    },
+    {
+      "id": 1,
+      "region": 0,
+      "name": "Northgrove Tea House",
+      "host": "Aster",
+      "cell": [
+        362,
+        278
+      ],
+      "layer": 0,
+      "actor": 32,
+      "favors": [
+        {
+          "title": "Tea Before Dawn",
+          "species": 1,
+          "weight": 40,
+          "goal": 2,
+          "max_misses": 1,
+          "standing": 0,
+          "coins": 15,
+          "materials": 1,
+          "brief": "My sister would catch two silverfin while I made the tea. Try it, and I’ll tell you her secret.",
+          "complete": "Her secret? She put the kettle on the cold side of the stove. I caught her once.",
+          "active": "Two steady catches will do. There’s no need to race the kettle."
+        },
+        {
+          "title": "The Orchard Ledger",
+          "species": 2,
+          "weight": 270,
+          "goal": 2,
+          "max_misses": 2,
+          "standing": 3,
+          "coins": 35,
+          "materials": 2,
+          "brief": "See this page? The year the apples failed, we counted bream instead. I’d like two more entries.",
+          "complete": "Two fine entries. Oh, here’s my sister’s writing. She counted the bruised apples after all.",
+          "active": "I’ve ruled two lines in the orchard ledger for your bream."
+        },
+        {
+          "title": "The Moon Garden",
+          "species": 4,
+          "weight": 398,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 65,
+          "materials": 3,
+          "brief": "She painted these cups from memory. Catch a moonstripe bass and tell me how the stripe curves.",
+          "complete": "She got the curl right! Take your tea in this cup whenever you visit.",
+          "active": "Have a look at the cup again before you go. See that little curl?"
+        }
+      ],
+      "greeting": "The kettle’s just starting to sing. Would you like a slice of pear in yours?",
+      "welcome_back": "Your cup’s on the low shelf. I’ve put the pears where you can reach them.",
+      "report": "Elin trades materials for the fish on her list. Her stall is east of the tea house.",
+      "rumors": [
+        "An orchard hand caught a silverfin off the beach before breakfast. Still had time to pick two baskets.",
+        "The smokehouse keeps asking for spineback. Check the orders before handing over a catch.",
+        "Niall leaves from our eastern pier. The return boat puts you down in Ternhaven."
+      ]
+    },
+    {
+      "id": 2,
+      "region": 0,
+      "name": "Southshore Sailors' Rest",
+      "host": "Milo",
+      "cell": [
+        369,
+        369
+      ],
+      "layer": 0,
+      "actor": 33,
+      "favors": [
+        {
+          "title": "A Sailor's Welcome",
+          "species": 2,
+          "weight": 230,
+          "goal": 1,
+          "max_misses": 3,
+          "standing": 0,
+          "coins": 15,
+          "materials": 1,
+          "brief": "A copper bream once dragged our cook halfway down the deck. I was the cook. How far can one drag you?",
+          "complete": "Still standing? You’re hired. Well, you would be if I still had a galley.",
+          "active": "Keep your feet apart when the bream kicks. Take it from me."
+        },
+        {
+          "title": "The Broken Oar",
+          "species": 1,
+          "weight": 150,
+          "goal": 2,
+          "max_misses": 0,
+          "standing": 3,
+          "coins": 35,
+          "materials": 2,
+          "brief": "I snapped an oar chasing two silverfin. I’d like to see you catch a pair without a single fumble.",
+          "complete": "Two clean landings. I think I can take that oar down now. It’ll make a good shelf.",
+          "active": "Both silverfin, clean as a whistle. I’ll be here practicing with a spoon."
+        },
+        {
+          "title": "The Last Voyage",
+          "species": 4,
+          "weight": 398,
+          "goal": 1,
+          "max_misses": 2,
+          "standing": 8,
+          "coins": 65,
+          "materials": 3,
+          "brief": "On my last crossing, the moon swam past the ferry. A bass, they said. Land one and settle it.",
+          "complete": "A moonstripe bass! I owe Captain Sol a bowl of stew. You’re staying for one too.",
+          "active": "Look for a streak of silver, right where the moon ought to be."
+        }
+      ],
+      "greeting": "You look seaworthy. Good. I could use a second opinion on this chowder.",
+      "welcome_back": "You again! I’ll get the big ladle.",
+      "report": "Tess trades fish for bait at the market. Sela mixes fresh batches just along the road.",
+      "rumors": [
+        "Try a live shrimp for bream. That’s how I kept a ferry full of sailors fed.",
+        "Sol runs the ferry now. If you hear a banging below deck, that’s my old soup pot.",
+        "The pier trap refills in half a minute. Enough time to chop an onion if you’re quick."
+      ]
+    },
+    {
+      "id": 3,
+      "region": 1,
+      "name": "Red Dragon Wine House",
+      "host": "Mei Rong",
+      "cell": [
+        167,
+        250
+      ],
+      "layer": 3,
+      "actor": 201,
+      "favors": [
+        {
+          "title": "Coals at Dawn",
+          "species": 5,
+          "weight": 200,
+          "goal": 2,
+          "max_misses": 3,
+          "standing": 0,
+          "coins": 35,
+          "materials": 1,
+          "brief": "My brother and I used to count bronze carp on the way to the forge. See if you can land two for us.",
+          "complete": "Two! My brother would have shouted three. He always counted the big one twice.",
+          "active": "Two bronze carp. I’ll get the apprentices to keep count."
+        },
+        {
+          "title": "The Tempering Lesson",
+          "species": 6,
+          "weight": 650,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 3,
+          "coins": 70,
+          "materials": 2,
+          "brief": "He was a smith. He’d bend a hot bar to show how a rod should give. Try his trick on an emberfin.",
+          "complete": "Just enough give. He’d have put his mark on work like that.",
+          "active": "Let that rod bend a little. You’ll feel when the carp tires."
+        },
+        {
+          "title": "A Red Dragon's Toast",
+          "species": 7,
+          "weight": 1600,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 130,
+          "materials": 3,
+          "brief": "He saved this red cup for the day he’d catch a crimson hornfish. Never got the day. Will you try?",
+          "complete": "To my brother, and to the angler who finally gave me a reason to fill his cup.",
+          "active": "I’ve washed his cup. There’s no rush. It’s waited this long."
+        }
+      ],
+      "greeting": "Speak up, dear. Forty years of eating next to a forge and I still can’t hear a whisper.",
+      "welcome_back": "Same bench? I’ve chased the apprentices off it."
+    },
+    {
+      "id": 4,
+      "region": 2,
+      "name": "Moon Reflection Tea Pavilion",
+      "host": "Bai Lian",
+      "cell": [
+        229,
+        175
+      ],
+      "layer": 3,
+      "actor": 202,
+      "favors": [
+        {
+          "title": "Tea on Still Water",
+          "species": 8,
+          "weight": 180,
+          "goal": 2,
+          "max_misses": 2,
+          "standing": 0,
+          "coins": 35,
+          "materials": 1,
+          "brief": "My teacher made me listen for the line before she let me look. Try listening as you land two cloudveil koi.",
+          "complete": "You heard it too? For years I thought she’d invented that sound.",
+          "active": "A line makes such a small sound when a koi turns. Listen for it."
+        },
+        {
+          "title": "Two Cups",
+          "species": 9,
+          "weight": 550,
+          "goal": 1,
+          "max_misses": 0,
+          "standing": 3,
+          "coins": 70,
+          "materials": 2,
+          "brief": "I set out her cup every evening. She could land a silver taiji koi without a single mistake. Can you?",
+          "complete": "A perfect landing. I poured the second cup before I remembered she was gone.",
+          "active": "That silver koi will wait for your hand to settle."
+        },
+        {
+          "title": "The Third Reflection",
+          "species": 10,
+          "weight": 1450,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 130,
+          "materials": 3,
+          "brief": "She said a moon mirrorfish could show you someone you miss. I wonder whose face you’ll see.",
+          "complete": "You saw your own face? Of course. She used to say I’d see mine. Let me fetch a third cup.",
+          "active": "Take a close look at the scales when the mirrorfish comes up."
+        }
+      ],
+      "greeting": "Softly. There’s a kingfisher on the sill and I’m curious what it’ll do next.",
+      "welcome_back": "I heard your step on the bridge. Come and sit with me."
+    },
+    {
+      "id": 5,
+      "region": 3,
+      "name": "Jade Sail Tavern",
+      "host": "Hai Yun",
+      "cell": [
+        111,
+        160
+      ],
+      "layer": 3,
+      "actor": 203,
+      "favors": [
+        {
+          "title": "The Captain's Journal",
+          "species": 11,
+          "weight": 180,
+          "goal": 2,
+          "max_misses": 3,
+          "standing": 0,
+          "coins": 35,
+          "materials": 1,
+          "brief": "My captain logged every catch until the ink ran out. Shall we start a fresh book with two jade shoalfish?",
+          "complete": "Page one. Two fish, one angler, and already a tea stain. Looks like a proper log.",
+          "active": "Leave the weights to me. You see to the two shoalfish."
+        },
+        {
+          "title": "A Sail for the Wind",
+          "species": 12,
+          "weight": 600,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 3,
+          "coins": 70,
+          "materials": 2,
+          "brief": "We lost a sail in a squall. A lantern ray lit our way home. Land one so I can sketch it from your story.",
+          "complete": "Wide as a topsail. I’ll have to draw across the fold.",
+          "active": "I’m stuck on the wings. Watch them when the ray comes up."
+        },
+        {
+          "title": "The Homeward Tide",
+          "species": 13,
+          "weight": 1700,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 130,
+          "materials": 3,
+          "brief": "There’s one blank page left. An emerald shellback was the first thing we saw in port. Can you land one?",
+          "complete": "That’s the last page. I’m putting both our names on the spine.",
+          "active": "I’d like the pattern on its shell for the cover. Take a good look."
+        }
+      ],
+      "greeting": "Come sign the ship’s book. A tavern’s close enough to a ship, if you ask me.",
+      "welcome_back": "I’ve left the book open at your page."
+    },
+    {
+      "id": 6,
+      "region": 4,
+      "name": "Thunder Lantern Inn",
+      "host": "Lei Shu",
+      "cell": [
+        194,
+        97
+      ],
+      "layer": 3,
+      "actor": 204,
+      "favors": [
+        {
+          "title": "The Watchman's Bell",
+          "species": 14,
+          "weight": 220,
+          "goal": 2,
+          "max_misses": 3,
+          "standing": 0,
+          "coins": 35,
+          "materials": 1,
+          "brief": "On watch I rang the bell twice for a mackerel boat. Catch two slate mackerel. I’ll show you the call.",
+          "complete": "One. Two. Hear it come back off the cliff? I missed that.",
+          "active": "Two mackerel. One strike of the bell for each."
+        },
+        {
+          "title": "When the Lightning Came",
+          "species": 15,
+          "weight": 700,
+          "goal": 1,
+          "max_misses": 0,
+          "standing": 3,
+          "coins": 70,
+          "materials": 2,
+          "brief": "Lightning took our mast. One bad pull took our last line. Land a thunderjaw pike without a slip.",
+          "complete": "Clean all the way in. I wish I’d had you on watch that night.",
+          "active": "Watch the tip. Pike turn fast. No room for a missed pull."
+        },
+        {
+          "title": "The Unlit Lantern",
+          "species": 16,
+          "weight": 1800,
+          "goal": 1,
+          "max_misses": 1,
+          "standing": 8,
+          "coins": 130,
+          "materials": 3,
+          "brief": "We put that lamp out the night a stormcrest shark broke our last line. Land one. I’ve still got the flint.",
+          "complete": "Look up. That’s our light on the headland. I’ve put your name on the watch bill.",
+          "active": "The wick’s dry. Get that shark in and come home safe."
+        }
+      ],
+      "greeting": "Shut the door firmly. The latch sticks when the wind shifts.",
+      "welcome_back": "I know that knock. Come in, the stove’s still hot."
+    }
+  ],
+  "chapters": [
+    {
+      "region": 0,
+      "chart_cost": 0,
+      "meal": {
+        "item": 4,
+        "quantity": 2,
+        "coins": 50,
+        "rank": 1
+      },
+      "rumors": [
+        "My father could tell a boat by the way its lamp swung. He knew every crew on this coast.",
+        "The cooks post fresh orders every five minutes. Earn three points of local standing and you can join the association.",
+        "Orin will bring you home from any of the school islands for free. He likes a full boat."
+      ]
+    },
+    {
+      "region": 1,
+      "chart_cost": 60,
+      "meal": {
+        "item": 5,
+        "quantity": 2,
+        "coins": 65,
+        "rank": 2
+      },
+      "rumors": [
+        "Big Cousin broke a rod teaching his first form. He kept the rod. He teaches eighteen forms now.",
+        "Save a Solar Flare Carp scale for spirit bait. The best stories start at Crimson Dragon Spring.",
+        "I once served a Fishing King who’d gone after the Mountain-Breaking Catfish. Both sleeves torn clean off."
+      ]
+    },
+    {
+      "region": 2,
+      "chart_cost": 75,
+      "meal": {
+        "item": 4,
+        "quantity": 2,
+        "coins": 50,
+        "rank": 1
+      },
+      "rumors": [
+        "Elder Jiang can tell when a fish is about to turn. He watches the angler’s wrist.",
+        "A Nightglass Mirrorfish may hold a pearl. Our apothecary uses it in spirit bait.",
+        "The Moon-Devouring Mirror Koi can recover its strength. Hear the crew out before you give chase."
+      ]
+    },
+    {
+      "region": 3,
+      "chart_cost": 90,
+      "meal": {
+        "item": 5,
+        "quantity": 2,
+        "coins": 65,
+        "rank": 2
+      },
+      "rumors": [
+        "Little Cousin remembers who helped haul a catch. If you join a line, land a good hit.",
+        "Sunpetal Ray membrane goes into our spirit bait. Keep one for the market craft bench.",
+        "Four guardians down before you chase the Ancient Golden Dragon Sturgeon. I checked that one twice."
+      ]
+    },
+    {
+      "region": 4,
+      "chart_cost": 110,
+      "meal": {
+        "item": 6,
+        "quantity": 2,
+        "coins": 75,
+        "rank": 2
+      },
+      "rumors": [
+        "Long Diaohai checks every inch of line before he casts. Even indoors. Especially indoors.",
+        "Save a Ghostfin Shark spine. We use it in spirit bait here on Stormfang.",
+        "The Heaven-Splitting Shark King takes four guardian victories and a well-trained hand. Check your gear."
+      ]
+    }
+  ],
+  "relationships": [
+    "Stranger",
+    "Acquaintance",
+    "Trusted friend",
+    "Sworn friend"
+  ]
+}

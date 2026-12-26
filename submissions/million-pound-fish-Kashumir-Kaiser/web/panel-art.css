@@ -1,0 +1,98 @@
+/* Keep the map, logbook and services in the same carved frame. Dialogue
+   has its own lower-third border and deliberately smaller close button. */
+#scene :is(#panel:not([data-panel=head-chat],[data-panel=master-chat]),#adventure){
+  --facade:#173449;--edge-ink:#0e1e32;--trim:#457185;
+  background:linear-gradient(135deg,#20465a33,transparent 45%),#132f44;
+  border-image:var(--wood);scrollbar-width:thin;scrollbar-color:#c68a47 #0b2036;
+  box-shadow:inset 0 0 0 2px #436079,0 6px 0 4px #081523a1,0 15px 48px #0613296e;
+}
+#scene :is(#panel:not([data-panel=head-chat],[data-panel=master-chat]),#adventure)>header{
+  background:url(harbor-print.svg) right 36px bottom 4px / auto calc(100% - 4px) no-repeat,
+    linear-gradient(#fff1c9 3px,#ffe4ad 3px,#ffdc98 calc(100% - 4px),#d99240 calc(100% - 4px));
+  border-bottom:2px solid #502a30;box-shadow:0 3px #10203470;
+}
+#scene :is(#panel,#adventure)>header h2{display:flex;align-items:center;gap:10px;line-height:1.18;text-wrap:balance}
+#scene #panel[data-panel=inventory]{--plate:22.222%}
+#scene #panel[data-panel=skills]{--plate:33.333%}
+#scene #panel[data-panel=chart]{--plate:11.111%}
+#scene #panel[data-panel=social]{--plate:66.667%}
+#scene #panel[data-panel=ferry]{--plate:77.778%}
+#scene #panel[data-panel=inn-chat]{--plate:100%}
+#scene #panel[data-panel=shop]{--plate:55.556%}
+#scene #panel[data-panel=specialist-chat]{--plate:88.889%}
+#scene #panel #panel-title::before{
+  width:32px;height:32px;flex:none;margin:0;
+  background:url(bearings.svg) var(--plate,0) 0/1000% 100% no-repeat;
+}
+#scene #panel:not([data-panel=head-chat],[data-panel=master-chat]) #close,#scene #adventure-back{
+  flex:none;border:1px solid #f3a351;background:#874531;color:#ffefd0;min-height:32px;
+  box-shadow:0 0 0 2px #442336,inset 0 2px #e59147,inset 0 -3px #562f3e,0 3px #60402d;
+}
+#scene #panel .ledger-tabs{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin:9px 0}
+#scene #panel :is(.ledger-tabs,.switcher,.chat-tabs,#crew-nav) button{
+  border:1px solid #548196;background:linear-gradient(#295368,#234559);color:#e3eeea;min-width:0;
+  box-shadow:inset 0 2px #45758a,inset 0 -3px #142e42;
+  font:700 13px/1.2 system-ui,sans-serif;min-height:36px;overflow-wrap:anywhere;padding:6px 4px;
+}
+#scene #panel .ledger-tabs button{
+  display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;
+}
+#scene #panel .ledger-tabs button::before{
+  content:"";width:24px;height:24px;display:block;flex:none;image-rendering:pixelated;
+  background:url(bearings.svg) var(--tab-art,0) 0/1000% 100% no-repeat;
+}
+.ledger-tabs [data-ledger=creel]{--tab-art:22.222%}
+.ledger-tabs [data-ledger=journal]{--tab-art:100%}
+.ledger-tabs [data-ledger=appearance]{--tab-art:44.444%}
+.ledger-tabs [data-ledger=species]{--tab-art:55.556%}
+.ledger-tabs [data-ledger=voyages]{--tab-art:77.778%}
+.ledger-tabs [data-ledger=career]{--tab-art:88.889%}
+#scene #panel :is(.ledger-tabs,.switcher,.chat-tabs,#crew-nav) button[aria-pressed=true],
+#scene #panel :is(#rank-breakthrough,#claim,#sell,#ferry-go,#call-guide,#quest-chart,#inn-favor-action,#guest-supply-buy):enabled{
+  border-color:#ffe39c;color:#392135;background:linear-gradient(#ffdd85,#ffc357);
+  box-shadow:inset 0 2px #fff0ae,inset 0 -3px #cb7a31,0 2px #0c2136;
+}
+#scene #panel :is(.ledger-tabs,.switcher,.chat-tabs) button:focus-visible{outline-offset:-2px}
+#scene #panel :is(.ledger-tabs,.switcher,.chat-tabs) button:enabled:hover{border-color:#93f9d9;outline-offset:-1px}
+#scene #panel :is(.section-title,.merchant-banner) h3{color:#ffdd91;letter-spacing:0}
+#scene #panel .section-title h3{display:flex;align-items:center;gap:8px}
+#scene #panel .section-title h3::before{
+  content:"";width:6px;height:6px;flex:none;transform:rotate(45deg);border:2px solid #ffcf72;
+  box-shadow:0 0 0 1px #0c2136;background:#41878b;
+}
+#scene #panel :is(.merchant-banner,.gear-display,.rank-trial,.record-section,.village-services,.ferry-ticket,.item-card){
+  box-shadow:inset 0 2px #47728752,inset 0 -3px #0b1d3052;
+}
+#scene #panel select,#scene #panel input:not([type=checkbox]){
+  background-color:#0b2337;border-color:#558096;box-shadow:inset 0 2px #0a1d2e;
+}
+#scene #panel :is(.record-section,.village-services)>summary{font-weight:700;color:#ffe5a7}
+#scene #panel summary:focus-visible{outline:2px solid #94f5d7;outline-offset:2px}
+#scene #panel :is(.buttons,.attribute-row,.upgrade-card,.fitting-card,.pages) button{
+  min-height:36px;font-weight:700;
+}
+#scene #panel :is(.buttons,.attribute-row,.upgrade-card,.fitting-card,.pages) button:disabled{
+  color:#b4cdda;background:#1e3c51;border-color:#425e71;box-shadow:none;opacity:1;
+}
+#scene #panel :is(.buttons,.attribute-row,.upgrade-card,.fitting-card) button:enabled:focus-visible{
+  outline-offset:1px;
+}
+@media(max-width:640px),(max-height:660px){
+  #scene :is(#panel:not([data-panel=head-chat],[data-panel=master-chat]),#adventure)>header{background-size:auto 23px,100% 100%}
+  #scene #panel .ledger-tabs button::before{display:none}
+  #scene #panel .ledger-tabs button{font-size:12px;padding:5px 2px;line-height:1.2}
+  #scene #panel #panel-title::before{width:26px;height:26px}
+  #scene :is(#panel,#adventure)>header h2{gap:7px}
+}
+@media(max-width:570px){
+  #scene #panel .ledger-tabs{grid-template-columns:repeat(12,minmax(0,1fr));gap:4px}
+  #scene #panel .ledger-tabs button{grid-column:span 3}
+  #scene #panel .ledger-tabs button:nth-child(n+5){grid-column:span 4}
+  #scene #panel :is(.switcher,.chat-tabs,#crew-nav) button{font-size:12px;padding:6px 2px}
+  #scene #panel:not([data-panel=head-chat],[data-panel=master-chat]) #close{width:36px;height:36px;min-width:36px;font-size:20px;line-height:1}
+  #scene #panel #close kbd{display:none}
+  #scene :is(#panel:not([data-panel=head-chat],[data-panel=master-chat]),#adventure)>header{background:linear-gradient(#fff1c9 3px,#ffe4ad 3px,#ffdc98 calc(100% - 4px),#d99240 calc(100% - 4px))}
+}
+@media(max-width:360px){
+  #scene #panel .ledger-tabs button{font-size:11px;padding-inline:1px}
+}

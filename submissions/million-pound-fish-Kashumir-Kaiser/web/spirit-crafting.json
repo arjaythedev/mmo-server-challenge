@@ -1,0 +1,235 @@
+{
+  "cap": 99,
+  "ingredients": [
+    {
+      "id": 1,
+      "name": "Solar Carp Scale",
+      "species": 23,
+      "region": 1
+    },
+    {
+      "id": 2,
+      "name": "Nightglass Pearl",
+      "species": 27,
+      "region": 2
+    },
+    {
+      "id": 3,
+      "name": "Sunpetal Ray Membrane",
+      "species": 29,
+      "region": 3
+    },
+    {
+      "id": 4,
+      "name": "Ghostfin Spine",
+      "species": 33,
+      "region": 4
+    },
+    {
+      "id": 5,
+      "name": "Crimson Vein Essence",
+      "species": 54,
+      "region": 1
+    },
+    {
+      "id": 6,
+      "name": "Twin-Scale Spirit Pearl",
+      "species": 55,
+      "region": 2
+    },
+    {
+      "id": 7,
+      "name": "Spirit-Vein Scute",
+      "species": 56,
+      "region": 3
+    },
+    {
+      "id": 8,
+      "name": "Thunder Eel Crest",
+      "species": 57,
+      "region": 4
+    },
+    {
+      "id": 9,
+      "name": "Mountain-Breaker Whisker",
+      "species": 50,
+      "region": 1
+    },
+    {
+      "id": 10,
+      "name": "Moon-Devourer Scale",
+      "species": 51,
+      "region": 2
+    },
+    {
+      "id": 11,
+      "name": "Golden Dragon Scute",
+      "species": 52,
+      "region": 3
+    },
+    {
+      "id": 12,
+      "name": "Heaven-Splitter Fang",
+      "species": 53,
+      "region": 4
+    }
+  ],
+  "recipes": [
+    {
+      "id": 1,
+      "kind": "bait",
+      "region": 1,
+      "target": 7,
+      "ingredient": 1,
+      "quantity": 1,
+      "output": 3,
+      "coins": 30,
+      "materials": 2,
+      "parts": 0,
+      "min_rank": 3
+    },
+    {
+      "id": 2,
+      "kind": "bait",
+      "region": 2,
+      "target": 8,
+      "ingredient": 2,
+      "quantity": 1,
+      "output": 3,
+      "coins": 30,
+      "materials": 2,
+      "parts": 0,
+      "min_rank": 3
+    },
+    {
+      "id": 3,
+      "kind": "bait",
+      "region": 3,
+      "target": 9,
+      "ingredient": 3,
+      "quantity": 1,
+      "output": 3,
+      "coins": 30,
+      "materials": 2,
+      "parts": 0,
+      "min_rank": 4
+    },
+    {
+      "id": 4,
+      "kind": "bait",
+      "region": 4,
+      "target": 10,
+      "ingredient": 4,
+      "quantity": 1,
+      "output": 3,
+      "coins": 30,
+      "materials": 2,
+      "parts": 0,
+      "min_rank": 4
+    },
+    {
+      "id": 5,
+      "kind": "component",
+      "region": 1,
+      "target": 3,
+      "ingredient": 5,
+      "quantity": 2,
+      "output": 1,
+      "coins": 825,
+      "materials": 21,
+      "parts": 6,
+      "min_rank": 4
+    },
+    {
+      "id": 6,
+      "kind": "component",
+      "region": 2,
+      "target": 9,
+      "ingredient": 6,
+      "quantity": 2,
+      "output": 1,
+      "coins": 863,
+      "materials": 21,
+      "parts": 6,
+      "min_rank": 4
+    },
+    {
+      "id": 7,
+      "kind": "component",
+      "region": 3,
+      "target": 12,
+      "ingredient": 7,
+      "quantity": 2,
+      "output": 1,
+      "coins": 900,
+      "materials": 21,
+      "parts": 6,
+      "min_rank": 4
+    },
+    {
+      "id": 8,
+      "kind": "component",
+      "region": 4,
+      "target": 6,
+      "ingredient": 8,
+      "quantity": 2,
+      "output": 1,
+      "coins": 938,
+      "materials": 23,
+      "parts": 6,
+      "min_rank": 4
+    },
+    {
+      "id": 9,
+      "kind": "component",
+      "region": 1,
+      "target": 13,
+      "ingredient": 9,
+      "quantity": 1,
+      "output": 1,
+      "coins": 1800,
+      "materials": 30,
+      "parts": 10,
+      "min_rank": 6
+    },
+    {
+      "id": 10,
+      "kind": "component",
+      "region": 2,
+      "target": 15,
+      "ingredient": 10,
+      "quantity": 1,
+      "output": 1,
+      "coins": 1800,
+      "materials": 30,
+      "parts": 10,
+      "min_rank": 6
+    },
+    {
+      "id": 11,
+      "kind": "component",
+      "region": 3,
+      "target": 16,
+      "ingredient": 11,
+      "quantity": 1,
+      "output": 1,
+      "coins": 1950,
+      "materials": 34,
+      "parts": 10,
+      "min_rank": 6
+    },
+    {
+      "id": 12,
+      "kind": "component",
+      "region": 4,
+      "target": 14,
+      "ingredient": 12,
+      "quantity": 1,
+      "output": 1,
+      "coins": 1950,
+      "materials": 34,
+      "parts": 10,
+      "min_rank": 6
+    }
+  ]
+}

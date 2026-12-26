@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="152" height="28" viewBox="0 0 152 28" shape-rendering="crispEdges">
+  <!-- A two-ink miniature of a signal station on the headland. -->
+  <g fill="#edb565">
+    <path d="M0 24h11v-1h8v-1h5v-1h6v-2h7v2h3v1h5v1h6v1h5v-2h3v-1h5v-1h3v-3h3v3h3v1h3v2h3v1h6v-2h4v-2h4v-1h4v1h4v1h4v2h4v-1h10v-2h8v2h4v2h21v4H0z"/>
+    <path d="M64 11h3v1h1v-1h3v-1h2v1h-2v1h-2v1h-2v-1h-2v-1h-1zM80 4h2v1h2v1h1V5h2V4h2v1h-2v1h-2v1h-1V6h-2V5h-2zM100 8h2v1h2V8h2v1h-2v1h-2V9h-2z"/>
+    <path d="M29 10h4V9h8v1h6v1h-5v1H31v-1h-2zM52 6h6v1h6v1H47V7h5zM93 11h4v1h3v1H88v-1h5z"/>
+  </g>
+  <g fill="#d7904e">
+    <path d="M50 26h4v-1h3v-2h-1v-1h3v-4h-1v-2h4v2h-1v4h3v1h-1v2h4v1h5v-1h7v-1h3v-2h4v-1h4v-2h3v-2h4v3h4v2h4v1h4v2h3v-2h4v-1h5v-2h4v-1h6v2h6v2h8v1h8v4H50z"/>
+    <path d="M118 20h1v-5h1v-5h-2V8h2V6h-1V5h2V4h2V3h1v1h2v1h2v1h-1v2h2v2h-2v5h1v5h1v3h-11z"/>
+    <path d="M109 21v-4h-1v-1h2v-1h1v-1h2v1h1v1h2v1h-1v4zM135 22v-6h1v-2h1v2h1v6z"/>
+    <path d="M43 24h3v-2h1v-2h1v-2h1v-2h1v8h-1v1h-5zM51 24v-5h1v2h1v2h1v1z"/>
+  </g>
+  <path fill="#ffde96" d="M121 6h5v2h-5zM121 11h5v2h-5zM120 16h7v2h-7zM112 18h1v2h-1zM80 25h7v1h-7zM65 26h5v1h-5zM43 25h9v1h-9z"/>
+</svg>
