@@ -1,0 +1,868 @@
+// Stateless history-based spatial visibility index with 32-unit grid and 8-wide SIMD-friendly edge kernels
+
+use valk.math
+use valk.mem
+
+value VIS_CELL_SIZE (32.0)
+value VIS_INV_CELL (0.03125) // 1.0 / 32.0 (exact power-of-two f32)
+value VIS_GRID_DIM (313)     // floor(10000 / 32) + 1
+value VIS_CELL_COUNT (97969) // 313 * 313
+value VIS_START_COUNT (97971)
+
+value VIS_SLOT_CAP (65536)
+value VIS_SLOT_MASK (0xFFFF)
+value VIS_ROW_CAP (65536)
+value VIS_HIST_DEPTH (5)     // FAR_EVERY + 1
+value VIS_HIST_SIZE (327680) // 5 * 65536
+value VIS_NO_ID (0)
+
+value VIS_SURVEY_R (150.0)
+value VIS_SURVEY_R2 (22500.0)
+value VIS_NEAR_R (50.0)
+value VIS_NEAR_R2 (2500.0)
+value VIS_GEOM_EPS (0.05)
+
+value VIS_ABSENT (1.0e15)
+value VIS_ABSENT_THR (1.0e14)
+value VIS_PICK_NOW_BIT (0x80000000)
+value VIS_PICK_IDX_MASK (0x7FFFFFFF)
+
+struct VisRun {
+    start: u32 (0)
+    count: u32 (0)
+}
+
+struct VisDeparture {
+    id: u32 (0)
+    epoch: i64 (0)
+}
+
+fn vis_cell_of(v: f32) uint $inline {
+    if v <= 0.0 : return 0
+    let c = (v * VIS_INV_CELL).to(uint)
+    if c >= VIS_GRID_DIM : return VIS_GRID_DIM - 1
+    return c
+}
+
+// Compute outer cell range [x0..x1] intersecting circle of half-width hx around cx
+fn vis_touched_x(cx: f32, dy_near: f32, r: f32, r2: f32) (uint, uint) $inline {
+    let hx: f32 = dy_near == 0.0 ? (r + VIS_GEOM_EPS) : (math.sqrt((r2 - dy_near * dy_near).to(f64)).to(f32) + VIS_GEOM_EPS)
+    return (vis_cell_of(cx - hx), vis_cell_of(cx + hx))
+}
+
+// Compute inner cell range [ix0..ix1] wholly inside circle of radius r around cx (returns has_in, ix0, ix1)
+fn vis_covered_x(cx: f32, dy_far: f32, r: f32, r2: f32) (bool, uint, uint) $inline {
+    let df2 = dy_far * dy_far
+    if df2 >= r2 : return (false, 0, 0)
+    let hx = math.sqrt((r2 - df2).to(f64)).to(f32) - VIS_GEOM_EPS
+    if hx <= 0.0 : return (false, 0, 0)
+    let lx = cx - hx
+    let ix0: uint = lx <= 0.0 ? 0 : (((lx * VIS_INV_CELL).to(uint)) + 1)
+    let rx = cx + hx
+    let ix1: uint = 0
+    if rx >= WORLD_SIZE {
+        ix1 = VIS_GRID_DIM - 1
+    } else {
+        let rc = (rx * VIS_INV_CELL).to(uint)
+        if rc == 0 : return (false, 0, 0)
+        ix1 = rc - 1
+    }
+    if ix0 > ix1 || ix0 >= VIS_GRID_DIM : return (false, 0, 0)
+    return (true, ix0, ix1)
+}
+
+// 8-wide bounds-check-free AVX2/AVX-512 vectorizable edge filter: returns count of indices in [first..last) within r2 of (vx, vy)
+fn vis_filter_inside(
+    xs: local &[f32],
+    ys: local &[f32],
+    first: uint,
+    last: uint,
+    vx: f32,
+    vy: f32,
+    r2: f32,
+    out: local mut &[u32]
+) uint {
+    if first >= last || last > xs.length || last > ys.length || (last - first) > out.length : return 0
+    let n: uint = 0
+    let i = first
+    let xp = xs.data
+    let yp = ys.data
+    let op = out.data
+    while i + 8 <= last {
+        let dx0 = @ptrv(xp, f32, i) - vx
+        let dy0 = @ptrv(yp, f32, i) - vy
+        let dx1 = @ptrv(xp, f32, i + 1) - vx
+        let dy1 = @ptrv(yp, f32, i + 1) - vy
+        let dx2 = @ptrv(xp, f32, i + 2) - vx
+        let dy2 = @ptrv(yp, f32, i + 2) - vy
+        let dx3 = @ptrv(xp, f32, i + 3) - vx
+        let dy3 = @ptrv(yp, f32, i + 3) - vy
+        let dx4 = @ptrv(xp, f32, i + 4) - vx
+        let dy4 = @ptrv(yp, f32, i + 4) - vy
+        let dx5 = @ptrv(xp, f32, i + 5) - vx
+        let dy5 = @ptrv(yp, f32, i + 5) - vy
+        let dx6 = @ptrv(xp, f32, i + 6) - vx
+        let dy6 = @ptrv(yp, f32, i + 6) - vy
+        let dx7 = @ptrv(xp, f32, i + 7) - vx
+        let dy7 = @ptrv(yp, f32, i + 7) - vy
+
+        let b0: u32 = (dx0 * dx0 + dy0 * dy0 <= r2) ? 1 : 0
+        let b1: u32 = (dx1 * dx1 + dy1 * dy1 <= r2) ? 2 : 0
+        let b2: u32 = (dx2 * dx2 + dy2 * dy2 <= r2) ? 4 : 0
+        let b3: u32 = (dx3 * dx3 + dy3 * dy3 <= r2) ? 8 : 0
+        let b4: u32 = (dx4 * dx4 + dy4 * dy4 <= r2) ? 16 : 0
+        let b5: u32 = (dx5 * dx5 + dy5 * dy5 <= r2) ? 32 : 0
+        let b6: u32 = (dx6 * dx6 + dy6 * dy6 <= r2) ? 64 : 0
+        let b7: u32 = (dx7 * dx7 + dy7 * dy7 <= r2) ? 128 : 0
+        let mask = b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7
+        if mask != 0 {
+            if b0 != 0 { @ptrv(op, u32, n) = i.to(u32); n += 1 }
+            if b1 != 0 { @ptrv(op, u32, n) = (i + 1).to(u32); n += 1 }
+            if b2 != 0 { @ptrv(op, u32, n) = (i + 2).to(u32); n += 1 }
+            if b3 != 0 { @ptrv(op, u32, n) = (i + 3).to(u32); n += 1 }
+            if b4 != 0 { @ptrv(op, u32, n) = (i + 4).to(u32); n += 1 }
+            if b5 != 0 { @ptrv(op, u32, n) = (i + 5).to(u32); n += 1 }
+            if b6 != 0 { @ptrv(op, u32, n) = (i + 6).to(u32); n += 1 }
+            if b7 != 0 { @ptrv(op, u32, n) = (i + 7).to(u32); n += 1 }
+        }
+        i += 8
+    }
+    while i < last {
+        let dx = @ptrv(xp, f32, i) - vx
+        let dy = @ptrv(yp, f32, i) - vy
+        if dx * dx + dy * dy <= r2 {
+            @ptrv(op, u32, n) = i.to(u32)
+            n += 1
+        }
+        i += 1
+    }
+    return n
+}
+
+// 8-wide bounds-check-free AVX2/AVX-512 vectorizable boundary-crossing filter
+fn vis_filter_changed(
+    xs: local &[f32],
+    ys: local &[f32],
+    old_xs: local &[f32],
+    old_ys: local &[f32],
+    first: uint,
+    last: uint,
+    vx: f32,
+    vy: f32,
+    ovx: f32,
+    ovy: f32,
+    r2: f32,
+    out: local mut &[u32]
+) uint {
+    if first >= last || last > xs.length || last > ys.length || last > old_xs.length || last > old_ys.length || (last - first) > out.length : return 0
+    let n: uint = 0
+    let i = first
+    let xp = xs.data
+    let yp = ys.data
+    let oxp = old_xs.data
+    let oyp = old_ys.data
+    let op = out.data
+    while i + 8 <= last {
+        let dx0 = @ptrv(xp, f32, i) - vx
+        let dy0 = @ptrv(yp, f32, i) - vy
+        let dx1 = @ptrv(xp, f32, i + 1) - vx
+        let dy1 = @ptrv(yp, f32, i + 1) - vy
+        let dx2 = @ptrv(xp, f32, i + 2) - vx
+        let dy2 = @ptrv(yp, f32, i + 2) - vy
+        let dx3 = @ptrv(xp, f32, i + 3) - vx
+        let dy3 = @ptrv(yp, f32, i + 3) - vy
+        let dx4 = @ptrv(xp, f32, i + 4) - vx
+        let dy4 = @ptrv(yp, f32, i + 4) - vy
+        let dx5 = @ptrv(xp, f32, i + 5) - vx
+        let dy5 = @ptrv(yp, f32, i + 5) - vy
+        let dx6 = @ptrv(xp, f32, i + 6) - vx
+        let dy6 = @ptrv(yp, f32, i + 6) - vy
+        let dx7 = @ptrv(xp, f32, i + 7) - vx
+        let dy7 = @ptrv(yp, f32, i + 7) - vy
+
+        let odx0 = @ptrv(oxp, f32, i) - ovx
+        let ody0 = @ptrv(oyp, f32, i) - ovy
+        let odx1 = @ptrv(oxp, f32, i + 1) - ovx
+        let ody1 = @ptrv(oyp, f32, i + 1) - ovy
+        let odx2 = @ptrv(oxp, f32, i + 2) - ovx
+        let ody2 = @ptrv(oyp, f32, i + 2) - ovy
+        let odx3 = @ptrv(oxp, f32, i + 3) - ovx
+        let ody3 = @ptrv(oyp, f32, i + 3) - ovy
+        let odx4 = @ptrv(oxp, f32, i + 4) - ovx
+        let ody4 = @ptrv(oyp, f32, i + 4) - ovy
+        let odx5 = @ptrv(oxp, f32, i + 5) - ovx
+        let ody5 = @ptrv(oyp, f32, i + 5) - ovy
+        let odx6 = @ptrv(oxp, f32, i + 6) - ovx
+        let ody6 = @ptrv(oyp, f32, i + 6) - ovy
+        let odx7 = @ptrv(oxp, f32, i + 7) - ovx
+        let ody7 = @ptrv(oyp, f32, i + 7) - ovy
+
+        let n0: u32 = (dx0 * dx0 + dy0 * dy0 <= r2) ? 1 : 0
+        let n1: u32 = (dx1 * dx1 + dy1 * dy1 <= r2) ? 2 : 0
+        let n2: u32 = (dx2 * dx2 + dy2 * dy2 <= r2) ? 4 : 0
+        let n3: u32 = (dx3 * dx3 + dy3 * dy3 <= r2) ? 8 : 0
+        let n4: u32 = (dx4 * dx4 + dy4 * dy4 <= r2) ? 16 : 0
+        let n5: u32 = (dx5 * dx5 + dy5 * dy5 <= r2) ? 32 : 0
+        let n6: u32 = (dx6 * dx6 + dy6 * dy6 <= r2) ? 64 : 0
+        let n7: u32 = (dx7 * dx7 + dy7 * dy7 <= r2) ? 128 : 0
+
+        let p0: u32 = (odx0 * odx0 + ody0 * ody0 <= r2) ? 1 : 0
+        let p1: u32 = (odx1 * odx1 + ody1 * ody1 <= r2) ? 2 : 0
+        let p2: u32 = (odx2 * odx2 + ody2 * ody2 <= r2) ? 4 : 0
+        let p3: u32 = (odx3 * odx3 + ody3 * ody3 <= r2) ? 8 : 0
+        let p4: u32 = (odx4 * odx4 + ody4 * ody4 <= r2) ? 16 : 0
+        let p5: u32 = (odx5 * odx5 + ody5 * ody5 <= r2) ? 32 : 0
+        let p6: u32 = (odx6 * odx6 + ody6 * ody6 <= r2) ? 64 : 0
+        let p7: u32 = (odx7 * odx7 + ody7 * ody7 <= r2) ? 128 : 0
+
+        let now_m = n0 | n1 | n2 | n3 | n4 | n5 | n6 | n7
+        let diff = now_m ^ (p0 | p1 | p2 | p3 | p4 | p5 | p6 | p7)
+        if diff != 0 {
+            if (diff & 1) != 0 { @ptrv(op, u32, n) = i.to(u32) | (n0 != 0 ? VIS_PICK_NOW_BIT : 0); n += 1 }
+            if (diff & 2) != 0 { @ptrv(op, u32, n) = (i + 1).to(u32) | (n1 != 0 ? VIS_PICK_NOW_BIT : 0); n += 1 }
+            if (diff & 4) != 0 { @ptrv(op, u32, n) = (i + 2).to(u32) | (n2 != 0 ? VIS_PICK_NOW_BIT : 0); n += 1 }
+            if (diff & 8) != 0 { @ptrv(op, u32, n) = (i + 3).to(u32) | (n3 != 0 ? VIS_PICK_NOW_BIT : 0); n += 1 }
+            if (diff & 16) != 0 { @ptrv(op, u32, n) = (i + 4).to(u32) | (n4 != 0 ? VIS_PICK_NOW_BIT : 0); n += 1 }
+            if (diff & 32) != 0 { @ptrv(op, u32, n) = (i + 5).to(u32) | (n5 != 0 ? VIS_PICK_NOW_BIT : 0); n += 1 }
+            if (diff & 64) != 0 { @ptrv(op, u32, n) = (i + 6).to(u32) | (n6 != 0 ? VIS_PICK_NOW_BIT : 0); n += 1 }
+            if (diff & 128) != 0 { @ptrv(op, u32, n) = (i + 7).to(u32) | (n7 != 0 ? VIS_PICK_NOW_BIT : 0); n += 1 }
+        }
+        i += 8
+    }
+    while i < last {
+        let dx = @ptrv(xp, f32, i) - vx
+        let dy = @ptrv(yp, f32, i) - vy
+        let odx = @ptrv(oxp, f32, i) - ovx
+        let ody = @ptrv(oyp, f32, i) - ovy
+        let now_in = (dx * dx + dy * dy) <= r2
+        let old_in = (odx * odx + ody * ody) <= r2
+        if now_in != old_in {
+            @ptrv(op, u32, n) = i.to(u32) | (now_in ? VIS_PICK_NOW_BIT : 0)
+            n += 1
+        }
+        i += 1
+    }
+    return n
+}
+
+// Per-viewer selection result (reused across every viewer with zero allocations)
+class VisSelection {
+    is_survey: bool (false)
+    record_total: uint (0)
+    n_runs: uint (0)
+    loose_count: uint (0)
+    n_enters: uint (0)
+    n_leaves: uint (0)
+
+    runs: Array[VisRun] (Array[VisRun]{ VisRun {} x 1024 })
+    loose: Array[u8] (Array[u8]{ 0 x VIS_ROW_CAP * STATE_RECORD_SIZE })
+    loose_ids: Array[u32] (Array[u32]{ 0 x VIS_ROW_CAP })
+    enter_ids: Array[u32] (Array[u32]{ 0 x VIS_ROW_CAP })
+    leave_ids: Array[u32] (Array[u32]{ 0 x VIS_ROW_CAP })
+    picks: Array[u32] (Array[u32]{ 0 x VIS_ROW_CAP })
+
+    fn clear() $inline {
+        this.record_total = 0
+        this.n_runs = 0
+        this.loose_count = 0
+        this.n_enters = 0
+        this.n_leaves = 0
+    }
+
+    fn push_run(start: uint, count: uint) $inline {
+        if count == 0 : return
+        let nr = this.n_runs
+        if nr > 0 {
+            let prev = this.runs[nr - 1]
+            if prev.start.to(uint) + prev.count.to(uint) == start {
+                this.runs[nr - 1] = VisRun { start: prev.start, count: prev.count + count.to(u32) }
+                this.record_total += count
+                return
+            }
+        }
+        if nr >= this.runs.length : this.runs.append(VisRun {})
+        this.runs[nr] = VisRun { start: start.to(u32), count: count.to(u32) }
+        this.n_runs = nr + 1
+        this.record_total += count
+    }
+
+    fn push_run_without(first: uint, last: uint, self_pos: uint) $inline {
+        if first >= last : return
+        if self_pos >= first && self_pos < last {
+            if self_pos > first : this.push_run(first, self_pos - first)
+            if self_pos + 1 < last : this.push_run(self_pos + 1, last - self_pos - 1)
+        } else {
+            this.push_run(first, last - first)
+        }
+    }
+
+    fn push_enter(id: u32) $inline {
+        let n = this.n_enters
+        if n < this.enter_ids.length {
+            this.enter_ids[n] = id
+            this.n_enters = n + 1
+        }
+    }
+
+    fn push_leave(id: u32) $inline {
+        let n = this.n_leaves
+        if n < this.leave_ids.length {
+            this.leave_ids[n] = id
+            this.n_leaves = n + 1
+        }
+    }
+}
+
+// Thread-local spatial index + 5-tick history ring buffer (owned by one worker thread)
+class VisIndex {
+    epoch: i64 (-1)
+    row_count: uint (0)
+    drift: f32 (0.0)
+
+    // Flat unsorted staging arrays filled from shared board pages before counting sort
+    in_ids: Array[u32] (Array[u32]{ 0 x VIS_ROW_CAP })
+    in_xs: Array[f32] (Array[f32]{ 0.0 x VIS_ROW_CAP })
+    in_ys: Array[f32] (Array[f32]{ 0.0 x VIS_ROW_CAP })
+    in_rows: Array[u8] (Array[u8]{ 0 x VIS_ROW_CAP * STATE_RECORD_SIZE })
+
+    // Cell-ordered spatial index arrays
+    ids: Array[u32] (Array[u32]{ 0 x VIS_ROW_CAP })
+    xs: Array[f32] (Array[f32]{ 0.0 x VIS_ROW_CAP })
+    ys: Array[f32] (Array[f32]{ 0.0 x VIS_ROW_CAP })
+    old_xs: Array[f32] (Array[f32]{ 0.0 x VIS_ROW_CAP })
+    old_ys: Array[f32] (Array[f32]{ 0.0 x VIS_ROW_CAP })
+    rows: Array[u8] (Array[u8]{ 0 x VIS_ROW_CAP * STATE_RECORD_SIZE })
+    cell_keys: Array[u32] (Array[u32]{ 0 x VIS_ROW_CAP })
+    cell_starts: Array[u32] (Array[u32]{ 0 x VIS_START_COUNT })
+
+    // 5-tick ring buffer indexed by global slot (0..65535)
+    hist_ids: Array[u32] (Array[u32]{ 0 x VIS_HIST_SIZE })
+    hist_xs: Array[f32] (Array[f32]{ 0.0 x VIS_HIST_SIZE })
+    hist_ys: Array[f32] (Array[f32]{ 0.0 x VIS_HIST_SIZE })
+    birth_epoch: Array[i64] (Array[i64]{ 0 x VIS_SLOT_CAP })
+    pos_by_slot: Array[u32] (Array[u32]{ 0 x VIS_SLOT_CAP })
+
+    newborn_pos: Array[u32] (Array[u32]{ 0 x VIS_ROW_CAP })
+    newborn_len: uint (0)
+    prev_ids: Array[u32] (Array[u32]{ 0 x VIS_ROW_CAP })
+    prev_len: uint (0)
+    departed: Array[VisDeparture] (.new(1024))
+
+    fn history_base(age: i64) uint $inline {
+        let e = this.epoch - age
+        let m = e % VIS_HIST_DEPTH.to(i64)
+        if m < 0 : m += VIS_HIST_DEPTH.to(i64)
+        return m.to(uint) * VIS_SLOT_CAP
+    }
+
+    fn rebuild(count: uint) {
+        this.epoch += 1
+        let ep = this.epoch
+        let now_base = this.history_base(0)
+        let recent_base = this.history_base(1)
+        let old_base = this.history_base(FAR_EVERY.to(i64))
+
+        let now_ids = this.hist_ids.view(now_base, VIS_SLOT_CAP)
+        let now_xs = this.hist_xs.view(now_base, VIS_SLOT_CAP)
+        let now_ys = this.hist_ys.view(now_base, VIS_SLOT_CAP)
+        let recent_ids = this.hist_ids.view(recent_base, VIS_SLOT_CAP)
+        let old_ids = this.hist_ids.view(old_base, VIS_SLOT_CAP)
+        let old_hxs = this.hist_xs.view(old_base, VIS_SLOT_CAP)
+        let old_hys = this.hist_ys.view(old_base, VIS_SLOT_CAP)
+
+        // Zero current history slice and cell starts
+        let i: uint = 0
+        while i < VIS_SLOT_CAP {
+            now_ids[i] = VIS_NO_ID
+            i++
+        }
+        let starts = this.cell_starts.view(0, VIS_START_COUNT)
+        i = 0
+        while i < VIS_START_COUNT {
+            starts[i] = 0
+            i++
+        }
+
+        let in_ids_v = this.in_ids.view(0, count)
+        let in_xs_v = this.in_xs.view(0, count)
+        let in_ys_v = this.in_ys.view(0, count)
+        let in_rows_v = this.in_rows.view(0, count * STATE_RECORD_SIZE)
+        let keys_v = this.cell_keys.view(0, count)
+
+        i = 0
+        while i < count {
+            let pid = in_ids_v[i]
+            let px = in_xs_v[i]
+            let py = in_ys_v[i]
+            let slot = (pid & VIS_SLOT_MASK).to(uint)
+            now_ids[slot] = pid
+            now_xs[slot] = px
+            now_ys[slot] = py
+            let key = vis_cell_of(py) * VIS_GRID_DIM + vis_cell_of(px)
+            keys_v[i] = key.to(u32)
+            starts[key + 2] = starts[key + 2] + 1
+            i++
+        }
+
+        let k: uint = 2
+        while k < VIS_START_COUNT {
+            starts[k] = starts[k] + starts[k - 1]
+            k++
+        }
+
+        let ids_v = this.ids.view(0, count)
+        let xs_v = this.xs.view(0, count)
+        let ys_v = this.ys.view(0, count)
+        let oxs_v = this.old_xs.view(0, count)
+        let oys_v = this.old_ys.view(0, count)
+        let rows_v = this.rows.view(0, count * STATE_RECORD_SIZE)
+        let nb_v = this.newborn_pos.view(0, VIS_ROW_CAP)
+        let birth_v = this.birth_epoch.view(0, VIS_SLOT_CAP)
+        let pos_v = this.pos_by_slot.view(0, VIS_SLOT_CAP)
+
+        let nb_len: uint = 0
+        let drift_sq: f32 = 0.0
+        i = 0
+        while i < count {
+            let pid = in_ids_v[i]
+            let px = in_xs_v[i]
+            let py = in_ys_v[i]
+            let slot = (pid & VIS_SLOT_MASK).to(uint)
+            let cursor = keys_v[i].to(uint) + 1
+            let pos = starts[cursor].to(uint)
+            starts[cursor] = (pos + 1).to(u32)
+
+            ids_v[pos] = pid
+            xs_v[pos] = px
+            ys_v[pos] = py
+            mem.copy(in_rows_v.view(i * STATE_RECORD_SIZE, STATE_RECORD_SIZE), rows_v.view(pos * STATE_RECORD_SIZE, STATE_RECORD_SIZE))
+
+            if ep >= FAR_EVERY.to(i64) && old_ids[slot] == pid {
+                let ox = old_hxs[slot]
+                let oy = old_hys[slot]
+                oxs_v[pos] = ox
+                oys_v[pos] = oy
+                let dx = px - ox
+                let dy = py - oy
+                let d2 = dx * dx + dy * dy
+                if d2 > drift_sq : drift_sq = d2
+            } else {
+                oxs_v[pos] = VIS_ABSENT
+                oys_v[pos] = VIS_ABSENT
+                nb_v[nb_len] = pos.to(u32)
+                nb_len += 1
+            }
+
+            if ep == 0 || recent_ids[slot] != pid {
+                birth_v[slot] = ep
+            }
+            pos_v[slot] = pos.to(u32)
+            i++
+        }
+
+        this.row_count = count
+        this.newborn_len = nb_len
+        this.drift = drift_sq > 0.0 ? math.sqrt(drift_sq.to(f64)).to(f32) : 0.0
+
+        // Prune departures older than FAR_EVERY ticks
+        let kept: uint = 0
+        let di: uint = 0
+        let dlen = this.departed.length
+        while di < dlen {
+            let d = this.departed[di]
+            if ep - d.epoch <= FAR_EVERY.to(i64) {
+                if kept != di : this.departed[kept] = d
+                kept += 1
+            }
+            di++
+        }
+        while this.departed.length > kept : this.departed.pop_last() _
+
+        // Detect players who left since the previous tick
+        let prev_v = this.prev_ids.view(0, this.prev_len)
+        i = 0
+        while i < this.prev_len {
+            let pid = prev_v[i]
+            let slot = (pid & VIS_SLOT_MASK).to(uint)
+            if now_ids[slot] != pid {
+                this.departed.append(VisDeparture { id: pid, epoch: ep })
+            }
+            i++
+        }
+
+        // Save current IDs as prev_ids for next tick
+        let prev_dst = this.prev_ids.view(0, count)
+        i = 0
+        while i < count {
+            prev_dst[i] = ids_v[i]
+            i++
+        }
+        this.prev_len = count
+    }
+
+    fn was_told_since_survey(vslot: uint, vid: u32, qid: u32, max_back: i64) bool {
+        let qslot = (qid & VIS_SLOT_MASK).to(uint)
+        let back: i64 = 1
+        while back <= max_back {
+            if this.epoch - back < 0 : break
+            let b = this.history_base(back)
+            if this.hist_ids[b + vslot] == vid && this.hist_ids[b + qslot] == qid {
+                let dx = this.hist_xs[b + qslot] - this.hist_xs[b + vslot]
+                let dy = this.hist_ys[b + qslot] - this.hist_ys[b + vslot]
+                if dx * dx + dy * dy <= VIS_NEAR_R2 : return true
+            }
+            back += 1
+        }
+        return false
+    }
+
+    fn gather_edge(
+        sel: VisSelection,
+        first: uint,
+        last: uint,
+        self_pos: uint,
+        vx: f32,
+        vy: f32,
+        r2: f32,
+        xs_v: local &[f32],
+        ys_v: local &[f32],
+        ids_v: local &[u32],
+        rows_v: local &[u8],
+        picks_v: local mut &[u32],
+        loose_v: local mut &[u8],
+        loose_ids_v: local mut &[u32]
+    ) {
+        if first >= last : return
+        let np = vis_filter_inside(xs_v, ys_v, first, last, vx, vy, r2, picks_v)
+        let pi: uint = 0
+        let lc = sel.loose_count
+        while pi < np {
+            let p = picks_v[pi].to(uint)
+            if p != self_pos {
+                mem.copy(rows_v.view(p * STATE_RECORD_SIZE, STATE_RECORD_SIZE), loose_v.view(lc * STATE_RECORD_SIZE, STATE_RECORD_SIZE))
+                loose_ids_v[lc] = ids_v[p]
+                lc += 1
+            }
+            pi += 1
+        }
+        let added = lc - sel.loose_count
+        sel.loose_count = lc
+        sel.record_total += added
+    }
+
+    fn watch_edge(
+        sel: VisSelection,
+        first: uint,
+        last: uint,
+        self_pos: uint,
+        vx: f32,
+        vy: f32,
+        ovx: f32,
+        ovy: f32,
+        xs_v: local &[f32],
+        ys_v: local &[f32],
+        oxs_v: local &[f32],
+        oys_v: local &[f32],
+        ids_v: local &[u32],
+        picks_v: local mut &[u32]
+    ) {
+        if first >= last : return
+        let np = vis_filter_changed(xs_v, ys_v, oxs_v, oys_v, first, last, vx, vy, ovx, ovy, VIS_SURVEY_R2, picks_v)
+        let pi: uint = 0
+        while pi < np {
+            let raw = picks_v[pi]
+            let p = (raw & VIS_PICK_IDX_MASK).to(uint)
+            // Newborns (oxs_v[p] >= VIS_ABSENT_THR) are handled explicitly via newborn_pos
+            if p != self_pos && oxs_v[p] < VIS_ABSENT_THR {
+                let qid = ids_v[p]
+                if (raw & VIS_PICK_NOW_BIT) != 0 {
+                    sel.push_enter(qid)
+                } else {
+                    sel.push_leave(qid)
+                }
+            }
+            pi += 1
+        }
+    }
+
+    fn select(pos: uint, sel: VisSelection) {
+        sel.clear()
+        let count = this.row_count
+        if count == 0 || pos >= count : return
+
+        let ids_v = this.ids.view(0, count)
+        let xs_v = this.xs.view(0, count)
+        let ys_v = this.ys.view(0, count)
+        let oxs_v = this.old_xs.view(0, count)
+        let oys_v = this.old_ys.view(0, count)
+        let rows_v = this.rows.view(0, count * STATE_RECORD_SIZE)
+        let starts_v = this.cell_starts.view(0, VIS_START_COUNT)
+        let picks_v = sel.picks.view(0, VIS_ROW_CAP)
+        let loose_v = sel.loose.view(0, VIS_ROW_CAP * STATE_RECORD_SIZE)
+        let loose_ids_v = sel.loose_ids.view(0, VIS_ROW_CAP)
+
+        let vid = ids_v[pos]
+        let vslot = (vid & VIS_SLOT_MASK).to(uint)
+        let vx = xs_v[pos]
+        let vy = ys_v[pos]
+        let ep = this.epoch
+        let age = (ep - this.birth_epoch[vslot]) & 3
+        let established = oxs_v[pos] < VIS_ABSENT_THR
+
+        if age != 0 {
+            // Near-only tick (75% of ticks): r = 50.0 + newborn INFO check
+            sel.is_survey = false
+            let y0 = vis_cell_of(vy - VIS_NEAR_R)
+            let y1 = vis_cell_of(vy + VIS_NEAR_R)
+            let gy = y0
+            while gy <= y1 {
+                let top = gy.to(f32) * VIS_CELL_SIZE
+                let bot = (gy + 1).to(f32) * VIS_CELL_SIZE
+                let dy_near: f32 = 0.0
+                if vy < top : dy_near = top - vy
+                else if vy > bot : dy_near = vy - bot
+
+                if dy_near <= VIS_NEAR_R {
+                    let x0, x1 = vis_touched_x(vx, dy_near, VIS_NEAR_R, VIS_NEAR_R2)
+                    let row_base = gy * VIS_GRID_DIM
+                    let dfa = vy >= top ? (vy - top) : (top - vy)
+                    let dfb = vy >= bot ? (vy - bot) : (bot - vy)
+                    let dy_far = dfa > dfb ? dfa : dfb
+                    let has_in, ix0, ix1 = vis_covered_x(vx, dy_far, VIS_NEAR_R, VIS_NEAR_R2)
+                    if has_in {
+                        if ix0 < x0 : ix0 = x0
+                        if ix1 > x1 : ix1 = x1
+                        if ix0 > ix1 : has_in = false
+                    }
+                    if has_in {
+                        let t0 = starts_v[row_base + x0].to(uint)
+                        let s0 = starts_v[row_base + ix0].to(uint)
+                        let s1 = starts_v[row_base + ix1 + 1].to(uint)
+                        let t1 = starts_v[row_base + x1 + 1].to(uint)
+                        this.gather_edge(sel, t0, s0, pos, vx, vy, VIS_NEAR_R2, xs_v, ys_v, ids_v, rows_v, picks_v, loose_v, loose_ids_v)
+                        sel.push_run_without(s0, s1, pos)
+                        this.gather_edge(sel, s1, t1, pos, vx, vy, VIS_NEAR_R2, xs_v, ys_v, ids_v, rows_v, picks_v, loose_v, loose_ids_v)
+                    } else {
+                        let t0 = starts_v[row_base + x0].to(uint)
+                        let t1 = starts_v[row_base + x1 + 1].to(uint)
+                        this.gather_edge(sel, t0, t1, pos, vx, vy, VIS_NEAR_R2, xs_v, ys_v, ids_v, rows_v, picks_v, loose_v, loose_ids_v)
+                    }
+                }
+                gy++
+            }
+
+            // Emit INFO for any player who joined strictly after this viewer's previous survey and is now within 50m
+            let nb_len = this.newborn_len
+            if nb_len > 0 {
+                let nb_v = this.newborn_pos.view(0, nb_len)
+                let min_birth = ep - age
+                let ni: uint = 0
+                while ni < nb_len {
+                    let qpos = nb_v[ni].to(uint)
+                    if qpos != pos {
+                        let qid = ids_v[qpos]
+                        let qslot = (qid & VIS_SLOT_MASK).to(uint)
+                        if this.birth_epoch[qslot] > min_birth {
+                            let dx = xs_v[qpos] - vx
+                            let dy = ys_v[qpos] - vy
+                            if dx * dx + dy * dy <= VIS_NEAR_R2 {
+                                if !this.was_told_since_survey(vslot, vid, qid, age - 1) {
+                                    sel.push_enter(qid)
+                                }
+                            }
+                        }
+                    }
+                    ni++
+                }
+            }
+            return
+        }
+
+        // Full survey tick (25% of ticks): r = 150.0 + stateless INFO/LEAVE via 4-tick history
+        sel.is_survey = true
+        let ovx = established ? oxs_v[pos] : -VIS_ABSENT
+        let ovy = established ? oys_v[pos] : -VIS_ABSENT
+        let old_reach = VIS_SURVEY_R + this.drift
+        let old_reach2 = old_reach * old_reach
+        let old_core = VIS_SURVEY_R - this.drift
+        let old_core2 = old_core > 0.0 ? (old_core * old_core) : 0.0
+
+        let y0 = vis_cell_of(vy - VIS_SURVEY_R)
+        let y1 = vis_cell_of(vy + VIS_SURVEY_R)
+        if established {
+            let oy0 = vis_cell_of(ovy - old_reach)
+            let oy1 = vis_cell_of(ovy + old_reach)
+            if oy0 < y0 : y0 = oy0
+            if oy1 > y1 : y1 = oy1
+        }
+
+        let gy = y0
+        while gy <= y1 {
+            let top = gy.to(f32) * VIS_CELL_SIZE
+            let bot = (gy + 1).to(f32) * VIS_CELL_SIZE
+
+            let dy_near: f32 = 0.0
+            if vy < top : dy_near = top - vy
+            else if vy > bot : dy_near = vy - bot
+            let touched = dy_near <= VIS_SURVEY_R
+
+            let tx0: uint = VIS_GRID_DIM
+            let tx1: uint = 0
+            if touched {
+                let a, b = vis_touched_x(vx, dy_near, VIS_SURVEY_R, VIS_SURVEY_R2)
+                tx0 = a
+                tx1 = b
+            }
+
+            let wx0 = tx0
+            let wx1 = tx1
+            let has_watch = touched
+            if established {
+                let ody_near: f32 = 0.0
+                if ovy < top : ody_near = top - ovy
+                else if ovy > bot : ody_near = ovy - bot
+                if ody_near <= old_reach {
+                    let oa, ob = vis_touched_x(ovx, ody_near, old_reach, old_reach2)
+                    if !has_watch {
+                        wx0 = oa
+                        wx1 = ob
+                        has_watch = true
+                    } else {
+                        if oa < wx0 : wx0 = oa
+                        if ob > wx1 : wx1 = ob
+                    }
+                }
+            }
+
+            if !has_watch {
+                gy++
+                continue
+            }
+
+            let row_base = gy * VIS_GRID_DIM
+            let w_first = starts_v[row_base + wx0].to(uint)
+            let w_last = starts_v[row_base + wx1 + 1].to(uint)
+            if w_first >= w_last {
+                gy++
+                continue
+            }
+
+            if !touched {
+                // Row only overlaps 4-tick-old circle: check for LEAVEs only
+                this.watch_edge(sel, w_first, w_last, pos, vx, vy, ovx, ovy, xs_v, ys_v, oxs_v, oys_v, ids_v, picks_v)
+                gy++
+                continue
+            }
+
+            let t_first = starts_v[row_base + tx0].to(uint)
+            let t_last = starts_v[row_base + tx1 + 1].to(uint)
+
+            let dfa = vy >= top ? (vy - top) : (top - vy)
+            let dfb = vy >= bot ? (vy - bot) : (bot - vy)
+            let dy_far = dfa > dfb ? dfa : dfb
+            let has_sure, sx0, sx1 = vis_covered_x(vx, dy_far, VIS_SURVEY_R, VIS_SURVEY_R2)
+            if has_sure {
+                if sx0 < tx0 : sx0 = tx0
+                if sx1 > tx1 : sx1 = tx1
+                if sx0 > sx1 : has_sure = false
+            }
+
+            let free_first = w_last
+            let free_last = w_last
+
+            if has_sure {
+                let s_first = starts_v[row_base + sx0].to(uint)
+                let s_last = starts_v[row_base + sx1 + 1].to(uint)
+                this.gather_edge(sel, t_first, s_first, pos, vx, vy, VIS_SURVEY_R2, xs_v, ys_v, ids_v, rows_v, picks_v, loose_v, loose_ids_v)
+                sel.push_run_without(s_first, s_last, pos)
+                this.gather_edge(sel, s_last, t_last, pos, vx, vy, VIS_SURVEY_R2, xs_v, ys_v, ids_v, rows_v, picks_v, loose_v, loose_ids_v)
+
+                if established && old_core > 0.0 {
+                    let odfa = ovy >= top ? (ovy - top) : (top - ovy)
+                    let odfb = ovy >= bot ? (ovy - bot) : (bot - ovy)
+                    let ody_far = odfa > odfb ? odfa : odfb
+                    let has_old_in, fx0, fx1 = vis_covered_x(ovx, ody_far, old_core, old_core2)
+                    if has_old_in {
+                        if fx0 < sx0 : fx0 = sx0
+                        if fx1 > sx1 : fx1 = sx1
+                        if fx0 <= fx1 {
+                            free_first = starts_v[row_base + fx0].to(uint)
+                            free_last = starts_v[row_base + fx1 + 1].to(uint)
+                        }
+                    }
+                }
+            } else {
+                this.gather_edge(sel, t_first, t_last, pos, vx, vy, VIS_SURVEY_R2, xs_v, ys_v, ids_v, rows_v, picks_v, loose_v, loose_ids_v)
+            }
+
+            if established {
+                this.watch_edge(sel, w_first, free_first, pos, vx, vy, ovx, ovy, xs_v, ys_v, oxs_v, oys_v, ids_v, picks_v)
+                this.watch_edge(sel, free_last, w_last, pos, vx, vy, ovx, ovy, xs_v, ys_v, oxs_v, oys_v, ids_v, picks_v)
+            }
+            gy++
+        }
+
+        if !established {
+            // Viewer's first survey (join tick): emit INFO for every selected neighbor
+            let ri: uint = 0
+            while ri < sel.n_runs {
+                let run = sel.runs[ri]
+                let k = run.start.to(uint)
+                let end = k + run.count.to(uint)
+                while k < end {
+                    sel.push_enter(ids_v[k])
+                    k++
+                }
+                ri++
+            }
+            let li: uint = 0
+            while li < sel.loose_count {
+                sel.push_enter(loose_ids_v[li])
+                li++
+            }
+            return
+        }
+
+        // Reconcile newborns (players who joined in the last 4 ticks)
+        let nb_len = this.newborn_len
+        if nb_len > 0 {
+            let nb_v = this.newborn_pos.view(0, nb_len)
+            let ni: uint = 0
+            while ni < nb_len {
+                let qpos = nb_v[ni].to(uint)
+                if qpos != pos {
+                    let qid = ids_v[qpos]
+                    let dx = xs_v[qpos] - vx
+                    let dy = ys_v[qpos] - vy
+                    let now_in = dx * dx + dy * dy <= VIS_SURVEY_R2
+                    let told = this.was_told_since_survey(vslot, vid, qid, FAR_EVERY.to(i64) - 1)
+                    if now_in && !told : sel.push_enter(qid)
+                    if told && !now_in : sel.push_leave(qid)
+                }
+                ni++
+            }
+        }
+
+        // Reconcile recent departures (players who left in the last 4 ticks)
+        let dlen = this.departed.length
+        if dlen > 0 {
+            let old_base = this.history_base(FAR_EVERY.to(i64))
+            let old_ids_v = this.hist_ids.view(old_base, VIS_SLOT_CAP)
+            let old_hxs_v = this.hist_xs.view(old_base, VIS_SLOT_CAP)
+            let old_hys_v = this.hist_ys.view(old_base, VIS_SLOT_CAP)
+            let di: uint = 0
+            while di < dlen {
+                let qid = this.departed[di].id
+                let qslot = (qid & VIS_SLOT_MASK).to(uint)
+                if old_ids_v[qslot] == qid {
+                    let dx = old_hxs_v[qslot] - ovx
+                    let dy = old_hys_v[qslot] - ovy
+                    if dx * dx + dy * dy <= VIS_SURVEY_R2 : sel.push_leave(qid)
+                } else if this.was_told_since_survey(vslot, vid, qid, FAR_EVERY.to(i64) - 1) {
+                    sel.push_leave(qid)
+                }
+                di++
+            }
+        }
+    }
+}

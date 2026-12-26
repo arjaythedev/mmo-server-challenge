@@ -1,0 +1,135 @@
+use valk.core
+use valk.fs
+use valk.thread
+
+fn pick_worker_count(cpus: uint) uint {
+    // Pick exact divisor of NUM_PORTS (16) capped at 8 to match hardware threads without oversubscription
+    if cpus >= 8 : return 8
+    if cpus >= 4 : return 4
+    if cpus >= 2 : return 2
+    return 1
+}
+
+fn main(args: Array[String]) {
+    let port: u16 = 7000
+    let seed: u64 = 42
+    let bind_host = "0.0.0.0"
+    let terrain_path = "terrain.txt"
+    let accounts_path = "data/accounts.bin"
+    let cpus = core.cpu_thread_count()
+    let threads = pick_worker_count(cpus)
+
+    let env_port = core.getenv("PORT") ! ""
+    if !env_port.is_empty() {
+        let p = env_port.to_uint() ! 7000
+        port = p.to(u16)
+    }
+    let env_seed = core.getenv("HOTSPOT_SEED") ! ""
+    if !env_seed.is_empty() {
+        let s = env_seed.to_uint() ! 42
+        seed = s.to(u64)
+    }
+    let env_threads = core.getenv("THREADS") ! ""
+    if !env_threads.is_empty() {
+        let t = env_threads.to_uint() ! threads
+        if t >= 1 && t <= NUM_PORTS : threads = t
+    }
+    let env_terrain = core.getenv("TERRAIN") ! ""
+    if !env_terrain.is_empty() : terrain_path = env_terrain
+    let no_death = false
+    let env_nd = core.getenv("NO_DEATH") ! ""
+    if env_nd == "1" || env_nd == "true" : no_death = true
+    let env_acc = core.getenv("ACCOUNTS_FILE") ! ""
+    if !env_acc.is_empty() : accounts_path = env_acc
+
+    let i: uint = 1
+    while i < args.length {
+        let a = args.get(i) ! break
+        if a == "--port" && i + 1 < args.length {
+            let v = args.get(i + 1) ! ""
+            let p = v.to_uint() ! 7000
+            port = p.to(u16)
+            i += 2
+            continue
+        }
+        if a == "--seed" && i + 1 < args.length {
+            let v = args.get(i + 1) ! ""
+            let s = v.to_uint() ! 42
+            seed = s.to(u64)
+            i += 2
+            continue
+        }
+        if a == "--threads" && i + 1 < args.length {
+            let v = args.get(i + 1) ! ""
+            let t = v.to_uint() ! threads
+            if t >= 1 && t <= NUM_PORTS : threads = t
+            i += 2
+            continue
+        }
+        if a == "--terrain" && i + 1 < args.length {
+            terrain_path = args.get(i + 1) ! ""
+            i += 2
+            continue
+        }
+        if a == "--open" {
+            terrain_path = ""
+            i += 1
+            continue
+        }
+        if a == "--bind" && i + 1 < args.length {
+            bind_host = args.get(i + 1) ! "0.0.0.0"
+            i += 2
+            continue
+        }
+        if a == "--no-death" {
+            no_death = true
+            i += 1
+            continue
+        }
+        if a == "--accounts" && i + 1 < args.length {
+            accounts_path = args.get(i + 1) ! ""
+            i += 2
+            continue
+        }
+        if a == "--no-accounts" {
+            accounts_path = ""
+            i += 1
+            continue
+        }
+        i++
+    }
+
+    let terrain_text = ""
+    if !terrain_path.is_empty() && fs.exists(terrain_path) {
+        terrain_text = fs.read(terrain_path) ! ""
+    }
+
+    let board = SharedBoard.new(threads, accounts_path)
+
+    // Spawn workers 1..threads-1; main thread runs worker 0 so total threads == threads (no oversubscription)
+    let w: uint = 1
+    while w < threads {
+        let wid = w
+        let nw = threads
+        let host = bind_host
+        let bp = port
+        let sd = seed
+        let ttxt = terrain_text
+        let nd = no_death
+        let brd = board
+        thread.start(fn() {
+            let worker = Worker.new(wid, nw, host, bp, sd, ttxt, nd, brd)
+            worker.run_loop()
+        }) ! panic("Failed to spawn worker " + wid)
+        w++
+    }
+
+    let w0 = Worker.new(0, threads, bind_host, port, seed, terrain_text, no_death, board)
+    println(
+        "ghost-town listening on " + bind_host + ":" + port + ".." + (port.to(uint) + NUM_PORTS - 1)
+        + " (seed=" + seed + ", workers=" + threads
+        + ", terrain=" + (terrain_text.is_empty() ? "open" : terrain_path)
+        + (no_death ? ", no-death=true" : "") + ")"
+    )
+    w0.run_loop()
+}

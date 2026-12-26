@@ -1,0 +1,1101 @@
+// Ghost Town game rules, persistent haunts, Hell-Rifts, shared boss, and lock-free cross-worker board
+
+use valk.core
+use valk.ext
+use valk.math
+use valk.mem
+use valk.time
+
+value HAUNT_GRID_CELL (250.0)
+value HAUNT_GRID_DIM (40)
+value HAUNT_GRID_TOTAL (1600)
+
+value PORTAL_INTERACT_R (180.0)
+value PORTAL_SANCTUARY_R (180.0)
+value PROVOKE_TICKS (600) // 30s at 20 Hz
+// A captured ghost stays gone (no attacks, no tether) this long. Mirrored in web/app.js
+value HAUNT_RESPAWN_TICKS (280) // 14s
+value RIFT_GHOST_RESPAWN_TICKS (170) // 8.5s
+value BEAM_DURATION_TICKS (14)
+value CHAT_COOLDOWN_TICKS (40)
+value FEED_COOLDOWN_TICKS (200)
+value HIT_INVULN_TICKS (24)
+value KNOCKOUT_TICKS (400) // 20s spectral recovery
+value STUN_TICKS (45)
+value NAME_STRIDE (16)
+
+// Distinct Upgrade IDs
+value UPG_STREAM (0)
+value UPG_REACH (1)
+value UPG_COOLER (2)
+value UPG_TANK (3)
+value UPG_ARMOR (4)
+value UPG_TRAP (5)
+value UPG_CRYPT_CLOAK (6)
+value UPG_REGEN (7)
+
+value COST_CRYPT_CLOAK (1500)
+
+value NUM_PORTALS (7)
+value NUM_START_ZONES (4)
+value RIFT_RADIUS (380.0)
+
+// Shared World Boss: THE PHANTOM EMPEROR at Northern Crown Citadel (surface)
+value BOSS_HOME_X (5050.0)
+value BOSS_HOME_Y (950.0)
+value BOSS_MAX_HP (30000)
+value BOSS_RESPAWN_TICKS (3600)
+value BOSS_ARENA_R (440.0)
+value BOSS_NOTIFY_R (700.0)
+value BOSS_TETHER_TIER (5)
+value BOSS_HAUNT_ID (60000)
+value BOSS_REWARD_PLASMA (5000)
+
+value NUM_CHESTS (19)
+value CHEST_INTERACT_R (95.0)
+
+fn haunt_grid_coord(v: f32) uint $inline {
+    if v <= 0.0 : return 0
+    let c = (v / HAUNT_GRID_CELL).to(uint)
+    if c >= HAUNT_GRID_DIM : return HAUNT_GRID_DIM - 1
+    return c
+}
+
+fn portal_x(idx: uint) f32 $inline {
+    if idx == 0 : return 1850.0
+    if idx == 1 : return 4150.0
+    if idx == 2 : return 6350.0
+    if idx == 3 : return 8350.0
+    if idx == 4 : return 3150.0
+    if idx == 5 : return 7050.0
+    return 5050.0
+}
+
+fn portal_y(idx: uint) f32 $inline {
+    if idx == 0 : return 8950.0
+    if idx == 1 : return 8820.0
+    if idx == 2 : return 8980.0
+    if idx == 3 : return 8750.0
+    if idx == 4 : return 5650.0
+    if idx == 5 : return 5450.0
+    return 2950.0
+}
+
+fn nearest_portal_idx(x: f32, y: f32) uint {
+    let best_idx: uint = 0
+    let best: f32 = 1e18
+    let i: uint = 0
+    while i < NUM_PORTALS {
+        let dx = x - portal_x(i)
+        let dy = y - portal_y(i)
+        let d2 = dx * dx + dy * dy
+        if d2 < best {
+            best = d2
+            best_idx = i
+        }
+        i++
+    }
+    return best_idx
+}
+
+fn nearest_portal_dist_sq(x: f32, y: f32) f32 {
+    let best: f32 = 1e18
+    let i: uint = 0
+    while i < NUM_PORTALS {
+        let dx = x - portal_x(i)
+        let dy = y - portal_y(i)
+        let d2 = dx * dx + dy * dy
+        if d2 < best : best = d2
+        i++
+    }
+    return best
+}
+
+fn is_near_portal(x: f32, y: f32) bool $inline {
+    return nearest_portal_dist_sq(x, y) <= PORTAL_INTERACT_R * PORTAL_INTERACT_R
+}
+
+fn is_in_sanctuary(x: f32, y: f32) bool $inline {
+    // Quick y-band rejection: safe zones sit around y=2950, y=5450..5650, and y=8750..8980
+    if y > 3150.0 && y < 5250.0 : return false
+    if y > 5850.0 && y < 8550.0 : return false
+    if y < 2750.0 || y > 9180.0 : return false
+    return nearest_portal_dist_sq(x, y) <= PORTAL_SANCTUARY_R * PORTAL_SANCTUARY_R
+}
+
+fn chest_x(idx: uint) f32 {
+    if idx == 0 : return 1890.0
+    if idx == 1 : return 3890.0
+    if idx == 2 : return 6540.0
+    if idx == 3 : return 8200.0
+    if idx == 4 : return 2450.0
+    if idx == 5 : return 4750.0
+    if idx == 6 : return 6850.0
+    if idx == 7 : return 8450.0
+    if idx == 8 : return 1950.0
+    if idx == 9 : return 4950.0
+    if idx == 10 : return 8150.0
+    if idx == 11 : return 3650.0
+    if idx == 12 : return 6450.0
+    if idx == 13 : return 2550.0
+    if idx == 14 : return 7550.0
+    if idx == 15 : return 3450.0
+    if idx == 16 : return 6750.0
+    if idx == 17 : return 1550.0
+    return 8450.0
+}
+
+fn chest_y(idx: uint) f32 {
+    if idx == 0 : return 8580.0
+    if idx == 1 : return 8430.0
+    if idx == 2 : return 8600.0
+    if idx == 3 : return 8360.0
+    if idx == 4 : return 7150.0
+    if idx == 5 : return 6950.0
+    if idx == 6 : return 7100.0
+    if idx == 7 : return 6650.0
+    if idx == 8 : return 4650.0
+    if idx == 9 : return 4750.0
+    if idx == 10 : return 4450.0
+    if idx == 11 : return 3950.0
+    if idx == 12 : return 3900.0
+    if idx == 13 : return 2550.0
+    if idx == 14 : return 2450.0
+    if idx == 15 : return 1550.0
+    if idx == 16 : return 1580.0
+    if idx == 17 : return 1150.0
+    return 1220.0
+}
+
+fn chest_reward(idx: uint) u32 $inline {
+    if idx < 4 : return 100
+    if idx < 8 : return 250
+    if idx < 13 : return 600
+    if idx < 17 : return 1500
+    return 3500
+}
+
+fn landmark_r(idx: uint) f32 {
+    if idx < 4 : return 165.0
+    if idx == 4 || idx == 6 || idx == 7 : return 185.0
+    if idx == 5 : return 190.0
+    if idx == 8 || idx == 11 || idx == 12 : return 200.0
+    if idx == 9 : return 210.0
+    if idx == 10 : return 205.0
+    if idx == 13 || idx == 14 : return 220.0
+    if idx == 15 || idx == 16 : return 225.0
+    return 510.0
+}
+
+fn landmark_layer(idx: uint) u8 $inline {
+    return idx >= 17 ? 1 : 0
+}
+
+fn landmark_tier_count(idx: uint) uint $inline {
+    return idx >= 17 ? 5 : 4
+}
+
+fn landmark_tier(idx: uint, slot: uint) u8 {
+    if idx < 4 : return 0
+    if idx < 7 : return slot == 0 ? 0 : 1
+    if idx == 7 : return 1
+    if idx < 11 : return slot == 0 ? 1 : 2
+    if idx < 13 : return 2
+    if idx < 15 : return slot == 0 ? 2 : 3
+    if idx < 17 : return slot < 3 ? 3 : 4
+    return slot < 3 ? 3 : 4
+}
+
+fn ghost_plasma(tier: u8) u32 $inline {
+    if tier == 0 : return 12
+    if tier == 1 : return 32
+    if tier == 2 : return 80
+    if tier == 3 : return 210
+    return 560
+}
+
+fn ghost_min_stream(tier: u8) u8 $inline {
+    if tier <= 1 : return 0
+    if tier == 2 : return 1
+    if tier == 3 : return 2
+    return 3
+}
+
+fn ghost_pull_sec(tier: u8) f32 $inline {
+    if tier == 0 : return 0.72
+    if tier == 1 : return 1.12
+    if tier == 2 : return 1.58
+    if tier == 3 : return 2.15
+    return 2.75
+}
+
+fn beam_reach(lv: u8) f32 $inline {
+    if lv == 0 : return 100.0
+    if lv == 1 : return 132.0
+    if lv == 2 : return 168.0
+    if lv == 3 : return 206.0
+    if lv == 4 : return 244.0
+    return 280.0
+}
+
+fn trap_rad(lv: u8) f32 $inline {
+    if lv == 0 : return 0.0
+    return 80.0 + lv.to(f32) * 26.0
+}
+
+fn tier_allowed_at(tier: u8, y: f32, layer: u8, rift_max_tier: u8) bool $inline {
+    if tier <= rift_max_tier : return true
+    if layer == 1 : return tier >= 3
+    if tier == 0 : return y >= 5000.0
+    if tier == 1 : return y >= 3100.0 && y <= 8200.0
+    if tier == 2 : return y >= 1500.0 && y <= 6100.0
+    if tier == 3 : return y <= 4000.0
+    return y <= 2300.0
+}
+
+fn tank_cap(lv: u8) u32 $inline {
+    if lv == 0 : return 100
+    if lv == 1 : return 300
+    if lv == 2 : return 750
+    if lv == 3 : return 1800
+    if lv == 4 : return 4200
+    return 9500
+}
+
+fn armor_max_hp(lv: u8) u8 $inline {
+    return 3 + lv
+}
+
+fn armor_invuln_ticks(lv: u8) u32 $inline {
+    return HIT_INVULN_TICKS + lv.to(u32) * 4
+}
+
+fn trap_cooldown_ticks(lv: u8) u32 $inline {
+    if lv <= 1 : return 240
+    if lv == 2 : return 180
+    return 120
+}
+
+// Zone plasma multiplier: Open Frontier / Convergence Sites 100%, Northern Cursed Catacomb (Layer 1) 200%
+fn layer_zone_pct(layer: u8) u32 $inline {
+    if layer == 1 : return 200
+    return 100
+}
+
+fn regen_interval_ticks(lv: u8) u32 $inline {
+    if lv <= 1 : return 400
+    if lv == 2 : return 200
+    return 100
+}
+
+fn upgrade_max_lv(uid: u8) u8 $inline {
+    if uid == UPG_TRAP || uid == UPG_REGEN : return 3
+    if uid <= 4 : return 5
+    return 1
+}
+
+fn upgrade_cost(uid: u8, cur_lv: u8) u64 {
+    if uid == UPG_STREAM {
+        if cur_lv == 0 : return 80
+        if cur_lv == 1 : return 280
+        if cur_lv == 2 : return 900
+        if cur_lv == 3 : return 2800
+        return 8000
+    }
+    if uid == UPG_REACH {
+        if cur_lv == 0 : return 60
+        if cur_lv == 1 : return 210
+        if cur_lv == 2 : return 680
+        if cur_lv == 3 : return 2100
+        return 5800
+    }
+    if uid == UPG_COOLER {
+        if cur_lv == 0 : return 60
+        if cur_lv == 1 : return 220
+        if cur_lv == 2 : return 700
+        if cur_lv == 3 : return 2200
+        return 6000
+    }
+    if uid == UPG_TANK {
+        if cur_lv == 0 : return 80
+        if cur_lv == 1 : return 240
+        if cur_lv == 2 : return 700
+        if cur_lv == 3 : return 2000
+        return 5500
+    }
+    if uid == UPG_ARMOR {
+        if cur_lv == 0 : return 75
+        if cur_lv == 1 : return 260
+        if cur_lv == 2 : return 800
+        if cur_lv == 3 : return 2400
+        return 6500
+    }
+    if uid == UPG_TRAP {
+        if cur_lv == 0 : return 120
+        if cur_lv == 1 : return 600
+        return 2200
+    }
+    if uid == UPG_REGEN {
+        if cur_lv == 0 : return 10000
+        if cur_lv == 1 : return 20000
+        return 30000
+    }
+    return 0
+}
+
+fn dir_to_octant(dx: f32, dy: f32) u8 $inline {
+    let ang = math.atan2(dy.to(f64), dx.to(f64))
+    if ang < 0.0 : ang += math.TAU
+    let oct = math.round(ang / (math.TAU / 8.0)).to(uint) & 7
+    return oct.to(u8)
+}
+
+struct WorldHaunt {
+    id: u32
+    ax: f32
+    ay: f32
+    home_r: f32
+    tier: u8
+    layer: u8
+}
+
+struct CapturedHaunt {
+    id: u32
+    respawn_tick: u32
+}
+
+class RiftSlot {
+    x: f32 (5000.0)
+    y: f32 (5000.0)
+    r: f32 (RIFT_RADIUS)
+    expires_tick: u32 (2400)
+    lifetime: u32 (2400)
+}
+
+class ServerHazard {
+    kind: u8 (0)
+    x: f32 (0.0)
+    y: f32 (0.0)
+    vx: f32 (0.0)
+    vy: f32 (0.0)
+    r: f32 (6.0)
+    ttl: u16 (44)
+}
+
+fn haunt_pos_at(h: WorldHaunt, tick: u32) (f32, f32) {
+    let idx = h.id.to(uint)
+    let t = tick.to(f64) * 0.05
+    let spd_x = 0.28 + ((idx * 17) % 13).to(f64) * 0.015
+    let spd_y = 0.23 + ((idx * 29) % 11).to(f64) * 0.015
+    let ph_x = idx.to(f64) * 2.13
+    let ph_y = idx.to(f64) * 1.37
+    let pr = h.home_r.to(f64) * 0.42
+    if pr > 62.0 : pr = 62.0
+    let gx = h.ax + (math.cos(t * spd_x + ph_x) * pr).to(f32)
+    let gy = h.ay + (math.sin(t * spd_y + ph_y) * pr).to(f32)
+    if nearest_portal_dist_sq(gx, gy) < (PORTAL_SANCTUARY_R + 20.0) * (PORTAL_SANCTUARY_R + 20.0) {
+        let pi = nearest_portal_idx(gx, gy)
+        let px = portal_x(pi)
+        let py = portal_y(pi)
+        let ang = math.atan2((gy - py).to(f64), (gx - px).to(f64))
+        gx = px + (math.cos(ang) * (PORTAL_SANCTUARY_R + 24.0).to(f64)).to(f32)
+        gy = py + (math.sin(ang) * (PORTAL_SANCTUARY_R + 24.0).to(f64)).to(f32)
+    }
+    return (gx, gy)
+}
+
+fn rift_monster_tier(ri: uint, si: uint) u8 $inline {
+    if ri == 0 : return si < 3 ? 0 : 1
+    if ri == 1 {
+        if si < 2 : return 1
+        if si < 5 : return 2
+        return 3
+    }
+    if si < 2 : return 2
+    if si < 5 : return 3
+    return 4
+}
+
+fn rift_monster_pos(rf: RiftSlot, ri: uint, si: uint, tick: u32) (f32, f32) {
+    let t = tick.to(f64) * 0.05
+    let base_a = (si.to(f64) / 8.0) * math.TAU + ri.to(f64)
+    let dir: f64 = (si % 2) == 0 ? 1.0 : -1.0
+    let ang = base_a + t * (0.22 + (si % 3).to(f64) * 0.07) * dir
+    let rad = 75.0 + si.to(f64) * 33.0 + math.sin(t * 0.45 + si.to(f64)) * 35.0
+    let gx = rf.x + (math.cos(ang) * rad).to(f32)
+    let gy = rf.y + (math.sin(ang) * rad).to(f32)
+    return (gx, gy)
+}
+
+fn build_world_haunts() Array[WorldHaunt] {
+    let list = Array[WorldHaunt]{}
+    let next_id: u32 = 0
+
+    let li: uint = 0
+    while li < NUM_CHESTS {
+        let lx = chest_x(li)
+        let ly = chest_y(li)
+        let lr = landmark_r(li)
+        let layer = landmark_layer(li)
+        let cnt = landmark_tier_count(li)
+        let i: uint = 0
+        while i < cnt {
+            let a = (i.to(f64) / cnt.to(f64)) * math.TAU + (lx.to(f64) * 0.01)
+            let rad = lr.to(f64) * (0.32 + ((i * 37) % 50).to(f64) / 100.0)
+            list.append(WorldHaunt {
+                id: next_id
+                ax: lx + (math.cos(a) * rad).to(f32)
+                ay: ly + (math.sin(a) * rad).to(f32)
+                home_r: lr
+                tier: landmark_tier(li, i)
+                layer: layer
+            })
+            next_id += 1
+            i++
+        }
+        li++
+    }
+
+    let seed: u32 = 0x51A7F00D
+    let pc_x = Array[f32]{}
+    let pc_y = Array[f32]{}
+
+    let bi: uint = 0
+    while bi < 5 {
+        let y_min: f64 = 7700.0
+        let y_max: f64 = 9550.0
+        let clusters: uint = 16
+        let t0: u8 = 0
+        let t1: u8 = 0
+        let t2: u8 = 0
+        if bi == 1 {
+            y_min = 5700.0
+            y_max = 7650.0
+            clusters = 16
+            t0 = 0
+            t1 = 1
+            t2 = 1
+        } else if bi == 2 {
+            y_min = 3600.0
+            y_max = 5650.0
+            clusters = 15
+            t0 = 1
+            t1 = 2
+            t2 = 2
+        } else if bi == 3 {
+            y_min = 1850.0
+            y_max = 3550.0
+            clusters = 13
+            t0 = 2
+            t1 = 3
+            t2 = 3
+        } else if bi == 4 {
+            y_min = 450.0
+            y_max = 1800.0
+            clusters = 10
+            t0 = 3
+            t1 = 3
+            t2 = 4
+        }
+
+        let placed: uint = 0
+        let tries: uint = 0
+        while placed < clusters && tries < clusters * 35 {
+            tries += 1
+            seed = seed * 1664525 + 1013904223
+            let u1 = seed.to(f64) / 4294967296.0
+            seed = seed * 1664525 + 1013904223
+            let u2 = seed.to(f64) / 4294967296.0
+            let cx = (480.0 + u1 * (WORLD_SIZE.to(f64) - 960.0)).to(f32)
+            let cy = (y_min + u2 * (y_max - y_min)).to(f32)
+
+            if nearest_portal_dist_sq(cx, cy) < 520.0 * 520.0 : continue
+            let bdx = cx - BOSS_HOME_X
+            let bdy = cy - BOSS_HOME_Y
+            if bdx * bdx + bdy * bdy < 580.0 * 580.0 : continue
+
+            let bad = false
+            let mi: uint = 0
+            while mi < NUM_CHESTS {
+                let lx = chest_x(mi)
+                let ly = chest_y(mi)
+                let min_d = landmark_r(mi) + 230.0
+                let dx = cx - lx
+                let dy = cy - ly
+                if dx * dx + dy * dy < min_d * min_d {
+                    bad = true
+                    break
+                }
+                mi++
+            }
+            if bad : continue
+
+            let pi: uint = 0
+            while pi < pc_x.length {
+                let dx = cx - (pc_x.get(pi) ! 0.0)
+                let dy = cy - (pc_y.get(pi) ! 0.0)
+                if dx * dx + dy * dy < 540.0 * 540.0 {
+                    bad = true
+                    break
+                }
+                pi++
+            }
+            if bad : continue
+
+            pc_x.append(cx)
+            pc_y.append(cy)
+            placed += 1
+
+            let ti: uint = 0
+            while ti < 3 {
+                let tier = ti == 0 ? t0 : (ti == 1 ? t1 : t2)
+                seed = seed * 1664525 + 1013904223
+                let a = (seed.to(f64) / 4294967296.0) * math.TAU
+                seed = seed * 1664525 + 1013904223
+                let r = 35.0 + (seed.to(f64) / 4294967296.0) * 90.0
+                list.append(WorldHaunt {
+                    id: next_id
+                    ax: cx + (math.cos(a) * r).to(f32)
+                    ay: cy + (math.sin(a) * r).to(f32)
+                    home_r: 165.0
+                    tier: tier
+                    layer: 0
+                })
+                next_id += 1
+                ti++
+            }
+        }
+        bi++
+    }
+    return list
+}
+
+// Per-worker read-only haunt spatial index (built once at worker init)
+class HauntGrid {
+    haunts: Array[WorldHaunt]
+    cell_start: Array[u32] (Array[u32]{ 0 x HAUNT_GRID_TOTAL + 1 })
+    cell_items: Array[u16] (.{})
+    hi_cell_start: Array[u32] (Array[u32]{ 0 x HAUNT_GRID_TOTAL + 1 })
+    hi_cell_items: Array[u16] (.{})
+
+    static fn build() HauntGrid {
+        let hg = HauntGrid { haunts: build_world_haunts() }
+        let counts = Array[u32]{ 0 x HAUNT_GRID_TOTAL }
+        let hi_counts = Array[u32]{ 0 x HAUNT_GRID_TOTAL }
+        let hi: uint = 0
+        while hi < hg.haunts.length {
+            let h = hg.haunts[hi]
+            if h.tier >= 1 {
+                let is_hi = h.tier >= 3
+                let x0 = haunt_grid_coord(h.ax - 240.0)
+                let x1 = haunt_grid_coord(h.ax + 240.0)
+                let y0 = haunt_grid_coord(h.ay - 210.0)
+                let y1 = haunt_grid_coord(h.ay + 210.0)
+                let gy = y0
+                while gy <= y1 {
+                    let row = gy * HAUNT_GRID_DIM
+                    let gx = x0
+                    while gx <= x1 {
+                        counts[row + gx] = counts[row + gx] + 1
+                        if is_hi : hi_counts[row + gx] = hi_counts[row + gx] + 1
+                        gx++
+                    }
+                    gy++
+                }
+            }
+            hi++
+        }
+        let cursor = Array[u32]{ 0 x HAUNT_GRID_TOTAL }
+        let hi_cursor = Array[u32]{ 0 x HAUNT_GRID_TOTAL }
+        let sum: u32 = 0
+        let hi_sum: u32 = 0
+        let c: uint = 0
+        while c < HAUNT_GRID_TOTAL {
+            hg.cell_start[c] = sum
+            cursor[c] = sum
+            sum += counts[c]
+            hg.hi_cell_start[c] = hi_sum
+            hi_cursor[c] = hi_sum
+            hi_sum += hi_counts[c]
+            c++
+        }
+        hg.cell_start[HAUNT_GRID_TOTAL] = sum
+        hg.cell_items = Array[u16]{ 0 x sum.to(uint) }
+        hg.hi_cell_start[HAUNT_GRID_TOTAL] = hi_sum
+        hg.hi_cell_items = Array[u16]{ 0 x hi_sum.to(uint) }
+        hi = 0
+        while hi < hg.haunts.length {
+            let h = hg.haunts[hi]
+            if h.tier >= 1 {
+                let is_hi = h.tier >= 3
+                let x0 = haunt_grid_coord(h.ax - 240.0)
+                let x1 = haunt_grid_coord(h.ax + 240.0)
+                let y0 = haunt_grid_coord(h.ay - 210.0)
+                let y1 = haunt_grid_coord(h.ay + 210.0)
+                let gy = y0
+                while gy <= y1 {
+                    let row = gy * HAUNT_GRID_DIM
+                    let gx = x0
+                    while gx <= x1 {
+                        let cell = row + gx
+                        let pos = cursor[cell]
+                        cursor[cell] = pos + 1
+                        hg.cell_items[pos.to(uint)] = hi.to(u16)
+                        if is_hi {
+                            let hpos = hi_cursor[cell]
+                            hi_cursor[cell] = hpos + 1
+                            hg.hi_cell_items[hpos.to(uint)] = hi.to(u16)
+                        }
+                        gx++
+                    }
+                    gy++
+                }
+            }
+            hi++
+        }
+        return hg
+    }
+}
+
+// Per-player state owned exclusively by one worker thread (zero locks, zero cross-thread aliasing)
+class Player {
+    local_slot: u16 (0)
+    sock_place: u8 (0)
+    present: bool (false)
+    joined: bool (false)
+    generation: u32 (0)
+    id: u32 (0)
+    name: String ("")
+    opened_tick: u32 (0)
+
+    // UDP session + reliable lane state (owned directly by the worker)
+    session_id: u32 (0)
+    addr_key: u64 (0)
+    addr_be: u32 (0)
+    port_be: u16 (0)
+    nonce: u64 (0)
+    last_rx_tick: u32 (0)
+    rate_tick: u32 (0)
+    rate_msgs: u32 (0)
+    rate_bytes: uint (0)
+    last_ack: u32 (1)
+    recv_next: u32 (1)
+    ooo: HashMap[u32, String] (.{})
+    rel_metas: Array[RelMeta] (.{})
+    rel_head: uint (0)
+    rel_buf: ByteBuffer (.new(0))
+    next_seq: u32 (1)
+    out_bytes: uint (0)
+
+    // Core world position & movement
+    x: f32 (0.0)
+    y: f32 (0.0)
+    dir_x: f32 (0.0)
+    dir_y: f32 (0.0)
+    facing: u8 (0)
+    move_seq: u32 (0)
+    flags: u8 (0)
+    layer: u8 (0)
+
+    // Core USE state (strictly monotonic balance per docs/CORE.md)
+    has_used: bool (false)
+    last_use_tick: u32 (0)
+    use_total: u64 (0)
+
+    // Ghost Town gameplay state
+    cash: u64 (0)
+    plasma: u32 (0)
+    hp: u8 (3)
+    stream_lv: u8 (0)
+    reach_lv: u8 (0)
+    cooler_lv: u8 (0)
+    tank_lv: u8 (0)
+    armor_lv: u8 (0)
+    trap_lv: u8 (0)
+    regen_lv: u8 (0)
+    unlocked_layers: u8 (1)
+    chests_mask: u32 (0)
+    has_crown: bool (false)
+    account_hash: String ("")
+    boss_kill_seen: u32 (0)
+
+    // Combat & cooldown state
+    beam_until: u32 (0)
+    trap_ready_tick: u32 (0)
+    trap_x: f32 (0.0)
+    trap_y: f32 (0.0)
+    trap_until: u32 (0)
+    invuln_until: u32 (0)
+    knockout_until: u32 (0)
+    provoked_until: u32 (0)
+    next_regen_tick: u32 (0)
+    chat_ready_tick: u32 (0)
+
+    tether_active: bool (false)
+    tether_tier: u8 (0)
+    tether_haunt_id: u32 (0xFFFF)
+    tether_x: f32 (0.0)
+    tether_y: f32 (0.0)
+    tether_progress: f32 (0.0)
+    heat: f32 (0.0)
+    overheat_until: u32 (0)
+    atk_cd: u16 (14)
+    ambient_cd: u16 (16)
+    hazards: Array[ServerHazard] (.{})
+    captured_haunts: Array[CapturedHaunt] (.{})
+    last_captured_id: u16 (0xFFFF) // tells the client exactly which ghost a PROF_CAPTURED is about
+
+    events: ByteBuffer (.new(128))
+    unrel: ByteBuffer (.new(0))
+
+    fn reset_session(sock_place: u8, sid: u32, addr_key: u64, addr_be: u32, port_be: u16, nonce: u64, tick: u32) {
+        this.sock_place = sock_place
+        this.present = true
+        this.joined = false
+        this.id = 0
+        this.name = ""
+        this.opened_tick = tick
+        this.session_id = sid
+        this.addr_key = addr_key
+        this.addr_be = addr_be
+        this.port_be = port_be
+        this.nonce = nonce
+        this.last_rx_tick = tick
+        this.rate_tick = tick
+        this.rate_msgs = 0
+        this.rate_bytes = 0
+        this.last_ack = 1
+        this.recv_next = 1
+        if this.ooo.length > 0 : this.ooo.clear()
+        this.rel_metas.clear()
+        this.rel_head = 0
+        this.rel_buf.clear()
+        this.next_seq = 1
+        this.out_bytes = 0
+        this.events.clear()
+        this.unrel.clear()
+        this.hazards.clear()
+        this.captured_haunts.clear()
+        this.account_hash = ""
+    }
+
+    fn reset_gameplay(pid: u32, name: String, sx: f32, sy: f32, free_mask: u8, boss_kill_gen: u32) {
+        this.id = pid
+        this.name = name
+        this.joined = true
+        this.x = sx
+        this.y = sy
+        this.dir_x = 0.0
+        this.dir_y = 0.0
+        this.facing = 0
+        this.move_seq = 0
+        this.layer = 0
+        this.has_used = false
+        this.last_use_tick = 0
+        this.use_total = 0
+        this.cash = 0
+        this.plasma = 0
+        this.hp = 3
+        this.stream_lv = 0
+        this.reach_lv = 0
+        this.cooler_lv = 0
+        this.tank_lv = 0
+        this.armor_lv = 0
+        this.trap_lv = 0
+        this.regen_lv = 0
+        this.unlocked_layers = free_mask
+        this.chests_mask = 0
+        this.has_crown = false
+        this.account_hash = ""
+        this.boss_kill_seen = boss_kill_gen
+        this.beam_until = 0
+        this.trap_ready_tick = 0
+        this.trap_until = 0
+        this.invuln_until = 0
+        this.knockout_until = 0
+        this.provoked_until = 0
+        this.next_regen_tick = 0
+        this.chat_ready_tick = 0
+        this.tether_active = false
+        this.tether_tier = 0
+        this.tether_haunt_id = 0xFFFF
+        this.tether_progress = 0.0
+        this.heat = 0.0
+        this.overheat_until = 0
+        this.atk_cd = 14
+        this.ambient_cd = (13 + (pid % 13)).to(u16)
+        this.hazards.clear()
+        this.captured_haunts.clear()
+    }
+
+    fn compute_flags(tick: u32) u8 $inline {
+        let f: u8 = 0
+        if tick < this.knockout_until {
+            f = 7
+        } else {
+            let total_lv = this.stream_lv.to(uint) + this.reach_lv.to(uint) + this.cooler_lv.to(uint) + this.tank_lv.to(uint) + this.armor_lv.to(uint) + this.trap_lv.to(uint)
+            let tier = total_lv / 5
+            if tier > 5 : tier = 5
+            f = tier.to(u8) & 7
+            if tick < this.beam_until : f |= 0x08
+        }
+        if this.has_crown : f |= 0x10
+        f |= (this.facing & 7) << 5
+        return f
+    }
+
+    fn has_layer(layer: u8, map: TerrainMap) bool $inline {
+        if map.is_free(layer) : return true
+        return ((this.unlocked_layers >> layer) & 1) == 1
+    }
+
+    fn send_profile(reason: u8, delta: u32) {
+        write_profile(
+            this.events,
+            this.cash,
+            this.plasma,
+            tank_cap(this.tank_lv),
+            this.hp,
+            armor_max_hp(this.armor_lv),
+            this.stream_lv,
+            this.reach_lv,
+            this.cooler_lv,
+            this.tank_lv,
+            this.armor_lv,
+            this.trap_lv,
+            this.unlocked_layers,
+            reason,
+            delta,
+            this.chests_mask,
+            this.regen_lv,
+            this.last_captured_id
+        )
+    }
+}
+
+// ------------------------------------------------------------ Cross-worker coordination
+
+// Low-latency atomic spin-then-sleep barrier (1 barrier per tick across all workers)
+class SpinBarrier $atomic {
+    parties: u32
+    arrived: u32 (0)
+    gen: u32 (0)
+
+    static fn new(parties: uint) atomic SpinBarrier {
+        return SpinBarrier { parties: parties.to(u32) }
+    }
+
+    fn wait() @threadsafe {
+        if this.parties <= 1 : return
+        let my_gen = atomic(this.gen + 0)
+        let prev = atomic(this.arrived + 1)
+        if prev + 1 >= this.parties {
+            atomic(this.arrived & 0)
+            atomic(this.gen + 1)
+            return
+        }
+        let spins: uint = 0
+        while atomic(this.gen + 0) == my_gen {
+            if spins < 400 {
+                spins += 1
+            } else if spins < 1200 {
+                sched_yield()
+                spins += 1
+            } else {
+                time.sleep_ns(50_000)
+            }
+        }
+    }
+}
+
+// Monotonic tick clock with instant skip-ahead on overrun (prevents latency catch-up spirals)
+class ClockState {
+    origin_ns: uint (0)
+    latest_tick: u32 (0)
+    skipped: u64 (0)
+}
+
+class SharedClock $atomic {
+    lock_state: core.Lock[ClockState]
+
+    static fn new() atomic SharedClock {
+        let l = core.Lock[ClockState].new(ClockState {}) ! panic("clock lock init failed")
+        return SharedClock { lock_state: l }
+    }
+
+    fn start_now() @threadsafe {
+        lock this.lock_state as st {
+            st.origin_ns = time.mono_ns()
+            st.latest_tick = 0
+            st.skipped = 0
+        }
+    }
+
+    fn wait_next(last_tick: u32) u32 @threadsafe {
+        let tick: u32 = 0
+        let deadline: uint = 0
+        lock this.lock_state as st {
+            if st.latest_tick > last_tick {
+                tick = st.latest_tick
+            } else {
+                let now = time.mono_ns()
+                let elapsed: u32 = now >= st.origin_ns ? ((now - st.origin_ns) / TICK_NS).to(u32) : 0
+                let chosen = elapsed > st.latest_tick + 1 ? elapsed : (st.latest_tick + 1)
+                if chosen > st.latest_tick + 1 {
+                    st.skipped += (chosen - st.latest_tick - 1).to(u64)
+                }
+                st.latest_tick = chosen
+                tick = chosen
+            }
+            deadline = st.origin_ns + tick.to(uint) * TICK_NS
+        }
+        let now = time.mono_ns()
+        if now < deadline {
+            let rem = deadline - now
+            if rem > 250_000 {
+                time.sleep_ns(rem - 150_000)
+            }
+            while time.mono_ns() < deadline {}
+        }
+        return tick
+    }
+}
+
+// Per-worker chat record published over the cross-worker bus
+struct BusChat {
+    sender_id: u32 (0)
+    x: f32 (0.0)
+    y: f32 (0.0)
+    off: u32 (0)
+    len: u16 (0)
+}
+
+// One worker's published snapshot for a tick (double-buffered across 2 pages; 0 writer contention)
+class WorkerPub {
+    count: uint (0)
+    ids: Array[u32] (Array[u32]{ 0 x 8192 })
+    xs: Array[f32] (Array[f32]{ 0.0 x 8192 })
+    ys: Array[f32] (Array[f32]{ 0.0 x 8192 })
+    rows: Array[u8] (Array[u8]{ 0 x 8192 * STATE_RECORD_SIZE })
+
+    chats: Array[BusChat] (.new(16))
+    chat_bytes: Array[u8] (Array[u8]{ 0 x 256 })
+    chat_bytes_len: uint (0)
+    bcast: Array[u8] (Array[u8]{ 0 x 256 })
+    bcast_len: uint (0)
+
+    fn ensure_cap(needed: uint) {
+        if this.ids.length >= needed : return
+        let cap = this.ids.length
+        if cap < 1024 : cap = 1024
+        while cap < needed : cap *= 2
+        while this.ids.length < cap {
+            this.ids.append(0)
+            this.xs.append(0.0)
+            this.ys.append(0.0)
+        }
+        let rbytes = cap * STATE_RECORD_SIZE
+        while this.rows.length < rbytes : this.rows.append(0)
+    }
+}
+
+// Shared World Boss state (touched only when a player enters the Northern Boss Arena)
+class BossState {
+    alive: bool (true)
+    x: f32 (5050.0)
+    y: f32 (950.0)
+    hp: u32 (30000)
+    respawn_tick: u32 (0)
+    atk_cd: u16 (42)
+    atk_pattern: u8 (0)
+    nova_rot: f64 (0.0)
+    kill_gen: u32 (0)
+    last_killer_id: u32 (0)
+    last_killer_name: String ("")
+    last_slayers: u16 (0)
+    pending_bcast: ByteBuffer (.new(128))
+    hazards: Array[ServerHazard] (.new(96))
+    new_hazards: ByteBuffer (.new(512))
+    damagers: HashMap[u32, bool] (.{})
+    last_kill_damagers: HashMap[u32, bool] (.{})
+    fighter_xs: Array[f32] (.new(32))
+    fighter_ys: Array[f32] (.new(32))
+    nearest_x: f32 (5050.0)
+    nearest_y: f32 (950.0)
+    nearest_d2: f32 (1e18)
+    has_nearest: bool (false)
+}
+
+// Shared cross-worker state (double-buffered position pages + lock-free name directory + boss + accounts)
+class SharedBoard $atomic {
+    num_workers: uint
+    pub_locks: Array[core.RwLock[WorkerPub]] (.{}) // indexed as page * num_workers + worker_id
+    bar: atomic SpinBarrier
+    clock: atomic SharedClock
+
+    // Lock-free slot-indexed name directory (written on join before barrier, read after barrier)
+    dir_names: atomic Array[u8] (Array[u8]{ 0 x VIS_SLOT_CAP * NAME_STRIDE })
+    dir_lens: atomic Array[u8] (Array[u8]{ 0 x VIS_SLOT_CAP })
+
+    // Fast atomic boss snapshot so workers skip boss_lock 99.99% of ticks: [0]=alive, [1]=bx_bits, [2]=by_bits, [3]=kill_gen
+    boss_fast: atomic Array[u32] (Array[u32]{ 1, 0, 0, 0 })
+    boss_lock: core.Lock[BossState]
+    accounts_lock: core.Lock[AccountStore]
+    last_feed_tick: atomic Array[u32] (Array[u32]{ 0 })
+
+    // Aggregate telemetry counters updated every 200 ticks
+    worker_online: atomic Array[u32] (Array[u32]{ 0 x 16 })
+
+    static fn new(num_workers: uint, accounts_path: String) atomic SharedBoard {
+        let locks = Array[core.RwLock[WorkerPub]]{}
+        let total = 2 * num_workers
+        let i: uint = 0
+        while i < total {
+            let l = core.RwLock[WorkerPub].new(WorkerPub {}) ! panic("pub rwlock init failed")
+            locks.append(l)
+            i++
+        }
+        let bl = core.Lock[BossState].new(BossState {}) ! panic("boss lock init failed")
+        let al = core.Lock[AccountStore].new(AccountStore.new(accounts_path)) ! panic("accounts lock init failed")
+        let bx_init: f32 = BOSS_HOME_X
+        let by_init: f32 = BOSS_HOME_Y
+        let bf: atomic Array[u32] = Array[u32]{ 1, bx_init.to_bits(), by_init.to_bits(), 0 }
+        return SharedBoard {
+            num_workers: num_workers
+            pub_locks: locks
+            bar: SpinBarrier.new(num_workers)
+            clock: SharedClock.new()
+            boss_fast: bf
+            boss_lock: bl
+            accounts_lock: al
+        }
+    }
+
+    fn put_name(global_slot: uint, name: String) @threadsafe {
+        let n = name.bytes
+        if n > NAME_STRIDE : n = NAME_STRIDE
+        let base = global_slot * NAME_STRIDE
+        let i: uint = 0
+        while i < n {
+            this.dir_names[base + i] = name[i]
+            i++
+        }
+        this.dir_lens[global_slot] = n.to(u8)
+    }
+
+    fn write_info_frame(out: ByteBuffer, pid: u32) @threadsafe {
+        let slot = (pid & VIS_SLOT_MASK).to(uint)
+        let nlen = this.dir_lens[slot].to(uint)
+        if nlen > NAME_STRIDE : nlen = NAME_STRIDE
+        let base = slot * NAME_STRIDE
+        let at = frame_begin(out, S_INFO)
+        out.write_u32_le(pid)
+        out.write_byte(nlen.to(u8))
+        let i: uint = 0
+        while i < nlen {
+            out.write_byte(this.dir_names[base + i])
+            i++
+        }
+        frame_end(out, at)
+    }
+}
