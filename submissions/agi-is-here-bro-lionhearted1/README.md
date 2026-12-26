@@ -85,9 +85,34 @@ The per-tick fan-out (who sees whom, building every player's snapshot) dominates
 
 Flags (`run.sh`): `--fan v3 --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort --tx-lean --build-fast --info-table`. Under `--fan v3`, the receive flags, `--split chunks --chunks 16` and `--gso-segs 46` apply; the others only tune the earlier fan-outs and are kept as tested. v3 always prefetches, picks AVX2 when the CPU has it, and sends in batches of up to 256 KB or 64 clients.
 
-**Official benchmark (original submission): 23,000 players** (5-minute hold, tick p95 30 ms, p99 36 ms, visibility 100%). With fan-out v3, the official ramp reached **28,000 players** (p95 11 ms, p99 18 ms); its 5-minute holds are pending a rerun.
+**Official benchmark (original submission): 23,000 players** (5-minute hold, tick p95 30 ms, p99 36 ms, visibility 100%). With fan-out v3, the official ramp reached **28,000 players** (p95 11 ms, p99 18 ms) and the 5-minute hold passed at **27,000** (24 and 26 Dec 2026).
 
 **Measured** on a Ryzen 9 4900H laptop under WSL2, with the server and the bots sharing the machine: with fan-out v3, 13,000 players passed 9 of 10 five-minute holds (tick p99 34-69 ms on the passes; the one fail had p95 50 ms, at the limit), with zero missed ticks and 100% visibility. On the same build and night, `--steady` (the earlier fan-out with the same send order) also passed 2 of 2 (p99 52-83 ms), and v3's mean fan-out time was about 14% lower (28.3-28.4 ms against 32.4-33.8). At 13,500 the one v3 hold was voided because the bots ran out of CPU (tick p95 50 ms there, at the limit).
+
+**Timeline** (public commits on this PR, times in IST):
+
+| When (2026) | Commit | What landed |
+|---|---|---|
+| 20 Dec, 02:37 | `73ac0fd` | Original submission: interior grid cells copied as whole runs, only edge cells tested, 8 players at a time with AVX2; Z-order inside cells; prefetching; records packed straight into datagrams, 46 datagrams per UDP GSO send; 16 sockets x 16 chunks work split; 2 receive threads. Official benchmark: 23,000. |
+| 22 Dec, 00:08 | `225d8f0` | Leaner fan-out flags: `--tx-lean`, `--build-fast`, `--info-table`. |
+| 23 Dec, 03:30 | `3378354` | Fan-out v3: one row-sorted table per tick, the middle of each row copied as one block and only the ends tested with AVX2; enter/leave checked only in the crossing band; steady send order (one fixed socket x chunk task list, taken through an atomic counter); datagrams sent straight from the table; pre-framed reliable messages. Official: 27,000 (24 Dec run). |
+| 24 Dec, 02:14 and 23:29 | `65d0353`, `1645bc7` | Game: chat fix, new ranks and pitch lines; phone layout. Official: 27,000 again (26 Dec run). |
+| 26 Dec, 14:18 | `5430cca` | Optional tick skip (`--catchup`), off by default. |
+
+**First working version in our development repo** (before each idea reached this PR; times in IST; flags as named in the server today):
+
+| When (2026) | Idea | Flag |
+|---|---|---|
+| 6 Dec | UDP GSO sends, many datagrams per send call | `--gso-segs` |
+| 10 Dec, 03:46 | History fan-out: interior grid cells copied whole, only edge cells tested | `--fan history` |
+| 10 Dec, 18:11 | AVX2 bitmask visibility tests, 8 players at a time; receive threads sweeping the ports | `--simd`; `--rx`, `--rx-pace-ms` |
+| 11 Dec, 02:49 | Socket x chunk work split for the fan-out threads | `--split chunks --chunks` |
+| 15 Dec, 21:34 | Edge cells write visible records as runs | part of `--fan history` |
+| 15 Dec, 22:33 | Z-order inside grid cells; prefetching the next viewers | `--zsort`, `--prefetch` |
+| 20 Dec, 15:50 | Optional tick skip (kept off) | `--catchup` |
+| 21 Dec, 16:41 | Leaner fan-out | `--tx-lean`, `--build-fast`, `--info-table` |
+| 22 Dec, 17:58 | Steady send order | `--steady` (built into v3) |
+| 22 Dec, 22:54 | Fan-out v3 (row-sorted table, middle-of-row block copies) | `--fan v3` |
 
 **Progress** on the same laptop (5-minute holds, server and bots on one machine; rounds are our numbered test runs):
 
