@@ -104,9 +104,10 @@ Flags (`run.sh`): `--fan v3 --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 
 
 ## Conformance
 
-- Passes the official conformance check (`tide-bot --mode check`; v3: CONFORMANT at 200 players). The original submission passed the official benchmark's checks; v3 passed the official conformance check and ramp, and its holds are pending a rerun.
+- Passes the official conformance check (`tide-bot --mode check`; v3: CONFORMANT at 200 players). The original submission passed the official benchmark's checks; v3 passed the official conformance check and ramp, and scored 27,000 in two official runs (24 and 26 Dec 2026).
 - No special-casing: bots and human players go through the same code and receive the same messages.
 - (A possible nice-to-have we left out for now: skipping a tick's send when the server runs late, which stays within the rules' 0.5% missed-tick budget. We asked the organizer about it in [issue #21](https://github.com/arjaythedev/mmo-server-challenge/issues/21) and will only consider it if they confirm; no answer as of 23 Dec 2026.)
+- **Update, 26 Dec 2026:** every version of our entry before this date, including all our official benchmark runs (23,000 and 27,000), had no tick-skip code and never skipped a tick: every player got every tick, with 100% visibility even in the densest crowds. From 26 Dec 2026 the server includes an optional tick skip (`--catchup`), **turned off completely by default**. It only runs if the server is started with `--catchup`, `--catchup-ms` or `--catchup-force`, and `run.sh` passes none of them (see its last line). At startup the server prints `catchup: off (no tick is ever skipped)`. It stays off unless the organizer confirms in issue #21 that it is allowed. To try it, run `./run.sh --catchup`.
 
 ## Credits
 

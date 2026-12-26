@@ -46,6 +46,10 @@
 //!                 per-session arena (no allocation per message), inline reliable messages
 //!                 written in place. Buffer parts apply only with inline sending (no --senders/--pace/--send after)
 //!   --keep R      leave radius 150-155 for the stagger fan-outs (default 155)
+//!   --catchup     a tick starting 45 ms or more late is simulated but not sent (one tick number skipped)
+//!   --catchup-ms N  the lateness that skips a tick (implies --catchup)
+//!   --catchup-force N  debug: also skip every Nth tick number (implies --catchup)
+//!   --catchup-te-every N  every Nth skip still sends each player its TICK_END, ahead of the next tick (implies --catchup)
 
 mod game;
 mod simd;
@@ -199,6 +203,22 @@ fn main() {
     } else {
         simd_level
     };
+    let catchup_ms = arg("--catchup-ms").and_then(|v| v.parse::<f64>().ok());
+    world.catchup_force = arg("--catchup-force").and_then(|v| v.parse().ok()).unwrap_or(0);
+    world.catchup_te_every = arg("--catchup-te-every").and_then(|v| v.parse().ok()).unwrap_or(0);
+    if std::env::args().any(|a| a == "--catchup") || catchup_ms.is_some() || world.catchup_force > 0 || world.catchup_te_every > 0 {
+        world.catchup = Some(catchup_ms.unwrap_or(45.0));
+    }
+    if world.fan.v3 && world.catchup_te_every > 0 {
+        eprintln!("--catchup-te-every is not supported with --fan v3");
+        std::process::exit(1);
+    }
+    if world.catchup.is_none() {
+        eprintln!("catchup: off (no tick is ever skipped)");
+    }
+    if let Some(ms) = world.catchup {
+        eprintln!("catchup: skip one tick number when a tick starts {ms} ms late (forced every {} ticks, TICK_END kept every {} skips)", world.catchup_force, world.catchup_te_every);
+    }
     eprintln!(
         "fan-out: {} | simd-level {simd_level} | gso-segs {gso_segs} batch {batch} rx-pace {rx_pace_ms} ms rx-batch {rx_batch} tx-wait {tx_wait_us} us | send {}{}",
         world.fan.describe(),

@@ -207,7 +207,7 @@ impl World {
         let n = self.alive.len();
         let tick = self.tick;
         let t0 = tick.wrapping_sub(FAR_EVERY);
-        let h0 = (t0 % 5) as usize;
+        let h0 = (t0 % HIST) as usize;
         let Self { alive, info, ids, xs, ys, states, joined, sock_of, hist_x, hist_y, retired, v2, .. } = self;
         let t = &mut v2.table;
         let (old_x, old_y) = (&hist_x[h0], &hist_y[h0]);
@@ -356,7 +356,7 @@ impl World {
             }
         }
 
-        let h = (tick % 5) as usize;
+        let h = (tick % HIST) as usize;
         self.hist_x[h].clear();
         self.hist_x[h].extend_from_slice(&self.xs);
         self.hist_y[h].clear();
@@ -451,8 +451,8 @@ struct Ctx2<'a> {
     xs: &'a [f32],
     ys: &'a [f32],
     joined: &'a [u32],
-    hist_x: &'a [Vec<f32>; 5],
-    hist_y: &'a [Vec<f32>; 5],
+    hist_x: &'a [Vec<f32>; HIST as usize],
+    hist_y: &'a [Vec<f32>; HIST as usize],
     retired: &'a [(u32, u32, u32)],
     chatters: &'a [u32],
     chat_idx: &'a [u32],
@@ -708,7 +708,7 @@ fn survey_any(k: usize, view: &mut View, cl: &Client, c: &Ctx2, w: &mut Scratch)
     // was the player in slot q in view at the last survey?
     let was = |q: usize| -> bool {
         let Some((x0, y0, _)) = prev else { return false };
-        let h = (t0 % 5) as usize;
+        let h = (t0 % HIST) as usize;
         if c.joined[q] > t0 || q >= c.hist_x[h].len() {
             return false;
         }

@@ -778,7 +778,7 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
     let is_new = |q: usize| if few { !kn.contains(&(q as u32)) } else { stamp[q] != known };
     let fast = c.fast;
     let was = |q: usize, (t0, x0, y0, _): (u32, f32, f32, f32)| -> bool {
-        let h = (t0 % 5) as usize;
+        let h = (t0 % HIST) as usize;
         if c.joined[q] > t0 || q >= c.hist_x[h].len() {
             return false;
         }

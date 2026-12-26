@@ -43,6 +43,10 @@ pub const TICK: Duration = Duration::from_millis(50);
 const AOI: f32 = 150.0;
 const NEAR: f32 = 50.0;
 const FAR_EVERY: u32 = 4;
+/// `--fan history`: ticks of positions kept; a survey can be FAR_EVERY + 1 ticks old after a `--catchup` skip
+const HIST: u32 = 8;
+/// bytes of one TICK_END frame
+const TE_LEN: usize = 2 + 1 + 4 + 4 + 4 + 4 + 1 + 1;
 const CELL: f32 = 25.0;
 const GRID: usize = (WORLD / CELL) as usize; // 400
 // Each row of cells is scanned only across the width of the AOI_KEEP circle
@@ -217,9 +221,18 @@ pub struct World {
     cost: Vec<u32>,
     /// `--cost-split`: cut the chunked fan-out's tasks by cost instead of client count
     pub cost_split: bool,
-    /// `--fan history`: positions after each of the last 5 ticks (index tick % 5)
-    hist_x: [Vec<f32>; 5],
-    hist_y: [Vec<f32>; 5],
+    /// `--catchup`: a tick starting this many ms late is simulated but not sent
+    pub catchup: Option<f64>,
+    /// `--catchup-force N`: debug, also skip every Nth tick number
+    pub catchup_force: u32,
+    /// `--catchup-te-every N`: every Nth skip still sends each player its TICK_END
+    pub catchup_te_every: u32,
+    catchup_skips: u32,
+    /// a TE skip's TICK_END per slot (TE_LEN bytes each), sent ahead of the next tick
+    te_prev: Vec<u8>,
+    /// `--fan history`: positions after each of the last HIST ticks (index tick % HIST)
+    hist_x: [Vec<f32>; HIST as usize],
+    hist_y: [Vec<f32>; HIST as usize],
     /// `--fan history`: (tick, slot, id) of players removed in the last 5 ticks
     retired: Vec<(u32, u32, u32)>,
     /// ids of players whose ride is still being repeated to nearby players
@@ -303,6 +316,8 @@ struct FanCtx<'a> {
     states: &'a [u8],
     layers: &'a [u8],
     move_seq: &'a [u32],
+    /// TICK_END frames of a TE skip at tick - 1 (empty if none)
+    te_prev: &'a [u8],
     names: &'a [String],
     chat_idx: &'a [u32],
     chats: &'a [String],
@@ -313,8 +328,8 @@ struct FanCtx<'a> {
     chatters: &'a [u32],
     /// leave radius for the stagger fan-outs (`--keep`)
     keep: f32,
-    hist_x: &'a [Vec<f32>; 5],
-    hist_y: &'a [Vec<f32>; 5],
+    hist_x: &'a [Vec<f32>; HIST as usize],
+    hist_y: &'a [Vec<f32>; HIST as usize],
     joined: &'a [u32],
     retired: &'a [(u32, u32, u32)],
     simd: bool,
@@ -357,6 +372,11 @@ impl World {
             sock_of: Vec::new(),
             cost: Vec::new(),
             cost_split: false,
+            catchup: None,
+            catchup_force: 0,
+            catchup_te_every: 0,
+            catchup_skips: 0,
+            te_prev: Vec::new(),
             hist_x: Default::default(),
             hist_y: Default::default(),
             retired: Vec::new(),
@@ -827,7 +847,7 @@ impl World {
         gr.fresh_k.extend(gr.fl.iter().enumerate().filter(|(_, f)| **f & FL_FRESH != 0).map(|(k, _)| k as u32));
         if history && self.fan.simd {
             let t0 = tick.wrapping_sub(FAR_EVERY);
-            let h0 = (t0 % 5) as usize;
+            let h0 = (t0 % HIST) as usize;
             let gr = &mut self.grid;
             gr.hx.resize(live, f32::NAN);
             gr.hy.resize(live, f32::NAN);
@@ -838,8 +858,12 @@ impl World {
                 (*hx, *hy) = if then { (hx0[q], hy0[q]) } else { (f32::NAN, f32::NAN) };
             });
         }
-        if history {
-            let h = (tick % 5) as usize;
+        self.write_hist();
+    }
+
+    fn write_hist(&mut self) {
+        if self.fan.by_history {
+            let h = (self.tick % HIST) as usize;
             self.hist_x[h].clear();
             self.hist_x[h].extend_from_slice(&self.xs);
             self.hist_y[h].clear();
@@ -872,6 +896,7 @@ impl World {
             states: &self.states,
             layers: &self.layers,
             move_seq: &self.move_seq,
+            te_prev: &self.te_prev,
             names: &self.names,
             chat_idx: &self.chat_idx,
             chats: &self.chats,
@@ -1019,14 +1044,56 @@ impl World {
         }
         self.chats.clear();
         self.bcast.clear();
+        self.te_prev.clear();
+        self.next_tick();
+    }
+
+    fn next_tick(&mut self) {
         let t = self.tick;
         self.retired.retain(|&(at, _, _)| t.wrapping_sub(at) < 5);
         self.tick += 1;
+    }
+
+    /// `--catchup`: skip sending this tick?
+    fn catchup_due(&self, late_ms: f64) -> bool {
+        self.catchup.is_some_and(|thr| late_ms >= thr) || (self.catchup_force > 0 && self.tick % self.catchup_force == 0)
+    }
+
+    /// `--catchup`: run one tick number without the grid or fan-out. Its replies,
+    /// chats and broadcasts wait in the views and `bcast` for the next sent tick;
+    /// its positions go to the history like any tick's. With `--catchup-te-every`,
+    /// every Nth skip also keeps each player's TICK_END for the skipped tick; it
+    /// leads the player's next tick. Returns whether it did.
+    fn skip_tick(&mut self, ios: &[Arc<IoHandle>], scratch: &mut Vec<NetEv>) -> bool {
+        self.drain(ios, scratch);
+        self.sweep_pending();
+        self.simulate();
+        self.write_hist();
+        self.catchup_skips += 1;
+        let te = self.catchup_te_every > 0 && self.catchup_skips % self.catchup_te_every == 0;
+        if te {
+            self.te_prev.clear();
+            for v in 0..self.alive.len() {
+                let at = self.te_prev.len();
+                if !self.alive[v] {
+                    self.te_prev.resize(at + TE_LEN, 0);
+                    continue;
+                }
+                let a = begin(&mut self.te_prev, S_TICK_END);
+                self.te_prev.u32(self.tick).u32(self.move_seq[v]).f32(self.xs[v]).f32(self.ys[v]).u8(self.states[v]).u8(self.layers[v]);
+                end(&mut self.te_prev, a);
+                debug_assert_eq!(self.te_prev.len(), at + TE_LEN);
+            }
+        }
+        self.next_tick();
+        te
     }
 }
 
 /// Build one viewer's tick and hand it to the network. Returns bytes queued.
 fn fan_one(v: usize, view: &mut View, c: &FanCtx, peer: &Peer, bchunks: &[Arc<Vec<u8>>], cfg: fan::Cfg, stats: &NetStats) -> u64 {
+    // a TE skip's TICK_END goes first among the unreliable frames (after the reliable ones)
+    let prev = c.te_prev.get(v * TE_LEN..(v + 1) * TE_LEN).filter(|f| f[2] == S_TICK_END && c.joined[v] < c.tick);
     TL.with(|tl| {
         let tl = &mut *tl.borrow_mut();
         if let (true, Peer::Udp(s)) = (cfg.direct, peer) {
@@ -1035,6 +1102,9 @@ fn fan_one(v: usize, view: &mut View, c: &FanCtx, peer: &Peer, bchunks: &[Arc<Ve
             if cfg.build_fast {
                 // as big as 4 ticks ago (same survey phase): no regrowth while building
                 dg.reserve(view.dg_len[phase] as usize);
+            }
+            if let Some(f) = prev {
+                dg.frame(f);
             }
             fan::build_any(cfg, v, view, c, tl, &mut dg);
             if cfg.build_fast {
@@ -1047,6 +1117,9 @@ fn fan_one(v: usize, view: &mut View, c: &FanCtx, peer: &Peer, bchunks: &[Arc<Ve
         } else {
             let mut unrel = std::mem::take(&mut view.unrel);
             let mut fr = fan::Frames::new(&mut unrel, c.tick);
+            if let Some(f) = prev {
+                fan::Recs::frame(&mut fr, f);
+            }
             fan::build_any(cfg, v, view, c, tl, &mut fr);
             fr.close();
             if c.udp {
@@ -1157,8 +1230,25 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
     let mut last_tick = (crate::game::fan::surveys(), last_calls, 0u64);
     let mut slow_logged = 0;
     let mut last_kinds = fan::kind_totals();
+    let (mut skips, mut te_skips, mut skipped) = (0u64, 0u64, false);
     loop {
-        let t0 = Instant::now();
+        let mut t0 = Instant::now();
+        let late_ms = |t0: Instant, next: Instant| t0.saturating_duration_since(next).as_secs_f64() * 1e3;
+        if w.catchup_due(late_ms(t0, next)) {
+            let (tick, late) = (w.tick, late_ms(t0, next));
+            let te = w.skip_tick(&ios, &mut scratch);
+            if slow_logged < SLOW_LOG_MAX {
+                slow_logged += 1;
+                eprintln!("catchup skip tick {tick}{} | late {late:.1}ms | online {}", if te { " (te)" } else { "" }, w.online);
+            }
+            (skips, te_skips, skipped) = (skips + 1, te_skips + te as u64, true);
+            next += TICK;
+            let now = Instant::now();
+            if next > now {
+                std::thread::sleep(next - now);
+            }
+            t0 = Instant::now();
+        }
         crate::udp::set_tick_start(now_nanos());
         w.drain(&ios, &mut scratch);
         w.sweep_pending();
@@ -1200,11 +1290,12 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
             slow_logged += 1;
             let ms = |d: Duration| d.as_secs_f64() * 1e3;
             eprintln!(
-                "slow tick {} | since jump {} | unix_ms {} | late {:.1}ms | total {:.1} sim {:.1} grid {:.1} fan {:.1} (send {:.1}) ms | workers busy max/mean/min {:.1}/{:.1}/{:.1} ms | online {} joins {} | surveys {} | out {} B sendmmsg {}",
+                "slow tick {} | since jump {} | unix_ms {} | late {:.1}ms{} | total {:.1} sim {:.1} grid {:.1} fan {:.1} (send {:.1}) ms | workers busy max/mean/min {:.1}/{:.1}/{:.1} ms | online {} joins {} | surveys {} | out {} B sendmmsg {}",
                 w.tick,
                 w.tick % core().hotspot.every_ticks,
                 now_nanos() / 1_000_000,
                 ms(t0.saturating_duration_since(next)),
+                if skipped { " after a skip" } else { "" },
                 ms(dur),
                 ms(t1 - t0),
                 ms(t2 - t1),
@@ -1221,6 +1312,7 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
             );
         }
         last_tick = (surveys, calls, accepted);
+        skipped = false;
 
         prof.ticks += 1;
         prof.sim += t1 - t0;
@@ -1236,7 +1328,7 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
             let n = prof.ticks.max(1) as u32;
             let secs = last_report.elapsed().as_secs_f64();
             eprintln!(
-                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms (send phase {:.2}ms) | tick p50/p95/p99 {} ms | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | sendmmsg/tick {:.0} | workers busy max/mean/min {:.1}/{:.1}/{:.1} ms | padding {:.1}% | send lag max {:.1}ms | bytes info/leave/chat/tickend {} | conns +{} -{} slow-kicks {} udp-tx-drops {}",
+                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms (send phase {:.2}ms) | tick p50/p95/p99 {} ms | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | sendmmsg/tick {:.0} | workers busy max/mean/min {:.1}/{:.1}/{:.1} ms | padding {:.1}% | send lag max {:.1}ms | bytes info/leave/chat/tickend {} | conns +{} -{} slow-kicks {} udp-tx-drops {}{}",
                 w.tick,
                 w.online,
                 (prof.sim / n).as_secs_f64() * 1e3,
@@ -1259,7 +1351,13 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
                 stats.closed.load(Ordering::Relaxed),
                 stats.slow_kicks.load(Ordering::Relaxed),
                 stats.tx_drops.load(Ordering::Relaxed),
+                if w.catchup.is_some() {
+                    format!(" | catchup skips {skips} ({:.2}%; plain {}, te {te_skips})", skips as f64 * 100.0 / (skips + prof.ticks) as f64, skips - te_skips)
+                } else {
+                    String::new()
+                },
             );
+            (skips, te_skips) = (0, 0);
             prof = Prof::default();
             last_report = Instant::now();
             last_calls = crate::udp::sendmmsg_calls();
@@ -1275,6 +1373,249 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
             prof.late += 1;
             if now - next > Duration::from_secs(1) {
                 next = now; // hopelessly behind: stop trying to catch up
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::{ConnShared, Outbox, Seg};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Mutex;
+
+    /// A world of `n` TCP players with the run.sh fan-out (history, simd, zsort).
+    fn crowd(n: usize) -> (World, Vec<Arc<ConnShared>>) {
+        let mut w = World::new(7, TerrainMap::open());
+        w.fan = fan::Cfg { by_viewer: true, by_history: true, simd: true, zsort: true, ..w.fan };
+        (w.rng, w.game_rng, w.opp_seed) = (SplitMix64(1), SplitMix64(2), 3);   // the same spawns and rolls in every world
+        let mut conns = Vec::new();
+        for i in 0..n {
+            let c = Arc::new(ConnShared { out: Mutex::new(Outbox::default()), kill: AtomicBool::new(false) });
+            w.add_player(i as u32 + 1, Peer::Tcp(c.clone()), "p");
+            conns.push(c);
+        }
+        (w, conns)
+    }
+
+    /// Seeded positions: a dense crowd (a few cells), a wider ring and the map's edges.
+    fn place(w: &mut World, tick: u32) {
+        let mut s = 0x9e37_79b9u32 ^ tick.wrapping_mul(2_654_435_761);
+        let mut rnd = || {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            s as f32 / u32::MAX as f32
+        };
+        for i in 0..w.xs.len() {
+            let (x, y) = match i % 4 {
+                0 | 1 => (5000.0 + rnd() * 60.0, 5000.0 + rnd() * 60.0),
+                2 => (4700.0 + rnd() * 600.0, 4700.0 + rnd() * 600.0),
+                _ => (rnd() * WORLD, if rnd() < 0.2 { WORLD } else { rnd() * WORLD }),
+            };
+            (w.xs[i], w.ys[i]) = (x, y);
+            w.dirs[i] = if rnd() < 0.5 { (rnd() - 0.5, rnd() - 0.5) } else { (0.0, 0.0) };
+            if rnd() < 0.1 {
+                w.states[i] ^= 1;
+            }
+        }
+    }
+
+    /// Frames (op, payload) a TCP client was sent since the last call.
+    fn frames(c: &ConnShared) -> Vec<(u8, Vec<u8>)> {
+        let mut buf = Vec::new();
+        for seg in c.out.lock().unwrap().segs.drain(..) {
+            buf.extend_from_slice(match &seg {
+                Seg::Own(v) => v,
+                Seg::Shared(a) => a,
+            });
+        }
+        let (mut i, mut out) = (0, Vec::new());
+        while i + 3 <= buf.len() {
+            let len = u16::from_le_bytes([buf[i], buf[i + 1]]) as usize;
+            out.push((buf[i + 2], buf[i + 3..i + 2 + len].to_vec()));
+            i += 2 + len;
+        }
+        out
+    }
+
+    fn u32_at(b: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn catchup_skip_keeps_history_hotspot_replies_chat_and_acks() {
+        let stats = NetStats::default();
+        let (mut w, conns) = crowd(400);
+        place(&mut w, 0);
+        let every = core().hotspot.every_ticks;
+        let skip = every * 3;
+        w.tick = skip - 6;
+        let mut then = Vec::new();
+        while w.tick < skip {
+            w.simulate();
+            w.encode_and_grid();
+            w.fanout(&stats);
+            w.end_tick();
+            if w.tick == skip - 3 {
+                then = w.xs.clone();   // positions after tick skip-4
+            }
+        }
+        conns.iter().for_each(|c| drop(frames(c)));
+
+        // received during the skipped tick
+        w.on_use(0, 77);
+        w.on_chat(1, "hello".into());
+        w.on_move(2, 99, 1.0, 0.0);
+        let x2 = w.xs[2];
+        w.skip_tick(&[], &mut Vec::new());
+        assert_eq!(w.tick, skip + 1);
+        assert!(conns.iter().all(|c| c.out.lock().unwrap().segs.is_empty()), "a skipped tick sends nothing");
+        assert_eq!(w.xs[2], x2 + 5.0, "the skipped tick moves players");
+        assert_eq!(w.hist_x[(skip % HIST) as usize], w.xs, "the skipped tick's positions are in the history");
+        assert_eq!(w.big_k, (skip / every) as u64, "the hotspot jumps on a skipped jump tick");
+
+        w.simulate();
+        w.encode_and_grid();
+        assert_eq!(w.hist_x[((skip - 4) % HIST) as usize], then, "a survey at skip+1 still finds positions from skip-4");
+        w.fanout(&stats);
+        w.end_tick();
+        let all: Vec<_> = conns.iter().map(|c| frames(c)).collect();
+        for (i, f) in all.iter().enumerate() {
+            let te = f.iter().position(|(op, _)| *op == S_TICK_END).unwrap_or_else(|| panic!("client {i}: no TICK_END"));
+            assert_eq!(te, f.len() - 1, "client {i}: TICK_END comes last");
+            assert_eq!(u32_at(&f[te].1, 0), skip + 1);
+            let hot = f.iter().find(|(op, _)| *op == S_HOTSPOT).unwrap_or_else(|| panic!("client {i}: no HOTSPOT"));
+            assert_eq!(u32_at(&hot.1, 0), skip, "the hotspot frame carries the skipped tick");
+        }
+        let res = all[0].iter().find(|(op, _)| *op == S_RESULT).expect("the RESULT due in the skipped tick");
+        assert_eq!(u32_at(&res.1, 0), 77);
+        assert_eq!(u32_at(&all[2].last().unwrap().1, 4), 99, "TICK_END acks the move received during the skip");
+        let heard = all.iter().filter(|f| f.iter().any(|(op, _)| *op == S_CHAT)).count();
+        assert!(heard > 10, "the chat sent during the skip reaches the crowd ({heard} heard it)");
+    }
+
+    #[test]
+    fn catchup_te_skip_sends_the_skipped_ticks_tick_end_first() {
+        let stats = NetStats::default();
+        let (mut w, mut conns) = crowd(400);
+        w.catchup_te_every = 1;
+        place(&mut w, 0);
+        w.remove_player(5);   // its slot is free again after the quarantine
+        for _ in 0..fan::QUARANTINE {
+            w.simulate();
+            w.encode_and_grid();
+            w.fanout(&stats);
+            w.end_tick();
+        }
+        conns.iter().for_each(|c| drop(frames(c)));
+        let skip = w.tick;
+        w.on_use(0, 77);
+        w.on_move(2, 99, 1.0, 0.0);
+        assert!(w.skip_tick(&[], &mut Vec::new()), "every skip is a TE skip");
+        let at_skip: Vec<_> = (0..w.alive.len()).map(|v| (w.xs[v], w.ys[v])).collect();
+        assert!(conns.iter().all(|c| c.out.lock().unwrap().segs.is_empty()), "nothing leaves during the skip");
+        // a player joining after the skip, in a freed slot, never gets its TICK_END
+        let late = Arc::new(ConnShared { out: Mutex::new(Outbox::default()), kill: AtomicBool::new(false) });
+        w.add_player(9999, Peer::Tcp(late.clone()), "late");
+        assert!(w.alive[5] && w.ids[5] == w.next_id - 1, "the joiner reuses slot 5");
+        conns[5] = late;
+        w.simulate();
+        w.encode_and_grid();
+        w.fanout(&stats);
+        w.end_tick();
+        assert!(w.te_prev.is_empty());
+        for (v, c) in conns.iter().enumerate() {
+            let f = frames(c);
+            let tes: Vec<_> = f.iter().enumerate().filter(|(_, (op, _))| *op == S_TICK_END).collect();
+            if v == 5 {
+                assert_eq!(tes.len(), 1, "the late joiner gets only its own tick");
+                assert_eq!(u32_at(&tes[0].1 .1, 0), skip + 1);
+                continue;
+            }
+            assert_eq!(tes.len(), 2, "client {v}: TICK_END for the skip and for the next tick");
+            let ((i, (_, a)), (j, (_, b))) = (tes[0], tes[1]);
+            assert_eq!((u32_at(a, 0), u32_at(b, 0)), (skip, skip + 1));
+            assert_eq!(j, f.len() - 1, "client {v}: the next tick's TICK_END comes last");
+            let xy = |t: &[u8]| (f32::from_le_bytes(t[8..12].try_into().unwrap()), f32::from_le_bytes(t[12..16].try_into().unwrap()));
+            assert_eq!(xy(a), at_skip[v], "client {v}: TICK_END(skip) has the simulated position");
+            assert!(f.iter().enumerate().all(|(k, (op, _))| *op != S_STATE || k > i), "client {v}: STATE after TICK_END(skip)");
+            if v == 0 {
+                let r = f.iter().position(|(op, p)| *op == S_RESULT && u32_at(p, 0) == 77).expect("RESULT");
+                assert!(r < i, "the RESULT due in the skip comes before its TICK_END");
+            }
+            if v == 2 {
+                assert_eq!(u32_at(a, 4), 99, "TICK_END(skip) acks the move");
+                assert_eq!(xy(b).0, at_skip[2].0 + 5.0);
+            }
+        }
+    }
+
+    /// A player who joins in the tick before a skip, or in the skipped tick, is
+    /// introduced (INFO) to every viewer before any STATE record of theirs.
+    #[test]
+    fn catchup_joiner_is_introduced_before_any_record() {
+        let stats = NetStats::default();
+        for te in [false, true] {
+            for before in [1, 0] {
+                let (mut w, mut conns) = crowd(400);
+                w.catchup_te_every = te as u32;
+                place(&mut w, 0);
+                w.dirs.iter_mut().for_each(|d| *d = (0.0, 0.0));
+                let tick = |w: &mut World| {
+                    w.simulate();
+                    w.encode_and_grid();
+                    w.fanout(&stats);
+                    w.end_tick();
+                };
+                for _ in 0..6 {
+                    tick(&mut w);
+                }
+                let mut streams: Vec<Vec<(u8, Vec<u8>)>> = conns.iter().map(|c| frames(c)).collect();
+                let join = |w: &mut World, conns: &mut Vec<Arc<ConnShared>>| {
+                    let c = Arc::new(ConnShared { out: Mutex::new(Outbox::default()), kill: AtomicBool::new(false) });
+                    w.add_player(10_000, Peer::Tcp(c.clone()), "new");
+                    let slot = w.conn_slot[&10_000];
+                    (w.xs[slot], w.ys[slot]) = (5030.0, 5030.0);   // in the thick of the crowd
+                    conns.push(c);
+                    w.ids[slot]
+                };
+                let mut id = 0;
+                if before == 1 {
+                    id = join(&mut w, &mut conns);
+                    tick(&mut w);
+                }
+                if before == 0 {
+                    id = join(&mut w, &mut conns);
+                }
+                assert_eq!(w.skip_tick(&[], &mut Vec::new()), te);
+                for _ in 0..8 {
+                    tick(&mut w);
+                }
+                streams.resize(conns.len(), Vec::new());
+                for (s, c) in streams.iter_mut().zip(&conns) {
+                    s.extend(frames(c));
+                }
+                let mut seen = 0;
+                for (v, f) in streams.iter().enumerate().take(conns.len() - 1) {
+                    let mut known = false;
+                    for (op, p) in f {
+                        if *op == S_INFO && u32_at(p, 0) == id {
+                            known = true;
+                        }
+                        if *op == S_STATE {
+                            let n = u16::from_le_bytes([p[4], p[5]]) as usize;
+                            for r in 0..n {
+                                if u32_at(p, 6 + r * STATE_RECORD) == id {
+                                    assert!(known, "te {te}, joined {before} tick(s) before the skip: viewer {v} got a record of the joiner before its INFO");
+                                    seen += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                assert!(seen > 100, "te {te}, before {before}: the crowd sees the joiner ({seen} records)");
             }
         }
     }
