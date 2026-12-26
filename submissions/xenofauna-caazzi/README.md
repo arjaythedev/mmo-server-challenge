@@ -17,10 +17,11 @@ a ramp best of 11,000; the 11,000 hold failed tick p95/p99 328/540 ms during
 send/fanout bursts. The current branch stacks local performance slices on top
 (uniform spawns, UDP GSO send coalescing, 32 MiB socket buffer requests with
 64 MiB `setup.sh` sysctl ceilings, and far-exit hysteresis at 150.25 units),
-all passed through local full and promotion gates with evidence in
-`PROGRESS.md`. These are local gate results, not official scores. The official
-score remains 10,000 players on `73f05a9` until a new approved official run
-passes.
+plus transport hardening (bounded GSO plain-send fallback on unsupported or
+transient errors, best-effort `setup.sh` sysctls, and disconnect on malformed
+core frames), all passed through local gates with evidence in `PROGRESS.md`.
+These are local gate results, not official scores. The official score remains
+10,000 players on `73f05a9` until a new approved official run passes.
 
 The game layer is client-driven. The browser client sends `GAME_HELLO` after
 the handshake, then scans fauna, fills a 3 x 3 codex, tracks world-first
@@ -45,9 +46,11 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
   has one reader and one writer, so nothing is shared across sockets.
 - Each socket requests a 32 MiB receive buffer and a 32 MiB send buffer
   (kernel doubled to 64 MiB when the ceiling allows). `setup.sh` raises
-  `net.core.rmem_max` and `net.core.wmem_max` to 64 MiB; on hosts with lower
-  sysctl ceilings the kernel clamps the requests and
-  `TestSocketBufferRequestsFollowKernelCap` checks the effective values.
+  `net.core.rmem_max` and `net.core.wmem_max` to 64 MiB only when they are
+  below target and ignores sysctl reads or writes the host rejects, so
+  restricted hosts do not fail setup; on hosts with lower sysctl ceilings the
+  kernel clamps the requests and `TestSocketBufferRequestsFollowKernelCap`
+  checks the effective values.
   Sockets also set `IP_MTU_DISCOVER=IP_PMTUDISC_DO` (every datagram stays
   under 1,400 bytes) and a 2,048-datagram fixed-node writer queue. On overflow
   the queue evicts the oldest STATE-only datagram first, then the oldest
@@ -62,8 +65,11 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
   datagrams into one UDP GSO (`UDP_SEGMENT`) message, up to 40 segments of
   1,400 bytes. Non-final segments are zero-padded to 1,400 bytes (allowed by
   `docs/PROTOCOL.md`; parsers ignore trailing zeros), singletons and non-DATA
-  frames stay plain, and a kernel rejection disables GSO on that socket and
-  retries the remaining datagrams as plain `sendmmsg` messages in order.
+  frames stay plain, and a kernel rejection (`EINVAL`, `EOPNOTSUPP`,
+  `ENOPROTOOPT`, `EIO`, or `EMSGSIZE`) disables GSO on that socket and retries
+  the remaining datagrams as plain `sendmmsg` messages in order. Any other
+  non-`EAGAIN` error on a GSO-bearing batch drains the unsent remainder as
+  ordered plain messages without disabling GSO for later batches.
   `XF_SEND_GSO=0` forces the plain path; other platforms never enable GSO.
 - The send fan-out builds final DATA datagrams directly into pooled buffers,
   reliable frames first, then `STATE`, then `TICK_END`. Each session stages its
@@ -102,6 +108,10 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
 - Core input and extension input use separate bounded lanes, so a SCAN flood
   drops scans but cannot evict MOVE or USE. Session close is queued losslessly,
   so a disconnect burst cannot strand a viewer or lose the game-session count.
+  Malformed or unknown core frames below `0xA0`, including bad frame lengths
+  and a trailing partial frame, increment `malformed_frames` and close the
+  session; malformed extension frames on `0xA0+` stay on the extension path
+  and never close the session.
 - Movement, hotspot and USE math are ported exactly from the frozen core, with
   golden vectors in Go and JavaScript.
 

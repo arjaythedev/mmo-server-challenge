@@ -2102,3 +2102,93 @@ allocations: `splitReliableFrames` 10.75 MB / 410,974 objects,
   telemetry, hold). The runtime tree was fast-forwarded onto `xf-v2` at
   `77f80fa`; this docs commit records the evidence. Local gate evidence only,
   not an official score.
+
+## 2026-12-26: Transport hardening (GSO fallback, setup.sh, malformed core drop)
+
+### Changes
+
+- Base `7eacd6106ceb0ef05d2ee26d110c2eb89030fb6f`; all hardening changes stay
+  inside `submissions/xenofauna-caazzi/`. No core protocol, simulation, game or
+  frozen paths changed. Changed paths: `internal/net/gso.go`,
+  `internal/net/gso_test.go`, `internal/net/server.go`, `setup.sh`; new
+  `internal/net/dispatch_malformed_test.go`; docs `README.md` and
+  `PROGRESS.md`.
+- GSO fallback: `gsoUnsupported` also treats `EIO` and `EMSGSIZE` as kernel
+  rejections (disable GSO on that socket and drain unsent logical datagrams as
+  ordered plain `sendmmsg` messages). Any other non-`EAGAIN`/`EWOULDBLOCK`
+  error on a GSO-bearing batch now drains the unsent remainder through the same
+  bounded plain fallback without clearing `sock.gso`; happy-path GSO, partial
+  sends, and plain-only error behavior are unchanged. Tests cover `EIO`,
+  `EMSGSIZE`, full and partial `ENOBUFS` with zero drops, order preservation,
+  GSO staying enabled, and a later batch still using GSO.
+- `setup.sh`: reads each sysctl, treats missing or non-numeric values as 0,
+  writes `net.core.rmem_max` and `net.core.wmem_max` only when below
+  67,108,864, and ignores write failures so a restricted host cannot fail
+  setup. Stub `sysctl` runs verified below-target (two writes), above-target
+  (no writes), missing read (two writes), and rejected write (exit 0);
+  `bash -n setup.sh` exits 0.
+- Malformed core frames: `dispatch` now closes the session on truncated frame
+  headers, zero-length frames, frame ends past the body, a single trailing byte,
+  and any `proto.ParseClient` error for opcodes below `0xA0`, counting
+  `malformed_frames`. Extension opcodes `0xA0+` keep their existing path and a
+  malformed extension does not close the session. New table-driven tests cover
+  unknown opcode, short MOVE/LAYER, trailing USE byte, framing errors, valid
+  prior-frame delivery before a trailing byte, extension behavior, valid MOVE
+  and empty body.
+
+### Gates
+
+- Focused: `go test ./internal/net -run 'TestGSO|TestWriteBatch|TestDispatch'
+  -count=1` PASS (`ok xenofauna/internal/net 0.021s`). `make check` exit 0
+  (build, vet, `go test ./...`, `go test -race ./...`, 12/12 JS tests) and
+  `./build.sh` exit 0.
+- Conformance seed 42 / bot seed 42: 200 players / 120 s PASS, jitter
+  p50/p95/p99 3/11/17 ms, input p95/p99 52/57 ms, visibility 100.000% over
+  238,064 checks, 0.00% missed ticks and drops, all exact rows and odds PASS.
+- Held-out conformance seed 1337 / bot seed 20261217: PASS, jitter
+  p50/p95/p99 4/10/14 ms, input p95/p99 52/56 ms, visibility 100.000% over
+  238,766 checks, 0.00% missed ticks and drops, all exact rows and odds PASS.
+- 1k hold (`bench-results/20261226T023227Z_7eacd61`, 1000 bots for 120 s,
+  2 threads, seed 42): PASS, jitter p50/p95/p99 6/23/41 ms, input p95/p99
+  59/75 ms, visibility 100.000% over 1,482,678 checks, 0.00% missed ticks and
+  drops, all exact rows and odds PASS. Telemetry: 49.82 CPU-s over 153.27 s
+  (about 0.33 core), `bytes_out` 470,065,261 (about 3,067 B/player/s),
+  2,824,475 datagrams out, 0 resends/timeouts/send drops/state drops/input
+  drops/queue evictions/would_block/read errors/write errors/malformed frames,
+  6 GC cycles; the server heartbeat recorded `missed_ticks` 2 and `late_ticks`
+  1541 while the bot reported 0.00% missed ticks and 100% of expected tick
+  slots. An earlier attempt (`20261226T022612Z_7eacd61`) failed tick p95 59 ms
+  while an unrelated project drove host load to 5.25; the server used 0.34
+  cores with zero drops and errors, so that attempt was discarded as host
+  noise.
+- Percentile probe `GOMAXPROCS=2 XF_TICK_PCT=1
+  XF_TICK_PCT_SHAPES='8000:2,11000:2,12000:2' XF_TICK_PCT_N=100
+  XF_TICK_PCT_ALLOC_RUNS=10 go test ./internal/game -run TestTickPercentiles -v
+  -count=1`: `8k` p50/p95/p99 19,988/38,656/65,310 us, `11k`
+  30,739/44,875/47,863 us, `12k` 35,822/46,778/72,608 us; all had
+  `allocs_per_tick=0.0`. Host load was 0.36 before and 0.86 after the probe;
+  an earlier attempt hit a severe host stall (11k p50/p99 110,913/393,702 us,
+  slower than 12k) and was discarded as host noise.
+- Paired A/B (`scripts/bench-ab.sh`, base archive at
+  `/tmp/opencode/xf-base-7eacd61/submissions/xenofauna-caazzi` vs the worktree):
+  `BenchmarkTick/8k` over 5 alternating pairs with `--benchtime 2s` and
+  GOMAXPROCS=2 gave median base 18.48 ms/tick, candidate 18.33 ms/tick, ratio
+  0.9911 (-0.9%) with 0 allocs/op on both, and `internal/game` has no diff.
+  `BENCH_PKG=./internal/net BENCH_REGEX='^BenchmarkSendPathSyscall$'` over 5
+  alternating pairs with `--benchtime 3s` gave median base 9.12 ms, candidate
+  9.12 ms, ratio 1.0031 (+0.3%), 1041 allocs/op on both. Earlier tick A/B
+  attempts during external host load gave noisy ratios and were discarded.
+- Frozen-path audit: `git diff --quiet 7eacd61` exits 0 for `CONTRACT.md`,
+  `data/core.json`, `web/proto.js`, `web/proto.test.js`, `internal/proto`,
+  `internal/sim`, `internal/game/visibility_exact_test.go`,
+  `internal/game/state_wire_test.go` and all of `internal/game`; only files
+  under `submissions/xenofauna-caazzi/` changed and `git diff --check` is
+  clean. The hardening edits touch error paths only; wire bytes and the happy
+  path are unchanged.
+
+### Official status
+
+No official run was triggered for the earlier pending `7eacd61` request; the
+best official score remains 10,000 on `73f05a9` (run `50335031045`). This
+hardening delta is local gate evidence only; any fresh benchmark request must
+name the new head SHA.
