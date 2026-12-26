@@ -79,7 +79,11 @@ pub(crate) struct Game {
     pub players: Players,
     pub(crate) grid: Grid,
     occ: Occupancy,
+    /// `occ` is older than the last `advance`: the next join rebuilds it.
+    occ_stale: bool,
     names: Vec<String>,
+    /// Each named player's INFO frame by slot, written with `names` (`set_name`).
+    cards: Vec<wire::InfoCard>,
     hot: HotspotPath,
     map: TerrainMap,
     /// USE rolls, spawn draws and unaimed throw directions.
@@ -139,7 +143,9 @@ impl Game {
             players,
             grid: Grid::new(n),
             occ: Occupancy::new(),
+            occ_stale: false,
             names: vec![String::new(); n],
+            cards: vec![Default::default(); n],
             map,
             rng: SplitMix64(entropy),
             next_id: 1,
@@ -295,6 +301,11 @@ impl Game {
         wire::hotspot(out, tick.wrapping_add(self.off), self.hot.x as f32, self.hot.y as f32, core().hotspot.radius as f32);
     }
 
+    fn set_name(&mut self, slot: usize, name: String) {
+        self.cards[slot] = wire::InfoCard::new(self.players.id[slot], &name);
+        self.names[slot] = name;
+    }
+
     /// The player's own TICK_END: position, flags and terrain layer after this tick.
     fn tick_end(&self, out: &mut Vec<u8>, slot: usize, tick: u32) {
         let p = &self.players;
@@ -306,6 +317,9 @@ impl Game {
     fn handle(&mut self, w: usize, slot: &mut Option<usize>, m: Msg, tick: u32, out: &mut Vec<u8>) -> bool {
         match (m, *slot) {
             (Msg::Hello(raw), None) => {
+                if std::mem::take(&mut self.occ_stale) {
+                    self.occ.rebuild(&self.players);
+                }
                 let id = self.next_id;
                 let Some(s) = self.players.alloc(w, id, tick) else { return false };
                 self.next_id += 1;
@@ -313,7 +327,7 @@ impl Game {
                 // Don't spawn into the brawl: the quietest of 8 spots away from the drop.
                 let (x, y) = spawn(&mut self.rng, (self.hot.x, self.hot.y), &self.occ);
                 (self.players.x[s], self.players.y[s]) = (x, y);
-                self.names[s] = names::sanitize(&raw, id);
+                self.set_name(s, names::sanitize(&raw, id));
                 let team = assign_team(&self.team_n);
                 self.players.team[s] = team;
                 self.team_n[team as usize] += 1;
@@ -351,7 +365,7 @@ impl Game {
                 if k.round == self.round.n {
                     self.players.merit[s] = self.players.merit[s].saturating_add(k.merit);
                 }
-                self.names[s] = k.name;
+                self.set_name(s, k.name);
                 self.set_team(s, k.team, out);
                 self.resume_token(out, s, true);
             }
@@ -379,7 +393,7 @@ impl Game {
     /// After the messages: the stocking target from the live players; movement; on the wipe tick, the
     /// winner, Fresh Snowfall, the role reset and the next round; the conscript; on a jump tick the pass
     /// moves and refills, and 600 ticks later it refills again; footprints on the post-move cells, pickups and
-    /// suits (not in the truce, and not for players who are out); spawn occupancy, the grid sort, this tick's landings and hits (they need the
+    /// suits (not in the truce, and not for players who are out); the grid sort, this tick's landings and hits (they need the
     /// sorted grid and set flags); deliveries (a stocking the target fell to wins at its next one); the sleigh load and drop zone;
     /// ranks; then the records. A win starts the truce at once, so nothing after it in the tick scores.
     fn advance(&mut self, tick: u32) {
@@ -437,7 +451,7 @@ impl Game {
                 self.pick_up_and_suit(s, &ring, tick);
             }
         }
-        self.occ.rebuild(&self.players);
+        self.occ_stale = true;
         self.grid.sort(&self.players, tick);
         self.land_throws(tick);
         self.deliver(tick);
@@ -738,6 +752,9 @@ pub(crate) fn apply(g: &mut Game, workers: &mut [&mut Vec<Session>], tick: u32, 
     }
 }
 
+/// `send` times view and pack on one client in this many and scales up.
+const TIME_EVERY: usize = 16;
+
 #[derive(Default)]
 pub(crate) struct SendScratch {
     view: ViewOut,
@@ -761,8 +778,7 @@ pub(crate) struct SendScratch {
 /// is over the limit is marked Refused for its worker's next ingest to close, so `send` never touches the
 /// address map. Whatever an EAGAIN leaves queued is dropped at the end, so no message outlives the call;
 /// with `hold`, nothing is flushed and every message waits in `net.batches` for `flush_held`.
-/// Returns the phase's time split: the clock is read at the same points for every client every tick, so
-/// it adds a constant cost, not jitter.
+/// Returns the phase's time split: flushes are timed exactly, view and pack on every `TIME_EVERY`th client.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn send<'a>(net: &mut Net, g: &Game, sess: impl Iterator<Item = &'a mut Session>, w: usize, tick: u32, x: &mut SendScratch, stats: &Stats, hold: bool) -> SendSplit {
     let p = &g.players;
@@ -771,8 +787,6 @@ pub(crate) fn send<'a>(net: &mut Net, g: &Game, sess: impl Iterator<Item = &'a m
     // summed here and added to `stats` once per tick: an atomic add per client would move the shared Stats
     // cache line between the workers' cores every client
     let (mut bytes, mut pkts, mut resends, mut ext, mut info, mut leave, mut errs) = (0, 0, 0, 0, 0, 0, SendStats::default());
-    // skipped sessions and a closed client's frames count toward the next client's view
-    let mut t = now_ns();
     let (defer, deferred) = (x.defer_ext, x.deferred_ext);
     let wt = tick.wrapping_add(g.off);
     for s in sess {
@@ -783,9 +797,10 @@ pub(crate) fn send<'a>(net: &mut Net, g: &Game, sess: impl Iterator<Item = &'a m
         if wt % core().hotspot.every_ticks == 0 && !joined_now {
             g.hotspot(&mut x.frames, tick); // joiners already got this period's in their WELCOME bundle
         }
+        let timed = built % TIME_EVERY == 0;
+        let t = if timed { now_ns() } else { 0 };
         view(tick, slot, p, &g.grid, &mut x.view);
-        let tv = now_ns();
-        sp.view += tv - t;
+        let tv = if timed { now_ns() } else { 0 };
         sp.records += x.view.nrec as u64;
         sp.spans += x.view.spans.len() as u64;
         let at = x.frames.len();
@@ -793,9 +808,7 @@ pub(crate) fn send<'a>(net: &mut Net, g: &Game, sess: impl Iterator<Item = &'a m
             wire::leave(&mut x.frames, wt, ids);
         }
         let leave_end = x.frames.len();
-        for &o in &x.view.info {
-            wire::info(&mut x.frames, p.id[o], &g.names[o]);
-        }
+        wire::infos(&mut x.frames, &g.cards, &x.view.info);
         (leave, info) = (leave + (leave_end - at) as u64, info + (x.frames.len() - leave_end) as u64);
         let (id, ext_at) = (p.id[slot], x.frames.len());
         // a deferred push is sent with its own tick's event window, so no SCORES event is skipped
@@ -862,16 +875,18 @@ pub(crate) fn send<'a>(net: &mut Net, g: &Game, sess: impl Iterator<Item = &'a m
         let pk = net.batches[s.sock].push_packed(&s.name, |b| pack_tick(b, &hdr, &x.due, s.out.bodies(), g.grid.recs(), &x.view.spans, x.view.nrec, &x.tick_end));
         bytes += pk.len as u64;
         pkts += pk.nseg as u64;
-        t = now_ns();
-        sp.pack += t - tv;
+        if timed {
+            sp.view += (tv - t) * TIME_EVERY as u64;
+            sp.pack += (now_ns() - tv) * TIME_EVERY as u64;
+        }
         built += 1;
         if !hold && built % FLUSH_EVERY == 0 {
+            let t = now_ns();
             flush(net, &mut errs);
-            let tf = now_ns();
-            sp.flush += tf - t;
-            t = tf;
+            sp.flush += now_ns() - t;
         }
     }
+    let t = now_ns();
     if !hold {
         flush(net, &mut errs);
         net.batches.iter_mut().for_each(SendBatch::clear);
@@ -1069,6 +1084,10 @@ mod tests {
         crate::ext::resume_token(&mut want, g.tokens.of(b), true);
         assert_eq!(msg(&mut g, b, Msg::Resume(tok), 1101), want, "GAME_HELLO with the team, then b's own token again");
         assert_eq!((g.players.team[b], g.players.merit[b], g.names[b].as_str(), g.team_n), (2, 130, "Ann", [0, 0, 1, 0]));
+        let (mut card, mut frame) = (vec![], vec![]);
+        wire::infos(&mut card, &g.cards, &[b]);
+        wire::info(&mut frame, g.players.id[b], "Ann");
+        assert_eq!(card, frame, "her INFO has the restored name");
         assert!(msg(&mut g, b, Msg::Resume(tok), 1102).is_empty(), "spent");
         // a later TEAM_PICK inside the window still moves her
         msg(&mut g, b, Msg::TeamPick(1), 1103);

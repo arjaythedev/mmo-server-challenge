@@ -48,14 +48,44 @@ fn push_mask(out: &mut ViewOut, a: usize, mut m: u64) {
 
 /// Bit j set where member j of `xs`/`ys` (at most 64) is within NEAR2, and within VIEW2, of (cx, cy). One
 /// d2 each, the same operations as everywhere else (no FMA).
+#[cfg(any(test, not(all(target_arch = "x86_64", target_feature = "avx512f", target_feature = "avx512vl"))))]
 #[inline(always)]
-fn masks(xs: &[f32], ys: &[f32], cx: f32, cy: f32) -> (u64, u64) {
+fn masks_plain(xs: &[f32], ys: &[f32], cx: f32, cy: f32) -> (u64, u64) {
     use crate::grid::{NEAR2, VIEW2};
     let (mut near, mut view) = (0u64, 0u64);
     for (j, (&x, &y)) in xs.iter().zip(ys).enumerate() {
         let d = d2(x, y, cx, cy);
         near |= ((d <= NEAR2) as u64) << j;
         view |= ((d <= VIEW2) as u64) << j;
+    }
+    (near, view)
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx512f", target_feature = "avx512vl")))]
+use masks_plain as masks;
+
+/// `masks_plain` eight at a time: LLVM turns the shift-and-or above into 64-bit lanes, one shift per member. The
+/// compares give the bits directly, and the masked load reads a short bucket with no scalar tail.
+#[cfg(all(target_arch = "x86_64", target_feature = "avx512f", target_feature = "avx512vl"))]
+#[inline(always)]
+fn masks(xs: &[f32], ys: &[f32], cx: f32, cy: f32) -> (u64, u64) {
+    use crate::grid::{NEAR2, VIEW2};
+    use std::arch::x86_64::*;
+    let n = xs.len().min(ys.len());
+    debug_assert!(n <= 64);
+    let (mut near, mut view) = (0u64, 0u64);
+    // SAFETY: the cfg guarantees the features, and `live` masks off every lane at or past `n`
+    unsafe {
+        let (cx, cy) = (_mm256_set1_ps(cx), _mm256_set1_ps(cy));
+        let (n2, v2) = (_mm256_set1_ps(NEAR2), _mm256_set1_ps(VIEW2));
+        for j in (0..n).step_by(8) {
+            let live = (0xffu32 >> (8 - (n - j).min(8))) as __mmask8;
+            let dx = _mm256_sub_ps(_mm256_maskz_loadu_ps(live, xs.as_ptr().add(j)), cx);
+            let dy = _mm256_sub_ps(_mm256_maskz_loadu_ps(live, ys.as_ptr().add(j)), cy);
+            let d = _mm256_add_ps(_mm256_mul_ps(dx, dx), _mm256_mul_ps(dy, dy));
+            near |= (_mm256_mask_cmp_ps_mask::<_CMP_LE_OQ>(live, d, n2) as u64) << j;
+            view |= (_mm256_mask_cmp_ps_mask::<_CMP_LE_OQ>(live, d, v2) as u64) << j;
+        }
     }
     (near, view)
 }
@@ -226,6 +256,25 @@ mod tests {
         g.build(p, tick);
         view(tick, v, p, g, out);
         out.spans.iter().flat_map(|&(a, b)| a..b).map(|i| u32::from_le_bytes(g.recs()[i as usize][..4].try_into().unwrap())).collect()
+    }
+
+    /// Every length 0..=64, with members on and one ulp either side of both radii.
+    #[test]
+    fn masks_match_plain() {
+        let mut rng = tide::rng::SplitMix64(7);
+        for round in 0..2000 {
+            let (cx, cy) = ((rng.f64() * 1e4) as f32, (rng.f64() * 1e4) as f32);
+            let n = round % 65;
+            let mut at = |c: f32, k: usize| match k % 4 {
+                0 => c + (rng.f64() * 400.0 - 200.0) as f32,
+                1 => f32::from_bits((c + 50.0).to_bits() + (rng.f64() * 3.0) as u32 - 1),
+                2 => f32::from_bits((c + 150.0).to_bits() + (rng.f64() * 3.0) as u32 - 1),
+                _ => c,
+            };
+            let xs: Vec<f32> = (0..n).map(|k| at(cx, k)).collect();
+            let ys: Vec<f32> = (0..n).map(|k| at(cy, if k % 4 == 0 { 0 } else { 3 })).collect();
+            assert_eq!(masks(&xs, &ys, cx, cy), masks_plain(&xs, &ys, cx, cy), "n {n}");
+        }
     }
 
     #[test]

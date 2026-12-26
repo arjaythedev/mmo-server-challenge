@@ -93,6 +93,47 @@ pub fn info(out: &mut Vec<u8>, id: u32, name: &str) {
     end(out, at);
 }
 
+/// A player's finished INFO frame, stored when the name is set. 8 fixed bytes and a name of at most 16.
+#[derive(Clone, Default)]
+#[repr(align(32))]
+pub struct InfoCard {
+    frame: [u8; INFO_MAX],
+    len: u8,
+}
+
+const INFO_MAX: usize = 24;
+
+impl InfoCard {
+    pub fn new(id: u32, name: &str) -> Self {
+        let mut f = Vec::with_capacity(INFO_MAX);
+        info(&mut f, id, name);
+        let mut c = InfoCard { len: f.len() as u8, ..Default::default() };
+        c.frame[..f.len()].copy_from_slice(&f);
+        c
+    }
+}
+
+/// Appends the INFO frames of `slots`. Each copy is a fixed 24 bytes, the next frame overwriting the spare tail,
+/// and the cards a few slots ahead are prefetched: a crowd's slots are scattered over the whole table.
+pub fn infos(out: &mut Vec<u8>, cards: &[InfoCard], slots: &[usize]) {
+    out.reserve(slots.len() * INFO_MAX);
+    let mut at = out.len();
+    for (_i, &s) in slots.iter().enumerate() {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(c) = slots.get(_i + 8).and_then(|&n| cards.get(n)) {
+            // SAFETY: a prefetch of a live reference; SSE is part of x86_64
+            unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>((c as *const InfoCard).cast()) };
+        }
+        let c = &cards[s];
+        // SAFETY: `reserve` made room for INFO_MAX bytes per slot and `at` grows by at most INFO_MAX per slot
+        // (`len` <= INFO_MAX: `new` copies into the array), so every write ends inside the capacity
+        unsafe { std::ptr::copy_nonoverlapping(c.frame.as_ptr(), out.as_mut_ptr().add(at), INFO_MAX) };
+        at += c.len as usize;
+    }
+    // SAFETY: every byte below `at` was written above and `at` is within the capacity
+    unsafe { out.set_len(at) };
+}
+
 /// Caller keeps `ids.len() <= 320`.
 pub fn leave(out: &mut Vec<u8>, tick: u32, ids: &[u32]) {
     let at = begin(out, p::S_LEAVE);
@@ -163,6 +204,19 @@ mod tests {
         let r = parse_frames(body, |_| calls += 1);
         assert_eq!(calls, 0, "callback must not run");
         r.unwrap_err()
+    }
+
+    /// Stored cards give the same bytes as `info`, at every name length, after bytes already in the buffer.
+    #[test]
+    fn infos_match_info() {
+        let names: Vec<String> = (0..=16).map(|n| "abcdefghijklmnop"[..n].to_string()).collect();
+        let cards: Vec<InfoCard> = names.iter().enumerate().map(|(i, n)| InfoCard::new(u32::MAX - i as u32, n)).collect();
+        for slots in [vec![], vec![16], (0..17).rev().collect::<Vec<_>>(), (0..500).map(|i| i * 7 % 17).collect()] {
+            let (mut a, mut b) = (vec![9u8; 5], vec![9u8; 5]);
+            slots.iter().for_each(|&s| info(&mut a, u32::MAX - s as u32, &names[s]));
+            infos(&mut b, &cards, &slots);
+            assert_eq!(a, b);
+        }
     }
 
     #[test]
