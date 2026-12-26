@@ -126,16 +126,14 @@ func (q *outQueue) unlinkLocked(i int32) outbound {
 	return d
 }
 
-// push enqueues d without blocking. When the queue is full it evicts one entry
-// by priority in O(1); the caller is responsible for releasing the victim.
-func (q *outQueue) push(d outbound) queuePush {
+// pushLocked enqueues d with q.mu held. When the queue is full it evicts one
+// entry by priority in O(1); the caller is responsible for releasing the
+// victim. It never notifies the writer; the caller does that after unlock.
+func (q *outQueue) pushLocked(d outbound) queuePush {
 	var res queuePush
-	q.mu.Lock()
 	if q.depth == 0 {
-		q.mu.Unlock()
 		return res
 	}
-	wake := q.n == 0
 	if q.n == q.depth {
 		idx := q.head
 		if q.stateHead >= 0 {
@@ -183,9 +181,64 @@ func (q *outQueue) push(d outbound) queuePush {
 	q.n++
 	res.accepted = true
 	res.length = q.n
+	return res
+}
+
+// push enqueues d without blocking. When the queue is full it evicts one entry
+// by priority in O(1); the caller is responsible for releasing the victim.
+func (q *outQueue) push(d outbound) queuePush {
+	q.mu.Lock()
+	wake := q.n == 0 && q.depth > 0
+	res := q.pushLocked(d)
 	q.mu.Unlock()
 
 	if wake {
+		select {
+		case q.notify <- struct{}{}:
+		default:
+		}
+	}
+	return res
+}
+
+// queueBatchResult aggregates the per-datagram push results of one pushBatch
+// call. Victims are appended in eviction order to the caller-provided scratch
+// slice so the caller can release them after the queue lock is dropped.
+type queueBatchResult struct {
+	accepted   int
+	evicted    int
+	stateDrops int
+	length     int
+	victims    []outbound
+}
+
+// pushBatch enqueues dst in FIFO order under one lock acquisition. Each entry
+// goes through the same pushLocked path as push, so overflow eviction priority
+// and FIFO survivor order are identical to a sequence of push calls. It never
+// blocks. Rejected entries (only possible when depth is zero) are counted in
+// accepted and left to the caller to drop; victims are appended to victims.
+func (q *outQueue) pushBatch(dst []outbound, victims []outbound) queueBatchResult {
+	res := queueBatchResult{victims: victims}
+	q.mu.Lock()
+	wake := q.n == 0 && q.depth > 0
+	for i := range dst {
+		r := q.pushLocked(dst[i])
+		if !r.accepted {
+			continue
+		}
+		res.accepted++
+		if r.evicted {
+			res.evicted++
+			if r.stateDrop {
+				res.stateDrops++
+			}
+			res.victims = append(res.victims, r.victim)
+		}
+	}
+	res.length = q.n
+	q.mu.Unlock()
+
+	if wake && res.accepted > 0 {
 		select {
 		case q.notify <- struct{}{}:
 		default:

@@ -105,9 +105,9 @@ type Server struct {
 
 	// sendGate is the phase gate between the scheduler's standalone passes and
 	// tick commits. schedule holds the read side across due processing and
-	// enqueue; EndTick holds the write side across parallel per-socket enqueue
-	// and the lastTick/gathering update. Session state is built outside it, and
-	// no session, server or queue lock is ever held while acquiring it.
+	// enqueue; EndTick holds the write side across per-socket batch enqueue and
+	// the lastTick/gathering update. Session state is built outside it, and no
+	// session, server or queue lock is ever held while acquiring it.
 	sendGate sync.RWMutex
 
 	mu       sync.RWMutex
@@ -146,10 +146,14 @@ type Server struct {
 
 	// commitBuf and commitRuns are the server-owned scratch used by EndTick to
 	// collect staged tick datagrams and their per-socket contiguous ranges
-	// before enqueueing them under sendGate. Only the tick goroutine runs
-	// EndTick.
-	commitBuf  []commitOut
-	commitRuns []commitRun
+	// before enqueueing them under sendGate. commitSocks parallel commitBuf for
+	// direct servers with no bound sockets, where one commit can mix sockets.
+	// commitVictims is the reused eviction victim scratch for batch enqueues.
+	// Only the tick goroutine runs EndTick.
+	commitBuf     []outbound
+	commitSocks   []*socket
+	commitRuns    []commitRun
+	commitVictims []outbound
 
 	// batchSend selects sendmmsg on the writer path. XF_SEND_BATCH=0 keeps
 	// the serial WriteToUDP fallback for A/B comparison and debugging.
@@ -229,16 +233,9 @@ type schedDatagram struct {
 	d    outbound
 }
 
-// commitOut is one staged tick datagram paired with its destination socket for
-// the EndTick enqueue section.
-type commitOut struct {
-	sock *socket
-	d    outbound
-}
-
 // commitRun is one contiguous range in commitBuf belonging to a single socket.
-// Ranges let EndTick enqueue independent sockets in parallel while preserving
-// each socket's stable session order.
+// Ranges let EndTick batch-enqueue each socket's datagrams in one queue lock
+// while preserving each socket's stable session order.
 type commitRun struct {
 	sock       *socket
 	start, end int
@@ -1062,26 +1059,29 @@ func (s *Server) EndTick() {
 	at := now.UnixNano()
 	outs := s.commitBuf
 	runs := s.commitRuns
-	if len(runs) > 1 {
-		var wg sync.WaitGroup
-		wg.Add(len(runs))
+	if len(runs) > 0 {
+		victims := s.commitVictims[:0]
 		for i := range runs {
 			run := runs[i]
-			go func() {
-				defer wg.Done()
-				chunk := outs[run.start:run.end]
-				for j := range chunk {
-					chunk[j].d.at = at
-					run.sock.sendOut(chunk[j].d)
-				}
-			}()
+			chunk := outs[run.start:run.end]
+			for j := range chunk {
+				chunk[j].at = at
+			}
+			if run.sock != nil {
+				v := run.sock.sendOutBatch(chunk, victims[:0])
+				clear(v)
+				victims = v[:0]
+			}
 		}
-		wg.Wait()
-	} else {
+		s.commitVictims = victims
+	} else if len(outs) > 0 {
+		socks := s.commitSocks
 		for i := range outs {
-			outs[i].d.at = at
-			outs[i].sock.sendOut(outs[i].d)
+			outs[i].at = at
+			socks[i].sendOut(outs[i])
 		}
+		clear(socks)
+		s.commitSocks = socks[:0]
 	}
 	clear(outs)
 	s.commitBuf = outs[:0]
@@ -1107,23 +1107,25 @@ func (s *Server) EndTick() {
 // collectTick visits sessions in each socket's stable append order and moves
 // their staged datagrams into the server scratch slice without any sendGate.
 // It also records one contiguous commitRun per nonempty socket so EndTick can
-// enqueue different sockets in parallel. Sessions not attached to a bound
+// batch-enqueue each socket in one queue lock. Sessions not attached to a bound
 // socket (direct test servers) fall back to the session map and a sequential
-// commit.
+// commit with a parallel per-datagram socket slice.
 func (s *Server) collectTick() {
 	s.mu.Lock()
 	out := s.commitBuf[:0]
 	runs := s.commitRuns[:0]
 	if len(s.sockets) == 0 {
+		socks := s.commitSocks[:0]
 		for _, sess := range s.sessions {
-			out = s.collectSession(sess, out)
+			out, socks = s.collectSession(sess, out, socks, true)
 		}
+		s.commitSocks = socks
 	} else {
 		for _, sock := range s.sockets {
 			start := len(out)
 			for _, sess := range sock.sessions {
 				if sess != nil {
-					out = s.collectSession(sess, out)
+					out, _ = s.collectSession(sess, out, nil, false)
 				}
 			}
 			if len(out) > start {
@@ -1137,32 +1139,36 @@ func (s *Server) collectTick() {
 }
 
 // collectSession moves one session's staged datagrams into dst, or releases
-// them when the session closed between SendTick and EndTick. Caller holds s.mu
+// them when the session closed between SendTick and EndTick. When withSock is
+// set it also appends each destination socket to dstSocks. Caller holds s.mu
 // and does not hold sendGate.
-func (s *Server) collectSession(sess *session, dst []commitOut) []commitOut {
+func (s *Server) collectSession(sess *session, dst []outbound, dstSocks []*socket, withSock bool) ([]outbound, []*socket) {
 	sess.mu.Lock()
 	out := sess.staged
 	if len(out) == 0 {
 		sess.mu.Unlock()
-		return dst
+		return dst, dstSocks
 	}
-	if sess.closed || sess.sock == nil {
+	sock := sess.sock
+	if sess.closed || sock == nil {
 		for i := range out {
 			s.release(out[i])
 		}
 		clear(out)
 		sess.staged = out[:0]
 		sess.mu.Unlock()
-		return dst
+		return dst, dstSocks
 	}
-	sock := sess.sock
 	for i := range out {
-		dst = append(dst, commitOut{sock: sock, d: out[i]})
+		dst = append(dst, out[i])
+		if withSock {
+			dstSocks = append(dstSocks, sock)
+		}
 	}
 	clear(out)
 	sess.staged = out[:0]
 	sess.mu.Unlock()
-	return dst
+	return dst, dstSocks
 }
 
 // Session returns an opaque handle for id, or nil if the session is gone.
@@ -1880,6 +1886,42 @@ func (s *socket) sendOut(d outbound) {
 		}
 	}
 	s.raiseHighWater(res.length)
+}
+
+// sendOutBatch enqueues a staged tick run for one socket under a single queue
+// lock, preserving the FIFO order and overflow-eviction semantics of repeated
+// sendOut calls. The datagrams must be non-empty and have their at timestamp
+// already stamped (EndTick does both). Eviction victims are released here and
+// the extended victims scratch slice is returned so the caller can reuse its
+// backing across sockets.
+func (s *socket) sendOutBatch(ds []outbound, victims []outbound) []outbound {
+	if s == nil || len(ds) == 0 {
+		return victims
+	}
+	if s.out == nil {
+		for i := range ds {
+			s.dropOutbound(ds[i], obs.CounterSendDrops)
+		}
+		return victims
+	}
+	res := s.out.pushBatch(ds, victims)
+	if res.accepted < len(ds) {
+		for i := res.accepted; i < len(ds); i++ {
+			s.dropOutbound(ds[i], obs.CounterSendDrops)
+		}
+	}
+	if res.evicted > 0 {
+		for _, victim := range res.victims {
+			s.dropOutbound(victim, obs.CounterQueueEvictions)
+		}
+		if res.stateDrops > 0 && s.server != nil {
+			s.server.obs.Add(obs.CounterStateDrops, uint64(res.stateDrops))
+		}
+	}
+	if res.accepted > 0 {
+		s.raiseHighWater(res.length)
+	}
+	return res.victims
 }
 
 // raiseHighWater records the queue length seen after a successful enqueue.
