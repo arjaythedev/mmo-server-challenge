@@ -2192,3 +2192,126 @@ No official run was triggered for the earlier pending `7eacd61` request; the
 best official score remains 10,000 on `73f05a9` (run `50335031045`). This
 hardening delta is local gate evidence only; any fresh benchmark request must
 name the new head SHA.
+
+## 2026-12-26: Official benchmark 10,500 on 309268e
+
+### Result
+
+- Official workflow run `51888646306` on `309268e` (seed `178664890`),
+  workflow conclusion `success`, result comment `2026-12-26T04:21:59Z`:
+  conformance PASS, ramp best 12,500, **hold score 10,500 players**.
+- Ramp: 1,000-12,000 PASS; 13,000 FAIL tick p95/p99 1,027/1,090 ms,
+  visibility 99.864%, missed ticks 2.11%; 12,500 PASS.
+- Holds: 12,500 FAIL (tick p95/p99 2,001/2,001 ms, visibility 99.315%,
+  missed ticks 1.24%, 43,040 bytes/player/s); 11,500 FAIL (379/714 ms,
+  visibility 100%, 42,441 bytes/player/s); 10,500 PASS (22/28 ms,
+  visibility 100%, 37,561 bytes/player/s). Score up from 10,000 on
+  `73f05a9` (run `50335031045`).
+- Artifact `/tmp/opencode/bench-out/benchmark-51888646306-1` (full server
+  telemetry, ramp/hold JSON, drive log).
+- Earlier `driver_error` runs on `ab712b6` (run `50629553909`) and `7eacd61`
+  (run `50942264705`) were infrastructure caused by issue #27's reaper date
+  bug, not code verdicts.
+
+### Telemetry diagnosis
+
+- Slow-tick phase max at 12,500 (us): `send` 44,000, `send_pack` 29,000,
+  `snapshot` 10,800, `inbound` 5,300; send + send_pack dominate.
+- Queue evictions cumulative: 10,500 hold 0, 11,500 hold 32, 12,500 hold
+  1,329,908, ramp 13,000 42,649; `state_drops` equals evictions.
+- Worst 10 s window at 12,500: tick p50/p95/p99 75/75/75 ms, queue high
+  water 4096, reliable backlog 1.38 MB, 27,285 evictions, CPU 6.67 cores,
+  queue age p99 40 ms, send lock wait p99 2 ms.
+- Slow ticks cluster at `tick % 1200` around 508-510, about 25 s after each
+  hotspot jump (crowd reconvergence). Conclusion: send/fanout path is the
+  remaining wall; P1 send-worker rewrite active.
+
+## 2026-12-26: P1 S1 batch per-socket tick enqueue
+
+### Changes
+
+- Base `309268e`; net-only slice. Changed
+  `internal/net/outqueue.go`, `internal/net/server.go`; new
+  `internal/net/push_batch_test.go`.
+- `outQueue.pushBatch` enqueues a whole staged tick run for one socket under
+  a single queue lock, routing every datagram through the extracted
+  `pushLocked` with identical FIFO order and overflow eviction priority
+  (STATE-only, then no-`TICK_END`, then oldest). `push` keeps the existing
+  single-datagram API.
+- `EndTick` batch-enqueues each socket's commit run sequentially under
+  `sendGate` instead of spawning one goroutine per socket and locking per
+  datagram; eviction victims are released after the queue lock is dropped
+  with the same `queue_evictions`, `state_drops`, and `send_drops` counters.
+  The direct no-socket fallback keeps its per-datagram path. Wire encoding,
+  segment layout, ordering, and frozen paths are unchanged.
+
+### Gates
+
+- Focused: `gofmt -l internal/net` clean, `git diff --check` clean,
+  `go test ./internal/net -run
+  'TestOutQueue|TestSendQueue|TestSendOut|TestCommit|TestPack' -count=1`
+  PASS (`ok xenofauna/internal/net 0.176s`); new
+  `TestOutQueuePushBatchMatchesSequentialPushes`,
+  `TestOutQueuePushBatchEvictionPriority`, and
+  `TestOutQueuePushBatchZeroDepth` randomized oracle checks pass.
+- `make check` exit 0 (build, vet, `go test ./...`, `go test -race ./...`,
+  12/12 JS tests) and `./build.sh` exit 0.
+- Conformance seed 42 / bot seed 42: PASS, jitter p50/p95/p99 3/10/15 ms,
+  input p95/p99 53/57 ms, visibility 100.000% over 218,841 checks, 0.00%
+  missed ticks and drops, all exact rows and odds PASS.
+- Held-out conformance seed 1337 / bot seed 20261217: PASS, jitter p50/p95/p99
+  4/13/22 ms, input p95/p99 54/59 ms, visibility 100.000% over 232,411
+  checks, 0.00% missed ticks and drops, all exact rows and odds PASS.
+- 1k hold (`bench-results/20261226T165248Z_309268e`, 1000 bots for 120 s,
+  2 threads, bot seed 42): PASS, jitter p50/p95/p99 5/11/22 ms, input
+  p95/p99 56/61 ms, visibility 100.000% over 1,621,830 checks, 0.00% missed
+  ticks and drops, all exact rows and odds PASS. Telemetry: 49.80 CPU-s over
+  about 153 s (about 0.32 core), `bytes_out` 497,849,433 (server anchor),
+  0 slow ticks, 0 resends/timeouts/queue evictions/send drops/state
+  drops/input drops/would_block/read errors/write errors/malformed frames,
+  4 GC cycles.
+- Percentile probe `GOMAXPROCS=2 XF_TICK_PCT=1
+  XF_TICK_PCT_SHAPES='8000:2,11000:2,12000:2' XF_TICK_PCT_N=100
+  XF_TICK_PCT_ALLOC_RUNS=10 go test ./internal/game -run TestTickPercentiles -v
+  -count=1`: `8k` p50/p95/p99 16,622/23,154/23,845 us, `11k`
+  25,334/30,530/33,111 us, `12k` 30,403/41,738/44,104 us; all
+  `allocs_per_tick=0.0`.
+- Paired A/B (`scripts/bench-ab.sh`, base archive
+  `/tmp/opencode/xf-base-309268e/submissions/xenofauna-caazzi`, GOMAXPROCS=2):
+  - `BenchmarkSendPathSyscall`, 3 pairs, benchtime 2 s: median base
+    8.73 ms/tick, candidate 7.37 ms/tick, ratio 0.8380 (-16.2%), 3/3 pairs
+    favoring; allocations 1040 -> 1023, 5491 -> 4123 B/op.
+  - `BenchmarkSendTickFanout`, 5 pairs, benchtime 2 s: median base
+    7.88 ms/tick, candidate 7.82 ms/tick, ratio 0.9929 (-0.7%), allocations
+    120 -> 101, 66,194 -> 63,305 B/op.
+  - `BenchmarkTick/8k`, 3 pairs, benchtime 2 s: median base 17.27 ms/tick,
+    candidate 17.00 ms/tick, ratio 0.9840 (-1.6%), 0 allocs/op on both.
+- Wire identity: deterministic net capture of a 4-socket, 12-session/socket,
+  3-tick scenario with queue depth 8 forcing overflow evictions produced the
+  same SHA-256 over all queued DATA datagram bytes (length-delimited) on base
+  `309268e` and candidate:
+  `4660e7fad9d2ba85c67c61db640a9578b0206bbe0bb3d5d508a857f9926e3a53`.
+  `TestVisibilityExactScenario` frame-stream hash `a3f46a7c...` and all
+  frozen wire tests also pass.
+- Frozen-path audit: only `internal/net/outqueue.go`,
+  `internal/net/server.go`, and new `internal/net/push_batch_test.go` differ
+  from `309268e`; `CONTRACT.md`, `data/core.json`, `web/proto.js`,
+  `web/proto.test.js`, `internal/proto`, `internal/sim`,
+  `internal/game/visibility_exact_test.go`, and
+  `internal/game/state_wire_test.go` are byte-identical. No files outside
+  `submissions/xenofauna-caazzi/` changed; `gofmt -l internal/net` and
+  `git diff --check` are clean.
+- Host-noise note: early conformance runs failed tick timing with p95/p99
+  82-146 / 159-195 ms and an early 1k hold failed with 2,001 ms stalls while
+  unrelated `farol-travessias` eslint/chrome/workerd jobs and
+  `unattended-upgr`/`apt-get`/`appstreamcli` consumed the 2-core host. Runs
+  with a load sampler confirmed quiet windows (load1 <= 1, no external busy
+  process); the passing runs above were captured on those quiet windows and
+  the noisy runs were discarded.
+
+### Official status
+
+No benchmark request is pending. S1 is local gate evidence only, not an
+official score; the best official result remains 10,500 players on `309268e`
+(run `51888646306`). Any push needs fresh CI and a new approved benchmark
+request naming the new head SHA.

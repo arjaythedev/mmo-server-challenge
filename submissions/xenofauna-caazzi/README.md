@@ -10,18 +10,22 @@ for first contact.
 ## Status
 
 Feature complete and conformant. The Go server passes the official 200-bot
-check (`CONFORMANT`, all rows PASS). The best official score is **10,000
-players** on commit `73f05a9` (run `50335031045`): the 10,000 hold passed with
-tick p95 25 ms / p99 34 ms, visibility 100%, and 31,295 bytes/player/s, after
-a ramp best of 11,000; the 11,000 hold failed tick p95/p99 328/540 ms during
-send/fanout bursts. The current branch stacks local performance slices on top
-(uniform spawns, UDP GSO send coalescing, 32 MiB socket buffer requests with
-64 MiB `setup.sh` sysctl ceilings, and far-exit hysteresis at 150.25 units),
-plus transport hardening (bounded GSO plain-send fallback on unsupported or
-transient errors, best-effort `setup.sh` sysctls, and disconnect on malformed
-core frames), all passed through local gates with evidence in `PROGRESS.md`.
-These are local gate results, not official scores. The official score remains
-10,000 players on `73f05a9` until a new approved official run passes.
+check (`CONFORMANT`, all rows PASS). The best official score is **10,500
+players** on commit `309268e` (run `51888646306`, seed `178664890`): the
+10,500 hold passed with tick p95 22 ms / p99 28 ms, visibility 100%, and
+37,561 bytes/player/s, after a ramp best of 12,500. The 11,500 and 12,500
+holds failed during send/fanout bursts (12,500: p95/p99 2001/2001 ms,
+visibility 99.315%, 1.24% missed, 43,040 bytes/player/s; 11,500: 379/714 ms,
+100% visibility, 42,441 bytes/player/s). The branch stacks the validated
+quick wins (uniform spawns, UDP GSO send coalescing, 32 MiB socket buffer
+requests with 64 MiB `setup.sh` sysctl ceilings, and far-exit hysteresis at
+150.25 units), transport hardening (bounded GSO plain-send fallback on
+unsupported or transient errors, best-effort `setup.sh` sysctls, and
+disconnect on malformed core frames), and local P1 send-worker slice S1
+(per-socket batch tick enqueue, removing per-tick enqueue goroutines).
+Everything beyond `309268e` is local gate evidence only in `PROGRESS.md`;
+the official score remains 10,500 players on `309268e` until a new approved
+official run passes.
 
 The game layer is client-driven. The browser client sends `GAME_HELLO` after
 the handshake, then scans fauna, fills a 3 x 3 codex, tracks world-first
@@ -55,7 +59,10 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
   under 1,400 bytes) and a 2,048-datagram fixed-node writer queue. On overflow
   the queue evicts the oldest STATE-only datagram first, then the oldest
   without `TICK_END`, in O(1) time without touching survivors, preserving FIFO
-  order instead of blocking the tick.
+  order instead of blocking the tick. `EndTick` batch-enqueues each socket's
+  staged tick datagrams under one queue lock through the same FIFO and
+  eviction path, removing the per-tick enqueue goroutines and releasing
+  eviction victims after the lock is dropped.
 - The writer drains its queue with `sendmmsg` in batches of 64;
   `XF_SEND_BATCH=0` falls back to one `sendto` per datagram. The reader drains
   up to 64 datagrams per `recvmmsg` call with the same fallback;
@@ -188,8 +195,10 @@ before the post-freeze package. The meaningful figure is per-core cost, about
 one-datagram-per-player-per-tick floor (206 bytes per datagram, 4.2 KB/s per
 player at that density). On the official AWS benchmark box, run `49804678844`
 on `f407340` lifted the official score to 10,000 players: the 10,000 hold
-passed at p95 25 / p99 97 ms, 100% visibility and 29,225 bytes/player/s. The
-11,000 and 12,000 holds failed on periodic 60-second stalls aligned with the
+passed at p95 25 / p99 97 ms, 100% visibility and 29,225 bytes/player/s. A
+later official run (`51888646306`) on `309268e` lifted the score to 10,500
+players: the 10,500 hold passed at p95 22 / p99 28 ms, 100% visibility and
+37,561 bytes/player/s after a ramp best of 12,500. The 11,000 and 12,000 holds failed on periodic 60-second stalls aligned with the
 hotspot jump, with heartbeat allocation spikes, CPU at 5.7 to 6.2 cores and
 1.7 to 2.4 MB reliable backlog. The local slices in `5be194a`, `92e8fb3` and
 `6bb44e7` reduce far-snapshot work and eliminate recurring reliable and
