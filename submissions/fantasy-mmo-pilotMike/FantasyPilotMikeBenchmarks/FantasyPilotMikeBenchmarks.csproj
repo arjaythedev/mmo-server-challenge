@@ -1,0 +1,24 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\FantasyPilotMike\FantasyPilotMike.csproj" />
+      <ProjectReference Include="..\ChristmasKrampus\ChristmasKrampus.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <!-- K3 VisibilityBenchmarks: K1's visibility v0, kept in the Krampus tests as the reference engine. -->
+      <Compile Include="..\ChristmasKrampusTests\GridVisibilityV0.cs" Link="Krampus\GridVisibilityV0.cs" />
+    </ItemGroup>
+
+</Project>

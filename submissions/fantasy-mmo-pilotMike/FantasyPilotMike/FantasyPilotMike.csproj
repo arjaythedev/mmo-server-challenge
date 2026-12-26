@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <ServerGarbageCollection>true</ServerGarbageCollection>
+        <PublishReadyToRun>true</PublishReadyToRun>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Akka" Version="1.5.76" />
+        <PackageReference Include="Akka.Hosting" Version="1.5.76" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.0" />
+        <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
+        <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Content Include="..\data\core.json" Link="data\core.json" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="..\terrain.txt" Link="terrain.txt" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="appsettings.json">
+          <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </Content>
+        <Content Include="appsettings.Development.json">
+          <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </Content>
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="FantasyPilotMikeTests" />
+        <InternalsVisibleTo Include="FantasyPilotMikeBenchmarks" />
+        <InternalsVisibleTo Include="GenProtocolJs" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\ChristmasGame\ChristmasGame.csproj" />
+    </ItemGroup>
+
+</Project>

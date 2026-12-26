@@ -1,0 +1,367 @@
+:root {
+  --bg0: #1a2332;
+  --bg1: #243044;
+  --ink: #e8eef6;
+  --muted: #9aabbf;
+  --you: #f0a060;
+  --other: #7ec8e3;
+  --hot: #e85d5d;
+  --line: rgba(232, 238, 246, 0.08);
+  --panel: rgba(20, 28, 40, 0.72);
+  --accent: #c4a35a;
+  --font: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --display: "IBM Plex Serif", Georgia, serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg0);
+  color: var(--ink);
+  font-family: var(--font);
+  overflow: hidden;
+}
+
+#app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+#scene {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(ellipse at 30% 20%, #2a3a52 0%, transparent 55%),
+    radial-gradient(ellipse at 80% 70%, #1e2a3a 0%, transparent 50%),
+    linear-gradient(160deg, var(--bg1), var(--bg0));
+}
+
+#hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 18px;
+}
+
+#hud-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.brand {
+  font-family: var(--display);
+  font-size: 1.15rem;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+
+.stat {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  backdrop-filter: blur(6px);
+}
+
+.stat b {
+  color: var(--ink);
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+#presents-wrap b {
+  color: var(--accent);
+}
+
+#presents-wrap.empty b {
+  color: var(--hot);
+}
+
+#pieces-wrap b {
+  color: var(--ink);
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+#pieces-wrap.full b {
+  color: var(--hot);
+}
+
+#combat {
+  position: absolute;
+  left: 50%;
+  top: 18px;
+  transform: translateX(-50%);
+  width: min(22rem, 70vw);
+  pointer-events: none;
+  text-align: center;
+}
+
+#combat.hidden {
+  display: none;
+}
+
+.combat-name {
+  font-family: var(--display);
+  font-size: 0.95rem;
+  color: var(--accent);
+  margin-bottom: 6px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* Locked HP/cast bars are canvas 40×4 / 40×3 at the boss feet (D2). */
+.bar {
+  display: none;
+  height: 8px;
+  background: rgba(10, 14, 20, 0.55);
+  border: 1px solid var(--line);
+  margin-bottom: 5px;
+  overflow: hidden;
+}
+
+.bar > div {
+  height: 100%;
+  width: 0%;
+  transform-origin: left center;
+}
+
+.bar.hp > div {
+  background: linear-gradient(90deg, #8e1b1b, #e85d5d);
+}
+
+.bar.cast > div {
+  background: linear-gradient(90deg, #c4a35a, #f0d090);
+}
+
+#hud-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  padding-left: 214px;
+}
+
+#chart {
+  position: absolute;
+  left: 18px;
+  bottom: 14px;
+  width: 196px;
+  padding: 8px 8px 7px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0 3px 6px;
+  font-size: 12px;
+}
+
+.chart-head b {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--accent);
+}
+
+#minimap {
+  width: 180px;
+  height: 180px;
+  display: block;
+}
+
+.chart-legend {
+  display: flex;
+  gap: 10px;
+  padding: 6px 3px 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.chart-legend span {
+  display: flex;
+  align-items: center;
+}
+
+.chart-legend .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 4px;
+}
+
+.chart-legend .dot.you {
+  background: var(--you);
+}
+
+.chart-legend .dot.boss {
+  background: var(--accent);
+}
+
+.chart-legend .ring {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--hot);
+  margin-right: 4px;
+}
+
+@media (max-width: 900px) {
+  #chart {
+    width: 148px;
+  }
+  #minimap {
+    width: 132px;
+    height: 132px;
+  }
+  .chart-legend {
+    display: none;
+  }
+  #hud-bottom {
+    padding-left: 0;
+    padding-bottom: 196px;
+    flex-wrap: wrap;
+  }
+}
+
+#keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+  backdrop-filter: blur(6px);
+}
+
+kbd {
+  font-family: var(--font);
+  font-size: 0.75rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line);
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: var(--ink);
+}
+
+#toast {
+  min-height: 1.2em;
+  max-width: 28rem;
+  text-align: right;
+  font-size: 0.9rem;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  backdrop-filter: blur(6px);
+}
+
+#toast.show {
+  opacity: 1;
+}
+
+#join {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(ellipse at 50% 30%, rgba(196, 163, 90, 0.12), transparent 50%),
+    linear-gradient(180deg, #121820, #1a2332 60%);
+  z-index: 5;
+}
+
+#join.hidden {
+  display: none;
+}
+
+#join-form {
+  width: min(28rem, 92vw);
+  text-align: center;
+}
+
+#join-form .story {
+  margin: 0 0 1.2rem;
+}
+
+#join-form .story p {
+  margin: 0 0 0.65rem;
+}
+
+#join-form h1 {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 2rem;
+  margin: 0 0 0.4rem;
+  color: var(--accent);
+}
+
+#join-form p {
+  margin: 0 0 1.4rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+#join-name {
+  width: 100%;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid rgba(232, 238, 246, 0.18);
+  background: rgba(10, 14, 20, 0.55);
+  color: var(--ink);
+  font: inherit;
+  font-size: 1rem;
+  margin-bottom: 0.75rem;
+  outline: none;
+}
+
+#join-name:focus {
+  border-color: var(--accent);
+}
+
+.btn {
+  appearance: none;
+  border: none;
+  background: var(--accent);
+  color: #1a1408;
+  font: inherit;
+  font-weight: 600;
+  padding: 0.7rem 1.2rem;
+  cursor: pointer;
+  width: 100%;
+}
+
+.btn:hover {
+  filter: brightness(1.06);
+}
+
+.join-keys {
+  margin-top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}

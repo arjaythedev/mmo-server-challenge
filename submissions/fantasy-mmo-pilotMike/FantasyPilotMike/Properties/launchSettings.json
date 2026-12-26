@@ -1,0 +1,13 @@
+﻿{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "FantasyPilotMike": {
+      "commandName": "Project",
+      "dotnetRunMessages": true,
+      "environmentVariables": {
+        "PORT": "7000",
+        "HOTSPOT_SEED": "42"
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+<Solution>
+  <Project Path="ChristmasGame/ChristmasGame.csproj" />
+  <Project Path="ChristmasKrampus/ChristmasKrampus.csproj" />
+  <Project Path="ChristmasKrampusTests/ChristmasKrampusTests.csproj" />
+  <Project Path="FantasyPilotMike/FantasyPilotMike.csproj" />
+  <Project Path="FantasyPilotMikeBenchmarks/FantasyPilotMikeBenchmarks.csproj" />
+  <Project Path="FantasyPilotMikeTests/FantasyPilotMikeTests.csproj" />
+  <Folder Name="/docs/">
+    <File Path="docs/layer-probe-findings.md" />
+    <File Path="docs/layer-reject-metrics.md" />
+  </Folder>
+</Solution>
