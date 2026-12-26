@@ -1,0 +1,25 @@
+## cinclude '"linux.h"'
+local visibility = require 'visibility'
+local function net_now(): uint64 <cimport, nodecl> end
+
+-- A quarter-unit lattice includes each exact radius and positions on both sides.
+local function component(v: uint32): float32
+  return float32((v >> 8) & 2047) * 0.25_f32 - 256.0_f32
+end
+
+local function classify_pairs(seed: uint32): uint32
+  local hash: uint32 = 2166136261
+  for i: uint32 = 1, 4194304 do
+    local x: uint32 = seed * 1664525_u32 + 1013904223_u32
+    seed = x * 1664525_u32 + 1013904223_u32
+    local band = visibility.band(component(x), component(seed))
+    hash = (hash ~ uint32(band)) * 16777619_u32
+  end
+  return hash
+end
+
+for seed: uint32 = 1, 23 do
+  local start = net_now()
+  local hash = classify_pairs(seed)
+  print((net_now() - start) // 1000000, hash)
+end

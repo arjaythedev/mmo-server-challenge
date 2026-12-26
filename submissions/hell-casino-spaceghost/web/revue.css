@@ -1,0 +1,181 @@
+#revueCard b {
+  color: #f3ca81;
+  font-variant-numeric: tabular-nums;
+}
+.pin.revue-pin {
+  color: #f8deb0;
+  background: #44232af2;
+  border: 1px solid #cba166;
+  border-radius: 50% 50% 3px 3px / 7px 7px 3px 3px;
+  padding: 5px 9px 3px;
+  font:
+    bold 13px Georgia,
+    serif;
+}
+.revue-pin span {
+  display: inline-block;
+  color: #ffdd82;
+  margin-right: 3px;
+}
+.revue-pin.stamped span {
+  color: #aae2b8;
+}
+#revuePlay,
+#revueToast,
+#revueStage {
+  position: absolute;
+  z-index: 5;
+}
+#revuePlay {
+  right: max(16px, 4vw);
+  bottom: max(110px, 21%);
+  padding: 9px 14px;
+  color: #fff2cd;
+  background: #482530eb;
+  border: 3px double #d9b675;
+  border-radius: 5px;
+  font:
+    bold 15px Georgia,
+    serif;
+}
+#revueToast {
+  left: 50%;
+  top: 21%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 80%;
+  box-sizing: border-box;
+  padding: 7px 16px;
+  margin: 0;
+  text-align: center;
+  color: #ffe0a2;
+  background: #1c171be6;
+  border-block: 1px solid #ba8b51;
+  font:
+    15px Georgia,
+    serif;
+  pointer-events: none;
+}
+#revueStage {
+  left: 50%;
+  bottom: max(70px, 11%);
+  transform: translateX(-50%);
+  width: min(365px, 86vw);
+  box-sizing: border-box;
+  padding: 7px 10px 9px;
+  color: #ffefd0;
+  background: linear-gradient(115deg, #322026, #47252d 55%, #211a20);
+  border: 4px double #cba36c;
+  border-radius: 15px 15px 5px 5px;
+  box-shadow: 0 5px 22px #08060bbb;
+  text-shadow: 0 1px 1px #110c11;
+}
+#revueStage header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#revueName {
+  margin: 0;
+  color: #f5d399;
+  font:
+    italic bold 21px/1.12 Georgia,
+    serif;
+}
+#revueLeave {
+  border: 0;
+  background: transparent;
+  color: #f0d9ac;
+  font: 22px/1 Georgia;
+  padding: 1px 4px;
+}
+#revuePartner {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid #aa875a;
+  color: #e5c697;
+  border-radius: 3px;
+  padding: 3px 6px;
+  font:
+    12px Georgia,
+    serif;
+  white-space: nowrap;
+}
+#revueScene {
+  position: static;
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 5px 0;
+  border: 1px solid #9a794b;
+  image-rendering: pixelated;
+  touch-action: manipulation;
+}
+#revueLine {
+  margin: 3px 0 6px;
+  min-height: 2.2em;
+  font:
+    14px/1.15 Georgia,
+    serif;
+}
+#revueKeys {
+  display: flex;
+  gap: 4px;
+}
+#revueKeys button {
+  flex: 1;
+  border: 1px solid #bda076;
+  border-radius: 3px;
+  background: #ecd7ae;
+  color: #38272a;
+  padding: 5px 4px;
+  font:
+    bold 13px/1.2 Georgia,
+    serif;
+}
+#revueKeys button[aria-pressed="true"] {
+  background: #69464a;
+  color: #fff1c3;
+}
+#revueKeys button:disabled {
+  opacity: 0.6;
+}
+#revueKeys button[data-ready="true"] {
+  background: #c1e0b5;
+}
+#revueRoutes button.stamped {
+  border-color: #82b39c;
+}
+#revueHeading {
+  scroll-margin: 10px;
+}
+@media (max-height: 490px) {
+  #revueStage {
+    bottom: 39px;
+    width: min(290px, 64vw);
+    padding-block: 3px;
+  }
+  #revueName {
+    font-size: 17px;
+  }
+  #revueScene {
+    max-height: 87px;
+  }
+  #revueLine {
+    font-size: 12px;
+  }
+}
+@media (max-width: 570px) {
+  #revuePlay {
+    bottom: 27%;
+    font-size: 12px;
+    right: 9px;
+  }
+  #revueCard {
+    font-size: 11px;
+  }
+  #revueStage {
+    bottom: max(59px, 12%);
+  }
+}

@@ -1,0 +1,204 @@
+dialog#parlorSeat[open] {
+  width: min(36rem, 94vw);
+  max-height: 94dvh;
+  overflow: auto;
+  padding: clamp(0.8rem, 2vw, 1.5rem);
+  color: #f5ead3;
+  border: 1px solid #c6a46c;
+  border-radius: 0.6rem;
+  background: linear-gradient(150deg, #273437, #10252a 67%, #282825);
+  box-shadow:
+    0 1.2rem 5rem #071012cf,
+    inset 0 0 0 4px #18282b,
+    inset 0 0 0 5px #92795155;
+}
+dialog#parlorSeat::backdrop {
+  background: #071417a1;
+}
+#parlorSeat header {
+  margin-bottom: 0.65rem;
+}
+#parlorPlace,
+#caseCount {
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-size: 0.72rem;
+  color: #e0bf84;
+}
+#parlorStage canvas,
+#parlorStage {
+  width: 100%;
+  display: block;
+  border-radius: 0.45rem;
+}
+#parlorStage canvas {
+  position: static;
+  inset: auto;
+  height: auto;
+  pointer-events: none;
+}
+#parlorStage canvas[hidden],
+#parlorHands[hidden] {
+  display: none;
+}
+#parlorHands {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  min-height: clamp(7.4rem, 23vh, 12rem);
+  border: 3px double #b48f5e;
+  background: radial-gradient(ellipse at 50% 100%, #357364, #193b38 75%, #112e30);
+  padding: 0.45rem;
+  border-radius: 0.6rem;
+}
+#parlorHands > div {
+  display: grid;
+  gap: 0.38rem;
+  justify-items: center;
+}
+#parlorHands > div > small {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+#parlorHands > i {
+  color: #d2af7466;
+  font: 2rem Georgia;
+}
+#parlorHands .playingCard {
+  --h: clamp(65px, 15vh, 124px);
+}
+.wagerLine {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.wagerLine label {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.wagerLine [hidden] {
+  display: none;
+}
+#parlorTerms {
+  margin: 0.65rem 0;
+  color: #d9ddcc;
+  font-size: 0.92rem;
+}
+#parlorResult {
+  margin: 0.65rem 0 0.2rem;
+  min-height: 1.5rem;
+  padding: 0.45rem 0.1rem;
+  color: #fff1cd;
+  font-weight: 600;
+}
+#parlorCapture {
+  display: block;
+  color: #c8e8d4;
+  font-size: 0.86rem;
+  min-height: 1.2rem;
+  margin-bottom: 0.35rem;
+}
+#parlorRack {
+  font-size: 1.25rem;
+  margin-left: 0.3em;
+  font-variant-numeric: tabular-nums;
+}
+.playingCard .cardPips {
+  position: relative;
+  width: 60%;
+  height: 64%;
+  display: block;
+  transform: none;
+}
+.cardPips span {
+  position: absolute;
+  font-size: calc(var(--h) * 0.19);
+  line-height: 1;
+  transform: translate(-50%, -50%);
+}
+.cardPips span:nth-child(even) {
+  transform: translate(-50%, -50%) rotate(180deg);
+}
+.playingCard .courtMark {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  width: 62%;
+  height: 68%;
+  border: 2px double #bba578;
+  border-radius: 45% 45% 40% 40%;
+  font-size: calc(var(--h) * 0.19);
+  line-height: 0.92;
+  background: repeating-linear-gradient(45deg, transparent 0 5px, #ad8c4a17 5px 6px);
+}
+.courtMark::before {
+  content: attr(data-crown);
+  color: #97723d;
+  font-size: calc(var(--h) * 0.32);
+}
+#parlorSeat .playingCard small {
+  color: inherit;
+}
+#cardCase #caseCount {
+  color: #655034;
+}
+#cardCase summary {
+  cursor: pointer;
+}
+#caseCollection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+#caseCollection button {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.55rem;
+  color: #ded3b9;
+  background: #192d31;
+}
+#caseCollection [aria-pressed="true"] {
+  outline: 2px solid #d7b67b;
+}
+#caseCollection .playingCard {
+  --h: 4.4rem;
+}
+#ringCharm:empty {
+  display: none;
+}
+#ringCharm {
+  color: #d9ca9b;
+  font-size: 0.85rem;
+}
+#districtChart {
+  position: absolute;
+  inset: 5.1rem 1.2rem auto auto;
+  height: auto;
+  pointer-events: none;
+  width: clamp(90px, 15vw, 160px);
+  border: 1px solid #c5af83;
+  box-shadow: 0 3px 15px #07191ca6;
+  border-radius: 0.25rem;
+  opacity: 0.92;
+}
+#districtChart[hidden] {
+  display: none;
+}
+@media (max-height: 540px) {
+  #parlorStage canvas {
+    max-height: 26vh;
+    object-fit: contain;
+  }
+  #districtChart {
+    width: 82px;
+    top: 3.8rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .playingCard {
+    animation: none;
+  }
+}
