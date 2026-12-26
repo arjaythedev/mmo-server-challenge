@@ -376,6 +376,8 @@ func TestGSOUnsupportedFallback(t *testing.T) {
 		{name: "EINVAL", err: syscall.EINVAL},
 		{name: "EOPNOTSUPP", err: syscall.EOPNOTSUPP},
 		{name: "ENOPROTOOPT", err: syscall.ENOPROTOOPT},
+		{name: "EIO", err: syscall.EIO},
+		{name: "EMSGSIZE", err: syscall.EMSGSIZE},
 		{name: "wrapped OpError", err: &net.OpError{Op: "write", Net: "udp", Err: syscall.EOPNOTSUPP}},
 		{name: "wrapped twice", err: errors.Join(errors.New("send failed"), &net.OpError{Op: "write", Net: "udp", Err: syscall.EINVAL})},
 	}
@@ -522,6 +524,108 @@ func TestGSOUnsupportedAfterPartialSend(t *testing.T) {
 	}
 	if got := counters[obs.CounterSendDrops]; got != 0 {
 		t.Errorf("send drops = %d, want 0", got)
+	}
+}
+
+func TestGSOHasGSOMessageTransientErrorFallsBackWithoutDisabling(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		firstN    int
+		wantStart int
+		wantBytes uint64
+	}{
+		{
+			name:      "first call ENOBUFS",
+			firstN:    0,
+			wantStart: 0,
+			wantBytes: func() uint64 {
+				var n uint64
+				for _, l := range []int{30, 40, 50, 4, 60, 70} {
+					n += uint64(l)
+				}
+				return n
+			}(),
+		},
+		{
+			name:      "partial ENOBUFS",
+			firstN:    1,
+			wantStart: 3,
+			wantBytes: uint64(2*gsoSegmentSize+50) + uint64(4+60+70),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, sock := newGSOTestSocket(t)
+			a := testAddr("203.0.113.64", 50004)
+			b := testAddr("203.0.113.65", 50005)
+			pkts := []outbound{
+				fakeData(a, 1, 30), fakeData(a, 2, 40), fakeData(a, 3, 50),
+				{addr: a, data: []byte{proto.KChallenge, 9, 8, 7}},
+				fakeData(b, 4, 60), fakeData(b, 5, 70),
+			}
+			calls := 0
+			s.writeBatchWith(sock, pkts, func(msgs []ipv4.Message, _ int) (int, error) {
+				calls++
+				if calls == 1 {
+					if len(msgs) != 3 || msgs[0].OOB == nil || msgs[2].OOB == nil {
+						t.Fatalf("first call was not a GSO plan: msgs=%d", len(msgs))
+					}
+					return tc.firstN, syscall.ENOBUFS
+				}
+				if calls == 2 {
+					want := pkts[tc.wantStart:]
+					if len(msgs) != len(want) {
+						t.Fatalf("fallback call messages = %d, want %d", len(msgs), len(want))
+					}
+					for i := range msgs {
+						p := want[i]
+						if msgs[i].OOB != nil {
+							t.Fatalf("fallback msg %d carried OOB", i)
+						}
+						if msgs[i].Addr != p.addr {
+							t.Fatalf("fallback msg %d addr mismatch", i)
+						}
+						if len(msgs[i].Buffers[0]) != len(p.data) ||
+							&msgs[i].Buffers[0][0] != &p.data[0] ||
+							!bytes.Equal(msgs[i].Buffers[0], p.data) {
+							t.Fatalf("fallback msg %d data mismatch", i)
+						}
+					}
+					return len(msgs), nil
+				}
+				t.Fatalf("unexpected send call %d", calls)
+				return 0, nil
+			})
+			if calls != 2 {
+				t.Fatalf("send calls = %d, want 2", calls)
+			}
+			if !sock.gso {
+				t.Fatal("transient GSO-bearing error disabled sock.gso")
+			}
+			counters := published(s)
+			if got := counters[obs.CounterDatagramsOut]; got != uint64(len(pkts)) {
+				t.Errorf("datagrams out = %d, want %d", got, len(pkts))
+			}
+			if got := counters[obs.CounterBytesOut]; got != tc.wantBytes {
+				t.Errorf("bytes out = %d, want %d", got, tc.wantBytes)
+			}
+			if got := counters[obs.CounterWriteErrors]; got != 1 {
+				t.Errorf("write errors = %d, want 1", got)
+			}
+			if got := counters[obs.CounterWouldBlock]; got != 0 {
+				t.Errorf("would block = %d, want 0", got)
+			}
+			if got := counters[obs.CounterSendDrops]; got != 0 {
+				t.Errorf("send drops = %d, want 0", got)
+			}
+			// A later batch still uses GSO.
+			pkts2 := []outbound{fakeData(a, 6, 20), fakeData(a, 7, 21)}
+			s.writeBatchWith(sock, pkts2, func(msgs []ipv4.Message, _ int) (int, error) {
+				if len(msgs) != 1 || msgs[0].OOB == nil {
+					t.Fatalf("later batch did not use GSO: msgs=%d oob=%v", len(msgs), msgs[0].OOB)
+				}
+				return len(msgs), nil
+			})
+		})
 	}
 }
 

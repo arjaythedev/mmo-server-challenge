@@ -1764,15 +1764,22 @@ func (s *Server) handleBye(src addr4, d []byte) {
 
 // dispatch parses one released reliable body as a run of whole frames.
 func (s *Server) dispatch(sess *session, body []byte) {
-	for p := 0; p+2 <= len(body); {
+	for p := 0; p < len(body); {
+		if p+2 > len(body) {
+			s.obs.Add(obs.CounterMalformedFrames, 1)
+			s.closeSession(sess, false)
+			return
+		}
 		n := int(binary.LittleEndian.Uint16(body[p:]))
 		if n == 0 {
 			s.obs.Add(obs.CounterMalformedFrames, 1)
+			s.closeSession(sess, false)
 			return
 		}
 		end := p + 2 + n
 		if end > len(body) {
 			s.obs.Add(obs.CounterMalformedFrames, 1)
+			s.closeSession(sess, false)
 			return
 		}
 		op := body[p+2]
@@ -1793,7 +1800,8 @@ func (s *Server) dispatch(sess *session, body []byte) {
 		msg, err := proto.ParseClient(op, payload)
 		if err != nil {
 			s.obs.Add(obs.CounterMalformedFrames, 1)
-			continue
+			s.closeSession(sess, false)
+			return
 		}
 		if msg.Kind == proto.KindHello {
 			s.handleJoin(sess, msg.Name)

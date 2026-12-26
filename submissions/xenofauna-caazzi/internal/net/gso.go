@@ -114,7 +114,9 @@ func planGSO(sock *socket, rest []outbound) []gsoGroup {
 func gsoUnsupported(err error) bool {
 	return errors.Is(err, syscall.EINVAL) ||
 		errors.Is(err, syscall.EOPNOTSUPP) ||
-		errors.Is(err, syscall.ENOPROTOOPT)
+		errors.Is(err, syscall.ENOPROTOOPT) ||
+		errors.Is(err, syscall.EIO) ||
+		errors.Is(err, syscall.EMSGSIZE)
 }
 
 // writeBatchCoreGSO is the UDP GSO send path. It groups logical datagrams
@@ -127,6 +129,7 @@ func (s *Server) writeBatchCoreGSO(sock *socket, pkts []outbound, send func([]ip
 	var lastEnd time.Time
 	timed := writeObs != nil || rec != nil
 	attempts := 0
+	plainFallback := false
 	for off < len(pkts) && attempts < 3 && sock.gso {
 		rest := pkts[off:]
 		groups := planGSO(sock, rest)
@@ -192,17 +195,24 @@ func (s *Server) writeBatchCoreGSO(sock *socket, pkts []outbound, send func([]ip
 		writeErrors++
 		if hasGSO && gsoUnsupported(err) {
 			sock.gso = false
+			plainFallback = true
 			break
 		}
 		if !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EWOULDBLOCK) {
+			if hasGSO {
+				// Drain the rest of this batch as plain messages without
+				// permanently disabling GSO for a transient error.
+				plainFallback = true
+			}
 			break
 		}
 		wouldBlocks++
 		time.Sleep(100 * time.Microsecond)
 	}
-	if !sock.gso && off < len(pkts) {
-		// The kernel rejected GSO. Deliver every unsent logical datagram as
-		// an individual plain message, preserving order and original bytes.
+	if (!sock.gso || plainFallback) && off < len(pkts) {
+		// The kernel rejected GSO or a GSO-bearing send failed. Deliver every
+		// unsent logical datagram as an individual plain message, preserving
+		// order and original bytes.
 		fallbackAttempts := 0
 		for off < len(pkts) && fallbackAttempts < 3 {
 			rest := pkts[off:]
