@@ -2315,3 +2315,90 @@ No benchmark request is pending. S1 is local gate evidence only, not an
 official score; the best official result remains 10,500 players on `309268e`
 (run `51888646306`). Any push needs fresh CI and a new approved benchmark
 request naming the new head SHA.
+
+## 2026-12-26: P1 S2 direct pooled FrameRun frame path
+
+### Changes
+
+- Base `49ade76` (S1). New `internal/net/framerun.go`: `FrameRun` writes
+  unreliable frames directly into pooled net-owned DATA chunks at frame
+  boundaries (`BeginFrame`/`CommitFrame`/`CancelFrame`), and
+  `SendTickFrames`/`stageTickFrames` mirror `SendTick`/`stageTick` reliable
+  staging, segment headers, `nrel`, telemetry, overflow close, and pooled
+  buffer release while adopting engine-owned chunks instead of copying the
+  complete unreliable run. New `internal/net/framerun_test.go` covers chunking,
+  flags, pool release, truncation, and a randomized differential oracle
+  against `stageTick`.
+- `internal/game/engine.go`: optional `frameTransport` detection (real
+  `*net.Server` implements it); one `FrameRun` per send worker allocated on the
+  tick goroutine; `sendView` reserves/writes STATE frames, species frames, and
+  TICK_END directly into pooled chunks, preserving raw `SendTick` as the
+  fallback for frozen fake transports. New `internal/game/frame_run_test.go`
+  covers the frozen visibility hash on the frame path, a dense raw-vs-frame
+  deterministic twin, and fallback behavior. Bench/probe transports take the
+  frame path.
+- Wire contract and frozen files are unchanged: golden visibility frame-stream
+  hash `a3f46a7c166c14dfd2fa65d35cc702898c0780c58ae991143ffe12daa566fd1c`
+  passes on the frame path.
+
+### Gates
+
+- `make check` exit 0 (build, vet, `go test ./...`, `go test -race ./...`,
+  12/12 JS tests) and `./build.sh` exit 0; `gofmt -l internal/game internal/net`
+  and `git diff --check` clean.
+- Conformance seed 42 / bot seed 42: PASS, jitter p50/p95/p99 3/9/13 ms,
+  input p95/p99 52/55 ms, visibility 100.000% over 291,911 checks, moves
+  481,242, uses 3,423, 0.00% missed ticks and drops, all exact rows and odds
+  PASS.
+- Held-out conformance seed 1337 / bot seed 20261217: PASS, jitter p50/p95/p99
+  4/9/13 ms, input p95/p99 52/54 ms, visibility 100.000% over 211,829 checks,
+  moves 481,210, uses 3,798, 0.00% missed ticks and drops, all exact rows and
+  odds PASS.
+- 1k hold (`bench-results/20261227T004303Z_49ade76`, 1000 bots for 120 s,
+  2 threads, bot seed 42): PASS, jitter p50/p95/p99 4/9/18 ms, input
+  p95/p99 55/59 ms, visibility 100.000% over 1,466,461 checks, 0.00% missed
+  ticks and drops, all exact rows and odds PASS. Telemetry: 46.38 CPU-s,
+  0 slow ticks, 0 resends/timeouts/queue evictions/send drops/state
+  drops/input drops/would_block/read errors/write errors/malformed frames,
+  5 GC cycles, `bytes_out` 466,684,777, `state_frames` 1,337,241,
+  `reliable_frames` 268,611.
+- Percentile probe `GOMAXPROCS=2 XF_TICK_PCT=1
+  XF_TICK_PCT_SHAPES='8000:2,11000:2,12000:2' XF_TICK_PCT_N=100
+  XF_TICK_PCT_ALLOC_RUNS=10 go test ./internal/game -run TestTickPercentiles -v
+  -count=1` on the S2 candidate: `8k` p50/p95/p99
+  17,644/27,250/59,194 us, `11k` 30,583/47,587/63,660 us, `12k`
+  44,666/62,664/97,933 us; all `allocs_per_tick=0.0`. Same-window S1 base:
+  `8k` 22,088/29,217/32,917 us, `11k` 39,738/51,088/101,004 us, `12k`
+  38,192/66,600/86,368 us; all 0 allocs/tick. The 2-core host showed high
+  p99 variance between repetitions.
+- Paired A/B (`scripts/bench-ab.sh`, base archive
+  `/tmp/opencode/xf-base-s1-49ade76/submissions/xenofauna-caazzi`,
+  GOMAXPROCS=2, benchtime 2 s):
+  - `BenchmarkTick/8k`, 5 pairs: median base 20.17 ms/tick, candidate
+    20.44 ms/tick, median paired ratio 0.9775 (-2.2%); 0 allocs/op both.
+  - `BenchmarkProductionTick/10k5`, 5 pairs: median base 36.78 ms/tick,
+    candidate 37.67 ms/tick, median paired ratio 0.8675 (-13.2%); 218 -> 248
+    B/op, 0 allocs/op both. Individual pairs had host stalls up to 143 ms, so
+    only the alternating paired ratio is meaningful.
+- Full-stack wire identity: temporary harness driving `Engine.tick()` through
+  a real `net.Server` staging/commit path with one capture socket, 8 sessions,
+  250 dense players, 8 ticks, core and game viewers, reliable
+  WELCOME/MOVE/USE/LEAVE and STATE/INFO/HOTSPOT/extension/TICK_END traffic
+  drained in FIFO order produced identical SHA-256
+  `b35f27fcf646f3732d7d4747940a887b0ff28fed6333aae0653d23ff1aab90cf`
+  over 156 datagrams / 124,861 bytes on base `49ade76` and S2 candidate.
+  Temporary scaffolding was removed after both runs.
+- Frozen-path audit: relative to `49ade76`, only `internal/net/framerun.go`,
+  `internal/net/framerun_test.go`, `internal/game/engine.go`,
+  `internal/game/frame_run_test.go`, and bench/test transport updates differ;
+  `CONTRACT.md`, `data/core.json`, `web/proto.js`, `web/proto.test.js`,
+  `internal/proto`, `internal/sim`, `internal/game/visibility_exact_test.go`,
+  and `internal/game/state_wire_test.go` are byte-identical. No files outside
+  `submissions/xenofauna-caazzi/` changed.
+
+### Official status
+
+S1 and S2 are local gate evidence only, not an official score; the best
+official result remains 10,500 players on `309268e` (run `51888646306`).
+P1 S3 (persistent socket-owning workers) is not implemented; pushing S2 needs
+fresh CI and a new approved benchmark request naming the new head SHA.

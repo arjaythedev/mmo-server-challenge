@@ -21,8 +21,9 @@ quick wins (uniform spawns, UDP GSO send coalescing, 32 MiB socket buffer
 requests with 64 MiB `setup.sh` sysctl ceilings, and far-exit hysteresis at
 150.25 units), transport hardening (bounded GSO plain-send fallback on
 unsupported or transient errors, best-effort `setup.sh` sysctls, and
-disconnect on malformed core frames), and local P1 send-worker slice S1
-(per-socket batch tick enqueue, removing per-tick enqueue goroutines).
+disconnect on malformed core frames), and local P1 send-worker slices S1
+and S2 (per-socket batch tick enqueue, and direct pooled `FrameRun` frame
+building that removes the per-viewer `stageTick` copy).
 Everything beyond `309268e` is local gate evidence only in `PROGRESS.md`;
 the official score remains 10,500 players on `309268e` until a new approved
 official run passes.
@@ -79,9 +80,12 @@ bot check. Exact layouts are in `EXTENSIONS.md`.
   ordered plain messages without disabling GSO for later batches.
   `XF_SEND_GSO=0` forces the plain path; other platforms never enable GSO.
 - The send fan-out builds final DATA datagrams directly into pooled buffers,
-  reliable frames first, then `STATE`, then `TICK_END`. Each session stages its
-  datagrams for `EndTick`, which commits socket batches in parallel per socket
-  behind a write-side gate while preserving stable socket/session order.
+  reliable frames first, then `STATE`, then `TICK_END`. In S2, engine workers
+  write unreliable frames directly into net-owned pooled `FrameRun` chunks at
+  frame boundaries; `SendTickFrames` stages reliable frames and adopts those
+  chunks as DATA payloads without the old `stageTick` copy. Raw `SendTick`
+  remains the fallback for test transports. Each session stages its datagrams
+  for `EndTick`, which commits socket batches in stable socket/session order.
   There is no pack worker barrier or separate pack pass.
 - Snapshot frames are built in parallel: viewers are sharded across
   `min(GOMAXPROCS, 8)` workers with one scratch buffer per worker.

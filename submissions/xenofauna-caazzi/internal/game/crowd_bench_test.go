@@ -156,8 +156,10 @@ func crowdTick(e *Engine, tick uint32, hx, hy float32) {
 }
 
 // crowdTransport measures the unmetered frame cost. Not safe with parallel
-// send workers; the benchmarks force one.
+// send workers; the benchmarks force one. It takes the production FrameRun
+// path backed by a zero Server pool.
 type crowdTransport struct {
+	srv        net.Server
 	relBytes   int64
 	unrelBytes int64
 	relCalls   int64
@@ -175,6 +177,25 @@ func (t *crowdTransport) SendTick(_ *net.Session, reliable, unreliable []byte) {
 		t.unrelBytes += int64(len(unreliable))
 		t.unrelCalls++
 	}
+}
+
+func (t *crowdTransport) NewFrameRun() *net.FrameRun { return t.srv.NewFrameRun() }
+
+func (t *crowdTransport) SendTickFrames(_ *net.Session, reliable []byte, run *net.FrameRun) {
+	if len(reliable) > 0 {
+		t.relBytes += int64(len(reliable))
+		t.relCalls++
+	}
+	var n int64
+	run.EachChunk(func(p []byte, _, _ bool) bool {
+		n += int64(len(p))
+		return true
+	})
+	if n > 0 {
+		t.unrelBytes += n
+		t.unrelCalls++
+	}
+	run.Reset()
 }
 
 func (t *crowdTransport) BeginTick(uint32) {}

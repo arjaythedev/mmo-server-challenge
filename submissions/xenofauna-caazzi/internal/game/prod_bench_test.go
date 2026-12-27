@@ -35,7 +35,9 @@ import (
 // prodTickTransport discards frame runs without atomics or allocation. The
 // engine's sendAll workers call it for every viewer; the real Server staging
 // and commit work is covered by internal/net's send path harness.
-type prodTickTransport struct{}
+type prodTickTransport struct {
+	srv net.Server
+}
 
 func (*prodTickTransport) Session(uint32) *net.Session          { return nil }
 func (*prodTickTransport) SendTick(_ *net.Session, _, _ []byte) {}
@@ -44,6 +46,11 @@ func (*prodTickTransport) EndTick()                             {}
 func (*prodTickTransport) Run(ctx context.Context) error {
 	<-ctx.Done()
 	return nil
+}
+
+func (t *prodTickTransport) NewFrameRun() *net.FrameRun { return t.srv.NewFrameRun() }
+func (*prodTickTransport) SendTickFrames(_ *net.Session, _ []byte, run *net.FrameRun) {
+	run.Reset()
 }
 
 func newProdTickEngine(players int) *Engine {

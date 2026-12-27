@@ -27,15 +27,16 @@ const (
 	aoi = float32(150)
 	// aoiKeep is the far-exit radius. It stays inside the rule's 150-155
 	// window: new entries require aoi, retained entries leave beyond aoiKeep.
-	aoiKeep     = float32(150.25)
-	near        = float32(50)
-	farEvery    = uint32(4)
-	cellSize    = float32(25)
-	gridSide    = int(sim.WorldSize / cellSize) // 400
-	gridCells   = gridSide * gridSide
-	phases      = 4   // far record buckets; one bucket is due each tick
-	statePerMsg = 105 // 105 * 13 plus the STATE header fills one DATA payload
-	leavePerMsg = 256
+	aoiKeep       = float32(150.25)
+	near          = float32(50)
+	farEvery      = uint32(4)
+	cellSize      = float32(25)
+	gridSide      = int(sim.WorldSize / cellSize) // 400
+	gridCells     = gridSide * gridSide
+	phases        = 4   // far record buckets; one bucket is due each tick
+	statePerMsg   = 105 // 105 * 13 plus the STATE header fills one DATA payload
+	stateFrameMax = 9 + statePerMsg*proto.StateRecord
+	leavePerMsg   = 256
 )
 
 // Config is the engine configuration.
@@ -57,15 +58,24 @@ type transport interface {
 	Run(ctx context.Context) error
 }
 
+// frameTransport is the optional direct-FrameRun outbound surface. *net.Server
+// implements it; raw-only test transports keep frameSrv nil and the old raw
+// SendTick path.
+type frameTransport interface {
+	NewFrameRun() *net.FrameRun
+	SendTickFrames(sess *net.Session, reliable []byte, run *net.FrameRun)
+}
+
 // Engine implements net.Handler. World and viewer state are owned by the tick
 // goroutine; the send phase hands disjoint viewer shards to short-lived workers
 // that only read the snapshot. Join runs on a socket reader and only appends to
 // a small queue.
 type Engine struct {
-	cfg   Config
-	world *sim.World
-	srv   transport
-	obs   *obs.Recorder
+	cfg      Config
+	world    *sim.World
+	srv      transport
+	frameSrv frameTransport
+	obs      *obs.Recorder
 
 	nextID  atomic.Uint32
 	tickNow atomic.Uint32
@@ -250,6 +260,8 @@ func (v *visEntry) clearNear()      { v.slot &^= visNearBit }
 type viewScratch struct {
 	relBuf     []byte
 	unrelBuf   []byte
+	recBuf     []byte
+	run        *net.FrameRun
 	speciesBuf []byte
 	extBuf     []byte
 	leaveIDs   []uint32
@@ -966,6 +978,20 @@ func (e *Engine) sendAll(tick uint32, hotspotMoved bool, hx, hy float32, sendBea
 	if len(e.workerFns) != e.workers {
 		e.buildWorkerFns()
 	}
+	if e.frameSrv == nil {
+		if ft, ok := e.srv.(frameTransport); ok {
+			e.frameSrv = ft
+		}
+	}
+	// Allocate one FrameRun per worker here, on the tick goroutine, so workers
+	// never race to create them during the parallel send phase.
+	if e.frameSrv != nil {
+		for _, sc := range e.scratch {
+			if sc.run == nil {
+				sc.run = e.frameSrv.NewFrameRun()
+			}
+		}
+	}
 	// Encode this tick's live first-discovery broadcast once; each game
 	// viewer's worker appends the same immutable bytes. The snapshot stays in
 	// firstFinder for later GAME_HELLO joins.
@@ -1179,13 +1205,19 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	}
 
 	sc.relBuf = sc.relBuf[:0]
-	sc.unrelBuf = sc.unrelBuf[:0]
-	if cap(sc.unrelBuf) < e.unrelCapNeed {
-		sc.unrelBuf = make([]byte, 0, e.unrelCapNeed)
-	}
-	sc.chunkN = 0
-	sc.startChunk()
 	sc.leaveIDs = sc.leaveIDs[:0]
+	sc.chunkN = 0
+	if sc.run != nil {
+		// Frame mode writes directly into pooled FrameRun chunks; unrelBuf is
+		// not used and must not grow.
+		sc.run.Reset()
+	} else {
+		sc.unrelBuf = sc.unrelBuf[:0]
+		if cap(sc.unrelBuf) < e.unrelCapNeed {
+			sc.unrelBuf = make([]byte, 0, e.unrelCapNeed)
+		}
+	}
+	sc.startChunk()
 
 	if v.game && v.needGameAck {
 		sc.relBuf = appendGameAck(sc.relBuf, 1)
@@ -1544,9 +1576,19 @@ func (e *Engine) sendView(v *viewer, sc *viewScratch, tick uint32, hotspotMoved 
 	}
 	v.fresh = false
 
-	sc.unrelBuf = proto.AppendTickEnd(sc.unrelBuf, tick, self.moveSeq, self.x, self.y, self.flags, self.layer)
+	if sc.run != nil {
+		b := sc.run.BeginFrame(21)
+		frame := proto.AppendTickEnd(b[:0], tick, self.moveSeq, self.x, self.y, self.flags, self.layer)
+		sc.run.CommitFrame(len(frame))
+	} else {
+		sc.unrelBuf = proto.AppendTickEnd(sc.unrelBuf, tick, self.moveSeq, self.x, self.y, self.flags, self.layer)
+	}
 
-	e.srv.SendTick(v.sess, sc.relBuf, sc.unrelBuf)
+	if sc.run != nil {
+		e.frameSrv.SendTickFrames(v.sess, sc.relBuf, sc.run)
+	} else {
+		e.srv.SendTick(v.sess, sc.relBuf, sc.unrelBuf)
+	}
 }
 
 // sendReliable forwards one reliable run outside a tick to the transport
@@ -1555,11 +1597,24 @@ func (e *Engine) sendReliable(sess *net.Session, frames []byte) {
 	e.srv.SendTick(sess, frames, nil)
 }
 
-// startChunk reserves one full STATE frame in unrelBuf: a 9-byte header
-// followed by statePerMsg record slots. Records are written into the reserved
-// slots without per-record append growth checks; flushChunk truncates a
-// partial final chunk or an unused empty chunk and patches the header fields.
+// startChunk reserves one full STATE frame: a 9-byte header followed by
+// statePerMsg record slots. In raw mode it reserves in unrelBuf; in frame mode
+// it reserves the same 1374-byte frame in the current FrameRun chunk (the
+// reservation length matches the full frame so BeginFrame's fit decision puts
+// chunk boundaries at the same frames as the old byte stream). Records are
+// written into recBuf without per-record growth checks; flushChunk truncates a
+// partial final chunk or cancels an unused empty reservation and patches the
+// header fields.
 func (sc *viewScratch) startChunk() {
+	if sc.run != nil {
+		// stateFrameMax is the full frame (9-byte header + 105 records) so
+		// chunk packing stays frame-boundary identical to the raw run.
+		sc.chunkAt = 0
+		sc.recBuf = sc.run.BeginFrame(stateFrameMax)
+		sc.recBuf[2] = proto.SState
+		sc.recPos = 9
+		return
+	}
 	sc.chunkAt = len(sc.unrelBuf)
 	const chunkBytes = statePerMsg * proto.StateRecord
 	need := sc.chunkAt + 9 + chunkBytes
@@ -1571,13 +1626,14 @@ func (sc *viewScratch) startChunk() {
 	sc.unrelBuf = sc.unrelBuf[:need]
 	sc.unrelBuf[sc.chunkAt+2] = proto.SState
 	sc.recPos = sc.chunkAt + 9
+	sc.recBuf = sc.unrelBuf
 }
 
 // writeRecord copies one pre-encoded STATE record into the reserved chunk.
 // It is small enough to inline so the near/far scans do not pay a call and
 // register spill for every record.
 func (sc *viewScratch) writeRecord(rec *[proto.StateRecord]byte) {
-	copy(sc.unrelBuf[sc.recPos:sc.recPos+proto.StateRecord], rec[:])
+	copy(sc.recBuf[sc.recPos:sc.recPos+proto.StateRecord], rec[:])
 	sc.recPos += proto.StateRecord
 	sc.chunkN++
 	sc.stateRecords++
@@ -1586,11 +1642,13 @@ func (sc *viewScratch) writeRecord(rec *[proto.StateRecord]byte) {
 // rollChunk closes a full chunk and reserves the next one. It runs once per
 // statePerMsg records, keeping the call out of the per-record fast path. Full
 // chunks always have the same length and record count, so only the tick field
-// varies. sendView pre-grows unrelBuf to unrelCapNeed, so the next chunk is
-// already in capacity and no growth check is needed here.
+// varies. In raw mode sendView pre-grows unrelBuf to unrelCapNeed, so the next
+// chunk is already in capacity and no growth check is needed here. In frame
+// mode the full frame is committed and the next reservation starts a chunk in
+// the FrameRun exactly where the byte stream would split.
 func (sc *viewScratch) rollChunk(tick uint32) {
 	at := sc.chunkAt
-	buf := sc.unrelBuf
+	buf := sc.recBuf
 	fullLen := uint16(9 + statePerMsg*proto.StateRecord - 2)
 	head := uint64(fullLen) | uint64(proto.SState)<<16 | uint64(tick)<<24 | uint64(statePerMsg)<<56
 	binary.LittleEndian.PutUint64(buf[at:], head)
@@ -1598,16 +1656,38 @@ func (sc *viewScratch) rollChunk(tick uint32) {
 	sc.chunkN = 0
 	sc.stateFrames++
 
+	if sc.run != nil {
+		sc.run.CommitFrame(stateFrameMax)
+		sc.startChunk()
+		return
+	}
 	next := at + 9 + statePerMsg*proto.StateRecord
 	need := next + 9 + statePerMsg*proto.StateRecord
 	buf = buf[:need]
 	buf[next+2] = proto.SState
 	sc.unrelBuf = buf
+	sc.recBuf = buf
 	sc.chunkAt = next
 	sc.recPos = next + 9
 }
 
 func (e *Engine) flushChunk(sc *viewScratch, tick uint32) {
+	if sc.run != nil {
+		if sc.chunkN == 0 {
+			// An unused reservation was started at viewer start; drop it.
+			sc.run.CancelFrame()
+			return
+		}
+		end := sc.chunkAt + 9 + sc.chunkN*proto.StateRecord
+		buf := sc.recBuf
+		binary.LittleEndian.PutUint16(buf[sc.chunkAt:], uint16(end-sc.chunkAt-2))
+		binary.LittleEndian.PutUint32(buf[sc.chunkAt+3:], tick)
+		binary.LittleEndian.PutUint16(buf[sc.chunkAt+7:], uint16(sc.chunkN))
+		sc.run.CommitFrame(end)
+		sc.chunkN = 0
+		sc.stateFrames++
+		return
+	}
 	if sc.chunkN == 0 {
 		// An unused chunk was reserved at viewer start; drop it.
 		sc.unrelBuf = sc.unrelBuf[:sc.chunkAt]
@@ -1622,6 +1702,21 @@ func (e *Engine) flushChunk(sc *viewScratch, tick uint32) {
 	binary.LittleEndian.PutUint16(sc.unrelBuf[sc.chunkAt+7:], uint16(sc.chunkN))
 	sc.chunkN = 0
 	sc.stateFrames++
+}
+
+// emitSpeciesFrame emits one 0xA1 species frame from speciesBuf. Raw mode
+// appends to unrelBuf exactly as before; frame mode reserves the exact frame
+// size (frame header 3 + tick 4 + count 1 + records) so FrameRun boundaries
+// match the old byte stream.
+func (sc *viewScratch) emitSpeciesFrame(tick uint32) {
+	if sc.run != nil {
+		size := 8 + len(sc.speciesBuf)
+		buf := sc.run.BeginFrame(size)
+		frame := appendSpeciesFrame(buf[:0], tick, sc.speciesBuf)
+		sc.run.CommitFrame(len(frame))
+		return
+	}
+	sc.unrelBuf = appendSpeciesFrame(sc.unrelBuf, tick, sc.speciesBuf)
 }
 
 // appendSpecies adds the creatures within 200 units of v to the unreliable
@@ -1648,14 +1743,14 @@ func (e *Engine) appendSpecies(v *viewer, sc *viewScratch, tick uint32) {
 		sc.speciesRecords++
 		n++
 		if n == speciesPerFrame {
-			sc.unrelBuf = appendSpeciesFrame(sc.unrelBuf, tick, sc.speciesBuf)
+			sc.emitSpeciesFrame(tick)
 			sc.speciesFrames++
 			sc.speciesBuf = sc.speciesBuf[:0]
 			n = 0
 		}
 	}
 	if n > 0 {
-		sc.unrelBuf = appendSpeciesFrame(sc.unrelBuf, tick, sc.speciesBuf)
+		sc.emitSpeciesFrame(tick)
 		sc.speciesFrames++
 	}
 }

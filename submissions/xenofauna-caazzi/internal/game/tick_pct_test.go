@@ -78,8 +78,10 @@ func TestParsePctShapes(t *testing.T) {
 }
 
 // pctTransport is safe with parallel send workers, unlike crowdTransport,
-// because the worker shards update an atomic rather than a plain field.
+// because the worker shards update an atomic rather than a plain field. It
+// takes the production FrameRun path through a zero Server pool.
 type pctTransport struct {
+	srv        net.Server
 	relBytes   atomic.Int64
 	unrelBytes atomic.Int64
 }
@@ -89,6 +91,19 @@ func (t *pctTransport) Session(uint32) *net.Session { return nil }
 func (t *pctTransport) SendTick(_ *net.Session, reliable, unreliable []byte) {
 	t.relBytes.Add(int64(len(reliable)))
 	t.unrelBytes.Add(int64(len(unreliable)))
+}
+
+func (t *pctTransport) NewFrameRun() *net.FrameRun { return t.srv.NewFrameRun() }
+
+func (t *pctTransport) SendTickFrames(_ *net.Session, reliable []byte, run *net.FrameRun) {
+	t.relBytes.Add(int64(len(reliable)))
+	var n int64
+	run.EachChunk(func(p []byte, _, _ bool) bool {
+		n += int64(len(p))
+		return true
+	})
+	t.unrelBytes.Add(n)
+	run.Reset()
 }
 
 func (t *pctTransport) BeginTick(uint32) {}

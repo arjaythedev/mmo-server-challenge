@@ -14,6 +14,7 @@ import (
 // discardTransport accepts every frame run without copying, so the benchmark
 // measures the engine's encoding and fan-out work rather than the test harness.
 type discardTransport struct {
+	srv             net.Server
 	reliableBytes   atomic.Int64
 	unreliableBytes atomic.Int64
 }
@@ -22,6 +23,17 @@ func (d *discardTransport) Session(uint32) *net.Session { return nil }
 func (d *discardTransport) SendTick(_ *net.Session, reliable, unreliable []byte) {
 	d.reliableBytes.Add(int64(len(reliable)))
 	d.unreliableBytes.Add(int64(len(unreliable)))
+}
+func (d *discardTransport) NewFrameRun() *net.FrameRun { return d.srv.NewFrameRun() }
+func (d *discardTransport) SendTickFrames(_ *net.Session, reliable []byte, run *net.FrameRun) {
+	d.reliableBytes.Add(int64(len(reliable)))
+	var n int64
+	run.EachChunk(func(p []byte, _, _ bool) bool {
+		n += int64(len(p))
+		return true
+	})
+	d.unreliableBytes.Add(n)
+	run.Reset()
 }
 func (d *discardTransport) BeginTick(uint32) {}
 func (d *discardTransport) EndTick()         {}
