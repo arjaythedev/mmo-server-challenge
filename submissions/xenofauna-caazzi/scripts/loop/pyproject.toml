@@ -1,0 +1,36 @@
+[project]
+name = "xenofauna-loop"
+version = "0.1.0"
+description = "Local loop-engineering tooling for the Xenofauna submission."
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=9",
+    "ruff==0.17.6",
+    "ty==1.0.0",
+]
+
+[tool.uv]
+# Local developer tooling only; scripts are imported directly from this folder.
+package = false
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = [".venv", "__pycache__", ".pytest_cache", ".ruff_cache"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ty.src]
+include = ["**/*.py"]
+exclude = [".venv", "**/__pycache__"]
+
+[tool.ty.environment]
+python-version = "3.12"
