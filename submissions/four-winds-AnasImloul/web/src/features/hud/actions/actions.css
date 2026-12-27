@@ -1,0 +1,49 @@
+/* the action bar: moves, tools and food, each with key, count and cooldown sweep */
+
+.hb { display: flex; align-items: flex-end; gap: calc(4 * var(--px)); padding: var(--px) calc(2 * var(--px)) 0; }
+.hb-group { display: flex; gap: var(--px); }
+.hb-group.tools, .hb-group.food { padding-left: calc(3 * var(--px)); box-shadow: inset var(--px) 0 0 rgb(20 27 27 / 0.35); }
+.hb-slot {
+  position: relative; display: grid; place-items: center; width: calc(22 * var(--px)); height: calc(22 * var(--px)); padding: 0; margin-bottom: calc(5 * var(--px));
+  color: var(--cream); background: none; cursor: pointer;
+  border-style: solid; border-color: transparent; border-width: calc(3 * var(--px));
+  border-image: url(../../../ui/ninja/wood/inventory_cell.png) 3 fill / calc(3 * var(--px)) / 0 stretch; image-rendering: pixelated;
+}
+.hb-slot.skill { width: calc(26 * var(--px)); height: calc(26 * var(--px)); border-image-source: url(../../../ui/ninja/wood/nine_path_bg.png); border-image-slice: 2 fill; border-width: calc(1 * var(--px)); border-image-width: calc(2 * var(--px)); }
+.hb-icon { zoom: var(--pxn); max-width: 24px; pointer-events: none; }
+.hb-slot:not(.skill) .hb-icon { max-width: 16px; }
+.hb-slot:hover { filter: brightness(1.15); }
+.hb-slot:active { transform: translateY(var(--px)); }
+.hb-cd { position: absolute; inset: 0; pointer-events: none; background: conic-gradient(rgb(20 27 27 / 0.72) calc(var(--cd, 0) * 360deg), transparent 0); }
+.hb-slot:not(.cooling) .hb-cd { display: none; }
+.hb-secs { position: absolute; inset: 0; display: grid; place-items: center; font: calc(16 * var(--t)) / 1 var(--pixel); font-weight: normal; color: var(--cream-hi); text-shadow: var(--outline); pointer-events: none; }
+.hb-n { position: absolute; right: calc(-2 * var(--t)); top: calc(-3 * var(--t)); font: calc(16 * var(--t)) / calc(7 * var(--t)) var(--pixel); color: var(--cream-hi); text-shadow: var(--outline); pointer-events: none; }
+.hb-key { position: absolute; left: 50%; bottom: calc(-7 * var(--px)); transform: translateX(-50%); pointer-events: none; }
+.hb-key.pad img { zoom: var(--tpxn); }
+.hb-lock { display: none; }
+.hb-slot.locked .hb-lock { display: block; position: absolute; right: calc(-2 * var(--px)); bottom: calc(-2 * var(--px)); width: calc(9 * var(--px)); height: calc(9 * var(--px)); background: url(../../../ui/ninja/items/Treasure/SilverKey.png) center / contain no-repeat; image-rendering: pixelated; pointer-events: none; }
+.hb-slot.empty .hb-icon { filter: grayscale(1) brightness(0.7); opacity: 0.6; }
+.hb-slot.empty .hb-n { color: #ff9a8a; }
+.hb-slot.ready { animation: hb-ready 0.45s steps(3); }
+.hb-slot.ready::after { content: ''; position: absolute; inset: calc(-3 * var(--px)); pointer-events: none; border-style: solid; border-color: transparent; border-width: calc(3 * var(--px)); border-image: url(../../../ui/ninja/wood/nine_path_focus.png) 3 / calc(3 * var(--px)) / 0 stretch; image-rendering: pixelated; animation: hb-ring 0.45s steps(3) forwards; }
+.hb-slot.gain { animation: pop 0.35s steps(3); }
+@keyframes hb-ready { 0% { filter: brightness(2); } 100% { filter: none; } }
+@keyframes hb-ring { to { opacity: 0; transform: scale(1.25); } }
+.hb.spirit .hb-slot { filter: grayscale(1) opacity(0.5); }
+body.touch .hb-key { display: none; }
+body.touch .hb-group.fight { display: none; }
+body.touch .hb-slot { margin-bottom: var(--px); }
+@media (max-width: 760px) {
+  .hb { gap: calc(2 * var(--px)); }
+  .hb-slot { width: calc(18 * var(--px)); height: calc(18 * var(--px)); border-width: calc(2 * var(--px)); }
+}
+
+@media (orientation: portrait) and (max-width: 760px) {
+  body.touch #hotbar { left: 10px; bottom: 10px; transform: none; }
+  body.touch .hb { flex-direction: column; padding: 3px; gap: 3px; }
+  body.touch .hb-group { box-shadow: none; padding: 0; gap: 3px; }
+  body.touch .hb-slot { width: clamp(32px, 9.6vw, 42px); height: clamp(32px, 9.6vw, 42px); margin: 0; }
+}
+@media (orientation: landscape) and (max-height: 570px) {
+  body.touch .hb-slot { width: clamp(26px, 4vw, 38px); height: clamp(26px, 4vw, 38px); }
+}

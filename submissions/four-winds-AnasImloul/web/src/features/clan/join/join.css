@@ -1,0 +1,17 @@
+/* the title and join screen, and the clan pick on a first join */
+#join, #clanpick { z-index: 40; overflow: hidden; background: radial-gradient(ellipse at 50% 35%, rgb(70 40 60 / 0.45), rgb(14 10 18 / 0.9)); }
+#join::before, #clanpick::before { content: ''; position: absolute; inset: -20%; background: radial-gradient(circle, rgb(255 190 210 / 0.9) 0 2px, transparent 3px) 0 0 / 90px 110px, radial-gradient(circle, rgb(255 220 230 / 0.7) 0 1.5px, transparent 2.5px) 40px 60px / 130px 90px; animation: join-petals 14s linear infinite; pointer-events: none; }
+@keyframes join-petals { from { transform: translate(0, -110px) rotate(0deg); } to { transform: translate(-180px, 110px) rotate(4deg); } }
+#join-parade { position: absolute; left: 50%; top: calc(50% - 46 * var(--tpx) * 4.2); width: calc(240 * var(--tpx) * 1.5); height: calc(40 * var(--tpx) * 1.5); transform: translateX(-50%); image-rendering: pixelated; pointer-events: none; }
+#join-card { position: relative; width: min(calc(200 * var(--tpx) * 2), calc(100vw - 24px)); display: grid; gap: calc(4 * var(--tpx)); justify-items: center; text-align: center; animation: join-rise 0.5s ease-out; }
+@keyframes join-rise { from { transform: translateY(16px); opacity: 0; } }
+#join-title, #clanpick-title { margin: 0; font: calc(32 * var(--tpx)) / 1 var(--display); color: #ffe7a8; text-shadow: 0 var(--px) 0 #6a2a1a, 0 0 calc(10 * var(--tpx)) rgb(255 170 80 / 0.5); letter-spacing: 0.04em; }
+#join-tag, #clanpick-tag { margin: 0; font: calc(16 * var(--tpx)) / 1.1 var(--pixel); color: #f1dfbd; }
+#join-name { width: 80%; height: calc(15 * var(--tpx)); padding: 0 calc(4 * var(--tpx)); font: calc(16 * var(--tpx)) var(--pixel); text-align: center; color: #3a2622; background: #f0dcb0; border: var(--px) solid #7c5b44; outline: none; }
+#join-name:focus { border-color: #ffd36a; box-shadow: 0 0 0 var(--px) rgb(255 211 106 / 0.4); }
+#join-go { min-width: 70%; }
+#join-status { min-height: 1em; margin: 0; font: calc(16 * var(--tpx)) var(--pixel); color: #ffd36a; }
+.join-keys { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: calc(2 * var(--tpx)); margin: 0; font: calc(14 * var(--tpx)) var(--pixel); color: #d9c49c; }
+#clanpick-card { width: min(calc(420 * var(--tpx) * 1.4), calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; display: grid; gap: calc(4 * var(--tpx)); justify-items: center; text-align: center; animation: join-rise 0.4s ease-out; }
+#clanpick-cards { width: 100%; }
+#clanpick-row { display: flex; flex-wrap: wrap; gap: calc(4 * var(--tpx)); justify-content: center; }

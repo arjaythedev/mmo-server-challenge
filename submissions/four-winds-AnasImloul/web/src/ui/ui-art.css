@@ -1,0 +1,90 @@
+/* The Ninja Adventure pack's wood theme (ui/ninja/, CC0) as nine-patches, one art pixel to --px screen pixels. Every
+   frame, button, tab, cell and box in the interface is drawn from these; the kit's sheets (styles/) lay them out. */
+
+.wood {
+  border-style: solid; border-color: transparent;
+  border-width: calc(6 * var(--px)) calc(5 * var(--px)) calc(5 * var(--px)) calc(6 * var(--px));
+  border-image: url(ninja/wood/nine_path_panel.png) 6 5 5 6 fill / calc(6 * var(--px)) calc(5 * var(--px)) calc(5 * var(--px)) calc(6 * var(--px)) / 0 stretch;
+  image-rendering: pixelated; color: var(--ink);
+}
+.wood.plain { border-image-source: url(ninja/wood/nine_path_panel_3.png); }
+.wood.inset, .inset {
+  border-style: solid; border-color: transparent; border-width: calc(2 * var(--px));
+  border-image: url(ninja/wood/nine_path_bg.png) 2 fill / calc(2 * var(--px)) / 0 stretch;
+  image-rendering: pixelated; color: var(--p-ink);
+}
+.inset.deep { border-image-source: url(ninja/wood/nine_path_bg_2.png); }
+.inset.bark { border-image-source: url(ninja/wood/nine_path_panel_interior.png); }
+
+.wbtn {
+  display: inline-flex; align-items: center; justify-content: center; gap: calc(3 * var(--t));
+  min-height: calc(12 * var(--px)); margin: 0; padding: 0 calc(4 * var(--t)) var(--t);
+  font: calc(16 * var(--t)) / calc(9 * var(--t)) var(--pixel); -webkit-font-smoothing: none;
+  color: var(--cream-hi); text-shadow: var(--outline);
+  background: none; cursor: pointer; white-space: nowrap; user-select: none;
+  border-style: solid; border-color: transparent; border-width: calc(2 * var(--px));
+  border-image: url(ninja/wood/button_normal.png) 2 fill / calc(2 * var(--px)) / 0 stretch;
+  image-rendering: pixelated;
+}
+.wbtn:is(:hover, .sel):not(:disabled, [disabled]) { border-image-source: url(ninja/wood/button_hover.png); color: var(--ink); text-shadow: none; outline: none; }
+.wbtn:active:not(:disabled, [disabled]), .wbtn.on { border-image-source: url(ninja/wood/button_pressed.png); padding-top: var(--px); padding-bottom: 0; }
+.wbtn.on { color: var(--sand); }
+.wbtn:is(:disabled, [disabled]) { border-image-source: url(ninja/wood/button_disabled.png); color: #c8b38a; text-shadow: none; cursor: default; }
+.wbtn.go:not(:disabled, [disabled]) { filter: hue-rotate(-12deg) saturate(1.2); }
+.wbtn.bad:not(:disabled, [disabled]) { filter: hue-rotate(-24deg) saturate(1.4) brightness(0.92); }
+
+.tab {
+  display: inline-flex; align-items: center; justify-content: center; gap: calc(2 * var(--t));
+  min-height: calc(12 * var(--px)); padding: calc(2 * var(--t)) calc(4 * var(--t)) var(--t);
+  font: calc(16 * var(--t)) / calc(9 * var(--t)) var(--pixel); -webkit-font-smoothing: none;
+  color: var(--cream); text-shadow: var(--outline); background: none; cursor: pointer; white-space: nowrap;
+  border-style: solid; border-color: transparent; border-width: calc(4 * var(--px)) calc(4 * var(--px)) 0;
+  border-image: url(ninja/wood/tab_unselected.png) 4 4 0 fill / calc(4 * var(--px)) calc(4 * var(--px)) 0 / 0 stretch;
+  image-rendering: pixelated;
+}
+.tab:is(:hover, .sel) { border-image-source: url(ninja/wood/tab_hover.png); color: var(--ink); text-shadow: none; outline: none; }
+.tab.on { border-image-source: url(ninja/wood/tab.png); color: var(--ink); text-shadow: none; }
+.tab:is(:disabled, [disabled]) { border-image-source: url(ninja/wood/tab_disabled.png); cursor: default; }
+
+.cell {
+  position: relative; display: grid; place-items: center; width: calc(22 * var(--px)); height: calc(22 * var(--px)); padding: 0;
+  color: var(--ink); background: none; cursor: pointer;
+  border-style: solid; border-color: transparent; border-width: calc(3 * var(--px));
+  border-image: url(ninja/wood/inventory_cell.png) 3 fill / calc(3 * var(--px)) / 0 stretch;
+  image-rendering: pixelated;
+}
+.cell::after { content: ''; position: absolute; inset: calc(-3 * var(--px)); pointer-events: none; border-style: solid; border-color: transparent; border-width: calc(3 * var(--px)); border-image: url(ninja/wood/nine_path_focus.png) 3 / calc(3 * var(--px)) / 0 stretch; opacity: 0; }
+.cell:is(:hover, .sel, .on)::after { opacity: 1; }
+.cell.off { filter: grayscale(0.8) brightness(0.8); }
+
+.dialog:not(.sheet) {
+  position: relative; display: block; color: var(--ink); text-shadow: none;
+  border-style: solid; border-color: transparent;
+  border-width: calc(14 * var(--px)) calc(6 * var(--px)) calc(6 * var(--px));
+  border-image: url(ninja/Dialog/DialogBox.png) 14 6 6 72 fill / calc(14 * var(--px)) calc(6 * var(--px)) calc(6 * var(--px)) calc(72 * var(--px)) / 0 stretch;
+  image-rendering: pixelated;
+  --p-ink: var(--ink); --p-dim: #695953; --p-head: var(--bark); --p-gold: #8a5a1a; --p-good: #3b6a1c; --p-bad: #b02a35; --p-teal: #2d697b;
+}
+.face {
+  position: relative; display: grid; place-items: center; flex: none; width: calc(48 * var(--px)); height: calc(48 * var(--px));
+  border-style: solid; border-color: transparent; border-width: calc(5 * var(--px));
+  border-image: url(ninja/Dialog/FacesetBox.png) 5 fill / calc(5 * var(--px)) / 0 stretch;
+  image-rendering: pixelated;
+}
+.face > img { width: calc(38 * var(--px)); height: calc(38 * var(--px)); image-rendering: pixelated; }
+
+.check { appearance: none; flex: none; width: calc(16 * var(--px)); height: calc(16 * var(--px)); margin: 0; background: url(ninja/wood/unchecked.png) 0 0 / 100% 100%; image-rendering: pixelated; cursor: pointer; }
+.check:checked { background-image: url(ninja/wood/checked.png); }
+.check:disabled { background-image: url(ninja/wood/unchecked_disabled.png); }
+.arrow-l, .arrow-r { width: calc(16 * var(--px)); height: calc(16 * var(--px)); padding: 0; border: 0; background: url(ninja/wood/arrow_left.png) 0 0 / 100% 100%; image-rendering: pixelated; cursor: pointer; }
+.arrow-r { background-image: url(ninja/wood/arrow_right.png); }
+.arrow-l:is(:hover, .sel) { background-image: url(ninja/wood/arrow_left_hover.png); }
+.arrow-r:is(:hover, .sel) { background-image: url(ninja/wood/arrow_right_hover.png); }
+
+.heart { display: inline-block; flex: none; width: calc(16 * var(--px)); height: calc(16 * var(--px)); background: url(ninja/Receptacle/Heart.png) 0 0 / 500% 100% no-repeat; image-rendering: pixelated; }
+.heart.q0 { background-position-x: 0; } .heart.q1 { background-position-x: 25%; } .heart.q2 { background-position-x: 50%; } .heart.q3 { background-position-x: 75%; } .heart.q4 { background-position-x: 100%; }
+.minibar { display: block; height: calc(4 * var(--px)); border-style: solid; border-color: transparent; border-width: var(--px); border-image: url(ninja/Receptacle/LifeBarMiniUnder.png) 1 fill / var(--px) / 0 stretch; image-rendering: pixelated; }
+.orb { position: relative; display: inline-block; flex: none; width: calc(32 * var(--px)); height: calc(32 * var(--px)); background: url(ninja/Receptacle/ReceptacleSphere/BackgroundWood.png) 0 0 / 100% 100%; image-rendering: pixelated; }
+.orb.red { background-image: url(ninja/Receptacle/ReceptacleSphere/BackgroundRed.png); }
+.orb.iron { background-image: url(ninja/Receptacle/ReceptacleSphere/BackgroundIron.png); }
+.orb.bamboo { background-image: url(ninja/Receptacle/ReceptacleSphere/BackgroundBamboo.png); }

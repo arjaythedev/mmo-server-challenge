@@ -1,0 +1,8 @@
+{
+ "_comment": "Map and screen markers in markers.png: 16x16 cells, each drawn centred on its point. A row per marker turned to 16 headings, heading k at k/16 of a turn clockwise from east; the last row holds the still ones, then the map glyphs, drawn at their own size from [x, y, w, h].",
+ "cell": 16,
+ "headings": 16,
+ "turning": { "you": 0, "pointer": 1, "nextPointer": 2, "arrow": 3, "nextArrow": 4 },
+ "still": { "star": [0, 5], "next": [1, 5] },
+ "glyphs": { "hall": [32, 80, 7, 6], "crypt": [48, 80, 7, 6], "cellar": [64, 80, 7, 6], "grotto": [80, 80, 7, 6], "hollow": [96, 80, 7, 6], "rune": [112, 80, 7, 7] }
+}

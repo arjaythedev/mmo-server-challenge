@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Four Winds sounds</title>
+<link rel="stylesheet" href="src/devtools/sounds/sounds.css">
+</head>
+<body>
+<header>
+  <h1>Sounds</h1>
+  <label>master <input id="master" type="range" min="0" max="1.5" step="0.05" value="0.8"><output id="master-v">0.8</output></label>
+  <label title="How far from you the sound happens, in world units (100 is a second's walk)">distance <input id="dist" type="range" min="0" max="3200" step="20" value="0"><output id="dist-v">0</output></label>
+  <label title="Left or right of you; needs a distance">side <input id="side" type="range" min="-1" max="1" step="0.1" value="0"><output id="side-v">0</output></label>
+  <button id="all">Play all</button>
+  <span style="color: var(--dim)">click a row or press its key · ×5 replays with pitch jitter</span>
+</header>
+<main>
+  <div id="list"></div>
+  <aside>
+    <p>Changed values go into this copy of <b>web/src/audio/sfx.json</b>. Paste it over the file, or move the numbers into <b>tools/sfx.mjs</b> so a rebuild keeps them.</p>
+    <textarea id="out" readonly spellcheck="false"></textarea>
+    <div class="bar"><button id="copy">Copy JSON</button><button id="reset">Reset</button><span id="note"></span></div>
+  </aside>
+</main>
+<script type="module" src="js/devtools/sounds/index.js"></script>
+</body>
+</html>

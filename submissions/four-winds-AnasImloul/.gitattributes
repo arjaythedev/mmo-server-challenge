@@ -1,0 +1,8 @@
+# Outputs of tools/ninja/build.mjs
+data/terrain.txt linguist-generated=true
+web/src/features/map/chart.png linguist-generated=true
+web/src/features/terrain/art/* linguist-generated=true
+web/src/world/terrain/island.json linguist-generated=true
+
+# LLVM profile data used by build.sh
+pgo/*.profdata binary linguist-generated=true

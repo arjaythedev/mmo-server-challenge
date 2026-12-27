@@ -1,0 +1,18 @@
+/* social: the chat log, bottom left; old lines fade, hovering (or typing) brings them back */
+#chatlog { --px: var(--tpx, 2px); position: fixed; left: var(--edge-px, 12px); bottom: calc(var(--edge-px, 12px) + 2 * var(--px)); width: min(calc(160 * var(--px)), calc(50vw - 164 * var(--hpx, 2px) - var(--edge-px, 12px))); max-height: 40vh; display: flex; flex-direction: column; justify-content: flex-end; gap: var(--px); overflow: hidden; pointer-events: auto; }
+#chatlog .cl { margin: 0; padding: 0 calc(3 * var(--px)) var(--px); font: calc(16 * var(--px)) / calc(9 * var(--px)) var(--pixel); -webkit-font-smoothing: none; color: var(--cream, #f1e6cc); background: linear-gradient(90deg, rgb(26 18 16 / 0.66), transparent); overflow-wrap: anywhere; text-shadow: 0 var(--px) var(--ink-line, #1a1110); animation: cl-rise 0.18s steps(2, end); transition: opacity 1s; }
+#chatlog .cl b { font-weight: normal; color: var(--who, #f2b866); }
+#chatlog .cl i { font-style: normal; margin-right: var(--px); padding: 0 var(--px); color: #1a1110; background: #d8c8a8; border-radius: var(--px); }
+#chatlog .cl.clan { border-left: var(--px) solid var(--clan, #8fe3c6); }
+#chatlog .cl.clan i { background: var(--clan, #8fe3c6); }
+#chatlog .cl.clan .cl-text { color: color-mix(in srgb, var(--clan, #8fe3c6) 45%, #fff6e0); }
+#chatlog .cl.world { border-left: var(--px) solid #ffd84a; }
+#chatlog .cl.world i { background: #ffd84a; }
+#chatlog .cl.world .cl-text { color: #ffe9a0; }
+#chatlog .cl.note { color: #c9b48c; font-style: italic; }
+#chatlog .cl.mine b::after { content: ' (you)'; color: #a8957a; }
+#chatlog .cl.old { opacity: 0; }
+#chatlog:hover .cl.old, #chatlog.typing .cl.old { opacity: 0.9; transition: opacity 0.2s; }
+body.touch #chatlog { left: calc(var(--edge-px, 12px) + env(safe-area-inset-left)); }
+@keyframes cl-rise { from { transform: translateY(calc(3 * var(--px))); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (max-width: 760px) { #chatlog { bottom: calc(var(--edge-px, 12px) + 44 * var(--hpx, 2px)); width: calc(100vw - 110px); } }

@@ -1,0 +1,28 @@
+/* touch mode for the whole page: keys hide and buttons show (body.touch, set by main.ts when the screen is touched),
+   no text selection or tap highlight but in inputs, and the edge margin the HUD keeps on a touch screen */
+body:not(.touch) .touch-only, body.touch .keys-only, body.touch kbd:not(.pad) { display: none; }
+body.touch { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; --edge: 12px; }
+body.touch :is(input, textarea) { -webkit-user-select: text; user-select: text; }
+body.touch button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+@media (orientation: portrait) and (max-width: 760px) {
+  body.touch #banner { bottom: calc(32px + clamp(145px, 46vw, 200px)); left: calc(50% - 24px); max-width: calc(100vw - 80px); width: max-content; }
+  body.touch #chatlog { bottom: 112px; max-width: 42vw; max-height: 48px; }
+  body.touch .hint { bottom: 116px; left: 24%; max-width: 42vw; }
+  body.touch:has(.hint:not([hidden])) #chatlog { visibility: hidden; }
+}
+@media (orientation: landscape) and (max-height: 570px) {
+  body.touch #banner { bottom: 74px; width: max-content; max-width: calc(100vw - 380px); }
+  body.touch #banner .crest { display: none; }
+  body.touch #banner .btitle { margin-top: 0; }
+  body.touch #chatlog { max-width: calc(50vw - 200px); }
+}
+@media (orientation: portrait) and (max-height: 700px) {
+  body.touch #banner { left: calc(50% - 46px); max-width: calc(100vw - 115px); }
+}
+
+@media (orientation: landscape) and (max-width: 760px) {
+  body.touch #topc { top: 10px; left: 46%; width: 40vw; }
+  body.touch #topc > * { max-width: 100%; }
+  body.touch #banner { max-width: 42vw; bottom: 64px; }
+}

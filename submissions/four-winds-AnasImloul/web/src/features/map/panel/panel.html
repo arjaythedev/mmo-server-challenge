@@ -1,0 +1,14 @@
+<div class="panel sheet dialog" id="map" hidden>
+  <header class="title"><h2>The Four Winds</h2></header><button class="close" data-close title="Close (Esc)" aria-label="Close"></button>
+  <div class="map-body">
+    <div class="map-frame"><div class="map-chart"><canvas id="bigmap"></canvas><div id="map-badges"></div></div></div>
+    <aside class="map-side sub bracket">
+      <template data-slot="map-side"></template>
+      <nav id="map-tabs" aria-label="Map directory"><button data-tab="games">Dojos</button><button data-tab="places">Places</button><button data-tab="legend">Legend</button></nav>
+      <div id="map-list"></div>
+      <ul class="legend-map" hidden><li><i style="background: #ff5a3c; border-radius: 0 50% 50% 0"></i>you</li><li><i style="background: #ffd95e; border-radius: 50%"></i>the Moon Shrine: hold its ring for your clan</li><li><i style="background: #f0c53a"></i>Storm lands: snow and igloos</li><li><i style="background: #5fbf4a"></i>Leaf lands: bamboo and cherry trees</li><li><i style="background: #e8553f"></i>Ember lands: sand and the volcano</li><li><i style="background: #3f8de8"></i>Tide lands: beaches and docks</li><li><i style="background: #f6e3b0"></i>the Hidden Village: shop, teahouse and duels</li><li><i style="background: #9a6cc4"></i>the Yokai Marsh</li><li><i style="background: #3f86c8"></i>water: walk it with Water Step</li><li><i style="background: #f06a1c"></i>lava: walk it with Ember Step</li><li><i style="background: #373446; border-radius: 50%; box-shadow: inset 3px -2px #fff1b1"></i>crescent moons mark climbable shrine roofs</li></ul>
+      <div id="map-route" hidden><button id="map-follow"></button><button id="map-clear">Clear</button></div>
+      <small id="map-tip">Choose a destination or pin the map</small>
+    </aside>
+  </div>
+</div>

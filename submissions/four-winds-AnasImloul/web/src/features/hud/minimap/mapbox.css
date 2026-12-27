@@ -1,0 +1,14 @@
+/* the minimap, top right, and the line under it */
+
+.mb { position: relative; display: block; padding: 0; cursor: pointer; line-height: 0; }
+.mb-canvas { display: block; image-rendering: pixelated; box-shadow: 0 0 0 var(--px) var(--ink); }
+.mb:hover .mb-canvas { filter: brightness(1.08); }
+.mb-n { position: absolute; left: 50%; top: calc(-5 * var(--px)); transform: translateX(-50%); font: calc(16 * var(--t)) / 1 var(--pixel); color: var(--cream-hi); text-shadow: var(--outline); pointer-events: none; }
+.mb-cap { display: grid; justify-items: end; gap: 0; max-width: calc(90 * var(--px)); text-align: right; color: var(--cream); text-shadow: var(--outline); pointer-events: none; }
+.mb-region { font-weight: normal; color: var(--sand); }
+.mb-goal b { font-weight: normal; color: var(--gold); }
+.mb-in { color: var(--gold-hi); animation: bob 0.6s steps(2) infinite; display: inline-block; }
+.mb-spirit { color: var(--sky); }
+@media (max-width: 760px) {
+  .mb-cap { max-width: calc(60 * var(--px)); }
+}

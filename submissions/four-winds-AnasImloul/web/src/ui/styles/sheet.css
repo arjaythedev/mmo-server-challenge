@@ -1,0 +1,75 @@
+/* ------------------------------------------------------------------ the sheet: a panel ui.panels opens over the game
+
+   <div class="sheet" id="pouch" hidden>
+     <header class="sheet-head"><h2>Pouch</h2><button data-close aria-label="Close"></button></header>
+     <div class="sheet-body">...</div>
+   </div>
+
+   A wood frame round a dark inset that the panel is written on. The older form (.sheet.dialog with header.title and
+   button.close, the map's) draws the same. */
+
+.sheet {
+  position: fixed; z-index: 20; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; gap: calc(3 * var(--t));
+  width: min(calc(380 * var(--t)), calc(100vw - 24px)); max-height: calc(100vh - 48px);
+  padding: calc(2 * var(--px)) calc(2 * var(--px)) calc(3 * var(--px));
+  color: var(--p-ink); text-shadow: none;
+  border-style: solid; border-color: transparent;
+  border-width: calc(6 * var(--px)) calc(5 * var(--px)) calc(5 * var(--px)) calc(6 * var(--px));
+  border-image: url(../ninja/wood/nine_path_panel.png) 6 5 5 6 fill / calc(6 * var(--px)) calc(5 * var(--px)) calc(5 * var(--px)) calc(6 * var(--px)) / 0 stretch;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 calc(3 * var(--px)) 0 rgb(20 27 27 / 0.45));
+  animation: sheet-in 0.2s steps(4, end);
+}
+@keyframes sheet-in { from { opacity: 0; transform: translate(-50%, calc(-50% + 4 * var(--px))); } }
+.sheet.dialog { --p-ink: var(--cream); --p-dim: #c8b38a; --p-head: var(--wood-hi); }
+
+.sheet-head, .sheet > .title {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: calc(4 * var(--t));
+  min-height: calc(14 * var(--px)); margin: calc(-2 * var(--px)) calc(-1 * var(--px)) 0; padding: 0 calc(16 * var(--px));
+  color: var(--cream-hi); text-shadow: var(--outline);
+}
+:is(.sheet-head, .sheet > .title) h2 { margin: 0; font: calc(24 * var(--t)) / calc(12 * var(--t)) var(--pixel); -webkit-font-smoothing: none; color: var(--cream-hi); text-shadow: var(--outline); white-space: nowrap; }
+.sheet-head .sub-title { color: var(--ink); }
+.sheet-head > button[data-close], .sheet > .close, .x {
+  position: absolute; right: calc(-1 * var(--px)); top: 50%; transform: translateY(-50%);
+  width: calc(13 * var(--px)); height: calc(13 * var(--px)); min-height: 0; padding: 0; border: 0; border-image: none; cursor: pointer;
+  font-size: 0; color: transparent; text-shadow: none; background: none;
+}
+.sheet > .close { top: calc(1 * var(--px)); transform: none; right: calc(2 * var(--px)); }
+:is(.sheet-head > button[data-close], .sheet > .close, .x)::before {
+  content: ''; position: absolute; inset: 0;
+  border-style: solid; border-color: transparent; border-width: calc(3 * var(--px));
+  border-image: url(../ninja/wood/button_normal.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated;
+}
+:is(.sheet-head > button[data-close], .sheet > .close, .x)::after {
+  content: '×'; position: absolute; inset: 0; display: grid; place-items: center; padding-bottom: var(--t);
+  font: calc(16 * var(--t)) / 1 var(--pixel); color: var(--cream-hi); text-shadow: var(--outline);
+}
+:is(.sheet-head > button[data-close], .sheet > .close, .x):is(:hover, .sel)::before { border-image-source: url(../ninja/wood/button_hover.png); }
+:is(.sheet-head > button[data-close], .sheet > .close, .x):active { transform: translateY(calc(-50% + var(--px))); }
+.sheet > .close:active { transform: translateY(var(--px)); }
+
+.sheet-body, .sheet > .scroll, .sheet .pane {
+  flex: 1; min-height: 0; overflow: auto; padding: calc(4 * var(--t)) calc(5 * var(--t));
+  border-style: solid; border-color: transparent; border-width: calc(2 * var(--px));
+  border-image: url(../ninja/wood/nine_path_bg.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated;
+  scrollbar-width: thin; scrollbar-color: var(--wood) transparent;
+}
+.sheet-foot { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: calc(3 * var(--t)); }
+.sheet .sub { padding: calc(3 * var(--t)) calc(4 * var(--t)); border-style: solid; border-color: transparent; border-width: calc(2 * var(--px)); border-image: url(../ninja/wood/nine_path_bg_2.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated; }
+
+:is(.sheet, .card, .mcard) h3 { display: flex; justify-content: space-between; align-items: baseline; gap: calc(4 * var(--t)); margin: 0 0 calc(3 * var(--t)); font: calc(16 * var(--t)) / calc(10 * var(--t)) var(--pixel); color: var(--p-head); }
+:is(.sheet, .card, .mcard) h3.sect { justify-content: normal; align-items: center; gap: calc(3 * var(--t)); margin: calc(5 * var(--t)) 0 calc(3 * var(--t)); }
+:is(.sheet, .card, .mcard) h3.sect::before, :is(.sheet, .card, .mcard) h3.sect::after { content: ''; flex: 1; height: var(--t); background: var(--p-line); }
+:is(.sheet, .card, .mcard) h3 :is(span, small) { font: inherit; color: var(--p-dim); }
+:is(.sheet, .card, .mcard) h3.sect span { color: inherit; }
+:is(.sheet, .card, .mcard) :is(small, em, .note) { font: inherit; font-style: normal; color: var(--p-dim); }
+:is(.sheet, .card, .mcard) .note { margin: calc(3 * var(--t)) 0; }
+:is(.sheet, .card, .mcard) b, :is(.sheet, .card, .mcard) strong { font-weight: normal; color: var(--p-head); }
+:is(.sheet, .card, .mcard) .rule { height: var(--t); margin: calc(3 * var(--t)) 0; border: 0; background: var(--p-line); }
+:is(.sheet, .card, .mcard) .legend { display: flex; justify-content: center; flex-wrap: wrap; gap: calc(2 * var(--t)) calc(8 * var(--t)); margin: calc(3 * var(--t)) 0 0; color: var(--p-dim); }
+:is(.sheet, .card, .mcard) dl dd { margin: 0; color: var(--p-dim); }
+.sheet .scroll { overflow: auto; }
+.sheet h3.gap { margin-top: calc(6 * var(--t)); }
+.bracket::before { content: none; }

@@ -1,0 +1,47 @@
+/* the omikuji: a box shaken, a paper slip that slides out and unrolls, sparkles by rarity; legendary and mythic light
+   the whole screen */
+#fortune { position: fixed; left: 50%; translate: -50% 0; width: min(86vw, 164 * var(--tpx)); text-align: center; bottom: 22%; z-index: 30; display: grid; justify-items: center; gap: calc(2 * var(--tpx)); pointer-events: none; font: calc(15 * var(--tpx)) / 1 var(--pixel); }
+#fortune-stage { position: relative; display: grid; justify-items: center; }
+#fortune-box { position: relative; z-index: 2; display: grid; place-items: center; width: calc(30 * var(--tpx)); height: calc(42 * var(--tpx)); color: #ffe7a8; background: linear-gradient(90deg, #6e2419, #b9452e 35%, #c9573a 50%, #8a2f20); clip-path: polygon(20% 0, 80% 0, 100% 12%, 100% 100%, 0 100%, 0 12%); box-shadow: inset 0 calc(-3 * var(--tpx)) 0 rgb(0 0 0 / 0.3); }
+#fortune-box-label { writing-mode: vertical-rl; letter-spacing: 0.1em; font-size: calc(12 * var(--tpx)); text-shadow: 0 1px 0 #3a1008; }
+#fortune.shaking #fortune-box { animation: fortune-shake 0.09s linear infinite alternate; }
+@keyframes fortune-shake { from { transform: rotate(-9deg) translateY(-2px); } to { transform: rotate(9deg) translateY(1px); } }
+#fortune-slip { position: relative; z-index: 1; display: grid; justify-items: center; gap: calc(1 * var(--tpx)); min-width: min(86vw, 144 * var(--tpx)); margin-top: calc(-4 * var(--tpx)); padding: calc(4 * var(--tpx)) calc(6 * var(--tpx)) calc(5 * var(--tpx)); color: #3a2622; background: linear-gradient(180deg, #c9302a 0 calc(3 * var(--tpx)), #fbf3dc calc(3 * var(--tpx))); box-shadow: 0 calc(2 * var(--tpx)) 0 rgb(0 0 0 / 0.35); transform-origin: top center; transform: scaleY(0); opacity: 0; }
+#fortune.reveal #fortune-slip { animation: fortune-unroll 0.5s cubic-bezier(.2, 1.4, .5, 1) forwards; }
+@keyframes fortune-unroll { 0% { transform: translateY(-20px) scaleY(0.05); opacity: 1; } 55% { transform: translateY(0) scaleY(1.12); opacity: 1; } 100% { transform: none; opacity: 1; } }
+#fortune.leave { animation: fortune-leave 0.4s ease-in forwards; }
+@keyframes fortune-leave { to { transform: translateY(16px); opacity: 0; } }
+#fortune-rarity { text-transform: uppercase; letter-spacing: 0.12em; font-size: calc(12 * var(--tpx)); color: #7c5b44; }
+#fortune-name { font: calc(20 * var(--tpx)) / 1 var(--display); }
+#fortune-ryo { color: #8a5a1a; }
+#fortune-token { display: grid; justify-items: center; gap: calc(1 * var(--tpx)); margin-top: calc(2 * var(--tpx)); padding-top: calc(2 * var(--tpx)); border-top: 1px dashed #b8935f; }
+#fortune-token canvas { width: calc(48 * var(--tpx)); height: calc(48 * var(--tpx)); image-rendering: pixelated; }
+#fortune-count { padding: 0 calc(3 * var(--tpx)); color: #f6ebc8; background: rgb(20 12 10 / 0.6); }
+#fortune.r0 #fortune-name { color: #77706a; }
+#fortune.r1 #fortune-name { color: #3d8a39; }
+#fortune.r2 #fortune-name { color: #2f6fc0; }
+#fortune.r3 #fortune-name { color: #8a3fc8; text-shadow: 0 0 6px rgb(160 90 230 / 0.6); }
+#fortune.r4 #fortune-name { color: #d48a10; text-shadow: 0 0 8px rgb(255 190 60 / 0.9); }
+#fortune.r5 #fortune-name { color: transparent; background: linear-gradient(90deg, #ff5a5a, #ffb43a, #f6f04a, #4ae06a, #4ab8ff, #b45aff, #ff5a5a) 0 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; animation: fortune-rainbow 1.2s linear infinite; }
+@keyframes fortune-rainbow { to { background-position: 200% 0; } }
+#fortune.r4 #fortune-slip, #fortune.r5 #fortune-slip { box-shadow: 0 0 0 2px #ffd36a, 0 0 18px rgb(255 211 106 / 0.8); }
+#fortune-flash { position: fixed; inset: 0; opacity: 0; pointer-events: none; }
+#fortune.big #fortune-flash { animation: fortune-flash 1.4s ease-out; background: radial-gradient(circle at 80% 60%, rgb(255 240 180 / 0.85), rgb(255 190 60 / 0.35) 40%, transparent 75%); }
+#fortune.r5.big #fortune-flash { background: conic-gradient(from 0deg at 80% 60%, rgb(255 90 90 / 0.5), rgb(255 220 60 / 0.5), rgb(80 230 110 / 0.5), rgb(80 180 255 / 0.5), rgb(190 90 255 / 0.5), rgb(255 90 90 / 0.5)); }
+@keyframes fortune-flash { 0% { opacity: 0; } 12% { opacity: 1; } 100% { opacity: 0; } }
+#fortune-burst { position: absolute; left: 50%; top: 40%; width: 0; height: 0; }
+.fortune-spark { position: absolute; width: calc(3 * var(--tpx)); height: calc(3 * var(--tpx)); background: hsl(var(--h) 95% 65%); box-shadow: 0 0 6px hsl(var(--h) 95% 65%); animation: fortune-spark var(--life) cubic-bezier(.1, .7, .3, 1) forwards; }
+@keyframes fortune-spark { from { transform: translate(0, 0) scale(1.4); opacity: 1; } to { transform: translate(var(--dx), var(--dy)) scale(0.3); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #fortune.shaking #fortune-box, .fortune-spark, #fortune.big #fortune-flash { animation: none; } }
+#fortune-box.fortune-nudge { animation: fortune-shake 0.08s linear 2 alternate; }
+
+body.calm #fortune.reveal #fortune-slip { transform: none; opacity: 1; }
+body.calm #fortune.leave { visibility: hidden; }
+
+@media (max-height: 660px) {
+  #fortune { --tpx: 1.15px; bottom: 18%; }
+}
+@media (max-height: 420px) {
+  #fortune { --tpx: 1px; bottom: 13%; }
+  #fortune.reveal #fortune-box { display: none; }
+}

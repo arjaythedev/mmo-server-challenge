@@ -1,0 +1,54 @@
+#shrine-meter {
+  --accent: #ffda7c; display: grid; gap: 5px; width: min(332px, 42vw); padding: 8px 12px;
+  background: #282432f7; border: 2px solid #916347; box-shadow: 0 0 0 2px #1d151d, 0 5px #1d151d55;
+  color: #fff3d4; font: 20px/1 var(--pixel);
+}
+#shrine-meter.soon { border-color: var(--accent); }
+#shrine-meter.last { --accent: #ff9064; }
+.sm-head, .sm-goal, .sm-bell, .sm-clans, .sm-clan { display: flex; align-items: center; gap: 7px; }
+.sm-moon { width: 30px; }
+.sm-names { flex: 1; display: grid; }
+.sm-kicker { color: var(--accent); font-size: 16px; text-transform: uppercase; letter-spacing: 1px; }
+.sm-region { font: 21px/1 var(--display); }
+.sm-bell { color: var(--accent); background: #16121c; padding: 2px 6px; font-size: 26px; }
+.sm-bell-ico { width: 18px; }
+.sm-clock, .sm-bar { height: 4px; background: #120f19; }
+.sm-clock i { display: block; height: 100%; background: var(--accent); }
+.sm-goal { justify-content: center; color: var(--accent); }
+.sm-arrow { width: 14px; height: 14px; background: currentColor; clip-path: polygon(0 28%,54% 28%,54% 0,100% 50%,54% 100%,54% 72%,0 72%); transform: rotate(var(--dir, 0deg)); }
+#shrine-meter.inside .sm-arrow { transform: none; clip-path: polygon(0 45%,18% 30%,37% 54%,82% 5%,100% 20%,37% 91%); }
+#shrine-meter.inside .sm-goal { color: #9afac0; }
+#shrine-meter.losing .sm-goal { color: #ffac86; }
+.sm-race { display: grid; gap: 5px; }
+.sm-bar { display: flex; height: 7px; }
+.sm-bar i { width: 0; box-shadow: inset 0 -2px #0004; }
+.sm-clans { justify-content: space-between; font-size: 17px; gap: 2px; }
+.sm-clan { gap: 4px; padding: 1px 3px; color: inherit; }
+.sm-clan b { color: #fff4d6; font-weight: normal; }
+.sm-clan.mine { outline: 1px solid #fcd989; background: #f8bd5120; }
+.sm-dot { width: 7px; height: 9px; background: currentColor; clip-path: polygon(0 0,100% 0,100% 100%,50% 75%,0 100%); }
+@media (prefers-reduced-motion: no-preference) {
+  .sm-bar i { transition: width .3s steps(6); }
+  #shrine-meter.last .sm-bell { animation: bell-tick 1s steps(4) infinite; }
+  @keyframes bell-tick { 15% { transform: scale(1.09); } }
+}
+@media (max-width: 760px), (max-height: 560px) {
+  #shrine-meter { width: min(250px, 68vw); font-size: 16px; gap: 3px; padding: 4px 6px; }
+  .sm-moon { width: 20px; }
+  .sm-kicker, .sm-dot, .sm-bell-ico { display: none; }
+  .sm-region, .sm-clans { font-size: 15px; }
+  .sm-bell { font-size: 18px; }
+  .sm-clock, .sm-bar { height: 3px; }
+}
+@media (max-width: 760px) {
+  #shrine-meter { width: clamp(155px, calc(100vw - 210px), 250px); }
+  .sm-clan { padding: 1px; gap: 2px; }
+  .sm-clans { font-size: 14px; flex-wrap: wrap; }
+  .sm-head { gap: 3px; }
+  .sm-goal { text-align: center; }
+}
+
+@media (max-width: 365px), (max-height: 350px) {
+  body.touch #shrine-meter.far .sm-goal, body.touch .sm-moon { display: none; }
+  body.touch .sm-bell { padding: 1px 2px; }
+}

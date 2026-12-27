@@ -1,0 +1,12 @@
+# The server's own check of terrain.txt (crates/common's TerrainMap::validate), run outside the workspace:
+# cargo run --release --manifest-path tools/ninja/validate/Cargo.toml [terrain.txt]
+[package]
+name = "ninja-validate"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+tide = { path = "../../../crates/common" }

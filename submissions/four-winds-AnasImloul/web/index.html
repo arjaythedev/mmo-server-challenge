@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Four Winds</title>
+<link rel="icon" type="image/png" sizes="24x24" href="src/ui/ninja/items/Other/Moon.png">
+<link rel="stylesheet" href="src/ui/ui-art.css">
+<link rel="stylesheet" href="src/ui/styles/tokens.css">
+<link rel="stylesheet" href="src/ui/styles/ranking.css">
+</head>
+<body>
+<canvas id="fx"></canvas>
+<canvas id="world"></canvas>
+<div id="stick" hidden><i></i></div>
+<div id="status">Loading the island...</div>
+
+<template data-slot="join"></template>
+<template data-slot="leap"></template>
+<template data-slot="koi"></template>
+<template data-slot="drums"></template>
+<template data-slot="bamboo"></template>
+<template data-slot="shuriken"></template>
+
+<div id="hud" hidden>
+  <section id="vitals">
+    <template data-slot="vitals"></template>
+    <template data-slot="waypoint"></template>
+  </section>
+  <div id="topc">
+    <template data-slot="shrine-meter"></template>
+    <template data-slot="raid-bar"></template>
+    <template data-slot="taken"></template>
+    <div id="toasts" role="log"></div>
+  </div>
+  <section id="corner">
+    <template data-slot="mapbox"></template>
+    <template data-slot="war-strip"></template>
+  </section>
+  <template data-slot="quest-track"></template>
+  <template data-slot="news"></template>
+  <template data-slot="combat-feedback"></template>
+  <template data-slot="spirit"></template>
+  <div id="banner" role="status" hidden><span class="crest"><i class="emb"></i></span><b class="btitle"></b><small class="bsub"></small></div>
+  <template data-slot="chatlog"></template>
+  <template data-slot="chat"></template>
+  <template data-slot="hint"></template>
+  <div id="hotbar">
+    <template data-slot="actions"></template>
+  </div>
+  <template data-slot="pad"></template>
+  <template data-slot="emote-wheel"></template>
+  <template data-slot="duel"></template>
+  <template data-slot="fortune"></template>
+  <div id="tip" hidden></div>
+
+  <template data-slot="pouch"></template>
+  <template data-slot="wardrobe"></template>
+  <template data-slot="shop"></template>
+  <template data-slot="quests"></template>
+  <template data-slot="war"></template>
+  <template data-slot="clan-change"></template>
+  <template data-slot="map"></template>
+</div>
+
+<div class="screen" id="gone" hidden>
+  <div class="card">
+    <h1>The winds fell silent</h1>
+    <p class="tag">Your session ended. If you switched devices, keep playing there.</p>
+    <button class="go" type="button" onclick="location.reload()">Return to the island</button>
+  </div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

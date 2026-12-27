@@ -1,0 +1,67 @@
+/* ------------------------------------------------------------------ menu, settings, guide: wood cards over a dimmed island */
+
+.overlay { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgb(20 27 27 / 0.55); animation: fade 0.15s steps(3, end); }
+@keyframes fade { from { opacity: 0; } }
+.overlay :focus-visible { outline: none; }
+.overlay .sel:not(.menu-item, .opt *) { filter: brightness(1.1); }
+.mcard {
+  position: relative; display: flex; flex-direction: column; gap: calc(3 * var(--t)); max-height: calc(100vh - 32px);
+  padding: calc(1 * var(--px)) calc(2 * var(--px)) calc(3 * var(--px)); --p-ink: var(--cream); --p-dim: #c8b38a; --p-head: var(--wood-hi);
+  animation: sheet-rise 0.2s steps(4, end);
+}
+@keyframes sheet-rise { from { opacity: 0; transform: translateY(calc(4 * var(--px))); } }
+.mcard > .legend { color: var(--ink); }
+.menu-card { width: min(calc(440 * var(--t)), calc(100vw - 32px)); }
+.menu-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(calc(150 * var(--t)), calc(170 * var(--t))) 1fr; gap: calc(3 * var(--px)); }
+.menu-list { display: flex; flex-direction: column; padding: calc(2 * var(--t)) 0; overflow: auto; scrollbar-width: none; }
+.menu-list .rule { height: var(--t); margin: calc(2 * var(--t)) calc(6 * var(--t)); border: 0; background: var(--p-line); }
+.menu-item { position: relative; display: flex; align-items: center; gap: calc(4 * var(--t)); min-height: calc(16 * var(--t)); padding: 0 calc(4 * var(--t)) 0 calc(8 * var(--t)); color: var(--cream); background: none; border: 0; cursor: pointer; text-align: left; }
+.menu-item img.px { flex: none; }
+.menu-item span { flex: 1; }
+.menu-item:hover { background: var(--p-shade); }
+.menu-item.sel { outline: none; color: var(--ink); background: var(--wood-hi); box-shadow: inset 0 calc(-1 * var(--t)) 0 var(--wood); }
+.menu-item.sel::before { content: ''; position: absolute; left: var(--t); top: 50%; transform: translateY(-50%); border: calc(3 * var(--t)) solid transparent; border-left-color: var(--ink); }
+.vista { position: relative; margin: 0; min-height: calc(180 * var(--t)); padding: 0; box-shadow: 0 0 0 var(--px) var(--ink); border-style: solid; border-color: transparent; border-width: calc(2 * var(--px)); border-image: url(../../ui/ninja/wood/nine_path_bg.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated; }
+.vista canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; background: var(--ink); }
+.vista figcaption { position: absolute; left: 0; right: 0; bottom: 0; display: grid; justify-items: center; padding: calc(8 * var(--t)) calc(6 * var(--t)) calc(4 * var(--t)); text-align: center; background: linear-gradient(transparent, rgb(20 27 27 / 0.85) 45%); }
+.vista figcaption b { font-weight: normal; color: var(--sand); text-shadow: var(--outline); }
+.menu-who { color: var(--clan, var(--cream)); text-shadow: var(--outline); }
+.menu-note { margin: 0; text-align: center; color: var(--ink); }
+
+.settings { width: min(calc(430 * var(--t)), calc(100vw - 32px)); height: min(calc(320 * var(--t)), calc(100vh - 32px)); }
+.settings-page { flex: 1; min-height: 0; overflow: auto; padding: calc(2 * var(--t)) calc(6 * var(--t)) calc(6 * var(--t)); }
+.opt { position: relative; display: grid; grid-template-columns: 1fr minmax(calc(100 * var(--t)), calc(140 * var(--t))); align-items: center; gap: calc(6 * var(--t)); min-height: calc(20 * var(--t)); padding: calc(2 * var(--t)) calc(4 * var(--t)); border-bottom: var(--t) solid var(--p-shade); }
+.opt:has(.sel) { background: var(--p-shade); box-shadow: inset var(--px) 0 0 var(--wood-hi); }
+.opt .what { display: grid; gap: 0; color: var(--cream); }
+.opt small.warn { color: var(--p-bad); }
+.opt.clash .what { color: var(--p-bad); }
+.opt .ctl { display: flex; justify-content: flex-end; align-items: center; gap: calc(3 * var(--t)); }
+.binds { display: grid; }
+.bindrow .caps { display: flex; gap: calc(3 * var(--t)); }
+.bind { min-width: calc(46 * var(--t)); min-height: calc(13 * var(--t)); display: grid; place-items: center; padding: 0; color: var(--cream); cursor: pointer; background: none; border-style: solid; border-color: transparent; border-width: calc(2 * var(--px)); border-image: url(../../ui/ninja/wood/nine_path_bg_2.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated; }
+.bind:is(:hover, .sel) { outline: none !important; border-image-source: url(../../ui/ninja/wood/button_hover.png); color: var(--ink); }
+.bind.waiting { color: var(--sand); animation: blink 0.8s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0.4; } }
+.row { margin: calc(6 * var(--t)) 0 calc(3 * var(--t)); display: flex; justify-content: center; gap: calc(3 * var(--t)); }
+.pad, .keys { display: grid; grid-template-columns: max-content 1fr; gap: calc(2 * var(--t)) calc(6 * var(--t)); margin: calc(3 * var(--t)) 0; }
+.pad dt { color: var(--gold); }
+.guide { width: min(calc(460 * var(--t)), calc(100vw - 32px)); }
+.guide-goal { padding: calc(3 * var(--t)) calc(6 * var(--t)); }
+.guide-goal ol { margin: 0; padding-left: calc(10 * var(--t)); display: grid; gap: calc(2 * var(--t)); }
+.guide-goal b { color: var(--gold); }
+.guide-body { display: grid; grid-template-columns: 1.3fr 1fr; gap: calc(3 * var(--px)); padding: 0; overflow: auto; align-items: start; }
+.guide-body > section { padding: calc(2 * var(--t)) calc(6 * var(--t)) calc(6 * var(--t)); }
+.keys dt { display: flex; align-items: flex-start; align-content: flex-start; gap: var(--t); flex-wrap: wrap; }
+.keys dd { margin: 0; color: var(--cream); }
+.tips { margin: 0; padding-left: calc(8 * var(--t)); display: grid; gap: calc(3 * var(--t)); color: var(--p-dim); }
+.tips b { color: var(--clan, var(--cream)); }
+
+@media (max-width: 760px) {
+  .menu-card { width: calc(100vw - 16px); }
+  .menu-body { grid-template-columns: 1fr; }
+  .vista, .menu-note { display: none; }
+  .settings { height: calc(100vh - 32px); }
+  .opt { grid-template-columns: 1fr auto; }
+  .bindrow .caps { flex-direction: column; gap: var(--t); }
+  .guide-body { grid-template-columns: 1fr; }
+}

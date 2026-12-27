@@ -1,0 +1,67 @@
+/* ------------------------------------------------------------------ buttons, tabs, switches, sliders, fields */
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: calc(3 * var(--t));
+  min-height: calc(12 * var(--px)); margin: 0; padding: 0 calc(4 * var(--t)) var(--t);
+  font: calc(16 * var(--t)) / calc(9 * var(--t)) var(--pixel); -webkit-font-smoothing: none;
+  color: var(--cream-hi); text-shadow: var(--outline); background: none; cursor: pointer; white-space: nowrap;
+  border-style: solid; border-color: transparent; border-width: calc(2 * var(--px));
+  border-image: url(../ninja/wood/button_normal.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated;
+}
+.btn:is(:hover, .sel):not(:disabled) { border-image-source: url(../ninja/wood/button_hover.png); color: var(--ink); text-shadow: none; outline: none; }
+.btn:active:not(:disabled) { border-image-source: url(../ninja/wood/button_pressed.png); padding-top: var(--px); padding-bottom: 0; }
+.btn:disabled { border-image-source: url(../ninja/wood/button_disabled.png); color: #c8b38a; text-shadow: none; cursor: default; }
+.btn.go:not(:disabled) { filter: hue-rotate(-12deg) saturate(1.2); }
+:is(.btn, .wbtn, .tab) kbd { margin: 0; }
+:is(.btn, .wbtn) img.px { zoom: var(--tpxn); }
+
+.tabs, .tabbar { display: flex; align-items: flex-end; justify-content: center; gap: var(--px); margin: 0; padding: 0 calc(2 * var(--px)); border: 0; background: none; }
+.tabs { margin-bottom: calc(-3 * var(--t)); }
+.tabs > .tab { flex: 0 1 auto; }
+.tabset { display: flex; align-items: flex-end; gap: var(--px); min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tabbar > kbd { flex: none; margin-bottom: calc(3 * var(--t)); }
+
+.switch {
+  appearance: none; flex: none; position: relative; width: calc(26 * var(--px)); height: calc(14 * var(--px)); margin: 0; border: 0; cursor: pointer;
+  background: url(../ninja/wood/button_unchecked.png) 0 0 / 100% 100%; image-rendering: pixelated;
+}
+.switch:checked { background-image: url(../ninja/wood/button_checked.png); }
+.switch:disabled { background-image: url(../ninja/wood/button_unchecked_disabled.png); cursor: default; }
+.switch:checked:disabled { background-image: url(../ninja/wood/button_checked_disabled.png); }
+.switch.sel, .switch:focus-visible { outline: none !important; filter: brightness(1.15) drop-shadow(0 0 var(--t) var(--sand)); }
+
+.range { display: flex; align-items: center; gap: calc(4 * var(--t)); }
+.range output { min-width: calc(18 * var(--t)); text-align: right; color: var(--p-ink); }
+input[type=range] { appearance: none; width: calc(70 * var(--px)); height: calc(11 * var(--px)); margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track {
+  height: calc(6 * var(--px)); border: 0; border-radius: 0;
+  background: linear-gradient(var(--wood-hi) 0 var(--px), var(--wood) var(--px)) var(--px) var(--px) / calc(var(--v, 50%) - 2 * var(--px)) calc(4 * var(--px)) no-repeat, var(--moss);
+  box-shadow: 0 0 0 var(--px) var(--ink);
+}
+input[type=range]::-moz-range-track { height: calc(6 * var(--px)); background: var(--moss); border: 0; }
+input[type=range]::-moz-range-progress { height: calc(4 * var(--px)); background: var(--wood); }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: calc(13 * var(--px)); height: calc(11 * var(--px)); margin-top: calc(-2.5 * var(--px)); border: 0; background: url(../ninja/wood/h_slidder_grabber.png) 0 0 / 100% 100%; image-rendering: pixelated; }
+input[type=range]::-moz-range-thumb { width: calc(13 * var(--px)); height: calc(11 * var(--px)); border: 0; border-radius: 0; background: url(../ninja/wood/h_slidder_grabber.png) 0 0 / 100% 100%; image-rendering: pixelated; }
+input[type=range]:hover::-webkit-slider-thumb { background-image: url(../ninja/wood/h_slidder_grabber_hover.png); }
+input[type=range].sel, input[type=range]:focus-visible { outline: none !important; filter: brightness(1.12); }
+
+.stepper {
+  display: inline-grid; grid-template-columns: auto minmax(calc(40 * var(--t)), 1fr) auto; align-items: center; gap: calc(2 * var(--t));
+  width: 100%; max-width: calc(120 * var(--t)); padding: 0 var(--px);
+  border-style: solid; border-color: transparent; border-width: calc(2 * var(--px));
+  border-image: url(../ninja/wood/nine_path_bg_2.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated;
+}
+.stepper output { text-align: center; color: var(--p-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stepper button { width: calc(12 * var(--px)); height: calc(12 * var(--px)); padding: 0; font-size: 0; color: transparent; border: 0; cursor: pointer; background: url(../ninja/wood/arrow_left.png) 0 0 / 100% 100%; image-rendering: pixelated; }
+.stepper button:last-of-type { background-image: url(../ninja/wood/arrow_right.png); }
+.stepper button:first-of-type:is(:hover, .sel) { background-image: url(../ninja/wood/arrow_left_hover.png); outline: none !important; }
+.stepper button:last-of-type:is(:hover, .sel) { background-image: url(../ninja/wood/arrow_right_hover.png); outline: none !important; }
+.stepper button:active { transform: translateY(var(--px)); }
+
+.field, :is(.sheet, .card, .mcard, .dialog) :is(input:not([type]), input[type=text], input[type=number], textarea, select) {
+  min-height: calc(12 * var(--px)); padding: 0 calc(3 * var(--t)); color: var(--ink); background: var(--paper);
+  border: var(--px) solid var(--ink); border-radius: 0; outline: none; box-shadow: inset 0 var(--px) 0 var(--tan);
+  font: calc(16 * var(--t)) / calc(9 * var(--t)) var(--pixel); -webkit-font-smoothing: none;
+}
+.field:focus, :is(.sheet, .card, .mcard, .dialog) :is(input, textarea, select):focus { border-color: var(--wood); box-shadow: inset 0 var(--px) 0 var(--tan), 0 0 0 var(--px) var(--wood-hi); }
+::placeholder { color: #8e7c73; }

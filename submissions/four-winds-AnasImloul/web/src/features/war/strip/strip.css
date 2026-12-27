@@ -1,0 +1,37 @@
+/* war: the 4 x 4 banner map under the minimap; whose flag flies over each region, and where the shrine stands */
+#war-strip {
+  display: grid; gap: calc(2 * var(--px)); width: max-content; margin-left: auto; padding: calc(3 * var(--px));
+  color: var(--cream); cursor: pointer; pointer-events: auto;
+  font: calc(8 * var(--px)) / calc(6 * var(--px)) var(--pixel); -webkit-font-smoothing: none; text-shadow: 0 var(--px) var(--ink-line);
+}
+#war-strip .ws-head { display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--px)); }
+#war-strip .ws-head kbd { font-size: calc(7 * var(--px)); }
+#war-strip .ws-grid { display: grid; grid-template-columns: repeat(4, calc(9 * var(--px))); gap: var(--px); padding: var(--px); background: rgb(30 60 80 / 0.55); }
+#war-strip .ws-cell {
+  --c: rgb(60 70 60 / 0.55);
+  position: relative; width: calc(9 * var(--px)); height: calc(9 * var(--px)); background: var(--c);
+  box-shadow: inset 0 calc(-1 * var(--px)) rgb(0 0 0 / 0.3);
+}
+#war-strip .ws-cell.held::after {
+  content: ''; position: absolute; left: calc(3 * var(--px)); top: calc(1 * var(--px)); width: calc(4 * var(--px)); height: calc(5 * var(--px));
+  background: rgb(255 255 255 / 0.55); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 75%, 0 100%);
+}
+#war-strip .ws-cell.mine { box-shadow: inset 0 0 0 var(--px) rgb(255 255 255 / 0.5); }
+#war-strip .ws-cell.shrine { outline: var(--px) solid #ffe08a; z-index: 1; animation: ws-moon 1s steps(2, end) infinite; }
+#war-strip .ws-cell.you::before {
+  content: ''; position: absolute; z-index: 2; right: 0; bottom: 0; width: calc(3 * var(--px)); height: calc(3 * var(--px));
+  background: #fff; box-shadow: 0 0 0 var(--px) var(--ink-line);
+}
+#war-strip .ws-cell.flash { animation: ws-flash 0.25s steps(2, end) 6; }
+#war-strip .ws-counts { display: flex; justify-content: space-between; gap: calc(2 * var(--px)); }
+#war-strip .ws-count { display: flex; align-items: center; gap: calc(1 * var(--px)); }
+#war-strip .ws-count i { width: calc(3 * var(--px)); height: calc(4 * var(--px)); background: currentColor; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 75%, 0 100%); }
+#war-strip .ws-count b { color: var(--cream); font-weight: normal; }
+#war-strip .ws-count.mine b { color: var(--gold); }
+
+@keyframes ws-moon { 50% { outline-color: #fff6d8; } }
+@keyframes ws-flash { 50% { filter: brightness(2.2); transform: scale(1.25); } }
+
+@media (orientation: landscape) and (max-height: 360px) {
+  body.touch #war-strip .ws-grid { display: none; }
+}

@@ -1,0 +1,62 @@
+/* map: the island of the Four Winds on the clans' parchment */
+#map.sheet { width: auto; height: auto; max-width: calc(100vw - 32px); max-height: calc(100vh - 72px); }
+.map-body { display: flex; gap: calc(6 * var(--t)); align-items: stretch; min-height: 0; }
+.map-frame { flex: none; padding: calc(2 * var(--px)); background: none; box-shadow: none; border-style: solid; border-color: transparent; border-width: calc(4 * var(--px)); border-image: url(../../../ui/ninja/wood/nine_path_bg.png) 2 fill / calc(2 * var(--px)) / 0 stretch; }
+#bigmap { display: block; image-rendering: pixelated; }
+#bigmap.warp { cursor: crosshair; }
+.map-side { contain: size; width: calc(170 * var(--t)); padding: calc(2 * var(--t)) calc(5 * var(--t)) calc(5 * var(--t)); overflow-y: auto; }
+.map-side h3.sect { margin: calc(4 * var(--t)) 0 calc(3 * var(--t)); }
+.legend-map { margin: 0; padding: 0; list-style: none; display: grid; gap: calc(2 * var(--t)); color: var(--p-ink); }
+.legend-map li { display: flex; align-items: center; gap: calc(3 * var(--t)); }
+.legend-map i { flex: none; display: inline-block; width: calc(5 * var(--px)); height: calc(5 * var(--px)); border: 0; box-shadow: 0 0 0 var(--px) var(--ink-line); }
+
+.map-chart { position: relative; }
+#bigmap { cursor: crosshair; }
+#map-badges button { position: absolute; transform: translate(-50%, -40%); background: #28212a; padding: 4px; border: 2px solid var(--tone); box-shadow: 0 0 0 2px #19151b, 0 4px #18141a99; cursor: pointer; }
+#map-badges button:is(:hover,[aria-pressed=true]) { border-color: #83ffe2; background: #27504b; z-index: 1; }
+#map-badges canvas, #map-list canvas { display: block; width: clamp(16px, 2vw, 24px); image-rendering: pixelated; }
+#map-badges button[aria-pressed=true] { box-shadow: 0 0 0 2px #15212b, 0 0 0 4px #78ffe0; }
+#map .map-side { display: flex; flex-direction: column; width: clamp(284px, 27vw, 352px); gap: 8px; padding: 12px; font: 22px/1 var(--pixel); }
+#map-tabs, #map-route { display: flex; flex: none; gap: 3px; }
+.map-side button, #waypoint button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+#map-tabs button, #map-route button { flex: 1; padding: 8px 0; background: #211b1b; color: #dec6a2; box-shadow: inset 0 -3px #100f10; }
+#map-tabs button[aria-pressed=true] { background: #63402c; color: #ffde8a; box-shadow: inset 0 -3px #ffa34c; }
+#map-route #map-follow { flex: 3; color: #102e2a; background: #8fe6bd; box-shadow: inset 0 -3px #4ba583; }
+#map-list, #map .legend-map { flex: 1; overflow-y: auto; min-height: 0; scrollbar-width: thin; }
+#map-list { display: grid; grid-auto-rows: minmax(60px,1fr); gap: 5px; }
+#map-list button { display: grid; grid-template-columns: auto 1fr auto; text-align: left; gap: 10px; align-items: center; padding: 5px 9px; color: #fff1c8; background: #453830; border-left: 3px solid var(--tone); }
+#map-list button[aria-pressed=true] { background: #26443e; box-shadow: inset 0 0 0 2px #78ffe0; }
+#map-list button span:first-child { padding: 6px; background: #251e21; box-shadow: 0 2px #151215; }
+#map-list small, #map-list i, #map-tip { font: 18px/1 var(--pixel); display: block; color: #e4caa2; }
+#map-list small { color: var(--tone); margin-top: 3px; }
+#map-tip { text-align: center; padding: 4px 0; }
+#map-route:not([hidden]) + #map-tip { display: none; }
+#map button:hover, #waypoint button:hover { filter: brightness(1.25); }
+#map .legend-map { align-content: start; gap: 10px; padding: 6px; }
+#waypoint { margin-top: 12px; display: flex; width: max-content; color: #fff2ce; font: 22px/1 var(--pixel); background: #211c20ed; box-shadow: 0 0 0 2px #160f15, 0 4px #20151b77; border-left: 3px solid #78ffe0; }
+#waypoint-open { display: flex; gap: 10px; align-items: center; text-align: left; padding: 6px 10px !important; }
+#waypoint-arrow { width: 18px; height: 18px; background: #78ffe0; clip-path: polygon(0 0,100% 50%,0 100%,24% 50%); }
+#waypoint.arrived i { clip-path: none; width: 10px; height: 10px; }
+#waypoint b { font-weight: normal; }
+#waypoint small { display: block; color: #78ffe0; font-size: 18px; }
+#waypoint #waypoint-clear { width: 32px; background: #ffffff10; }
+@media (max-width: 760px) {
+  #waypoint { position: fixed; top: 172px; left: 10px; font-size: 17px; }
+  #waypoint small { font-size: 16px; }
+  #map-badges button { padding: 2px; }
+}
+@media (max-width: 760px) and (orientation: portrait) {
+  #map.sheet.dialog { width: calc(100vw - 16px); }
+  .map-body { flex-direction: column; align-items: center; }
+  #map .map-side { width: 100%; height: clamp(190px, calc(100dvh - 100vw - 100px), 365px); padding: 7px; gap: 4px; }
+  #map-list { grid-auto-rows: minmax(46px,1fr); }
+}
+#map-badges button.nearby { transform: translate(-50%, 50%); }
+@media (max-height: 550px) {
+  #map .map-side { padding: 6px; gap: 4px; font-size: 18px; }
+  #map-list { grid-auto-rows: 48px; }
+  #map-tip { display: none; }
+  #map-badges button { padding: 1px; border-width: 1px; }
+  #map-badges canvas { width: 14px; }
+  #waypoint { position: fixed; top: 82px; margin-top: 0; }
+}

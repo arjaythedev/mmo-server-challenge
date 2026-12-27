@@ -1,0 +1,28 @@
+/* the shop: a purse in the header, the tabs, and rows with a live preview, what it does, its price and a button */
+#shop { width: min(calc(300 * var(--tpx) * 1.5), calc(100vw - 16px)); max-height: min(82vh, calc(100vh - 24px)); display: flex; flex-direction: column; }
+#shop-purse { display: flex; gap: calc(4 * var(--tpx)); margin-left: auto; font: calc(16 * var(--tpx)) var(--pixel); }
+#shop-tabs { display: flex; flex-wrap: wrap; gap: calc(1 * var(--tpx)); }
+#shop-where { margin: calc(2 * var(--tpx)) 0; font: calc(14 * var(--tpx)) var(--pixel); }
+#shop-where.far { color: #a1372a; }
+#shop-where.here { color: #2e6a2c; }
+#shop-list { overflow-y: auto; display: grid; gap: calc(2 * var(--tpx)); }
+.shop-item { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: calc(4 * var(--tpx)); padding: calc(2 * var(--tpx)) calc(3 * var(--tpx)); font: calc(15 * var(--tpx)) / 1 var(--pixel); background: rgb(255 255 255 / 0.07); border: 1px solid rgb(120 80 50 / 0.35); transition: background 0.12s, transform 0.12s; }
+.shop-item:hover { background: rgb(255 230 160 / 0.18); transform: translateX(2px); }
+.shop-item.worn { box-shadow: inset 3px 0 0 #ffd36a; }
+.shop-item.owned .shop-art { filter: drop-shadow(0 0 2px rgb(120 220 120 / 0.8)); }
+.shop-art { display: grid; place-items: center; width: calc(32 * var(--tpx) * 1.2); height: calc(32 * var(--tpx) * 1.2); }
+.shop-art canvas, .shop-art img { width: 100%; height: 100%; image-rendering: pixelated; object-fit: contain; }
+.shop-text { display: grid; gap: calc(1 * var(--tpx)); }
+.shop-text small { opacity: 0.8; }
+.shop-cost { white-space: nowrap; }
+.shop-free { color: #2e6a2c; }
+.shop-act { display: flex; gap: calc(1 * var(--tpx)); }
+.shop-tag { padding: 0 calc(2 * var(--tpx)); color: #2e6a2c; border: 1px solid currentColor; }
+.shop-scrolls { opacity: 0.9; }
+.eco-coin { position: fixed; left: 0; top: 0; z-index: 60; width: calc(8 * var(--tpx) * 1.5); image-rendering: pixelated; pointer-events: none; }
+.eco-face { width: calc(14 * var(--tpx)); vertical-align: middle; image-rendering: pixelated; }
+.eco-dot { opacity: 0.6; }
+.shop-item.r2 .shop-art { box-shadow: inset 0 -2px 0 #6cb4ff; }
+.shop-item.r3 .shop-art { box-shadow: inset 0 -2px 0 #c99bff; }
+.shop-item.r4 .shop-art { box-shadow: inset 0 -2px 0 #ffbe45, 0 0 6px rgb(255 190 60 / 0.5); }
+.shop-item.r5 .shop-art { box-shadow: inset 0 -2px 0 #fff3a0, 0 0 8px rgb(255 220 120 / 0.8); }

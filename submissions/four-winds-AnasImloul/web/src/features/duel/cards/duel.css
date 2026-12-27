@@ -1,0 +1,33 @@
+/* duel: the stake picker, the challenge you got (with its fuse burning down) and the crowd's betting card */
+#duel { --px: var(--tpx, 2px); position: fixed; z-index: 5; left: var(--edge-px, 12px); bottom: calc(var(--edge-px, 12px) + 80 * var(--hpx, 2px)); display: grid; gap: calc(4 * var(--px)); justify-items: start; pointer-events: none; }
+#duel-return { position: fixed; top: 57%; left: 50%; transform: translateX(-50%); background: #441922; border: 2px solid #ff8464; color: #fff3cc; padding: 6px 12px; font: clamp(18px, 2vw, 26px)/1 var(--pixel); text-align: center; }
+#duel .duel-card { pointer-events: auto; box-sizing: border-box; width: min(calc(140 * var(--px)), calc(100vw - 2 * var(--edge-px, 12px))); display: grid; gap: calc(3 * var(--px)); padding: calc(5 * var(--px)) calc(6 * var(--px)); font: calc(12 * var(--px)) / calc(8 * var(--px)) var(--pixel); -webkit-font-smoothing: none; color: var(--cream, #f1e6cc); animation: duel-in 0.25s steps(4, end); }
+#duel .duel-card[hidden] { display: none; }
+#duel .duel-head { display: flex; gap: calc(4 * var(--px)); align-items: center; }
+#duel .duel-face { flex: none; width: calc(26 * var(--px)); height: calc(26 * var(--px)); display: grid; place-items: center; overflow: hidden; }
+#duel .duel-face img { width: calc(22 * var(--px)); image-rendering: pixelated; }
+#duel .duel-title { font: calc(14 * var(--px)) / calc(9 * var(--px)) var(--pixel); font-weight: normal; color: #ffe9a0; }
+#duel .duel-head small { display: block; color: var(--clan, #c9b48c); }
+#duel #duel-pick { grid-template-columns: minmax(0, 1fr); }
+#duel #duel-pick .duel-row .wbtn { padding-inline: var(--px); }
+#duel .duel-stake { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--px); }
+#duel .duel-stake input { min-width: 0; width: calc(100% - 2 * var(--px)); margin-inline: var(--px); accent-color: #ffd84a; }
+#duel .duel-chips { display: flex; flex-wrap: wrap; gap: var(--px); }
+#duel .duel-chips button { padding: 0 calc(2 * var(--px)); font: inherit; }
+#duel .duel-row { display: flex; gap: calc(3 * var(--px)); justify-content: space-between; }
+#duel .duel-row .wbtn { flex: 1; font: inherit; }
+#duel .duel-time { height: calc(3 * var(--px)); background: rgb(26 18 16 / 0.6); border: var(--px) solid #1a1110; }
+#duel .duel-time i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #e8553f, #ffd84a); transform-origin: left; }
+#duel #duel-ask { width: calc(170 * var(--px)); animation: duel-in 0.25s steps(4, end), duel-throb 0.9s steps(2, end) 0.25s 3; }
+#duel #duel-ask .duel-title { color: #ff9a7a; }
+#duel .duel-vs { display: flex; align-items: center; justify-content: center; gap: calc(3 * var(--px)); }
+#duel .duel-vs span { color: var(--c, #ffe9a0); }
+#duel .duel-sword { width: calc(6 * var(--px)); transform: rotate(45deg); image-rendering: pixelated; }
+#duel .duel-odds { display: flex; height: calc(5 * var(--px)); border: var(--px) solid #1a1110; background: #2a1a10; }
+#duel .duel-odds i { display: block; height: 100%; flex: 1 1 50%; background: var(--c, #e8553f); transition: flex-grow 0.4s; }
+#duel .duel-pools { display: flex; justify-content: space-between; color: #ffd84a; }
+#duel .duel-mybet { color: #ffe9a0; }
+#duel .duel-card.won { animation: duel-win 0.6s steps(6, end); }
+@keyframes duel-in { from { opacity: 0; transform: translateX(calc(12 * var(--px))); } to { opacity: 1; transform: none; } }
+@keyframes duel-throb { 50% { filter: brightness(1.35); } }
+@keyframes duel-win { 0% { filter: brightness(2); transform: scale(1.06); } 100% { filter: none; transform: none; } }

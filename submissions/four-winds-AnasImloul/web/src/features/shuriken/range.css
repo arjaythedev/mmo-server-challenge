@@ -1,0 +1,15 @@
+#shuriken { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; background: #100e20ed; pointer-events: auto; touch-action: none; user-select: none; }
+.range-stage { position: relative; container-type: inline-size; width: min(100vw, 177.7778dvh, 1440px); aspect-ratio: 16/9; }
+.range-stage canvas { display: block; width: 100%; height: 100%; cursor: default; }
+.range-stage.is-playing canvas { cursor: none; }
+.range-stage button { position: absolute; cursor: pointer; border: 0; padding: 0; font-family: var(--pixel); }
+.range-close { right: 2%; top: 3%; background: #361f32; color: #ffe3a1; font-size: 6cqw; line-height: 1; width: 6%; aspect-ratio: 1; box-shadow: inset 0 0 0 0.35cqw #b36448, 0 0 0 0.4cqw #170f22; }
+.range-start { left: 50%; transform: translateX(-50%); bottom: 19%; width: 36%; height: 12%; color: #361a28; font-size: 5.2cqw; line-height: 1; background: #ffba43; box-shadow: inset 0 0.65cqw #ffe890, inset 0 -0.75cqw #d3642f, 0 0 0 0.4cqw #30182a, 0 0.85cqw #100d20; }
+.range-stage button:hover { filter: brightness(1.16); }
+.range-stage button:active { margin-top: 1px; filter: brightness(0.9); }
+.range-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-aspect-ratio: 6/5) {
+  .range-stage { width: min(100vw, 75dvh); aspect-ratio: 3/4; }
+  .range-start { bottom: 29%; width: 56%; height: 8%; font-size: 8cqw; }
+  .range-close { width: 10%; font-size: 10cqw; top: 2%; }
+}

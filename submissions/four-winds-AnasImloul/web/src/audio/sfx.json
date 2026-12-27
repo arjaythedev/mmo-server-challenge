@@ -1,0 +1,184 @@
+{
+ "_comment": "The sound effects, from the Ninja Adventure pack (CC0, ninja/LICENSE.txt), resampled to 22 kHz mono. vol: how loud (0 to 1); gap: the fewest ms between two plays; jitter: how far the pitch may wander each play; hear: how far away (world units) a sound is half as loud, 320 if left out; reach: where it falls silent, 1400 if left out.",
+ "sounds": {
+  "accept": {
+   "file": "ninja/sfx/accept.wav",
+   "vol": 0.45
+  },
+  "alert": {
+   "file": "ninja/sfx/alert.wav",
+   "vol": 0.6,
+   "reach": 6000,
+   "hear": 3000
+  },
+  "bell": {
+   "file": "ninja/sfx/bell.wav",
+   "vol": 0.7,
+   "reach": 6000,
+   "hear": 3000
+  },
+  "bird": {
+   "file": "ninja/sfx/bird.wav",
+   "vol": 0.25
+  },
+  "bonus": {
+   "file": "ninja/sfx/bonus.wav",
+   "vol": 0.6
+  },
+  "boom": {
+   "file": "ninja/sfx/boom.wav",
+   "vol": 0.8,
+   "hear": 600
+  },
+  "bounce": {
+   "file": "ninja/sfx/bounce.wav",
+   "vol": 0.5,
+   "jitter": 0.08
+  },
+  "bubble": {
+   "file": "ninja/sfx/bubble.wav",
+   "vol": 0.5
+  },
+  "buy": {
+   "file": "ninja/sfx/buy.wav",
+   "vol": 0.5
+  },
+  "cancel": {
+   "file": "ninja/sfx/cancel.wav",
+   "vol": 0.4
+  },
+  "coin": {
+   "file": "ninja/sfx/coin.wav",
+   "vol": 0.5,
+   "jitter": 0.08
+  },
+  "explosion": {
+   "file": "ninja/sfx/explosion.wav",
+   "vol": 0.7,
+   "hear": 600
+  },
+  "fire": {
+   "file": "ninja/sfx/fire.wav",
+   "vol": 0.5
+  },
+  "fortune": {
+   "file": "ninja/sfx/fortune.wav",
+   "vol": 0.5
+  },
+  "gold": {
+   "file": "ninja/sfx/gold.wav",
+   "vol": 0.6
+  },
+  "gong": {
+   "file": "ninja/sfx/gong.wav",
+   "vol": 0.8,
+   "reach": 6000,
+   "hear": 3000
+  },
+  "heal": {
+   "file": "ninja/sfx/heal.wav",
+   "vol": 0.5
+  },
+  "hit": {
+   "file": "ninja/sfx/hit.wav",
+   "vol": 0.55,
+   "jitter": 0.08
+  },
+  "hurt": {
+   "file": "ninja/sfx/hurt.wav",
+   "vol": 0.6,
+   "jitter": 0.08
+  },
+  "impact": {
+   "file": "ninja/sfx/impact.wav",
+   "vol": 0.5
+  },
+  "jump": {
+   "file": "ninja/sfx/jump.wav",
+   "vol": 0.5,
+   "jitter": 0.08
+  },
+  "ko": {
+   "file": "ninja/sfx/ko.wav",
+   "vol": 0.7
+  },
+  "kunai": {
+   "file": "ninja/sfx/kunai.wav",
+   "vol": 0.5,
+   "jitter": 0.08
+  },
+  "launch": {
+   "file": "ninja/sfx/launch.wav",
+   "vol": 0.5
+  },
+  "lava": {
+   "file": "ninja/sfx/lava.wav",
+   "vol": 0.5
+  },
+  "leaf": {
+   "file": "ninja/sfx/leaf.wav",
+   "vol": 0.5
+  },
+  "learn": {
+   "file": "ninja/sfx/learn.wav",
+   "vol": 0.5
+  },
+  "open": {
+   "file": "ninja/sfx/open.wav",
+   "vol": 0.4
+  },
+  "powerup": {
+   "file": "ninja/sfx/powerup.wav",
+   "vol": 0.5
+  },
+  "rankup": {
+   "file": "ninja/sfx/rankup.wav",
+   "vol": 0.5
+  },
+  "smoke": {
+   "file": "ninja/sfx/smoke.wav",
+   "vol": 0.5
+  },
+  "spirit": {
+   "file": "ninja/sfx/spirit.wav",
+   "vol": 0.5
+  },
+  "splash": {
+   "file": "ninja/sfx/splash.wav",
+   "vol": 0.5
+  },
+  "throw": {
+   "file": "ninja/sfx/throw.wav",
+   "vol": 0.4,
+   "jitter": 0.08
+  },
+  "thunder": {
+   "file": "ninja/sfx/thunder.wav",
+   "vol": 0.5
+  },
+  "tick": {
+   "file": "ninja/sfx/tick.wav",
+   "vol": 0.25,
+   "jitter": 0.08
+  },
+  "voice": {
+   "file": "ninja/sfx/voice.wav",
+   "vol": 0.35,
+   "jitter": 0.08
+  },
+  "voice2": {
+   "file": "ninja/sfx/voice2.wav",
+   "vol": 0.35,
+   "jitter": 0.08
+  },
+  "water": {
+   "file": "ninja/sfx/water.wav",
+   "vol": 0.5
+  },
+  "whoosh": {
+   "file": "ninja/sfx/whoosh.wav",
+   "vol": 0.35,
+   "jitter": 0.08
+  }
+ }
+}

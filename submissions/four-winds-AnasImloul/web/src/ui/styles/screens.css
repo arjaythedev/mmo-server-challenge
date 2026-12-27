@@ -1,0 +1,36 @@
+/* ------------------------------------------------------------------ full-screen cards: loading, the join screen, the winds falling silent */
+
+#status {
+  position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: calc(4 * var(--t));
+  color: var(--cream); text-shadow: var(--outline); letter-spacing: 0;
+  background: radial-gradient(ellipse at 50% 45%, #2b3631, var(--ink) 70%);
+}
+#status::before {
+  content: ''; width: calc(15 * var(--px)); height: calc(15 * var(--px));
+  background: url(../ninja/items/Projectile/Shuriken.png) 0 0 / 100% 100%; image-rendering: pixelated;
+  animation: spin 0.6s steps(8) infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.screen { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: radial-gradient(ellipse at 50% 40%, rgb(52 49 44 / 0.5), rgb(20 27 27 / 0.88)); }
+.card {
+  position: relative; width: min(calc(320 * var(--t)), calc(100vw - 32px)); padding: calc(4 * var(--px)) calc(6 * var(--px)) calc(5 * var(--px)); text-align: center; color: var(--ink);
+  border-style: solid; border-color: transparent;
+  border-width: calc(6 * var(--px)) calc(5 * var(--px)) calc(5 * var(--px)) calc(6 * var(--px));
+  border-image: url(../ninja/wood/nine_path_panel.png) 6 5 5 6 fill / calc(6 * var(--px)) calc(5 * var(--px)) calc(5 * var(--px)) calc(6 * var(--px)) / 0 stretch;
+  image-rendering: pixelated; animation: pop 0.25s steps(4, end);
+  --p-ink: var(--ink); --p-dim: #5a3a2c; --p-head: var(--ink); --p-line: rgb(20 27 27 / 0.3);
+}
+.card h1 { margin: 0 0 calc(2 * var(--t)); font: calc(32 * var(--t)) / calc(16 * var(--t)) var(--pixel); color: var(--cream-hi); text-shadow: var(--outline); }
+.card .tag { margin: calc(2 * var(--t)) 0 calc(5 * var(--t)); color: var(--ink); }
+.card input { width: 100%; text-align: center; }
+.card :is(.go, .btn, .wbtn) { width: 100%; margin-top: calc(5 * var(--t)); }
+.card .go:not(.btn, .wbtn) {
+  display: inline-flex; align-items: center; justify-content: center; min-height: calc(14 * var(--px)); padding: 0 calc(4 * var(--t)) var(--t); cursor: pointer;
+  color: var(--cream-hi); text-shadow: var(--outline); background: none;
+  border-style: solid; border-color: transparent; border-width: calc(2 * var(--px));
+  border-image: url(../ninja/wood/button_normal.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated;
+}
+.card .go:not(.btn, .wbtn):hover { border-image-source: url(../ninja/wood/button_hover.png); color: var(--ink); text-shadow: none; }
+.card .hint-line { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: calc(2 * var(--t)); margin: calc(4 * var(--t)) 0 0; color: var(--p-dim); }
+#gone .card::before { content: ''; display: block; width: calc(24 * var(--px)); height: calc(24 * var(--px)); margin: calc(-2 * var(--px)) auto calc(2 * var(--px)); background: url(../ninja/items/Other/Moon.png) 0 0 / 100% 100%; image-rendering: pixelated; opacity: 0.85; }

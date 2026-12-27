@@ -1,0 +1,12 @@
+/* social: the news feed under the vitals: KOs, bounties, raids and duels as they happen */
+#news { --px: var(--tpx, 2px); position: fixed; left: var(--edge-px, 12px); top: calc(var(--edge-px, 12px) + 78 * var(--hpx, 2px)); width: min(calc(150 * var(--px)), 42vw); display: flex; flex-direction: column; gap: var(--px); pointer-events: none; z-index: 2; }
+#news .nw { display: flex; align-items: center; gap: calc(2 * var(--px)); margin: 0; padding: var(--px) calc(4 * var(--px)) var(--px) calc(2 * var(--px)); font: calc(12 * var(--px)) / calc(8 * var(--px)) var(--pixel); -webkit-font-smoothing: none; color: var(--cream, #f1e6cc); background: linear-gradient(90deg, rgb(26 18 16 / 0.78) 60%, rgb(26 18 16 / 0)); text-shadow: 0 var(--px) var(--ink-line, #1a1110); animation: nw-in 0.25s steps(4, end); transition: opacity 0.8s, transform 0.8s; }
+#news .nw img { flex: none; width: calc(10 * var(--px)); height: calc(10 * var(--px)); object-fit: contain; image-rendering: pixelated; }
+#news .nw b { font-weight: normal; color: var(--c, #f2b866); }
+#news .nw em { font-style: normal; color: #ffd84a; }
+#news .nw.mine { background: linear-gradient(90deg, rgb(90 60 16 / 0.85) 60%, rgb(90 60 16 / 0)); }
+#news .nw.big { border-left: calc(2 * var(--px)) solid #ffd84a; }
+#news .nw.raid { border-left: calc(2 * var(--px)) solid #e8553f; }
+#news .nw.gone { opacity: 0; transform: translateX(calc(-8 * var(--px))); }
+@keyframes nw-in { 0% { opacity: 0; transform: translateX(calc(-10 * var(--px))); } 60% { opacity: 1; transform: translateX(calc(2 * var(--px))); } 100% { transform: none; } }
+@media (max-width: 760px) { #news { top: calc(var(--edge-px, 12px) + 64 * var(--hpx, 2px)); width: min(calc(150 * var(--px)), max(93px, 50vw - 145px), calc(50vw - 89px)); overflow-wrap: anywhere; } }

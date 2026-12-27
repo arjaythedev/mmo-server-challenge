@@ -1,0 +1,14 @@
+/* the interaction prompt, over the action bar */
+
+.hint {
+  position: fixed; z-index: 7; left: 50%; bottom: calc(var(--edge) + 46 * var(--px)); transform: translateX(-50%);
+  max-width: calc(100vw - 32px); padding: 0 calc(5 * var(--t)) var(--t); text-align: center; cursor: pointer;
+  color: var(--cream); text-shadow: var(--outline);
+  border-style: solid; border-color: transparent; border-width: calc(2 * var(--px));
+  border-image: url(../../../ui/ninja/wood/nine_path_bg.png) 2 fill / calc(2 * var(--px)) / 0 stretch; image-rendering: pixelated;
+}
+.hint.in { animation: rise 0.15s steps(2, end); }
+.hint.advice { cursor: default; color: var(--p-dim); border-image-source: url(../../../ui/ninja/wood/nine_path_bg_2.png); }
+.hint-text b { font-weight: normal; color: var(--sand); }
+body.touch .hint:not(.advice) { padding: var(--t) calc(6 * var(--t)) calc(2 * var(--t)); border-image-source: url(../../../ui/ninja/wood/button_normal.png); color: var(--cream-hi); }
+body.touch .hint { bottom: calc(var(--edge) + 30 * var(--px)); }

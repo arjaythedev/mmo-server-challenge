@@ -1,0 +1,25 @@
+/* the pouch: tools and food with their keys, the arts you learnt, your rank and how far to the next, your totals */
+#pouch { width: min(calc(220 * var(--tpx) * 1.5), calc(100vw - 16px)); max-height: min(84vh, calc(100vh - 24px)); }
+#pouch-body { overflow-y: auto; font: calc(15 * var(--tpx)) / 1.05 var(--pixel); }
+.pouch-h { margin: calc(3 * var(--tpx)) 0 calc(1 * var(--tpx)); font: calc(15 * var(--tpx)) var(--pixel); text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.8; }
+.pouch-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(2 * var(--tpx)); }
+.pouch-slot { position: relative; display: grid; justify-items: center; gap: calc(1 * var(--tpx)); padding: calc(2 * var(--tpx)); background: rgb(0 0 0 / 0.12); border: 1px solid rgb(120 80 50 / 0.5); }
+.pouch-slot img { width: calc(20 * var(--tpx) * 1.2); image-rendering: pixelated; }
+.pouch-slot.empty img { filter: grayscale(1) opacity(0.4); }
+.pouch-slot kbd { position: absolute; top: 1px; left: 1px; }
+.pouch-n { position: absolute; right: 3px; bottom: calc(14 * var(--tpx)); font-size: calc(16 * var(--tpx)); text-shadow: 0 1px 0 #fff8; }
+button.pouch-slot { cursor: pointer; }
+button.pouch-slot:not(:disabled):hover { background: rgb(255 230 160 / 0.25); }
+.pouch-slot.gulp { animation: pouch-gulp 0.35s ease-out; }
+@keyframes pouch-gulp { 40% { transform: scale(1.15) rotate(-4deg); } }
+.pouch-arts { display: grid; gap: calc(1 * var(--tpx)); }
+.pouch-art { display: flex; align-items: center; gap: calc(3 * var(--tpx)); }
+.pouch-art img { width: calc(16 * var(--tpx)); image-rendering: pixelated; }
+.pouch-art.no { opacity: 0.55; }
+#pouch-rank { display: grid; gap: calc(1 * var(--tpx)); }
+.pouch-bar { height: calc(5 * var(--tpx)); background: rgb(0 0 0 / 0.25); border: 1px solid #7c5b44; }
+.pouch-bar i { display: block; height: 100%; background: linear-gradient(#ffe07a, #d49a20); }
+#pouch-totals { display: grid; grid-template-columns: 1fr auto; gap: 0 calc(4 * var(--tpx)); margin: calc(3 * var(--tpx)) 0; }
+#pouch-totals dt { opacity: 0.8; }
+#pouch-totals dd { margin: 0; text-align: right; }
+#pouch-links { display: flex; gap: calc(2 * var(--tpx)); justify-content: center; }

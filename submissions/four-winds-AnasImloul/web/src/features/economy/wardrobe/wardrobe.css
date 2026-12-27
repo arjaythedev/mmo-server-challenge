@@ -1,0 +1,19 @@
+/* the wardrobe: a big live mirror of you with the outfit and pet you try, and what you own beside it */
+#wardrobe { width: min(calc(300 * var(--tpx) * 1.5), calc(100vw - 16px)); max-height: min(82vh, calc(100vh - 24px)); }
+#wardrobe-body { display: grid; grid-template-columns: auto 1fr; gap: calc(6 * var(--tpx)); min-height: 0; }
+#wardrobe-stage { display: grid; justify-items: center; align-content: start; gap: calc(3 * var(--tpx)); }
+#wardrobe-mirror { width: calc(96 * var(--tpx) * 1.4); height: calc(96 * var(--tpx) * 1.4); image-rendering: pixelated; background: radial-gradient(ellipse at 50% 85%, rgb(255 230 160 / 0.35), transparent 60%), linear-gradient(#2a1c18, #3a2820); border: 2px solid #b8935f; }
+#wardrobe-name { font: calc(18 * var(--tpx)) / 1 var(--display); text-align: center; }
+#wardrobe-pick { overflow-y: auto; max-height: 64vh; }
+.wardrobe-h { margin: calc(2 * var(--tpx)) 0; font: calc(16 * var(--tpx)) var(--pixel); text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.8; }
+.wardrobe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(30 * var(--tpx) * 1.2), 1fr)); gap: calc(2 * var(--tpx)); }
+.wardrobe-cell { position: relative; display: grid; place-items: center; aspect-ratio: 1; padding: 0; background: rgb(0 0 0 / 0.15); border: 1px solid rgb(120 80 50 / 0.5); cursor: pointer; }
+.wardrobe-cell canvas { width: 100%; height: 100%; image-rendering: pixelated; }
+.wardrobe-cell.on { border-color: #ffd36a; box-shadow: 0 0 0 1px #ffd36a, 0 0 8px rgb(255 211 106 / 0.7); }
+.wardrobe-cell.worn::after { content: ''; position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; background: #8fd16a; border-radius: 50%; }
+.wardrobe-none { font: calc(13 * var(--tpx)) var(--pixel); }
+@media (max-width: 760px) { #wardrobe-body { grid-template-columns: 1fr; } }
+.wardrobe-cell.r2:not(.on) { border-color: #6cb4ff; }
+.wardrobe-cell.r3:not(.on) { border-color: #c99bff; }
+.wardrobe-cell.r4:not(.on) { border-color: #ffbe45; }
+.wardrobe-cell.r5:not(.on) { border-color: #fff3a0; box-shadow: 0 0 6px rgb(255 220 120 / 0.7); }
