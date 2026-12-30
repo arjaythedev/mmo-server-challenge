@@ -1,0 +1,51 @@
+terrain: /home/ubuntu/terrain.txt (3 layers, free layers 5, hotspot layers 4, 0.0% blocked, connected)
+tide-bot: 32 shards -> <server>:7000..7015 | mode hold | seed 525865533
+  warmup: 1000 players
+  warmup: 2000 players
+  warmup: 3000 players
+  warmup: 4000 players
+  warmup: 5000 players
+  warmup: 6000 players
+  warmup: 7000 players
+  warmup: 8000 players
+  warmup: 9000 players
+  warmup: 10000 players
+  warmup: 11000 players
+  warmup: 12000 players
+  warmup: 13000 players
+  warmup: 14000 players
+  warmup: 15000 players
+  warmup: 16000 players
+  warmup: 17000 players
+  warmup: 18000 players
+  warmup: 19000 players
+  warmup: 20000 players
+  warmup: 21000 players
+  warmup: 22000 players
+  warmup: 23000 players
+  warmup: 24000 players
+  warmup: 25000 players
+  warmup: 26000 players
+  warmup: 27000 players
+  warmup: 28000 players
+  warmup: 29000 players
+  warmup: 30000 players
+  .. PASS so far: 
+  hotspot period: 5260 of 11980 chasers inside the radius (44%), 11559 within 1.5 radii where they aim (96%)
+  .. PASS so far: 
+  .. PASS so far: 
+  hotspot period: 5331 of 11966 chasers inside the radius (45%), 11749 within 1.5 radii where they aim (98%)
+  .. PASS so far: 
+  .. PASS so far: 
+  hotspot period: 5336 of 11993 chasers inside the radius (44%), 11836 within 1.5 radii where they aim (99%)
+  .. PASS so far: 
+  .. PASS so far: 
+  hotspot period: 5416 of 11978 chasers inside the radius (45%), 11817 within 1.5 radii where they aim (99%)
+  .. PASS so far: 
+  .. PASS so far: 
+  hotspot period: 5412 of 11979 chasers inside the radius (45%), 11831 within 1.5 radii where they aim (99%)
+  .. PASS so far: 
+  30000 players | PASS | tick jitter p50 4 p95 10 p99 13 ms | input p95 81 ms | vis 100.000% (111505104 checks) | moves 179777725 uses 1288093 | chasers at the hotspot 45% | 
+odds over the whole run: PASS 
+SCORE (highest passing step): 30000 players | tie-break: 63314 bytes/player/s
+report written to /home/ubuntu/bots.json

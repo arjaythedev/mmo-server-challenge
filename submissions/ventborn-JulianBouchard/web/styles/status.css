@@ -1,0 +1,187 @@
+#status {
+  left: 15px;
+  top: 15px;
+  display: flex;
+  gap: 12px;
+  padding: 9px 15px 9px 9px;
+  align-items: center;
+}
+
+#portrait {
+  position: relative;
+  flex: none;
+}
+
+#badge {
+  display: block;
+  width: 114px;
+  height: 114px;
+  image-rendering: pixelated;
+}
+
+#size {
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  transform: translateX(-50%);
+  min-width: 30px;
+  padding: 0 6px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 18px;
+  line-height: 24px;
+  background: #f6cb6c;
+  color: #2c1a26;
+  box-shadow: 0 0 0 3px #2c1a26;
+}
+
+#stats {
+  display: grid;
+  gap: 6px;
+  width: 192px;
+}
+
+#name-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  column-gap: 10px;
+}
+
+#who {
+  font:
+    600 21px/1.1 'Pixelify Sans',
+    ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+}
+
+#kind {
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+#health {
+  position: relative;
+  height: 24px;
+  background: #553d49;
+  box-shadow: inset 0 3px #3e2c38;
+}
+
+#blood,
+#lost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+}
+
+#lost {
+  background: #fbe08c;
+  transition: width 0.5s 0.25s;
+}
+
+#blood {
+  background: linear-gradient(#bfcf66 4px, #74a848 4px 17px, #4a8a48 17px);
+}
+
+.hurt #blood {
+  background: linear-gradient(#f6cb6c 4px, #de9430 4px 17px, #b5621f 17px);
+}
+
+.danger #blood {
+  background: linear-gradient(#f08a5c 4px, #cf4640 4px 17px, #9c2440 17px);
+}
+
+#hp {
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 24px;
+  color: #fff6e4;
+  -webkit-text-stroke: 4px #2c1a26;
+  paint-order: stroke fill;
+}
+
+#strand {
+  display: block;
+  width: 192px;
+  height: 39px;
+  image-rendering: pixelated;
+}
+
+#goals {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 10px;
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+#dna {
+  color: #84d6ba;
+}
+
+#growth {
+  color: #f6cb6c;
+}
+
+#dna.ready {
+  color: #f6cb6c;
+  font-weight: 700;
+}
+
+#lay {
+  padding: 5px 8px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .danger #blood {
+    animation: throb 0.6s steps(2) infinite;
+  }
+}
+
+@media (max-width: 760px) {
+  #status {
+    gap: 9px;
+    padding: 6px 10px 6px 6px;
+  }
+
+  #badge {
+    width: 76px;
+    height: 76px;
+  }
+
+  #size {
+    font-size: 15px;
+    line-height: 19px;
+    min-width: 24px;
+  }
+
+  #stats {
+    width: 128px;
+    gap: 4px;
+  }
+
+  #strand {
+    width: 128px;
+    height: 26px;
+  }
+
+  #who {
+    font-size: 18px;
+  }
+
+  #lay {
+    font-size: 14px;
+    padding: 5px 2px;
+  }
+
+  #goals {
+    flex-direction: column;
+  }
+}

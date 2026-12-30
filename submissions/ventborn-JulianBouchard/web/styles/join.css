@@ -1,0 +1,15 @@
+#join {
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  text-align: center;
+  background: #2c1a26c0;
+}
+
+#skip {
+  background: #2c1a26;
+  border-color: #d0b080;
+  color: #fbf1da;
+}

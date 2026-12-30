@@ -1,0 +1,18 @@
+[package]
+name = "ventborn-server"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+rayon = "1"
+socket2 = { version = "0.5", features = ["all"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = 1
+
+[workspace]

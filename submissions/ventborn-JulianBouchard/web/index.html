@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Ventborn</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="styles/base.css" />
+    <link rel="stylesheet" href="styles/status.css" />
+    <link rel="stylesheet" href="styles/corner.css" />
+    <link rel="stylesheet" href="styles/cards.css" />
+    <link rel="stylesheet" href="styles/join.css" />
+    <script type="module" src="main.js"></script>
+  </head>
+  <body>
+    <div id="stage">
+      <canvas
+        id="view"
+        width="864"
+        height="486"
+        role="img"
+        aria-label="The world around your creature"
+      ></canvas>
+      <div class="panel" id="status" hidden>
+        <div id="portrait">
+          <canvas id="badge" width="38" height="38" role="img" aria-label="Your creature"></canvas
+          ><span id="size" hidden></span>
+        </div>
+        <div id="stats">
+          <div id="name-row"><span id="who"></span><span id="kind" hidden></span></div>
+          <div
+            id="health"
+            role="meter"
+            aria-label="Health"
+            aria-valuemin="0"
+            aria-valuenow="50"
+            aria-valuemax="50"
+          >
+            <i id="lost"></i><i id="blood"></i><span id="hp"></span>
+          </div>
+          <canvas id="strand" width="64" height="13" aria-hidden="true"></canvas>
+          <div id="goals"><span id="dna"></span><span id="growth"></span></div>
+          <button id="lay" type="button" hidden>Lay your egg (E)</button>
+        </div>
+      </div>
+      <div id="corner">
+        <div class="panel" id="mapbox" hidden>
+          <canvas
+            id="map"
+            width="400"
+            height="400"
+            role="img"
+            aria-label="Map with you and the Bloom"
+          ></canvas>
+          <div id="bloomtime">
+            <div id="bloomtrack"><div id="bloombar"></div></div>
+            <span id="bloomtext"></span>
+          </div>
+        </div>
+        <button class="panel" id="sound" type="button">
+          <canvas id="soundicon" width="10" height="8"></canvas>
+        </button>
+      </div>
+      <div class="panel" id="tell" role="status" hidden></div>
+      <div class="panel" id="card" role="group" aria-label="Choose a part" hidden></div>
+      <div class="panel" id="join">
+        <h1>Ventborn</h1>
+        <p id="why">
+          You hatch alone in the dark soup. Grow four times, then rise into the light with what you grew. Skip
+          it and you start with nothing. Move with WASD, the arrow keys, or drag.
+        </p>
+        <form id="form">
+          <input
+            id="name"
+            maxlength="16"
+            placeholder="Your name"
+            aria-label="Your name"
+            autocomplete="off"
+          /><button>Hatch</button><button id="skip">Skip the soup</button>
+        </form>
+      </div>
+    </div>
+  </body>
+</html>

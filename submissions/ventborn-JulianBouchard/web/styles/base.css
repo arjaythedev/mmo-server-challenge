@@ -1,0 +1,112 @@
+@import url('https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@600&family=Atkinson+Hyperlegible:wght@400;700&display=swap');
+
+:root {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #2c1a26;
+  color: #fbf1da;
+  font:
+    16px/1.4 'Atkinson Hyperlegible',
+    system-ui,
+    sans-serif;
+  overflow: hidden;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#view {
+  image-rendering: pixelated;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  display: block;
+}
+
+.panel {
+  position: absolute;
+  background: #2c1a26d9;
+  padding: 8px 12px;
+}
+
+#status,
+#mapbox,
+#tell,
+#card,
+#sound {
+  background: #2c1a26;
+  box-shadow:
+    0 -3px #6e5057,
+    0 3px #6e5057,
+    -3px 0 #6e5057,
+    3px 0 #6e5057;
+}
+
+@keyframes throb {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+[hidden] {
+  display: none !important;
+}
+
+h1 {
+  font:
+    600 clamp(40px, 8vw, 76px)/1 'Pixelify Sans',
+    ui-monospace,
+    monospace;
+  font-variant-ligatures: none;
+  margin: 0;
+}
+
+p {
+  margin: 0;
+  max-width: 44ch;
+}
+
+form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+input,
+button {
+  font: inherit;
+  min-height: 44px;
+  padding: 5px 14px;
+  border: 2px solid #d0b080;
+  background: #2c1a26;
+  color: inherit;
+  min-width: 0;
+}
+
+button {
+  background: #f0783c;
+  border-color: #f0783c;
+  color: #2c1a26;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid #fff0a8;
+  outline-offset: 2px;
+}

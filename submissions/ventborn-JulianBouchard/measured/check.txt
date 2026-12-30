@@ -1,0 +1,38 @@
+terrain: /home/ubuntu/terrain.txt (3 layers, free layers 5, hotspot layers 4, 0.0% blocked, connected)
+tide-bot: 32 shards -> <server>:7000..7015 | mode check | seed 435879473
+  .. PASS so far: 
+  hotspot period: 15 of 73 chasers inside the radius (21%), 29 within 1.5 radii where they aim (40%)
+  .. PASS so far: 
+  .. PASS so far: 
+  hotspot period: 38 of 73 chasers inside the radius (52%), 65 within 1.5 radii where they aim (89%)
+  .. PASS so far: 
+    200 players | PASS | tick jitter p50 1 p95 1 p99 1 ms | input p95 45 ms | vis 100.000% (33776 checks) | moves 480949 uses 3725 | chasers at the hotspot 36% | 
+odds over the whole run: PASS 
+
+CONFORMANCE CHECK: 200 players for 120 s
+  PASS     terrain map valid          /home/ubuntu/terrain.txt (3 layers, free layers 5, hotspot layers 4, 0.0% blocked, connected)
+  PASS     players connected          200 of 200 (need 99%)
+  PASS     tick timing                jitter p95 1 ms, p99 1 ms (limits 50 / 100)
+  PASS     20 ticks a second          100% of expected tick slots
+  PASS     missed ticks + drops       0.00% + 0.00%
+  PASS     input latency              p95 45 ms, p99 46 ms (7854 samples)
+  PASS     visibility                 near 0/7549 missed, far 0/26227 missed
+  PASS     nobody beyond 155 units    0 of 1831 records too far
+  PASS     positions exact            0 wrong of 1831
+  PASS     movement exact             0 wrong of 480949
+  PASS     move acks                  0 wrong of 480949
+  PASS     hotspot position           0 wrong of 407
+  PASS     hotspot announced          0 wrong of 400
+  PASS     USE balances exact         0 wrong of 3725
+  PASS     USE answered in 2 ticks    0 wrong of 3725
+  PASS     USE answered within 2 s    0 wrong of 3725
+  PASS     too-early USE rejected     0 wrong of 333
+  PASS     layer switches exact       0 wrong of 480956
+  PASS     terrain respected          0 wrong of 480963
+  PASS     illegal LAYER rejected     0 wrong of 280
+  PASS     LAYER reject reasons       0 wrong of 280
+  PASS     locked LAYER rejected (17) 0 accepted or wrong reason of 181 (want REJECT 17)
+  PASS     legal actions accepted     0 wrongly rejected
+  PASS     valid frames and datagrams 0 violations
+  PASS     USE odds within 5 sigma    matches data/core.json
+CONFORMANT: every core check passed. Next step: a ramp on the official box.
