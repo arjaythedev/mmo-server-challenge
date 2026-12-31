@@ -1,0 +1,15 @@
+Patch File for DeHackEd v3.0
+
+Doom version = 19
+Patch format = 6
+
+Pointer 5 (Frame 14)
+Codep Frame = 77
+
+Weapon 1 (House gratuity)
+Firing frame = 79
+
+Thing 35 (House coin)
+Missile damage = 0
+Alert sound = 0
+Death sound = 0

@@ -1,0 +1,168 @@
+/// Real spherical harmonics in the 3D Gaussian splatting order, omitting
+/// degree zero. Coordinates are right, up and back in model space.
+namespace glassworks
+
+@derive(Copy)
+priv struct Direction { x: f32, y: f32, z: f32 }
+
+priv fn dot(a: Direction, b: Direction) -> f32 {
+    a.x*b.x + a.y*b.y + a.z*b.z
+}
+
+priv fn unit(a: Direction) -> Direction {
+    let length = std.f32.sqrt(dot(a, a))
+    if length < 0.00001 { return Direction { x: 0.0, y: 1.0, z: 0.0 } }
+    Direction { x: a.x/length, y: a.y/length, z: a.z/length }
+}
+
+priv fn harmonics(d: Direction) -> [f32; 24] {
+    let x = d.x
+    let y = d.y
+    let z = d.z
+    let xx = x*x
+    let yy = y*y
+    let zz = z*z
+    [
+        -0.48860251*y, 0.48860251*z, -0.48860251*x,
+        1.09254843*x*y, -1.09254843*y*z, 0.31539157*(3.0*zz-1.0),
+        -1.09254843*x*z, 0.54627422*(xx-yy),
+        -0.59004359*y*(3.0*xx-yy), 2.89061144*x*y*z, -0.4570458*y*(5.0*zz-1.0),
+        0.37317633*z*(5.0*zz-3.0), -0.4570458*x*(5.0*zz-1.0),
+        1.44530572*z*(xx-yy), -0.59004359*x*(xx-3.0*yy),
+        2.50334294*x*y*(xx-yy), -1.77013077*y*z*(3.0*xx-yy),
+        0.9461747*x*y*(7.0*zz-1.0), -0.66904654*y*z*(7.0*zz-3.0),
+        0.10578555*(zz*(35.0*zz-30.0)+3.0), -0.66904654*x*z*(7.0*zz-3.0),
+        0.47308735*(xx-yy)*(7.0*zz-1.0), -1.77013077*x*z*(xx-3.0*yy),
+        0.62583574*(xx*xx-6.0*xx*yy+yy*yy)
+    ]
+}
+
+/// Project ((1+cos(theta))/2)^p about a reflection direction with the
+/// spherical harmonic addition theorem. Its mean 1/(p+1) goes into the DC
+/// color. Integrating each order analytically avoids a noisy sampled fit.
+priv fn lobe(axis: Direction, power: f32) -> [f32; 24] {
+    let values = harmonics(axis)
+    let weight = 4.0*std.f32.PI/(power+1.0)
+    let start: u64 = 0
+    for order in 1..=4 {
+        let k = order.to_f32()
+        weight *= (power+1.0-k)/(power+1.0+k)
+        let end = start + 2*order + 1
+        for i in start..end { values[i] *= weight }
+        start = end
+    }
+    values
+}
+
+priv fn byte(n: f32) -> u8 {
+    std.f32.round(std.f32.clamp(n, 0.0, 255.0)).to_u8()
+}
+
+/// Accumulate coloured reflections before quantization. A wood panel
+/// between two fixtures should reflect both, with no seam at their bisector.
+priv struct Gloss {
+    mean: color.Rgb
+    bands: [color.Rgb; 24]
+    weight: f32
+}
+
+priv fn empty_gloss() -> Gloss {
+    let black = color.Rgb.new(0.0, 0.0, 0.0)
+    Gloss { mean: black, bands: [black; 24], weight: 0.0 }
+}
+
+priv fn mirror(n: Direction, light: Direction) -> Direction {
+    // The shader evaluates harmonics from the eye towards the splat.
+    let twice = 2.0*dot(n, light)
+    Direction {
+        x: light.x - twice*n.x
+        y: light.y - twice*n.y
+        z: light.z - twice*n.z
+    }
+}
+
+/// Project the squared direction cosines of the Retina cube about the
+/// reflected axes. The multiplier at degree l is 2π ∫₀¹ t² P_l(t) dt.
+/// Opposite faces add in even bands and subtract in odd bands.
+priv fn reflections(mut g: Gloss, n: Direction, cube: [color.Rgb], weight: f32) {
+    let axes = [
+        Direction { x: 1.0, y: 0.0, z: 0.0 },
+        Direction { x: 0.0, y: 1.0, z: 0.0 },
+        Direction { x: 0.0, y: 0.0, z: 1.0 }
+    ]
+    let tau = std.f32.TAU
+    let strength = 0.18*weight
+    let mean = color.Rgb.new(0.0, 0.0, 0.0)
+    for i in 0..3 {
+        let basis = harmonics(mirror(n, axes[i]))
+        let a = cube[i*2]
+        let b = cube[i*2+1]
+        let add = color.Rgb.new(a.r+b.r, a.g+b.g, a.b+b.b)
+        let diff = color.Rgb.new(a.r-b.r, a.g-b.g, a.b-b.b)
+        mean.r += add.r/6.0
+        mean.g += add.g/6.0
+        mean.b += add.b/6.0
+        for j in 0..15 {
+            let term = if j >= 3 && j < 8 { add } else { diff }
+            let scale: f32 = if j < 3 { 0.25 } else if j < 8 { 2.0/15.0 } else { 1.0/24.0 }
+            let k = strength*tau*scale*basis[j]
+            g.bands[j].r += term.r*k
+            g.bands[j].g += term.g*k
+            g.bands[j].b += term.b*k
+        }
+    }
+    // A smooth grazing highlight. (1 - cos² θ)² expands exactly into
+    // 8/15 - (16/21) P₂(cos θ) + (8/35) P₄(cos θ).
+    let rim = 0.32*weight
+    let axis = harmonics(n)
+    for j in 3..24 {
+        if j >= 8 && j < 15 { continue }
+        let scale: f32 = if j < 8 { -32.0/105.0 } else { 16.0/315.0 }
+        let k = axis[j]*rim*tau*scale
+        g.bands[j].r += mean.r*k
+        g.bands[j].g += mean.g*k
+        g.bands[j].b += mean.b*k
+    }
+    let dc = strength + rim*(8.0/15.0)
+    g.mean.r += mean.r*dc
+    g.mean.g += mean.g*dc
+    g.mean.b += mean.b*dc
+    g.weight += weight
+}
+
+priv fn illuminate(mut g: Gloss, n: Direction, light: Direction, tint: color.Rgb, power: f32, weight: f32) {
+    radiate(mut g, mirror(n, light), tint, power, weight)
+}
+
+priv fn radiate(mut g: Gloss, axis: Direction, tint: color.Rgb, power: f32, weight: f32) {
+    let sh = lobe(axis, power)
+    let r = weight*std.f32.sqrt(tint.r)
+    let b = weight*std.f32.sqrt(tint.b)
+    let green = weight*std.f32.sqrt(tint.g)
+    g.mean.r += r/(power+1.0)
+    g.mean.g += green/(power+1.0)
+    g.mean.b += b/(power+1.0)
+    g.weight += weight
+    for j in 0..24 {
+        g.bands[j].r += sh[j]*r
+        g.bands[j].g += sh[j]*green
+        g.bands[j].b += sh[j]*b
+    }
+}
+
+/// SPZ stores biased RGB coefficients, interleaved by band within each
+/// Gaussian. Retain all eight bits, including the small higher orders.
+priv fn encode(mut out: Vec<u8>, base: color.Rgb, shine: color.Rgb, gloss: Gloss, offset: u64) {
+    let rgb = base.to_srgb_u8()
+    let gain = 0.15 / 0.28209479
+    let tint = [shine.r*gloss.mean.r, shine.g*gloss.mean.g, shine.b*gloss.mean.b]
+    for i in 0..3 {
+        let signal = rgb[i].to_f32() + 255.0*tint[i]
+        out[offset+i] = byte(127.5 + (signal-127.5)*gain)
+    }
+    for v in gloss.bands {
+        out.push(byte(128.0+128.0*v.r*shine.r))
+        out.push(byte(128.0+128.0*v.g*shine.g))
+        out.push(byte(128.0+128.0*v.b*shine.b))
+    }
+}

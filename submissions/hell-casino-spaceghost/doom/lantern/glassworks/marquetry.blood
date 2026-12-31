@@ -1,0 +1,202 @@
+/// Close-range finishes for the existing MAP01 surfaces. Each 128-unit
+/// repeat carries a wrapping ellipse field so linear travel and turns
+/// use the same grain, right through the boundary of a streamed cloud.
+namespace glassworks
+
+priv fn residue(u: f32, length: f32) -> f32 {
+    u-length*std.f32.floor(u/length)
+}
+
+priv fn seam(u: f32, spacing: f32) -> f32 {
+    std.f32.abs(residue(u+0.5*spacing, spacing)-0.5*spacing)
+}
+
+priv fn tint(r: f32, g: f32, b: f32, l: f32) -> color.Rgb {
+    color.Rgb.new(l*r,l*g,l*b)
+}
+
+priv fn rivet(u: f32, v: f32, radius: f32) -> color.Rgb {
+    let x = u/radius
+    let y = v/radius
+    let r = x*x+y*y
+    if r > 0.91 { return tint(35.0,19.0,18.0,1.0) }
+    if r > 0.59 { return tint(162.0,110.0,58.0,1.0+0.31*(x+y)) }
+    if std.f32.abs(x-0.62*y)<0.092 { return tint(70.0,38.0,21.0,0.83) }
+    tint(224.0,175.0,93.0,0.89-0.32*(x+y))
+}
+
+/// Long fibres bend around the knots. The mortised boards repeat on
+/// alternating courses. Parquet turns the same grain onto a diagonal.
+priv fn joinery(x: f32, y: f32, oak: bool) -> color.Rgb {
+    let u = x
+    let v = y
+    let width: f32 = 16.0
+    // Eight courses return the end joints to their original phase.
+    let end = seam(x+48.0*std.f32.floor(y/width),128.0)
+    if oak {
+        width = 8.0
+        let reverse = residue(std.f32.floor(x/32.0)+std.f32.floor(y/32.0),2.0)>0.0
+        u = if reverse { x+y } else { x-y }
+        v = if reverse { x-y } else { x+y }
+        end = std.f32.min(seam(x,32.0),seam(y,32.0))
+        if end < 0.4 { return tint(39.0,22.0,18.0,1.0) }
+        if end < 0.68 { return tint(196.0,139.0,76.0,1.0) }
+    }
+    let edge = seam(v,width)
+    let gap = std.f32.min(edge,end)
+    if gap < 0.24 { return tint(33.0,20.0,15.0,1.0) }
+    if !oak && std.f32.abs(end-2.3)<0.98 && std.f32.abs(edge-2.2)<0.98 {
+        let a = end-2.3
+        let b = edge-2.2
+        if a*a+b*b < 0.96 { return rivet(a,b,0.98) }
+    }
+    let id = residue(std.f32.floor(v/width),128.0/width)
+    let cut = noise.cell_hash01(id.to_u32(), 73)
+    let warp = noise.periodic_fbm2(u/32.0,v/16.0,4,8,3,0.55,33)
+    let n = v+warp*3.2
+    let grain = noise.periodic_perlin2(u/8.0,n*2.0,16,256,123)
+    let bark = noise.periodic_gabor2(u/8.0,n*0.5,16,64,1.75,1.571,0.92,304)
+    let pore = noise.periodic_perlin2(u/3.2,n*3.0,40,384,74)
+    let rings = std.f32.abs(std.f32.sin(0.5*std.f32.TAU*n + 0.8*grain))
+    let bevel: f32 = if gap<0.47 { 1.34 } else if gap<0.7 { 0.79 } else { 1.0 }
+    let grain_l = 0.79+0.28*cut+0.33*grain+0.26*warp+0.21*bark+0.17*pore+0.12*rings
+    let exposure = grain_l*bevel
+    if oak { return tint(163.0,84.0+17.0*cut,45.0,exposure) }
+    tint(154.0,94.0+12.0*cut,52.0+13.0*cut,exposure)
+}
+
+priv fn ceramic(x: f32, y: f32) -> color.Rgb {
+    let u = seam(x,32.0)
+    let v = seam(y,32.0)
+    let short = std.f32.min(u,v)
+    let long = std.f32.max(u,v)
+    let alternate = residue(std.f32.floor(x/32.0)+std.f32.floor(y/32.0),2.0)>0.0
+    let marbling = noise.periodic_fbm2(x/16.0,y/32.0,8,4,5,0.56,23)
+    let vein = std.f32.abs(noise.periodic_perlin2(x/32.0+0.36*marbling,y/16.0,4,8,1958))
+    let dye: f32 = if vein < 0.021 { 0.74 } else { 1.0 }
+    let light = (1.0+0.23*marbling)*dye
+    if long+short < 5.4 {
+        if long+short > 4.7 { return tint(217.0,168.0,97.0,light) }
+        if long+short < 1.3 { return tint(221.0,212.0,171.0,light) }
+        return tint(24.0,82.0,78.0,light)
+    }
+    if short < 0.25 || long+short < 5.9 { return tint(38.0,42.0,40.0,light) }
+    if short < 0.5 || long+short < 6.2 { return tint(207.0,179.0,128.0,light) }
+    if alternate { return tint(169.0,177.0,160.0,light) }
+    tint(41.0,81.0,80.0,light)
+}
+
+priv fn brocade(x: f32, y: f32, silk: bool) -> color.Rgb {
+    let u = seam(x+16.0,32.0)
+    let v = seam(y+16.0,32.0)
+    let l = std.f32.sqrt(u*u+v*v)
+    // A ring of four leaves around each raised diamond of the carpet.
+    let hi = std.f32.max(u,v)
+    let lo = std.f32.min(u,v)
+    let bud = (hi-7.3)*(hi-7.3)*0.28+lo*lo
+    let border = seam(u+v,16.0)
+    let thread = 0.10*std.f32.sin(x*std.f32.TAU*2.0)*std.f32.sin(y*std.f32.TAU)
+    let shine = 0.95+thread+0.23*noise.periodic_perlin2(x*2.0,y*3.0,256,384,321)
+    let trim = tint(219.0,157.0,78.0,shine)
+    if border < 0.37 || (l > 3.0 && l < 3.64) || (bud > 5.6 && bud < 7.3) || l < 1.5 {
+        return trim
+    }
+    if bud < 5.6 { return tint(188.0,79.0,42.0,shine) }
+    if border < 1.1 || seam(lo,10.0)<0.29 || (l>13.8 && l<14.17) {
+        return tint(67.0,16.0,35.0,shine)
+    }
+    if silk { return tint(142.0,32.0,52.0,shine) }
+    tint(112.0,38.0,68.0,shine)
+}
+
+priv fn steel(x: f32, y: f32) -> color.Rgb {
+    let u = seam(x,32.0)
+    let v = seam(y,32.0)
+    let w = std.f32.min(u,v)
+    let a = u-2.94
+    let b = v-2.94
+    if a*a+b*b < 1.96 { return rivet(a,b,1.4) }
+    if w<0.32 { return tint(18.0,25.0,37.0,1.0) }
+    if w<0.61 { return tint(164.0,182.0,172.0,1.0) }
+    let grain = noise.periodic_gabor2(x*0.25,y,32,128,1.43,1.571,1.1,849)
+    let patina = noise.periodic_fbm2(x/8.0,y/8.0,16,16,4,0.62,12)
+    let light = 0.98+0.23*grain+0.48*patina
+    if std.f32.abs(u+v-5.9)<0.39 || std.f32.abs(w-1.6)<0.24 {
+        return tint(128.0,111.0,71.0,light)
+    }
+    if w>4.2 && seam(u+v,4.0)<0.38 && seam(u-v,8.0)<1.78 {
+        return tint(96.0,126.0,135.0,light)
+    }
+    tint(50.0,78.0,93.0,light)
+}
+
+priv fn motif(layer: u64, x: f32, y: f32) -> color.Rgb {
+    match layer {
+        0 => joinery(x,y,false)
+        1 => joinery(x,y,true)
+        2 => ceramic(x,y)
+        3 => brocade(x,y,true)
+        4 => brocade(x,y,false)
+        5 => steel(x,y)
+        6 => veneer(x,y,false)
+        7 => veneer(x,y,true)
+        8 => coffer(x,y)
+        _ => skylight(x,y)
+    }
+}
+
+/// Add two rows and columns of neighbours on each edge to estimate the
+/// local structure tensor across both periodic seams.
+priv fn surface_splats(side: u64) -> Vec<u8> {
+    // The runner and two veneers are large enough on screen to use
+    // a third scale. Keep the original order within this subset.
+    let sheets: u64 = if side == 4096 { 3 } else { 10 }
+    let out = Vec.with_capacity<u8>(side*side*4*sheets)
+    let stride = side+4
+    let step = 128.0/side.to_f32()
+    for layer in 0..10 {
+        if side == 4096 && layer != 3 && layer != 6 && layer != 7 { continue }
+        let field = Vec.with_capacity<u8>(stride*stride*4)
+        for v in 0..stride {
+            let y = (((v+side-2)%side).to_f32()+0.5)*step
+            for u in 0..stride {
+                let x = (((u+side-2)%side).to_f32()+0.5)*step
+                if side >= 2048 {
+                    // Cover a fine splat's full cell, including narrow
+                    // bevels and seams that miss its centre.
+                    let red: f32 = 0.0
+                    let green: f32 = 0.0
+                    let blue: f32 = 0.0
+                    for b in 0..4 {
+                        let v0 = y+((b.to_f32()+0.5)/4.0-0.5)*step
+                        for a in 0..4 {
+                            let u0 = x+((a.to_f32()+0.5)/4.0-0.5)*step
+                            let dye = motif(layer,u0,v0)
+                            red += byte(dye.r).to_f32()
+                            green += byte(dye.g).to_f32()
+                            blue += byte(dye.b).to_f32()
+                        }
+                    }
+                    field.push(byte(red/16.0))
+                    field.push(byte(green/16.0))
+                    field.push(byte(blue/16.0))
+                } else {
+                    let c = motif(layer,x,y)
+                    field.push(byte(c.r))
+                    field.push(byte(c.g))
+                    field.push(byte(c.b))
+                }
+                field.push(255)
+            }
+        }
+        for j in 0..side {
+            for i in 0..side {
+                let index = 4*((j+2)*stride+i+2)
+                for k in 0..3 { out.push(field[index+k]) }
+                let e = tensor(field,i+2,j+2,stride,stride)
+                out.push(packed_axis(e))
+            }
+        }
+    }
+    out
+}

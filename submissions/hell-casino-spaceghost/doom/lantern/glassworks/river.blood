@@ -1,0 +1,39 @@
+/// Cylindrical Gaussian splats for Doom's open sky. Each half overlaps
+/// the adjacent painting. Pad by two columns for the full structure tensor.
+namespace glassworks
+
+priv fn river_splats(data: [u8], half: u64, height: u64, overlap: u64) -> Vec<u8> {
+    let width = half*2
+    let pitch = half+overlap
+    let stride = width+4
+    let bank = Vec.with_capacity<u8>(stride*height*4)
+    for y in 0..height {
+        for i in 0..stride {
+            let u = (width-2+i)%width
+            let side = u/half
+            let x = u%half
+            let a = 3*((side*height+y)*pitch+x)
+            if x < overlap {
+                let b = 3*(((1-side)*height+y)*pitch+half+x)
+                let t = (x.to_f32()+0.5)/overlap.to_f32()
+                let s = t*t*(3.0-2.0*t)
+                for c in 0..3 {
+                    bank.push(byte(data[b+c].to_f32()*(1.0-s)+data[a+c].to_f32()*s))
+                }
+            } else {
+                for c in 0..3 { bank.push(data[a+c]) }
+            }
+            bank.push(255)
+        }
+    }
+    let out = Vec.with_capacity<u8>(width*height*4)
+    for y in 0..height {
+        for i in 0..width {
+            let j = 4*(y*stride+i+2)
+            let e = tensor(bank, i+2, y, stride, height)
+            for c in 0..3 { out.push(bank[j+c]) }
+            out.push(packed_axis(e))
+        }
+    }
+    out
+}

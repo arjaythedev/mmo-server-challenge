@@ -1,0 +1,520 @@
+namespace glassworks
+
+test "surface samples, including the fibres and cuts, repeat in both directions" {
+    for layer in 0..10 {
+        for i in 0..13 {
+            let x = i.to_f32()*7.03125
+            let y = i.to_f32()*9.125+0.625
+            let a = motif(layer,x,y)
+            for k in 0..2 {
+                let b = motif(layer,if k == 0 { x+128.0 } else { x },if k == 0 { y } else { y-128.0 })
+                assert std.f32.abs(a.r-b.r) < 0.1
+                assert std.f32.abs(a.g-b.g) < 0.1
+                assert std.f32.abs(a.b-b.b) < 0.1
+            }
+        }
+    }
+}
+
+test "each deck finish carries a nonzero orientation byte at both seams" {
+    let data = surface_splats(24)
+    assert data.len() == 10*24*24*4
+    for i in 0..(10*24*24) {
+        let axis = data[4*i+3]
+        assert axis > 0 && (axis & 15) <= 14 && (axis >> 4) <= 14
+    }
+}
+
+test "both riverbanks wrap through the adjacent painting with an isotropic flat sky" {
+    let fields = Vec.with_capacity<u8>(384)
+    for side in 0..2 {
+        for _ in 0..192 { fields.push(if side == 0 { 30 } else { 210 }) }
+    }
+    let cloud = river_splats(fields, 14, 4, 2)
+    assert cloud.len() == 28*4*4
+    for i in 0..28 {
+        let k = 4*(28+i)
+        assert cloud[k+3] > 0
+        assert cloud[k] == cloud[k+1] && cloud[k+1] == cloud[k+2]
+        if i == 0 { assert cloud[k] == 182 }
+        if i == 1 { assert cloud[k] == 58 }
+        if i == 14 { assert cloud[k] == 58 }
+        if i == 15 { assert cloud[k] == 182 }
+        if i == 7 || i == 21 { assert cloud[k+3] == 0x77 }
+    }
+}
+
+test "degree four reconstructs a fourth power lobe in any direction" {
+    let pole = unit(Direction { x: 0.24, y: -0.65, z: 0.1 })
+    let fit = lobe(pole, 4.0)
+    for i in 0..29 {
+        let angle = std.f32.TAU*i.to_f32()/29.0
+        let d = unit(Direction { x: std.f32.sin(angle), y: 0.14, z: std.f32.cos(angle) })
+        let basis = harmonics(d)
+        let sum: f32 = 0.2
+        for j in 0..24 { sum += fit[j]*basis[j] }
+        let v = (1.0 + dot(d, pole))*0.5
+        assert std.f32.abs(sum - v*v*v*v) < 0.00001
+    }
+}
+
+test "two lamps retain separate colours and reflection directions" {
+    let normal = Direction { x: 0.0, y: 1.0, z: 0.0 }
+    let side = Direction { x: 1.0, y: 0.0, z: 0.0 }
+    let gloss = empty_gloss()
+    illuminate(mut gloss, normal, normal, color.Rgb.new(1.0, 0.0, 0.0), 4.0, 0.5)
+    illuminate(mut gloss, normal, side, color.Rgb.new(0.0, 0.0, 1.0), 4.0, 0.75)
+    assert gloss.weight == 1.25
+    let basis = harmonics(Direction { x: 0.0, y: -1.0, z: 0.0 })
+    let rgb = gloss.mean
+    for j in 0..24 {
+        rgb.r += gloss.bands[j].r*basis[j]
+        rgb.g += gloss.bands[j].g*basis[j]
+        rgb.b += gloss.bands[j].b*basis[j]
+    }
+    assert std.f32.abs(rgb.r - 0.5) < 0.00001
+    assert rgb.g == 0.0
+    assert std.f32.abs(rgb.b - 0.75/16.0) < 0.00001
+}
+
+test "a petal transmits its dye toward the lamp without moving the white reflection" {
+    let n = Direction { x: 0.0, y: 1.0, z: 0.0 }
+    let lamp = color.Rgb.new(1.0, 1.0, 1.0)
+    let red = color.Rgb.new(1.0, 0.0, 0.0)
+    let g = empty_gloss()
+    thin_light(mut g, n, n, lamp, red, 4.0, 1.0, true)
+    assert std.f32.abs(g.weight - 1.0) < 0.00001
+    let axis = harmonics(n)
+    let opposite = harmonics(Direction { x: 0.0, y: -1.0, z: 0.0 })
+    let front = g.mean
+    let back = g.mean
+    let highest: f32 = 0.0
+    for i in 0..24 {
+        let sh = g.bands[i]
+        front.r += sh.r*opposite[i]
+        front.b += sh.b*opposite[i]
+        back.r += sh.r*axis[i]
+        back.b += sh.b*axis[i]
+        if i >= 15 { highest += std.f32.abs(sh.r-sh.b) }
+    }
+    assert std.f32.abs(front.r - 0.22) < 0.00001
+    assert std.f32.abs(front.b - front.r) < 0.00001
+    assert std.f32.abs(back.r - 0.78) < 0.00001
+    assert std.f32.abs(back.b) < 0.00001
+    assert highest > 0.0
+}
+
+test "the ambient cube chooses the correct side and blends at diagonal normals" {
+    let x = color.Rgb.new(1.0, 0.0, 0.0)
+    let y = color.Rgb.new(0.0, 1.0, 0.0)
+    let z = color.Rgb.new(0.0, 0.0, 1.0)
+    let black = color.Rgb.new(0.0, 0.0, 0.0)
+    let fill = [x, black, black, y, z, black]
+    let d = unit(Direction { x: 1.0, y: -2.0, z: 2.0 })
+    let light = indirect(fill, d)
+    assert std.f32.abs(light.r - 1.0/9.0) < 0.00001
+    assert std.f32.abs(light.g - 4.0/9.0) < 0.00001
+    assert std.f32.abs(light.b - 4.0/9.0) < 0.00001
+    let reverse = indirect(fill, Direction { x: -d.x, y: -d.y, z: -d.z })
+    assert reverse.r + reverse.g + reverse.b == 0.0
+}
+
+test "an unlit surface has a DC colour but no view-dependent light" {
+    let out = Vec.with_capacity<u8>(75)
+    for _ in 0..3 { out.push(0) }
+    let black = color.Rgb.new(0.0, 0.0, 0.0)
+    encode(mut out, color.Rgb.from_srgb_u8(255, 128, 0), black, empty_gloss(), 0)
+    assert out.len() == 75
+    assert out[0] == 195 && out[1] == 128 && out[2] == 60
+    for i in 3..75 { assert out[i] == 128 }
+}
+
+test "shared map-space probes give a continuous blend across a tile seam" {
+    let cold = color.Rgb.new(0.0, 0.0, 1.0)
+    let warm = color.Rgb.new(1.0, 0.0, 0.0)
+    let fill = [cold,cold,cold,cold,cold,cold,warm,warm,warm,warm,warm,warm]
+    let probes = [Direction { x: 256.0, y: 56.0, z: 0.0 }, Direction { x: 768.0, y: 56.0, z: 0.0 }]
+    let up = Direction { x: 0.0, y: 1.0, z: 0.0 }
+    let p = Direction { x: 512.0, y: 56.0, z: 0.0 }
+    let seam = indirect(ambient(probes, fill, 512.0, p), up)
+    assert seam.r == 0.5 && seam.b == 0.5 && seam.g == 0.0
+    let edge = indirect(ambient(probes, fill, 512.0, probes[0]), up)
+    assert edge.r == 0.0 && edge.b == 1.0
+    let far = Direction { x: 2048.0, y: 56.0, z: 0.0 }
+    assert indirect(ambient(probes, fill, 512.0, far), up).r == 1.0
+}
+
+priv fn evaluate(g: Gloss, direction: Direction) -> color.Rgb {
+    let value = g.mean
+    let y = harmonics(direction)
+    for i in 0..24 {
+        value.r += y[i]*g.bands[i].r
+        value.g += y[i]*g.bands[i].g
+        value.b += y[i]*g.bands[i].b
+    }
+    value
+}
+
+test "reflected constant light has an exact grazing highlight" {
+    let n = unit(Direction { x: -0.6, y: 0.3, z: -0.1 })
+    let rgb = color.Rgb.new(0.5, 1.0, 0.0)
+    let g = empty_gloss()
+    reflections(mut g, n, [rgb; 6], 1.0)
+    assert g.weight == 1.0
+    for i in 0..64 {
+        let a = std.f32.TAU*i.to_f32()/64.0
+        let d = unit(Direction { x: std.f32.sin(a), y: 0.6, z: std.f32.cos(a) })
+        let sine2 = 1.0 - dot(n, d)*dot(n, d)
+        let expected = 0.18+0.32*sine2*sine2
+        let value = evaluate(g, d)
+        assert std.f32.abs(value.r - expected*0.5) < 0.00001
+        assert std.f32.abs(value.g - expected) < 0.00001
+        assert value.b == 0.0
+    }
+}
+
+test "a chrome floor reflects the colours of opposing walls" {
+    let n = Direction { x: 0.0, y: 1.0, z: 0.0 }
+    let red = color.Rgb.new(1.0, 0.0, 0.0)
+    let blue = color.Rgb.new(0.0, 0.0, 1.0)
+    let g = empty_gloss()
+    reflections(mut g, n, [red,blue,red,blue,red,blue], 1.0)
+    let floor = evaluate(g, Direction { x: 0.0, y: -1.0, z: 0.0 })
+    let left = evaluate(g, Direction { x: -1.0, y: 0.0, z: 0.0 })
+    let right = evaluate(g, Direction { x: 1.0, y: 0.0, z: 0.0 })
+    assert floor.r > floor.b + 0.17
+    assert left.b > left.r + 0.17
+    assert std.f32.abs(right.r - left.b) < 0.00001
+    assert std.f32.abs(right.b - left.r) < 0.00001
+}
+
+test "a uniform silhouette has no preferred stitch direction" {
+    let data: [u8; 4] = [32,64,128,255]
+    let q = stitch(data, 0, 0, 1, 1)
+    assert q.xx == q.yy
+    assert q.xy == 0.0
+    let cloth = embroider(data, 1, 1)
+    assert cloth.len() == 64
+    for i in 0..16 {
+        assert cloth[4*i] == 32
+        assert cloth[4*i+1] == 64
+        assert cloth[4*i+2] == 128
+        assert cloth[4*i+3] > 0
+    }
+}
+
+test "the glove keeps the same centre on the denser grid" {
+    let cloth = sample_cloth([32,64,128,255], 1, 1, 8)
+    assert cloth.len() == 256
+    for i in 0..64 {
+        assert cloth[4*i] == 32
+        assert cloth[4*i+2] == 128
+        assert cloth[4*i+3] == cloth[4*(63-i)+3]
+    }
+    assert cloth[4*27+3] > cloth[3]
+}
+
+test "transparent palette entries contribute neither dye nor coverage" {
+    let cloth = embroider([255,0,0,0], 1, 1)
+    for b in cloth { assert b == 0 }
+}
+
+test "cloth follows a narrow vertical seam without mixing opposite borders" {
+    let seam: [u8; 36] = [
+        0,0,0,0, 120,24,44,255, 0,0,0,0,
+        0,0,0,0, 120,24,44,255, 0,0,0,0,
+        0,0,0,0, 120,24,44,255, 0,0,0,0
+    ]
+    let q = stitch(seam, 1, 1, 3, 3)
+    assert q.xx > q.yy
+    let dye = embroider(seam, 3, 3)
+    assert dye.len() == 12*12*4
+    assert dye[4*(5*12+5)+3] > 192
+    assert dye[4*(5*12)+3] == 0
+}
+
+test "antialiased edges preserve colour with less coverage" {
+    let soft = embroider([240,30,10,112], 1, 1)
+    let full = embroider([240,30,10,255], 1, 1)
+    assert soft[20] == 240
+    assert soft[21] == 30
+    assert soft[23] > 0
+    assert soft[23] < full[23]
+}
+
+test "Doom's translations dye the coat while preserving the buttons" {
+    let cloth = livery([50,55,33,255, 206,149,52,183, 40,84,35,0])
+    assert cloth.len() == 48
+    for j in 0..4 {
+        let i = j*12
+        assert cloth[i+3] == 255
+        assert cloth[i+4] == 206
+        assert cloth[i+5] == 149
+        assert cloth[i+6] == 52
+        assert cloth[i+7] == 183
+        assert cloth[i+11] == 0
+    }
+    assert cloth[1] > cloth[0]
+    assert cloth[14] > cloth[12]
+    assert cloth[24] > cloth[25]
+    assert cloth[36] > cloth[24]
+}
+
+test "floor reflections preserve dye and broaden above the hem" {
+    let seam = Stitch { xx: 3.5, xy: -0.82, yy: 1.7, weight: 0.22 }
+    let boot = reflected_lobe(seam,0.0)
+    let tile = reflected_lobe(seam,75.0*0.014)
+    let floor = reflected_lobe(seam,75.0*0.037)
+    assert boot.y > 0.0 && floor.y == boot.y
+    assert boot.x < tile.x && tile.x < floor.x && floor.x < floor.z
+    assert boot.x*boot.z > boot.y*boot.y
+    let pixels = [0u8; 256]
+    pixels[0] = 217
+    pixels[1] = 78
+    pixels[2] = 60
+    pixels[3] = 255
+    pixels[4] = 255
+    let coat = reflected_pose(pixels,1,64)
+    let size: u64 = 4*33*96
+    assert coat.len() == 2*size
+    let centre: u64 = 4*(16*33+16)
+    assert coat[centre+3] > coat[centre+size+3]
+    let power = [0u64; 2]
+    for i in 0..(2*33*96) {
+        let a = coat[4*i+3]
+        power[i/(33*96)] += a.to_u64()
+        if a > 0 {
+            assert coat[4*i]==217 && coat[4*i+1]==78 && coat[4*i+2]==60
+        }
+    }
+    assert power[0] >= 244 && power[0] <= 266
+    assert power[1] >= 223 && power[1] <= 276
+}
+
+test "the reflection job rejects a truncated die" {
+    let out = bake([72,71,73,1,0]) catch {
+        std.Malformed => Vec.with_capacity<u8>(0)
+    }
+    assert out.len() == 0
+}
+
+test "the die keeps its centre and integrated light through a change in scale" {
+    let data = [0u8; 252]
+    for y in 0..5 {
+        for x in 0..5 {
+            let i = 4*((y+2)*7+x+1)
+            data[i] = 213
+            data[i+1] = 167
+            data[i+2] = 39
+            data[i+3] = 255
+        }
+    }
+    let out = Vec.with_capacity<u8>(17*17*4)
+    let view = Polish { width: 17, height: 17, zoom: 0.5, spread: 1.5, slope: 0.0 }
+    polish_pose(data,7,9,view,mut out)
+    assert out.len() == 17*17*4
+    let power: u64 = 0
+    for i in 0..(17*17) {
+        let a = out[4*i+3]
+        assert a == out[4*(17*17-1-i)+3]
+        power += a.to_u64()
+        if a > 0 {
+            assert out[4*i] == 213 && out[4*i+1] == 167 && out[4*i+2] == 39
+        }
+    }
+    let centre: u64 = 4*(8*17+8)+3
+    assert out[centre] > out[centre+4*17] && out[centre+4*17] > out[centre+4]
+    assert power > 1520 && power < 1630
+}
+
+test "empty costumes stay clear on both finishes" {
+    let coat = reflected_pose([240,57,36,0],1,1)
+    for b in coat { assert b == 0 }
+}
+
+test "a lamp across a partition casts a soft edge on either side" {
+    let panel = Panel { axis: 0, plane: 0.0, u0: -10.0, u1: 10.0, v0: -10.0, v1: 10.0 }
+    let eye = Direction { x: 10.0, y: 0.0, z: 0.0 }
+    let light = Direction { x: -10.0, y: 0.0, z: 0.0 }
+    assert shadow(eye, light, 4.0, panel) == 1.0
+    assert shadow(light, eye, 4.0, panel) == 1.0
+    assert shadow(eye, eye, 4.0, panel) == 0.0
+    eye.x = 0.2
+    assert shadow(eye, light, 4.0, panel) == 0.0
+    eye.x = 10.0
+    eye.y = 20.0
+    assert std.f32.abs(shadow(eye, light, 4.0, panel)-0.5) < 0.0001
+    eye.y = 21.0
+    let edge = shadow(eye, light, 4.0, panel)
+    assert edge > 0.0 && edge < 0.5
+    eye.z = 45.0
+    assert shadow(eye, light, 4.0, panel) == 0.0
+}
+
+test "blocking the same part of a lamp twice preserves the penumbra" {
+    let panel = Panel { axis: 2, plane: 2.0, u0: -10.0, u1: 0.0, v0: -5.0, v1: 17.0 }
+    let posts = [panel, panel]
+    let lamp = Lamp { pos: Direction { x: 0.0, y: 0.0, z: 24.0 },
+                     tint: color.Rgb.new(1.0, 0.5, 0.1), reach: 100.0, first: 0, end: 2 }
+    let p = Direction { x: 0.0, y: 0.0, z: -10.0 }
+    assert visibility(p, lamp, posts) == 0.5
+    p.x = -8.0
+    assert visibility(p, lamp, posts) == 0.0
+    lamp.first = 2
+    assert visibility(p, lamp, posts) == 1.0
+    let canopy = Panel { axis: 1, plane: 4.0, u0: -12.0, u1: 1.0, v0: -15.0, v1: -5.0 }
+    assert shadow(p, Direction { x: 0.0, y: 6.0, z: -10.0 }, 1.0, canopy) == 1.0
+}
+
+
+test "stained glass axes align to the gradient and are flat on a solid dye" {
+    let pixels: [u8; 12] = [0,0,0,255, 10,10,10,255, 255,245,230,255]
+    let x = pane_axes(pixels, 3, 1)
+    let y = pane_axes(pixels, 1, 3)
+    assert x.len() == 6
+    assert y.len() == 6
+    assert x[2] > 230 && x[3] == 128
+    assert y[2] < 26 && y[3] == 128
+    let flat = pane_axes([42,12,8,255], 1, 1)
+    assert flat[0] == 128 && flat[1] == 128
+}
+
+test "a two-sided pane reflects a lamp behind the supplied normal" {
+    let p = Direction { x: 0.0, y: 0.0, z: 0.0 }
+    let n = Direction { x: 0.0, y: 0.0, z: 1.0 }
+    let lamp = Lamp { pos: Direction { x: 0.0, y: 0.0, z: -1.0 },
+                       tint: color.Rgb.new(1.0, 0.8, 0.2), reach: 50.0, first: 0, end: 0 }
+    let cube = [color.Rgb.new(0.5, 0.5, 0.5); 6]
+    let a = Vec.with_capacity<u8>(75)
+    let b = Vec.with_capacity<u8>(75)
+    for _ in 0..3 {
+        a.push(0)
+        b.push(0)
+    }
+    let face = Surface { pos: p, normal: n, dye: color.Rgb.from_srgb_u8(110, 50, 230), finish: 16 }
+    shade(mut a, 0, face, [lamp], [], [p], cube, 10.0)
+    face.normal.z = -1.0
+    shade(mut b, 0, face, [lamp], [], [p], cube, 10.0)
+    for i in 0..75 { assert a[i] == b[i] }
+    let fourth = false
+    for i in 48..75 {
+        if a[i] != 128 { fourth = true }
+    }
+    assert fourth
+}
+
+test "the deck transom keeps the colour and follows the lead lines" {
+    let pixels: [u8; 12] = [0,0,0,255, 11,24,35,255, 255,245,230,255]
+    let across = transom_splats(pixels, 3, 1)
+    let upright = transom_splats(pixels, 1, 3)
+    assert across.len() == 12 && upright.len() == 12
+    for i in 0..3 {
+        for j in 0..3 {
+            assert across[4*i+j] == pixels[4*i+j] && upright[4*i+j] == pixels[4*i+j]
+        }
+        assert across[4*i+3] != 0 && upright[4*i+3] != 0
+    }
+    assert across[7] > 0x77 && upright[7] < 0x77
+    let flat = transom_splats([42,12,8,255], 1, 1)
+    assert flat[3] == 0x77
+}
+
+test "the side elevation rotates a narrow rod and reconstructs the SPZ dye" {
+    let axial = Direction { x: 0.0, y: 0.0, z: -1.0 }
+    let flat = conic(0xc0000000,160,128,96,axial,1.0)
+    assert std.f32.abs(flat.x-4096.0) < 0.01 && flat.y == 0.0
+    let up = conic(0xc00001ff,160,128,96,axial,1.0)
+    assert std.f32.abs(up.x-flat.z) < 0.01 && std.f32.abs(up.z-flat.x) < 0.01
+    assert dye(60,0.0) == 1 && dye(195,0.0) == 254
+}
+
+test "the reflection respects depth order and empty texels stay clear" {
+    let plate = Vec.with_capacity<LightSample>(49)
+    for _ in 0..49 {
+        plate.push(LightSample { value: color.Rgb.new(0.0,0.0,0.0), opacity: 0.0 })
+    }
+    let shape = Direction { x: 1.0, y: 0.0, z: 0.16 }
+    splat_light(mut plate,7,7,3.5,3.5,shape,color.Rgb.new(1.0,0.0,0.0),1.0)
+    let center = plate[24]
+    assert center.value.r > 0.7 && center.value.r == center.opacity
+    assert plate[0].opacity == 0.0 && plate[23].opacity > plate[17].opacity
+    splat_light(mut plate,7,7,3.5,3.5,shape,color.Rgb.new(0.0,1.0,0.0),1.0)
+    assert plate[24].opacity > center.opacity && plate[24].value.r < 0.25
+    assert plate[24].value.g == center.value.r
+}
+
+test "an off-axis flue has a larger, slanted reflection" {
+    let ray = Direction { x: 0.25, y: 0.125, z: -1.016 }
+    let shape = conic(0xc0000000,80,80,160,ray,1.0)
+    assert shape.x > 256.0 && shape.z > 64.0 && shape.y > 128.0
+    let half = conic(0xc0000000,80,80,160,ray,0.5)
+    assert half.x*4.0 == shape.x && half.z*4.0 == shape.z
+}
+
+test "a degree four coefficient affects the reflected light" {
+    let data = [128u8; 75]
+    // The zonal coefficient Y(4,0) peaks on the Z axis.
+    data[3+3*19] = 192
+    let src = std.bytes.Reader.new(data)
+    let tint = mirror_tint(mut src,Direction { x: 0.0, y: 0.0, z: -2.0 }) catch {
+        std.Malformed => color.Rgb.new(0.0,0.0,0.0)
+    }
+    assert src.remaining()==0 && tint.r > 0.8 && tint.b == tint.g && tint.g < 0.3
+}
+
+test "floor masks use north-positive rows and the real elevation of each sample" {
+    let lamp = Lamp { pos: Direction { x: 0.0, y: 32.0, z: 0.0 },
+                     tint: color.Rgb.new(1.0, 0.5, 0.1), reach: 64.0, first: 0, end: 1 }
+    let wall = Panel { axis: 2, plane: -8.0, u0: -22.0, u1: 22.0, v0: -3.0, v1: 64.0 }
+    let levels = [128u8; 4096]
+    levels[24*64+31] = 160
+    let src = std.bytes.Reader.new(levels)
+    let map = floor_shadows(mut src, [lamp], [wall]) catch {
+        std.Malformed => Vec.with_capacity<u8>(0)
+    }
+    assert map.len() == 4096 && src.remaining() == 0
+    assert map[0] == 0 && map[36*64+32] == 0
+    assert map[24*64+31] == 0 && map[24*64+32] == 255
+}
+
+test "the coin follows both sides of the relief and leaves the thumb dry" {
+    let data = [0u8; 162]
+    data[2*(4*9+4)] = 255
+    data[2*(4*9+3)+1] = 255
+    data[2*(4*9+5)+1] = 255
+    let left = striking(data,9,3,4)
+    let right = striking(data,9,5,4)
+    assert left.x < -0.2 && right.x > 0.1
+    assert left.y > 0.0 && right.y > 0.0
+    assert std.f32.abs(dot(left,left)-1.0) < 0.0001
+    let out = mint_metal(data,9)
+    assert out.len() == 9*9*3
+    assert out[3*(4*9+3)+2] > 0 && out[3*(4*9+5)+2] > 0
+    assert out[3*(4*9+4)+2] == 0
+}
+
+test "a tilted chip shows one face and the opposite reeded edge" {
+    let blank = [0u8; 102400]
+    let c = 0.70710678f32
+    let front = spinning(blank,0.116*c,0.0,c,c)
+    let rim = spinning(blank,-0.765,0.0,c,c)
+    let reverse = spinning(blank,0.765,0.0,-c,c)
+    assert std.f32.abs(front.x-c) < 0.0001 && std.f32.abs(front.z-c) < 0.0001
+    assert rim.x < -0.7 && rim.z > 0.7
+    assert reverse.x == -rim.x && reverse.z == rim.z
+    let edge = spinning(blank,0.0,0.0,1.0,0.0)
+    assert edge.x == 0.0 && edge.z == 1.0
+    assert spinning(blank,0.117,0.0,1.0,0.0).z == 0.0
+    assert spinning(blank,0.0,-1.01,c,c).z == 0.0
+    assert spinning(blank,-1.0,0.0,c,c).z == 0.0
+}
+
+test "the moving coin reads relief at subpixel positions" {
+    let data = [0u8; 102400]
+    data[160*320+160] = 255
+    let left = spinning(data,-0.004,0.0,0.0,1.0)
+    let right = spinning(data,0.011,0.0,0.0,1.0)
+    assert left.x < -0.1 && right.x > 0.1
+    assert std.f32.abs(dot(left,left)-1.0) < 0.0001
+    assert std.f32.abs(dot(right,right)-1.0) < 0.0001
+}

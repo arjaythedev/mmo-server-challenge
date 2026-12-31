@@ -1,0 +1,89 @@
+/// Panelling and overhead finishes for the unpainted parts of the ship.
+/// Work in Doom units so a lead line is equally wide under either camera.
+namespace glassworks
+
+/// Saw two consecutive sheets from the same log and open them like a book.
+/// The reflected fibres meet at the join, even across the end of a repeat.
+priv fn veneer(x: f32, y: f32, rose: bool) -> color.Rgb {
+    let u = seam(x,64.0)
+    let edge = seam(x,32.0)
+    let v = residue(y,128.0)
+    let bands = std.f32.min(seam(y-13.0,128.0),seam(y-92.0,128.0))
+    let direction: f32 = if v<13.0 || v>92.0 { -1.0 } else { 1.0 }
+    let ribbon = noise.periodic_fbm2(u/8.0,y/32.0,16,4,4,0.56,844)
+    let pith = u + 3.8*ribbon + 1.2*std.f32.sin(y*std.f32.TAU/128.0)
+    let line = noise.periodic_perlin2(2.0*pith,y/8.0,256,16,519)
+    let pore = noise.periodic_gabor2(pith,y/4.0,128,32,1.84,0.0,1.1,49)
+    let grain = std.f32.sin(pith*2.5+0.7*line)
+    let l = 0.92+0.41*ribbon+0.36*line+0.14*pore+0.064*grain+0.09*direction
+    let gold = tint(204.0,138.0,67.0,0.91+0.16*line)
+    if bands<0.32 || (bands>1.12 && bands<1.4) { return gold }
+    if bands<1.9 { return tint(62.0,30.0,22.0,l) }
+    if edge<0.17 { return tint(40.0,20.0,17.0,1.0) }
+    if edge<0.35 { return tint(164.0,92.0,48.0,l) }
+    // A single inlaid bud between a pair of curled leaves.
+    if bands<12.0 {
+        let dx = 16.0-edge
+        let dy = bands-5.25
+        let leaf = (dx-3.5)*(dx-3.5)*0.45+(dy-0.38*dx)*(dy-0.38*dx)
+        if dx*2.0+std.f32.abs(dy)<2.48 || (leaf<2.46 && leaf>1.0) { return gold }
+    }
+    if rose { return tint(128.0,44.0,38.0,l) }
+    tint(120.0,63.0,39.0,l)
+}
+
+/// A stepped octagonal frame around an eight-petalled gilt rosette.
+/// Fold into a 22.5-degree wedge to form the small leaves without a
+/// polar singularity at the rivet.
+priv fn coffer(x: f32, y: f32) -> color.Rgb {
+    let u = seam(x,128.0)
+    let v = seam(y,128.0)
+    let hi = std.f32.max(u,v)
+    let lo = std.f32.min(u,v)
+    let edge = std.f32.min(lo,0.70710678*(lo+hi-15.0))
+    let texture = noise.periodic_fbm2(x/16.0,y/8.0,8,16,4,0.55,89)
+    let l = 0.96+0.41*texture+0.24*noise.periodic_perlin2(x/8.0,y*2.0,16,256,65)
+    let a = 64.0-lo
+    let b = 64.0-hi
+    let radius = std.f32.sqrt(a*a+b*b)
+    let along = std.f32.max(a,(a+b)*0.70710678)
+    let across = std.f32.min(b,(a-b)*0.70710678)
+    let rib = (along-13.0)*(along-13.0)*0.092+across*across
+    let brass = tint(192.0,132.0,64.0,l)
+    let bronze = tint(124.0,70.0,37.0,l)
+    if radius < 3.18 { return rivet(a,b,3.18) }
+    if seam(radius-4.65,128.0)<0.55 || (rib>4.2 && rib<7.8) { return brass }
+    if rib<4.2 || std.f32.abs(radius-25.5)<0.41 { return bronze }
+    if std.f32.abs(radius-27.5)<0.31 { return brass }
+    if radius<28.8 { return tint(43.0,32.0,29.0,l) }
+    if lo<1.3 || (edge>4.8 && edge<6.12) || (edge>10.4 && edge<11.05) { return brass }
+    if lo<2.2 || std.f32.abs(edge-7.0)<0.88 { return tint(32.0,17.0,12.0,l) }
+    if hi<13.0 && (lo<2.9 || seam(hi+lo,4.0)<0.46) { return bronze }
+    if edge<9.0 || (edge>12.0 && edge<13.4) { return bronze }
+    if edge<15.6 { return tint(41.0,24.0,20.0,l) }
+    // Slender spears point into the four clipped corners.
+    if hi+lo<67.0 && hi-lo < (67.0-lo-hi)*0.106 { return bronze }
+    tint(78.0,44.0,32.0,l)
+}
+
+/// Lead cames enclose ripple glass, with amber centres in the teal canopy.
+priv fn skylight(x: f32, y: f32) -> color.Rgb {
+    let u = seam(x,64.0)
+    let v = seam(y,64.0)
+    let hi = std.f32.max(u,v)
+    let lo = std.f32.min(u,v)
+    let sun = hi+lo
+    let ring = std.f32.sqrt(hi*hi+lo*lo)
+    let frame = std.f32.min(lo,std.f32.abs(ring-11.8))
+    let diagonal = std.f32.min(seam(sun,32.0),std.f32.abs(hi-lo-16.0))
+    let lead = std.f32.min(frame,diagonal)
+    if lead<0.41 { return tint(21.0,36.0,43.0,1.0) }
+    if lead<0.73 { return tint(209.0,173.0,118.0,1.0) }
+    let waves = noise.periodic_fbm2(x/4.0,y/8.0,32,16,4,0.66,105)
+    let glint = noise.periodic_perlin2(x*1.5,y+waves,192,128,29)
+    let l = 1.0+0.51*waves+0.21*glint
+    if ring<11.8 { return tint(235.0,154.0,71.0,l) }
+    if sun>32.0 && hi-lo<16.0 { return tint(130.0,198.0,184.0,l) }
+    if hi-lo>16.0 { return tint(30.0,84.0,107.0,l) }
+    tint(54.0,132.0,135.0,l)
+}

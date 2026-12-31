@@ -1,0 +1,45 @@
+namespace glassworks
+
+/// Reference for the surface shader. Input patches name a finish and
+/// an affine camera footprint in material coordinates. Integrate the
+/// procedural dye directly at sixteen positions in each output pixel.
+priv fn finish_reference(mut src: std.bytes.Reader) -> Vec<u8> fails { std.Malformed } {
+    if src.remaining() == 0 || src.remaining() % 28 != 0 || src.remaining() > 28*8192 {
+        fail std.Malformed { at: src.pos() }
+    }
+    let count = src.remaining()/28
+    let out = Vec.with_capacity<u8>(count*16*16*3)
+    for _ in 0..count {
+        let .Some(layer) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        if layer >= 10 { fail std.Malformed { at: src.pos() } }
+        let x0 = number(mut src)?
+        let y0 = number(mut src)?
+        let ux = number(mut src)?
+        let uy = number(mut src)?
+        let vx = number(mut src)?
+        let vy = number(mut src)?
+        for j in 0..16 {
+            for i in 0..16 {
+                let red: f32 = 0.0
+                let green: f32 = 0.0
+                let blue: f32 = 0.0
+                for b in 0..4 {
+                    for a in 0..4 {
+                        let u = i.to_f32() + (a.to_f32()+0.5)*0.25
+                        let v = j.to_f32() + (b.to_f32()+0.5)*0.25
+                        let x = residue(x0+u*ux+v*vx,128.0)
+                        let y = residue(y0+u*uy+v*vy,128.0)
+                        let c = motif(layer.to_u64(),x,y)
+                        red += byte(c.r).to_f32()
+                        green += byte(c.g).to_f32()
+                        blue += byte(c.b).to_f32()
+                    }
+                }
+                out.push(byte(red/16.0))
+                out.push(byte(green/16.0))
+                out.push(byte(blue/16.0))
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,384 @@
+dialog#parlorSeat[open] {
+  width: min(36rem, 94vw);
+  max-height: 94dvh;
+  overflow: auto;
+  padding: clamp(0.8rem, 2vw, 1.5rem);
+  color: #f5ead3;
+  border: 1px solid #c6a46c;
+  border-radius: 0.6rem;
+  background: linear-gradient(150deg, #273437, #10252a 67%, #282825);
+  box-shadow:
+    0 1.2rem 5rem #071012cf,
+    inset 0 0 0 4px #18282b,
+    inset 0 0 0 5px #92795155;
+}
+dialog#parlorSeat::backdrop {
+  background: #071417a1;
+}
+#parlorSeat header {
+  margin-bottom: 0.65rem;
+}
+#parlorPlace,
+#caseCount {
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-size: 0.72rem;
+  color: #e0bf84;
+}
+#parlorStage canvas,
+#parlorStage {
+  width: 100%;
+  display: block;
+  border-radius: 0.45rem;
+}
+#parlorStage canvas {
+  position: static;
+  inset: auto;
+  height: auto;
+  pointer-events: none;
+}
+#parlorStage {
+  position: relative;
+}
+#parlorStage canvas.pieces {
+  position: absolute;
+  inset: 0;
+}
+#parlorStage canvas[hidden],
+#parlorHands[hidden] {
+  display: none;
+}
+#parlorHands {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  min-height: clamp(7.4rem, 23vh, 12rem);
+  border: 3px double #b48f5e;
+  background: radial-gradient(ellipse at 50% 100%, #357364, #193b38 75%, #112e30);
+  padding: 0.45rem;
+  border-radius: 0.6rem;
+}
+#parlorHands > div {
+  display: grid;
+  gap: 0.38rem;
+  justify-items: center;
+}
+#parlorHands > div > small {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+#parlorHands > i {
+  color: #d2af7466;
+  font: 2rem Georgia;
+}
+#parlorHands .playingCard {
+  --h: clamp(65px, 15vh, 124px);
+}
+.wagerLine {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.wagerLine label {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.wagerLine [hidden] {
+  display: none;
+}
+#parlorTerms {
+  margin: 0.65rem 0;
+  color: #d9ddcc;
+  font-size: 0.92rem;
+}
+#parlorResult {
+  margin: 0.65rem 0 0.2rem;
+  min-height: 1.5rem;
+  padding: 0.45rem 0.1rem;
+  color: #fff1cd;
+  font-weight: 600;
+}
+#parlorCapture {
+  display: block;
+  color: #c8e8d4;
+  font-size: 0.86rem;
+  min-height: 1.2rem;
+  margin-bottom: 0.35rem;
+}
+#parlorRack {
+  font-size: 1.25rem;
+  margin-left: 0.3em;
+  font-variant-numeric: tabular-nums;
+}
+.playingCard .cardPips {
+  position: relative;
+  width: 60%;
+  height: 64%;
+  display: block;
+  transform: none;
+}
+.cardPips span {
+  position: absolute;
+  font-size: calc(var(--h) * 0.19);
+  line-height: 1;
+  transform: translate(-50%, -50%);
+}
+.cardPips span:nth-child(even) {
+  transform: translate(-50%, -50%) rotate(180deg);
+}
+.playingCard .courtMark {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  width: 62%;
+  height: 68%;
+  border: 2px double #bba578;
+  border-radius: 45% 45% 40% 40%;
+  font-size: calc(var(--h) * 0.19);
+  line-height: 0.92;
+  background: repeating-linear-gradient(45deg, transparent 0 5px, #ad8c4a17 5px 6px);
+}
+.courtMark::before {
+  content: attr(data-crown);
+  color: #97723d;
+  font-size: calc(var(--h) * 0.32);
+}
+#parlorSeat .playingCard small {
+  color: inherit;
+}
+#cardCase #caseCount {
+  color: #655034;
+}
+#cardCase summary {
+  cursor: pointer;
+}
+#cardCase #caseCollection {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(5.65rem, 100%), 1fr));
+  gap: 0.45rem;
+}
+#cardCase #caseCollection button {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  padding: 0.62rem 0.15rem 0.48rem;
+  border: 1px solid #806744;
+  border-radius: 5px;
+  background: linear-gradient(150deg, #304c45, #183334);
+  box-shadow: inset 0 0 0 2px #17212378;
+  font-size: 0.94rem;
+}
+#cardCase #caseCollection [aria-pressed="true"] {
+  outline: 2px solid #933e2d;
+  outline-offset: 0;
+  box-shadow: inset 0 0 0 2px #f2cc80ac;
+  color: #fff3ce;
+}
+#cardCase #caseCollection button:focus-visible {
+  outline: 2px solid #194348;
+  outline-offset: 2px;
+}
+#caseCollection .playingCard {
+  --h: 4.4rem;
+}
+#ringCharm:empty {
+  display: none;
+}
+#ringCharm {
+  color: #d9ca9b;
+  font-size: 0.85rem;
+}
+#districtChart {
+  position: absolute;
+  inset: 5.1rem 1.2rem auto auto;
+  height: auto;
+  pointer-events: none;
+  width: clamp(90px, 15vw, 160px);
+  border: 1px solid #c5af83;
+  box-shadow: 0 3px 15px #07191ca6;
+  border-radius: 0.25rem;
+  opacity: 0.92;
+}
+#districtChart[hidden] {
+  display: none;
+}
+@media (max-height: 540px) {
+  #parlorStage canvas {
+    max-height: 26vh;
+    object-fit: contain;
+  }
+  #districtChart {
+    width: 82px;
+    top: 3.8rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .playingCard {
+    animation: none;
+  }
+}
+
+/* A small fan uses the same painted court as the live High Card table.
+   Oversize the upper index so a narrow phone can show a full hand. */
+@media (forced-colors: none) {
+  .illustratedPack .playingCard {
+    background: #fff3d7 var(--impressions) var(--print-x) var(--print-y) / 700% 800% no-repeat;
+    border: 1px solid #b99763;
+    border-radius: calc(var(--h) * 0.05);
+    box-shadow: 0 3px 7px #160e0dbf;
+  }
+  .illustratedPack .playingCard.back {
+    color: transparent;
+    background-color: #832030;
+  }
+  .illustratedPack .playingCard i,
+  .illustratedPack .playingCard small {
+    display: none;
+  }
+  .illustratedPack .playingCard b {
+    top: 3%;
+    left: 3%;
+    min-width: 24%;
+    padding: 0.02em 0.06em 0.12em;
+    font: 700 max(10px, calc(var(--h) * 0.19))/0.96 Georgia, serif;
+    text-align: center;
+    letter-spacing: -0.07em;
+    border-radius: 0 0 35% 0;
+    background: #fff7e0;
+  }
+  .illustratedPack .playingCard b::after {
+    content: attr(data-suit);
+    display: block;
+    font-size: 0.83em;
+    letter-spacing: 0;
+  }
+}
+
+#casePortrait:not([hidden]) {
+  --portrait: clamp(128px, 24vh, 224px);
+  display: flex;
+  align-items: center;
+  gap: clamp(7px, 2vw, 20px);
+  margin: 0.55rem 0 0.9rem;
+  padding: 0.4rem 4%;
+  border: 3px double #987543;
+  border-radius: 6px;
+  background: radial-gradient(ellipse at 25% 40%, #335957, #132d31 70%);
+  color: #ffeec8;
+}
+#cardCase #casePortrait .cardTurn {
+  flex: none;
+  padding: 0;
+  border: 0;
+  height: var(--portrait);
+  aspect-ratio: 19 / 27;
+  background: transparent;
+  position: relative;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: none;
+}
+#casePortrait .cardTurn:focus-visible {
+  outline: 2px solid #edcf8f;
+}
+#casePortrait .cardTurn > span {
+  display: grid;
+  pointer-events: none;
+}
+#casePortrait .playingCard {
+  --h: calc(var(--portrait) * 8 / 9);
+}
+#casePortrait .live > span {
+  visibility: hidden;
+}
+#casePortrait canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  filter: drop-shadow(1px 5px 4px #07161488);
+}
+#casePortrait figcaption {
+  display: grid;
+  min-width: 0;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+}
+#casePortrait strong {
+  font: 500 clamp(1.08rem, 2vw, 1.54rem) / 1.05 Georgia, serif;
+}
+#casePortrait figcaption > span {
+  color: #e5be80;
+}
+#casePortrait .edition {
+  color: #e4c38a;
+  font-size: 0.67rem;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+#casePortrait figcaption::before {
+  content: "";
+  width: 2.6rem;
+  border-bottom: 1px solid #bd9865;
+}
+#casePortrait small {
+  color: #bdd5c7;
+}
+
+#casePortrait .mount {
+  flex: none;
+  height: var(--portrait);
+  aspect-ratio: 19 / 27;
+}
+#casePortrait figcaption button {
+  justify-self: start;
+  border: 1px solid #987543;
+  color: #ffeec8;
+  background: #102b2d;
+  font-size: 0.86rem;
+  padding: 0.36rem 0.72rem;
+}
+#casePortrait figcaption button:hover {
+  background: #295353;
+}
+#caseStudy[open] {
+  --portrait: min(calc(95dvh - 7rem), 128vw);
+  width: max(15rem, calc(var(--portrait) * 19 / 27 + 2rem));
+  max-width: 98vw;
+  max-height: 99dvh;
+  margin: auto;
+  padding: 0.8rem;
+  background: radial-gradient(ellipse at 33% 25%, #335957, #132d31 71%);
+  display: grid;
+  text-align: center;
+  justify-items: center;
+  align-items: center;
+  gap: 0.3rem;
+}
+#caseStudy[open] strong {
+  color: #ffeec8;
+}
+#caseStudy::backdrop {
+  background: #090f12d9;
+}
+#caseStudy div {
+  display: flex;
+  gap: 0.65rem;
+}
+#caseStudy div button {
+  background: #132d31;
+  color: #ffeec8;
+  border: 1px solid #c19458;
+  border-radius: 4px;
+  font-size: 1rem;
+  padding: 0 0.78rem;
+  min-height: 42px;
+  min-width: 42px;
+}
+#caseStudy div button:enabled:hover {
+  background: #335957;
+}

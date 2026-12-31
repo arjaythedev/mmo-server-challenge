@@ -1,0 +1,194 @@
+/// Offline lighting of authored Gaussian ellipsoids. Every position is in
+/// map units, including the fixtures, so a tile boundary never resets grain.
+namespace glassworks
+
+@derive(Copy)
+priv struct Lamp {
+    pos: Direction
+    tint: color.Rgb
+    reach: f32
+    first: u64
+    end: u64
+}
+
+@derive(Copy)
+priv struct Surface {
+    pos: Direction
+    normal: Direction
+    dye: color.Rgb
+    finish: u8
+}
+
+priv fn recipe(id: u8) -> materials.RecipeId {
+    match id {
+        1 => .WalnutDark
+        2 => .OakQuartersawn
+        3 => .TimberWeathered
+        4 => .VelvetCrimson
+        5 => .WoolKilim
+        6 => .BrassBrushed
+        7 => .SteelBrushed
+        8 => .CastIronPainted
+        9 => .MarbleCarrara
+        10 => .EnamelRolledCrimson
+        11 => .LinenNatural
+        12 => .LeatherOxblood
+        13 => .TerrazzoWaxed
+        14 => .ClearcoatPianoBlack
+        18 => .ClearcoatPianoBlack
+        19 => .LinenNatural
+        _ => .Flat
+    }
+}
+
+/// Evaluate an ambient cube. Squared direction cosines sum to one and
+/// approach zero with a continuous slope as the face changes sign.
+priv fn indirect(fill: [color.Rgb], n: Direction) -> color.Rgb {
+    let x = fill[if n.x >= 0.0 { 0 } else { 1 }]
+    let y = fill[if n.y >= 0.0 { 2 } else { 3 }]
+    let z = fill[if n.z >= 0.0 { 4 } else { 5 }]
+    let u = n.x*n.x
+    let v = n.y*n.y
+    let w = n.z*n.z
+    color.Rgb.new(u*x.r+v*y.r+w*z.r, u*x.g+v*y.g+w*z.g, u*x.b+v*y.b+w*z.b)
+}
+
+/// Blend ambient samples in map space so a plank crossing a streaming
+/// boundary has exactly the same light on both sides. A cube contributes
+/// zero value and zero slope at its support radius.
+priv fn ambient(probes: [Direction], fill: [color.Rgb], radius: f32, p: Direction) -> [color.Rgb; 6] {
+    let cube = [color.Rgb.new(0.0, 0.0, 0.0); 6]
+    let weight: f32 = 0.0
+    let best: u64 = 0
+    let nearest: f32 = 1e20
+    for i in 0..probes.len() {
+        let q = probes[i]
+        let d = Direction { x: p.x - q.x, y: p.y - q.y, z: p.z - q.z }
+        let r2 = dot(d,d) / (radius*radius)
+        if r2 < nearest {
+            best = i*6
+            nearest = r2
+        }
+        if r2 >= 1.0 { continue }
+        let w = (1.0-r2)*(1.0-r2)/(0.015625+r2)
+        for j in 0..6 {
+            let rgb = fill[i*6+j]
+            cube[j].r += w*rgb.r
+            cube[j].g += w*rgb.g
+            cube[j].b += w*rgb.b
+        }
+        weight += w
+    }
+    for j in 0..6 {
+        if weight == 0.0 {
+            cube[j] = fill[best+j]
+        } else {
+            cube[j].r /= weight
+            cube[j].g /= weight
+            cube[j].b /= weight
+        }
+    }
+    cube
+}
+
+/// Light travelling through the petal continues along the direction
+/// from the eye to the source. Keep this lobe independent of the wax
+/// reflection. Its fourth power fits exactly in the SPZ's four bands.
+priv fn thin_light(mut g: Gloss, n: Direction, light: Direction, lamp: color.Rgb, dye: color.Rgb,
+                   power: f32, weight: f32, petal: bool) {
+    let pass: f32 = if petal { 0.78 } else { 0.43 }
+    let filter = color.Rgb.new(lamp.r*dye.r, lamp.g*dye.g, lamp.b*dye.b)
+    illuminate(mut g, n, light, lamp, power, weight*(1.0-pass))
+    radiate(mut g, light, filter, 4.0, weight*pass)
+}
+
+priv fn shade(mut out: Vec<u8>, offset: u64, face: Surface, lights: [Lamp], panels: [Panel], probes: [Direction], fill: [color.Rgb], radius: f32) {
+    let p = face.pos
+    let n = face.normal
+    let diffuse = face.dye
+    if face.finish == 255 {
+        encode(mut out, diffuse, color.Rgb.new(0.0, 0.0, 0.0), empty_gloss(), offset)
+        return
+    }
+
+    // A standing eye is 41 map units high. Use 25 map units per metre
+    // when sampling the OpenPBR surface recipes, on the dominant plane.
+    let u = (if std.f32.abs(n.x) > 0.7 { p.z } else { p.x }) * 0.04
+    let v = (if std.f32.abs(n.y) > 0.7 { p.z } else { p.y }) * 0.04
+    let layer = materials.eval_recipe(recipe(face.finish), u, v, 1931)
+    let fleck = noise.Noise { seed: 1875 }.perlin3(p.x*0.09, p.y*0.09, p.z*0.09)
+    let glass = face.finish == 16
+    let lead = face.finish == 17
+    let petal = face.finish == 19
+    let thin = face.finish == 18 || petal
+    let rough = std.f32.clamp(layer.roughness + 0.14*fleck.value, 0.04, 0.96)
+    // Authored dyes preserve the identity of each room. The material
+    // contributes grain, occlusion, microscopic normal and lobe width.
+    let tint = layer.color
+    let grain = (0.92 + 0.18*fleck.value + 0.13*std.f32.sqrt(tint.r+tint.g+tint.b))*layer.ao
+    // Both windows lie in the XY plane. Flip their relief with the normal
+    // so the two sides have the same microscopic reflecting surface.
+    let ripple: f32 = if glass { 0.08*n.z } else if lead { 0.017*n.z }
+                      else if face.finish == 15 { 0.095 } else { 0.024*rough }
+    let normal = unit(Direction {
+        x: n.x + ripple*fleck.gradient.x
+        y: n.y + ripple*fleck.gradient.y
+        z: n.z + ripple*fleck.gradient.z
+    })
+    let gloss = empty_gloss()
+    let power = 4.0+7.0*(1.0-rough)
+    let cube = ambient(probes, fill, radius, p)
+    let spill = indirect(cube, normal)
+    if thin {
+        // Use both sides of the Retina probe at the same position.
+        let reverse = indirect(cube, Direction { x: -normal.x, y: -normal.y, z: -normal.z })
+        let scatter: f32 = if petal { 0.42 } else { 0.26 }
+        spill.r += (reverse.r-spill.r)*scatter
+        spill.g += (reverse.g-spill.g)*scatter
+        spill.b += (reverse.b-spill.b)*scatter
+    }
+    reflections(mut gloss, normal, cube, 0.14)
+    for light in lights {
+        let to = Direction { x: light.pos.x-p.x, y: light.pos.y-p.y, z: light.pos.z-p.z }
+        let r2 = dot(to, to) / (light.reach*light.reach)
+        if r2 >= 1.0 { continue }
+        let visible = visibility(p, light, panels)
+        if visible <= 0.0 { continue }
+        let dir = unit(to)
+        // A partition has a single sheet of glass that can be viewed and
+        // illuminated from both rooms. Mirror directions are sign invariant.
+        let side = dot(normal, dir)
+        let cosine = std.f32.clamp(if glass || lead || thin { std.f32.abs(side) } else { side }, 0.0, 1.0)
+        let falloff = (1.0-r2)*(1.0-r2)/(1.0+3.5*r2)
+        let amount = visible*falloff*(0.12 + 0.88*cosine)
+        spill.r += light.tint.r*amount
+        spill.g += light.tint.g*amount
+        spill.b += light.tint.b*amount
+        let strength = amount*(light.tint.r + light.tint.g + light.tint.b)/3.0
+        if thin {
+            thin_light(mut gloss, normal, dir, light.tint, diffuse, power, strength, petal)
+        } else {
+            illuminate(mut gloss, normal, dir, light.tint, power, strength)
+        }
+    }
+    if glass || lead {
+        // Preserve the transom's own transmitted colour. The raised metal
+        // gets a dimmer finish, even where it borders a very bright pane.
+        let k: f32 = if glass { 0.11 } else { 0.055 }
+        let gain = k*std.f32.min(0.37+gloss.weight, 1.25)/gloss.weight
+        encode(mut out, diffuse, color.Rgb.new(gain, gain, gain), gloss, offset)
+        return
+    }
+    let lit = color.Rgb.new(diffuse.r*grain*spill.r, diffuse.g*grain*spill.g, diffuse.b*grain*spill.b)
+    // Limit total energy under a chandelier, keeping each bulb's colour
+    // and direction. The reflected cube supplies a positive base weight.
+    let specular = if petal { 0.21 } else if thin { 0.17 }
+                     else { (0.16+0.42*layer.metallic+0.035*layer.fuzz)*(1.0-rough) }
+    let amount = specular*std.f32.min(0.37 + gloss.weight, 1.25)/gloss.weight
+    let shine = color.Rgb.new(
+        amount*std.f32.sqrt(0.5+0.5*tint.r),
+        amount*std.f32.sqrt(0.5+0.5*tint.g),
+        amount*std.f32.sqrt(0.5+0.5*tint.b)
+    )
+    encode(mut out, lit, shine, gloss, offset)
+}

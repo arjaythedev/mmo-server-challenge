@@ -1,0 +1,156 @@
+/// One job is one cloud. The little-endian input from optics.py contains
+/// ambient cubes from Retina, lights and opaque panels, then dye and surface
+/// coordinates for each Gaussian. Output is the SPZ color and SH streams.
+namespace glassworks
+
+priv fn number(mut src: std.bytes.Reader) -> f32 fails { std.Malformed } {
+    let .Some(bits) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    let value = std.f32.from_bits(bits)
+    if !std.f32.is_finite(value) { fail std.Malformed { at: src.pos() } }
+    value
+}
+
+priv fn triple(mut src: std.bytes.Reader) -> Direction fails { std.Malformed } {
+    let x = number(mut src)?
+    let y = number(mut src)?
+    let z = number(mut src)?
+    Direction { x, y, z }
+}
+
+priv fn rgb(mut src: std.bytes.Reader) -> color.Rgb fails { std.Malformed } {
+    let c = triple(mut src)?
+    color.Rgb.new(c.x, c.y, c.z)
+}
+
+priv fn lamps_from(mut src: std.bytes.Reader, mut panels: Vec<Panel>, count: u32) -> Vec<Lamp> fails { std.Malformed } {
+    let lamps = Vec.with_capacity<Lamp>(count.to_u64())
+    for _ in 0..count.to_u64() {
+        let pos = triple(mut src)?
+        let tint = rgb(mut src)?
+        let reach = number(mut src)?
+        if reach <= 0.0 { fail std.Malformed { at: src.pos() } }
+        let .Some(n) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        if n > 4096 { fail std.Malformed { at: src.pos() } }
+        let first = panels.len()
+        for _ in 0..n.to_u64() {
+            let .Some(axis) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+            let plane = number(mut src)?
+            let u0 = number(mut src)?
+            let u1 = number(mut src)?
+            let v0 = number(mut src)?
+            let v1 = number(mut src)?
+            if axis > 2 || u0 >= u1 || v0 >= v1 { fail std.Malformed { at: src.pos() } }
+            panels.push(Panel { axis, plane, u0, u1, v0, v1 })
+        }
+        lamps.push(Lamp { pos, tint, reach, first, end: panels.len() })
+    }
+    lamps
+}
+
+priv fn bake(data: [u8]) -> Vec<u8> fails { std.Malformed } {
+    let src = std.bytes.Reader.new(data)
+    let .Some(magic) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    if magic == 0x03524348 {
+        let .Some(w) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        let .Some(h) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        if w == 0 || h == 0 || w > 128 || h > 216 || src.remaining() != w.to_u64()*h.to_u64()*4 {
+            fail std.Malformed { at: src.pos() }
+        }
+        return reflected_pose(data[12..], w.to_u64(), h.to_u64())
+    }
+    if magic == 0x01494748 {
+        if src.remaining() != 112*128*4 { fail std.Malformed { at: src.pos() } }
+        return reflected_mint(data[4..])
+    }
+    if magic == 0x01414748 {
+        if src.remaining() != 320*320 { fail std.Malformed { at: src.pos() } }
+        return flying_metal(data[4..])
+    }
+    if magic == 0x014d4748 {
+        if src.remaining() != 320*320*2 { fail std.Malformed { at: src.pos() } }
+        return mint_metal(data[4..],320)
+    }
+    if magic == 0x01514648 { return finish_reference(mut src)? }
+    if magic == 0x01464348 {
+        let .Some(side) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        if src.remaining()!=0 || (side!=512 && side!=1024 && side!=2048 && side!=4096) { fail std.Malformed { at: src.pos() } }
+        return surface_splats(side.to_u64())
+    }
+    if magic == 0x02525748 {
+        return packet_light(mut src,2304,768)?
+    }
+    if magic == 0x01544748 {
+        if src.remaining() != 2172*724*4 { fail std.Malformed { at: src.pos() } }
+        return transom_splats(data[4..], 2172, 724)
+    }
+    if magic == 0x01475248 {
+        if src.remaining() != 2*2172*724*3 { fail std.Malformed { at: src.pos() } }
+        return river_splats(data[4..], 2048, 724, 124)
+    }
+    if magic == 0x02344748 || magic == 0x02384748 || magic == 0x01344c48 || magic == 0x01504748 {
+        let .Some(w) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        let .Some(h) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+        // The glove painting fills a 1024 by 768 frame. Only the
+        // fourfold filter needs the full width of that source.
+        let limit = if magic == 0x02344748 { 1024 } else if magic == 0x01504748 { 768 } else { 512 }
+        if w == 0 || h == 0 || w > limit || h > 864 || src.remaining() != w.to_u64()*h.to_u64()*4 {
+            fail std.Malformed { at: src.pos() }
+        }
+        if magic == 0x01504748 { return pane_axes(data[12..], w.to_u64(), h.to_u64()) }
+        if magic == 0x01344c48 { return livery(data[12..]) }
+        if magic == 0x02384748 {
+            if w > 184 || h > 136 { fail std.Malformed { at: src.pos() } }
+            return sample_cloth(data[12..], w.to_u64(), h.to_u64(), 8)
+        }
+        return embroider(data[12..], w.to_u64(), h.to_u64())
+    }
+    let .Some(count) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    if count > 512 { fail std.Malformed { at: src.pos() } }
+    let panels = Vec.with_capacity<Panel>(256)
+    if magic == 0x014d4348 {
+        let lights = lamps_from(mut src, mut panels, count)?
+        return floor_shadows(mut src, lights, panels)?
+    }
+    let .Some(points) = src.u32_le() else { fail std.Malformed { at: src.pos() } }
+    let radius = number(mut src)?
+    if magic != 0x02344348 || points == 0 || points > 512 || radius <= 0.0 {
+        fail std.Malformed { at: src.pos() }
+    }
+    let probes = Vec.with_capacity<Direction>(points.to_u64())
+    let fill = Vec.with_capacity<color.Rgb>(points.to_u64()*6)
+    for _ in 0..points.to_u64() {
+        probes.push(triple(mut src)?)
+        for _ in 0..6 { fill.push(rgb(mut src)?) }
+    }
+    let lamps = lamps_from(mut src, mut panels, count)?
+    if src.remaining() == 0 || src.remaining() % 28 != 0 { fail std.Malformed { at: src.pos() } }
+    let n = src.remaining()/28
+    let out = Vec.with_capacity<u8>(n*75)
+    for _ in 0..(n*3) { out.push(0) }
+    for i in 0..n {
+        let pos = triple(mut src)?
+        let normal = triple(mut src)?
+        let .Some(r) = src.u8() else { fail std.Malformed { at: src.pos() } }
+        let .Some(g) = src.u8() else { fail std.Malformed { at: src.pos() } }
+        let .Some(b) = src.u8() else { fail std.Malformed { at: src.pos() } }
+        let .Some(finish) = src.u8() else { fail std.Malformed { at: src.pos() } }
+        if finish == 0 || (finish > 19 && finish != 255) { fail std.Malformed { at: src.pos() } }
+        let dye = color.Rgb.from_srgb_u8(r, g, b)
+        shade(mut out, 3*i, Surface { pos, normal, dye, finish }, lamps, panels, probes, fill, radius)
+    }
+    out
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 {
+            std.sys.Stdio.write_out("glassworks INPUT OUTPUT\n")?
+            return 2
+        }
+        let data = std.sys.Fs.read(args[0])?
+        let output = bake(data)?
+        std.sys.Fs.write(args[1], output)?
+        0
+    }
+}

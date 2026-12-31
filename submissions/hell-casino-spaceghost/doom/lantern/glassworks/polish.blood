@@ -1,0 +1,121 @@
+/// Reflect a costume or a spinning coin in the polished floor. The source
+/// has two samples per map unit for a costume and sixteen for a coin.
+namespace glassworks
+
+/// Invert the stitch precision matrix and add the floor's slope variance.
+/// The reflected ray spreads with height above the sole. The stretch is
+/// greater along the sightline than across the boards.
+priv fn reflected_lobe(q: Stitch, radius: f32) -> Direction {
+    let inv = 1.0/(q.xx*q.yy-0.25*q.xy*q.xy)
+    let variance = radius*radius
+    Direction {
+        x: q.yy*inv+variance+1.0/12.0,
+        y: -0.5*q.xy*inv,
+        z: q.xx*inv+1.65*variance+1.0/12.0
+    }
+}
+
+/// Zoom expresses output texels per input sample. Coats broaden with
+/// distance from the feet. An airborne die uses a uniform spread.
+@derive(Copy)
+priv struct Polish {
+    width: u64
+    height: u64
+    zoom: f32
+    spread: f32
+    slope: f32
+}
+
+/// Add light in linear space. The colours of empty texels carry no weight.
+priv fn polish_pose(data: [u8], w: u64, h: u64, view: Polish, mut out: Vec<u8>) {
+    let width = view.width
+    let height = view.height
+    let zoom = view.zoom
+    let ox = 0.5*(width.to_f32()-1.0-(w-1).to_f32()*zoom)
+    let oy = 0.5*(height.to_f32()-1.0-(h-1).to_f32()*zoom)
+    let area = zoom*zoom
+    let plate = Vec.with_capacity<LightSample>(width*height)
+    for _ in 0..(width*height) {
+        plate.push(LightSample { value: color.Rgb.new(0.0,0.0,0.0), opacity: 0.0 })
+    }
+    for y in 0..h {
+        let up = std.f32.max(0.0,(h-y).to_f32()-8.5)
+        for x in 0..w {
+            let k = 4*(y*w+x)
+            if data[k+3] == 0 { continue }
+            let q = reflected_lobe(stitch(data,x,y,w,h),up*view.slope+view.spread)
+            // Change basis for the spatial covariance. The box filter
+            // of the output pixel stays at 1/12 regardless of zoom.
+            if zoom != 1.0 {
+                q.x = q.x*area+(1.0-area)/12.0
+                q.y *= area
+                q.z = q.z*area+(1.0-area)/12.0
+            }
+            let det = q.x*q.z-q.y*q.y
+            let norm = data[k+3].to_f32()*area/(255.0*std.f32.TAU*std.f32.sqrt(det))
+            let c = color.Rgb.from_srgb_u8(data[k],data[k+1],data[k+2])
+            let cx = x.to_f32()*zoom+ox
+            let cy = y.to_f32()*zoom+oy
+            let rx = 3.54*std.f32.sqrt(q.x)
+            let ry = 3.54*std.f32.sqrt(q.z)
+            let lo = edge_bound(cx-rx,width)
+            let hi = edge_bound(cx+rx+1.0,width)
+            for j in edge_bound(cy-ry,height)..edge_bound(cy+ry+1.0,height) {
+                let dy = j.to_f32()-cy
+                for i in lo..hi {
+                    let dx = i.to_f32()-cx
+                    let d = (q.z*dx*dx-2.0*q.y*dx*dy+q.x*dy*dy)/det
+                    if d > 12.5 { continue }
+                    let weight = norm*std.f32.exp(-0.5*d)
+                    let p = j*width+i
+                    plate[p].value.r += c.r*weight
+                    plate[p].value.g += c.g*weight
+                    plate[p].value.b += c.b*weight
+                    plate[p].opacity += weight
+                }
+            }
+        }
+    }
+    for p in plate {
+        let a = p.opacity
+        if a < 0.5/255.0 {
+            for _ in 0..4 { out.push(0) }
+            continue
+        }
+        let rgb = color.Rgb.new(p.value.r/a,p.value.g/a,p.value.b/a).to_srgb_u8()
+        out.push(rgb[0])
+        out.push(rgb[1])
+        out.push(rgb[2])
+        out.push(byte(255.0*std.f32.min(1.0,a)))
+    }
+}
+
+priv fn reflected_pose(data: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(8*(w+32)*(h+32))
+    // Sixteen extra samples on each side for the shoulders and the hem.
+    let view = Polish { width: w+32, height: h+32, zoom: 1.0, spread: 0.0, slope: 0.014 }
+    polish_pose(data,w,h,view,mut out)
+    view.slope = 0.037
+    polish_pose(data,w,h,view,mut out)
+    out
+}
+
+/// A coin can be well above its reflecting surface. Keep each level
+/// centred on the die, zooming out to include the wings of the lobe.
+/// Radius is the standard deviation in world units across the grain.
+/// A level spans 8 + 9.2 * radius units including the longer vertical
+/// axis (twice 3.54 standard deviations at sqrt(1.65) times the radius).
+priv fn reflected_mint(data: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(4*128*128*13)
+    let radius: f32 = 0.0
+    for _ in 0..13 {
+        let view = Polish {
+            width: 128, height: 128,
+            zoom: 8.0/(8.0+9.2*radius),
+            spread: 16.0*radius, slope: 0.0
+        }
+        polish_pose(data,112,128,view,mut out)
+        radius = if radius == 0.0 { 0.0625 } else { radius*1.5 }
+    }
+    out
+}

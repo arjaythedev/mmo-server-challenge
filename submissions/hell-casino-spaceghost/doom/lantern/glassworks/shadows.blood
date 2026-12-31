@@ -1,0 +1,90 @@
+/// Area lights on the packet use the same opaque surfaces as the Retina
+/// trace. Intersect a light cone with a finite panel in its own two axes.
+/// This is an offline operation. The browser gets SH and the floor maps.
+namespace glassworks
+
+@derive(Copy)
+priv struct Panel {
+    axis: u32
+    plane: f32
+    u0: f32
+    u1: f32
+    v0: f32
+    v1: f32
+}
+
+/// Approximate the fraction of a disc below a cutting line. Both value
+/// and slope match at full shadow and full light.
+priv fn disc(t: f32) -> f32 {
+    let u = std.f32.clamp(t, -1.0, 1.0)
+    0.5 + u*(0.75-0.25*u*u)
+}
+
+/// Width of the projected source along one panel edge. The extra term
+/// accounts for the footprint stretching at oblique incidence.
+priv fn overlap(a: f32, b: f32, lo: f32, hi: f32, t: f32, inv: f32, radius: f32) -> f32 {
+    let center = a + (b-a)*t
+    let slope = (b-a)*inv
+    let width = std.f32.max(0.25, radius*t*std.f32.sqrt(1.0+slope*slope))
+    if center+width <= lo || center-width >= hi { return 0.0 }
+    if center-width >= lo && center+width <= hi { return 1.0 }
+    disc((hi-center)/width) - disc((lo-center)/width)
+}
+
+priv fn shadow(p: Direction, light: Direction, radius: f32, panel: Panel) -> f32 {
+    let axis = panel.axis
+    let a = if axis == 0 { p.x } else if axis == 1 { p.y } else { p.z }
+    let b = if axis == 0 { light.x } else if axis == 1 { light.y } else { light.z }
+    let delta = panel.plane-a
+    // No self-shadow for a sample embedded in the surface that carries it.
+    if delta*(b-panel.plane) <= 0.0 || std.f32.abs(delta) < 0.5 { return 0.0 }
+    let inv = 1.0/(b-a)
+    let t = delta*inv
+    let u = if axis == 0 { overlap(p.y, light.y, panel.u0, panel.u1, t, inv, radius) }
+            else { overlap(p.x, light.x, panel.u0, panel.u1, t, inv, radius) }
+    if u == 0.0 { return 0.0 }
+    let v = if axis == 2 { overlap(p.y, light.y, panel.v0, panel.v1, t, inv, radius) }
+            else { overlap(p.z, light.z, panel.v0, panel.v1, t, inv, radius) }
+    u*v
+}
+
+priv fn visibility(p: Direction, lamp: Lamp, panels: [Panel]) -> f32 {
+    let radius = std.f32.clamp(lamp.reach*0.047, 1.0, 14.0)
+    // A solid has a front and a back. Counting the larger silhouette
+    // once avoids darkening the same penumbra twice.
+    let covered: f32 = 0.0
+    for i in lamp.first..lamp.end {
+        covered = std.f32.max(covered, shadow(p, lamp.pos, radius, panels[i]))
+        if covered >= 1.0 { return 0.0 }
+    }
+    1.0-covered
+}
+
+/// A polished floor has a glint too narrow for degree four. Retain the
+/// visible fraction of each fixture so its position can be reflected at
+/// run time. The footprint covers a square of side twice the light range.
+priv fn floor_shadows(mut src: std.bytes.Reader, lights: [Lamp], panels: [Panel]) -> Vec<u8> fails { std.Malformed } {
+    if lights.len() == 0 || src.remaining() != lights.len()*4096 {
+        fail std.Malformed { at: src.pos() }
+    }
+    let out = Vec.with_capacity<u8>(src.remaining())
+    for lamp in lights {
+        let step = lamp.reach/32.0
+        for j in 0..64 {
+            let z = lamp.pos.z - (j.to_f32()-31.5)*step
+            for i in 0..64 {
+                let .Some(level) = src.u8() else { fail std.Malformed { at: src.pos() } }
+                let y = level.to_f32()-128.0+0.32
+                let x = lamp.pos.x + (i.to_f32()-31.5)*step
+                let dx = x-lamp.pos.x
+                let dz = z-lamp.pos.z
+                if y >= lamp.pos.y || dx*dx+dz*dz >= lamp.reach*lamp.reach {
+                    out.push(0)
+                } else {
+                    out.push(byte(255.0*visibility(Direction { x, y, z }, lamp, panels)))
+                }
+            }
+        }
+    }
+    out
+}

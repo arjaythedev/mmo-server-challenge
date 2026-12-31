@@ -1,0 +1,197 @@
+/// Filter the indexed artwork of the glove, passengers and crew. The axes
+/// of each splat follow the local stitches and folds of the cloth. The input
+/// is one RGBA image. Transparent palette entries never contribute dye.
+namespace glassworks
+
+@derive(Copy)
+priv struct Stitch {
+    xx: f32
+    xy: f32
+    yy: f32
+    weight: f32
+}
+
+priv fn luma(data: [u8], x: u64, y: u64, width: u64) -> f32 {
+    let i = 4*(width*y+x)
+    if data[i+3] == 0 { return -80.0 }
+    0.2126*data[i].to_f32() + 0.7152*data[i+1].to_f32() + 0.0722*data[i+2].to_f32()
+}
+
+@derive(Copy)
+priv struct Edge {
+    d: f32
+    xy: f32
+    trace: f32
+}
+
+/// The eigenvector of the larger eigenvalue of a 3x3 structure tensor
+/// points across an edge. Splat farther along it than across it.
+priv fn tensor(data: [u8], x: u64, y: u64, w: u64, h: u64) -> Edge {
+    let xx: f32 = 200.0
+    let yy: f32 = 200.0
+    let xy: f32 = 0.0
+    for v in 0..3 {
+        for u in 0..3 {
+            if x+u == 0 || x+u > w || y+v == 0 || y+v > h { continue }
+            let i = x+u-1
+            let j = y+v-1
+            let dx = luma(data, if i+1 < w { i+1 } else { i }, j, w)
+                   - luma(data, if i > 0 { i-1 } else { i }, j, w)
+            let dy = luma(data, i, if j+1 < h { j+1 } else { j }, w)
+                   - luma(data, i, if j > 0 { j-1 } else { j }, w)
+            let k: f32 = (if u == 1 { 2.0 } else { 1.0 })*(if v == 1 { 2.0 } else { 1.0 })
+            xx += k*dx*dx
+            yy += k*dy*dy
+            xy += k*dx*dy
+        }
+    }
+    Edge { d: xx-yy, xy, trace: xx+yy+18500.0 }
+}
+
+/// Send coherence times (cos 2θ, sin 2θ) to the deck carver. Zero has
+/// an exact encoding, and a half turn gives the same unoriented axis.
+priv fn pane_axes(data: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(2*w*h)
+    for y in 0..h {
+        for x in 0..w {
+            let e = tensor(data, x, y, w, h)
+            out.push(byte(128.0+127.0*e.d/e.trace))
+            out.push(byte(128.0-254.0*e.xy/e.trace)) // bitmap down to world up
+        }
+    }
+    out
+}
+
+priv fn stitch(data: [u8], x: u64, y: u64, w: u64, h: u64) -> Stitch {
+    let e = tensor(data, x, y, w, h)
+    let d = e.d
+    let xy = e.xy
+    let length = std.f32.sqrt(d*d+4.0*xy*xy)
+    let coherence = length/e.trace
+    let across = 0.62-0.23*coherence
+    let along = 0.62+0.46*coherence
+    let a = 1.0/(across*across)
+    let b = 1.0/(along*along)
+    // Double angle form of R diag(a,b) R^T. Flat areas are isotropic.
+    let mid = 0.5*(a+b)
+    let k = if length > 0.0 { 0.5*(a-b)/length } else { 0.0 }
+    Stitch {
+        xx: mid+k*d, xy: 4.0*k*xy, yy: mid-k*d,
+        weight: 1.0/(std.f32.TAU*along*across)
+    }
+}
+
+priv fn embroider(data: [u8], width: u64, height: u64) -> Vec<u8> {
+    sample_cloth(data, width, height, 4)
+}
+
+/// Use an eight-sample grid for the glove, which can fill the lower
+/// third of a 4K view. Keep the same filter radius in source pixels.
+priv fn sample_cloth(data: [u8], width: u64, height: u64, scale: u64) -> Vec<u8> {
+    let total = width*height*scale*scale*4
+    let pad = 5*scale/2
+    let centre = (3*scale).to_f32()-0.5
+    let step = 1.0/scale.to_f32()
+    let sums = Vec.with_capacity<f32>(total)
+    for _ in 0..total { sums.push(0.0) }
+    for y in 0..height {
+        for x in 0..width {
+            let index = (y*width+x)*4
+            if data[index+3] == 0 { continue }
+            let q = stitch(data, x, y, width, height)
+            let opacity = data[index+3].to_f32()/255.0
+            for v in 0..(6*scale) {
+                if scale*y+v < pad || scale*y+v >= scale*height+pad { continue }
+                let row = (scale*y+v-pad)*(scale*width)
+                let dy = (v.to_f32()-centre)*step
+                for u in 0..(6*scale) {
+                    if scale*x+u < pad || scale*x+u >= scale*width+pad { continue }
+                    let dx = (u.to_f32()-centre)*step
+                    let d = dx*dx*q.xx+dx*dy*q.xy+dy*dy*q.yy
+                    if d > 12.0 { continue }
+                    let i = (row+scale*x+u-pad)*4
+                    let alpha = opacity*q.weight*std.f32.exp(-0.5*d)
+                    for c in 0..3 { sums[i+c] += data[index+c].to_f32()*alpha }
+                    sums[i+3] += alpha
+                }
+            }
+        }
+    }
+    let out = Vec.with_capacity<u8>(total)
+    for p in 0..(total/4) {
+        let i = p*4
+        let coverage = sums[i+3]
+        let a = std.f32.clamp((coverage-0.08)/0.57, 0.0, 1.0)
+        for c in 0..3 { out.push(if a > 0.0 { byte(sums[i+c]/coverage) } else { 0 }) }
+        out.push(byte(255.0*a*a*(3.0-2.0*a)))
+    }
+    out
+}
+
+/// PLAY's green, grey, brown and red translation ramps. Use the linear
+/// brightness of the coat for the new hue. Keep brass, skin and the
+/// background unchanged. A soft boundary preserves glints on the wool.
+priv fn livery(data: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(4*data.len())
+    let dyes = [
+        color.Rgb.new(0.48,1.22,0.65),
+        color.Rgb.new(0.8,1.03,1.30),
+        color.Rgb.new(1.85,0.84,0.33),
+        color.Rgb.new(3.04,0.40,0.51)
+    ]
+    for coat in 0..4 {
+        let dye = dyes[coat]
+        for i in 0..(data.len()/4) {
+            let p = i*4
+            let r = data[p].to_f32()
+            let g = data[p+1].to_f32()
+            let b = data[p+2].to_f32()
+            let olive = std.f32.min(g-0.83*r, g-b-1.0)
+            let a = std.f32.clamp((olive-0.018*g)/(1.8+0.093*g), 0.0, 1.0)
+            if a > 0.0 && data[p+3] != 0 {
+                let base = color.Rgb.from_srgb_u8(data[p], data[p+1], data[p+2])
+                let y = base.relative_luminance().to_f32()
+                let weight = a*a*(3.0-2.0*a)
+                let rgb = color.Rgb.new(
+                    base.r + (dye.r*y-base.r)*weight,
+                    base.g + (dye.g*y-base.g)*weight,
+                    base.b + (dye.b*y-base.b)*weight
+                ).to_srgb_u8()
+                out.push(rgb[0])
+                out.push(rgb[1])
+                out.push(rgb[2])
+            } else {
+                out.push(data[p])
+                out.push(data[p+1])
+                out.push(data[p+2])
+            }
+            out.push(data[p+3])
+        }
+    }
+    out
+}
+
+priv fn packed_axis(e: Edge) -> u8 {
+    // Coherence times (cos 2θ, sin 2θ) gives two signed nibbles.
+    // 0x77 means circular. The vector is inside the unit disc,
+    // so the packed byte is never zero, even on the strongest edge.
+    let x = byte(7.0+7.0*e.d/e.trace)
+    let z = byte(7.0+14.0*e.xy/e.trace)
+    x*16+z
+}
+
+/// Preserve the full painted colour. A fourth, nonzero byte holds the
+/// short axis of the Gaussian in image space, with y pointing down.
+priv fn transom_splats(data: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(4*w*h)
+    for y in 0..h {
+        for x in 0..w {
+            let i = 4*(y*w+x)
+            out.push(data[i])
+            out.push(data[i+1])
+            out.push(data[i+2])
+            out.push(packed_axis(tensor(data, x, y, w, h)))
+        }
+    }
+    out
+}

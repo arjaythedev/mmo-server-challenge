@@ -1,0 +1,11 @@
+Package {
+    name: "glassworks"
+    toolchain: "0.0.24"
+    entry: "glassworks.main"
+    caps: [.Fs, .Env, .Stdio]
+    deps: [
+        Dep { name: "color", source: .Blood }
+        Dep { name: "materials", source: .Blood }
+        Dep { name: "noise", source: .Blood }
+    ]
+}

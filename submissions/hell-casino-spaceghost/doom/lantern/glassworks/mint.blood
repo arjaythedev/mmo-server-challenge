@@ -1,0 +1,119 @@
+/// A small piece of the foreground moves with the eye. Integrate the
+/// derivatives of a Gaussian over the very same relief as the engraved
+/// steamer. X points right, Y up and Z out of the face, towards the eye.
+namespace glassworks
+
+priv fn die_slope(data: [u8], side: u64, x: u64, y: u64, step: u64) -> Direction {
+    let g = [0.05449f32,0.24420,0.40262,0.24420,0.05449]
+    let dx = 0.0f32
+    let dy = 0.0f32
+    for j in 0..5 {
+        for i in 0..5 {
+            let k = (y+j-2)*side + x+i-2
+            let weight = g[i]*g[j]*data[step*k].to_f32()
+            dx += (i.to_f32()-2.0)*weight
+            dy += (j.to_f32()-2.0)*weight
+        }
+    }
+    Direction { x: -0.009*dx, y: 0.009*dy, z: 1.0 }
+}
+
+priv fn striking(data: [u8], side: u64, x: u64, y: u64) -> Direction {
+    let slope = die_slope(data,side,x,y,2)
+    // The coin is slightly crowned and tilted away from the thumb.
+    let a = (x.to_f32()+0.5)/side.to_f32()-0.5
+    let b = (y.to_f32()+0.5)/side.to_f32()-0.5
+    unit(Direction { x: 0.56*a-0.12+slope.x, y: 0.20-0.61*b+slope.y, z: 1.0 })
+}
+
+priv fn mint_metal(data: [u8], side: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(3*side*side)
+    for y in 0..side {
+        for x in 0..side {
+            let mask = data[2*(y*side+x)+1]
+            if mask == 0 || x < 2 || y < 2 || x+2 >= side || y+2 >= side {
+                out.push(128)
+                out.push(128)
+                out.push(0)
+            } else {
+                let n = striking(data,side,x,y)
+                let brass = materials.eval_recipe(.BrassBrushed,x.to_f32()/320.0,y.to_f32()/320.0,1878)
+                // Store two normal components and the masked reflectance.
+                // The bitmap is opaque so dark edges keep their precision.
+                out.push(byte(128.0+127.0*n.x))
+                out.push(byte(128.0+127.0*n.y))
+                out.push(byte(mask.to_f32()*(1.0-0.63*brass.roughness)))
+            }
+        }
+    }
+    out
+}
+
+/// Sample the original engraving between texel centres. Differentiate
+/// before turning the coin. Differentiating the foreshortened picture
+/// would make the same ridge look steeper as the coin turns on edge.
+priv fn relief_at(data: [u8], u: f32, v: f32) -> Direction {
+    let x = 159.5+139.2*u
+    let y = 159.5+139.2*v
+    let i = x.to_u64()
+    let j = y.to_u64()
+    let a = x-i.to_f32()
+    let b = y-j.to_f32()
+    let dx = 0.0f32
+    let dy = 0.0f32
+    for row in 0..2 {
+        for col in 0..2 {
+            let n = die_slope(data,320,i+col,j+row,1)
+            let weight = (if col == 0 { 1.0-a } else { a }) * (if row == 0 { 1.0-b } else { b })
+            dx += n.x*weight
+            dy += n.y*weight
+        }
+    }
+    unit(Direction { x: 0.19*u+dx, y: -0.19*v+dy, z: 1.0 })
+}
+
+/// Invert the same orthographic projection as mint() in engrave.py.
+/// The two faces carry identical dies. A half-turn has eight views.
+priv fn spinning(data: [u8], u: f32, v: f32, sine: f32, cosine: f32) -> Direction {
+    let blank = Direction { x: 0.0, y: 0.0, z: 0.0 }
+    if std.f32.abs(v) >= 1.0 { return blank }
+    let chord = std.f32.sqrt(1.0-v*v)
+    let rim = 0.116*sine
+    if std.f32.abs(u) > cosine*chord+std.f32.abs(rim) { return blank }
+    let a: f32 = if cosine > 0.001 { (u-rim)/cosine } else { 2.0 }
+    if std.f32.abs(a) <= chord {
+        let n = relief_at(data,a,v)
+        return Direction { x: cosine*n.x+sine*n.z, y: n.y, z: cosine*n.z-sine*n.x }
+    }
+    // The visible rim is the opposite side of the cylinder to the
+    // front face's offset. The normal follows the arc of each reed.
+    let side: f32 = if sine < 0.0 { 1.0 } else { -1.0 }
+    let y = std.f32.clamp(v + 0.10*chord*std.f32.sin(104.0*std.f32.asin(v)), -1.0, 1.0)
+    let r = std.f32.sqrt(1.0-y*y)
+    Direction { x: side*cosine*r, y: -y, z: std.f32.abs(sine)*r }
+}
+
+priv fn flying_metal(data: [u8]) -> Vec<u8> {
+    let s = [0.0f32,0.38268343,0.70710678,0.92387953,1.0,-0.92387953,-0.70710678,-0.38268343]
+    let c = [1.0f32,0.92387953,0.70710678,0.38268343,0.0,0.38268343,0.70710678,0.92387953]
+    let out = Vec.with_capacity<u8>(3*1280*640)
+    for y in 0..640 {
+        for x in 0..1280 {
+            let t = (y/320)*4+x/320
+            let u = ((x%320).to_f32()-159.5)/154.0
+            let v = ((y%320).to_f32()-159.5)/154.0
+            let n = spinning(data,u,v,s[t],c[t])
+            if n.z <= 0.0 {
+                out.push(128)
+                out.push(128)
+                out.push(0)
+            } else {
+                let brass = materials.eval_recipe(.BrassBrushed,u,v,1878)
+                out.push(byte(128.0+127.0*n.x))
+                out.push(byte(128.0+127.0*n.y))
+                out.push(byte(255.0*std.f32.min(1.0,3.0*n.z)*(1.0-0.63*brass.roughness)))
+            }
+        }
+    }
+    out
+}

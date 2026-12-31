@@ -1,0 +1,1739 @@
+{
+  "official_score": 20500,
+  "official_qualification_commit": "13822c0",
+  "release_baseline": "539a8308074a27a77f567e0ebc75cd7f58b7b2e9",
+  "terrain_sha256": "dd0469412fbe7e24f02d132898d0bfc06844074f5e65791a27999224093f8bd2",
+  "referee_1500_screen": [
+    {
+      "map": "unmarked",
+      "seed": 594494449,
+      "stock_verdict": "pass",
+      "periods": [
+        {
+          "near": 276,
+          "chasing": 570
+        },
+        {
+          "near": 571,
+          "chasing": 574
+        },
+        {
+          "near": 566,
+          "chasing": 572
+        }
+      ],
+      "mean_state_rows_per_tick": 27976.06,
+      "peak_aligned_second_rows_per_tick": 78898.2
+    },
+    {
+      "map": "halls",
+      "seed": 594494449,
+      "stock_verdict": "pass",
+      "periods": [
+        {
+          "near": 434,
+          "chasing": 590
+        },
+        {
+          "near": 591,
+          "chasing": 594
+        },
+        {
+          "near": 593,
+          "chasing": 594
+        }
+      ],
+      "mean_state_rows_per_tick": 28669.57,
+      "peak_aligned_second_rows_per_tick": 46167.0
+    },
+    {
+      "map": "galleries",
+      "seed": 594494449,
+      "stock_verdict": "pass",
+      "periods": [
+        {
+          "near": 208,
+          "chasing": 585
+        },
+        {
+          "near": 559,
+          "chasing": 586
+        },
+        {
+          "near": 581,
+          "chasing": 586
+        }
+      ],
+      "mean_state_rows_per_tick": 24971.99,
+      "peak_aligned_second_rows_per_tick": 56325.35
+    },
+    {
+      "map": "unmarked",
+      "seed": 287573953,
+      "stock_verdict": "pass",
+      "periods": [
+        {
+          "near": 282,
+          "chasing": 627
+        },
+        {
+          "near": 605,
+          "chasing": 629
+        },
+        {
+          "near": 621,
+          "chasing": 628
+        }
+      ],
+      "mean_state_rows_per_tick": 26311.62,
+      "peak_aligned_second_rows_per_tick": 81148.3
+    },
+    {
+      "map": "halls",
+      "seed": 287573953,
+      "stock_verdict": "pass",
+      "periods": [
+        {
+          "near": 316,
+          "chasing": 590
+        },
+        {
+          "near": 583,
+          "chasing": 589
+        },
+        {
+          "near": 582,
+          "chasing": 589
+        }
+      ],
+      "mean_state_rows_per_tick": 28011.32,
+      "peak_aligned_second_rows_per_tick": 62177.05
+    },
+    {
+      "map": "galleries",
+      "seed": 287573953,
+      "stock_verdict": "pass",
+      "periods": [
+        {
+          "near": 294,
+          "chasing": 596
+        },
+        {
+          "near": 581,
+          "chasing": 595
+        },
+        {
+          "near": 591,
+          "chasing": 598
+        }
+      ],
+      "mean_state_rows_per_tick": 25211.25,
+      "peak_aligned_second_rows_per_tick": 50836.45
+    }
+  ],
+  "referee_4000_one_cpu_per_side": [
+    {
+      "layout": "unmarked",
+      "hotspot_seed": 2701103229,
+      "bot_seed": 2492942619,
+      "players": 4000,
+      "secs": 300,
+      "stock_exit": 0,
+      "valid": true,
+      "verdict": "fail",
+      "failures": [
+        "tick p95 1076ms",
+        "tick p99 1434ms"
+      ],
+      "delivered_ticks": 24035654,
+      "delivered_per_target_s": 20.029711666666664,
+      "ipv4_bytes_per_player_s": 17824.019865,
+      "score_tiebreak_bytes_per_player_s": 16065,
+      "p95_ms": 1076,
+      "p99_ms": 1434,
+      "visibility": 1,
+      "drops": 0,
+      "arrivals": [
+        6775,
+        7827
+      ],
+      "terrain_fail": 0,
+      "move_fail": 0,
+      "hotspot_fail": 0,
+      "fixed_full_population_ticks_1200_to_5999": {
+        "mean_rows_per_tick": 246536.39895833333,
+        "peak_aligned_second_rows_per_tick": 623990.5,
+        "p95_aligned_second_rows_per_tick": 621102.0
+      },
+      "periods_near_300": [
+        {
+          "near": 555,
+          "chasing": 1570
+        },
+        {
+          "near": 1562,
+          "chasing": 1564
+        },
+        {
+          "near": 1557,
+          "chasing": 1565
+        },
+        {
+          "near": 1548,
+          "chasing": 1562
+        },
+        {
+          "near": 1553,
+          "chasing": 1566
+        }
+      ]
+    },
+    {
+      "layout": "halls",
+      "hotspot_seed": 2701103229,
+      "bot_seed": 2492942619,
+      "players": 4000,
+      "secs": 300,
+      "stock_exit": 0,
+      "valid": true,
+      "verdict": "fail",
+      "failures": [
+        "tick p95 394ms",
+        "tick p99 526ms"
+      ],
+      "delivered_ticks": 24036378,
+      "delivered_per_target_s": 20.030315,
+      "ipv4_bytes_per_player_s": 14318.128679166666,
+      "score_tiebreak_bytes_per_player_s": 12855,
+      "p95_ms": 394,
+      "p99_ms": 526,
+      "visibility": 1,
+      "drops": 0,
+      "arrivals": [
+        6909,
+        7987
+      ],
+      "terrain_fail": 0,
+      "move_fail": 0,
+      "hotspot_fail": 0,
+      "fixed_full_population_ticks_1200_to_5999": {
+        "mean_rows_per_tick": 199292.43541666667,
+        "peak_aligned_second_rows_per_tick": 366746.05,
+        "p95_aligned_second_rows_per_tick": 336191.6
+      },
+      "periods_near_300": [
+        {
+          "near": 581,
+          "chasing": 1596
+        },
+        {
+          "near": 1577,
+          "chasing": 1596
+        },
+        {
+          "near": 1584,
+          "chasing": 1598
+        },
+        {
+          "near": 1583,
+          "chasing": 1597
+        },
+        {
+          "near": 1584,
+          "chasing": 1600
+        }
+      ]
+    }
+  ],
+  "referee_2500_two_cpus_per_side": [
+    {
+      "layout": "open",
+      "players": 2500,
+      "secs": 300,
+      "hotspot_seed": 3239080409,
+      "bot_seed": 2519185555,
+      "server_cpu_s_including_warmup": 79.877,
+      "server_peak_rss_kib": 18144,
+      "referee_exit": 0,
+      "referee_valid": true,
+      "verdict": "pass",
+      "score": 2500,
+      "failures": [],
+      "p95": 8,
+      "p99": 14,
+      "visibility": 1,
+      "hz": 20.005166666666668,
+      "misses": 0,
+      "drops": 0,
+      "arrivals": [
+        4560,
+        4882
+      ],
+      "datagrams": 18519255,
+      "payload_bytes": 8397696885,
+      "ipv4_bytes_per_player_s": 11888.3147,
+      "periods_near_300": [
+        {
+          "near": 681,
+          "chasing": 971
+        },
+        {
+          "near": 969,
+          "chasing": 977
+        },
+        {
+          "near": 972,
+          "chasing": 978
+        },
+        {
+          "near": 971,
+          "chasing": 978
+        },
+        {
+          "near": 967,
+          "chasing": 978
+        }
+      ]
+    },
+    {
+      "layout": "venues",
+      "players": 2500,
+      "secs": 300,
+      "hotspot_seed": 3239080409,
+      "bot_seed": 2519185555,
+      "server_cpu_s_including_warmup": 79.946,
+      "server_peak_rss_kib": 18144,
+      "referee_exit": 0,
+      "referee_valid": true,
+      "verdict": "pass",
+      "score": 2500,
+      "failures": [],
+      "p95": 9,
+      "p99": 15,
+      "visibility": 1,
+      "hz": 20.003529333333333,
+      "misses": 0,
+      "drops": 0,
+      "arrivals": [
+        4445,
+        5031
+      ],
+      "datagrams": 17824189,
+      "payload_bytes": 7363803159,
+      "ipv4_bytes_per_player_s": 10483.840601333333,
+      "periods_near_300": [
+        {
+          "near": 451,
+          "chasing": 1009
+        },
+        {
+          "near": 1006,
+          "chasing": 1008
+        },
+        {
+          "near": 996,
+          "chasing": 1007
+        },
+        {
+          "near": 996,
+          "chasing": 1006
+        },
+        {
+          "near": 996,
+          "chasing": 1001
+        }
+      ]
+    },
+    {
+      "layout": "boarded",
+      "players": 2500,
+      "secs": 300,
+      "hotspot_seed": 3239080409,
+      "bot_seed": 2519185555,
+      "server_cpu_s_including_warmup": 81.115,
+      "server_peak_rss_kib": 18180,
+      "referee_exit": 0,
+      "referee_valid": true,
+      "verdict": "pass",
+      "score": 2500,
+      "failures": [],
+      "p95": 9,
+      "p99": 14,
+      "visibility": 1,
+      "hz": 20.007621333333333,
+      "misses": 0,
+      "drops": 0,
+      "arrivals": [
+        5021,
+        5031
+      ],
+      "datagrams": 18505544,
+      "payload_bytes": 8677366047,
+      "ipv4_bytes_per_player_s": 12260.695038666667,
+      "periods_near_300": [
+        {
+          "near": 1001,
+          "chasing": 1002
+        },
+        {
+          "near": 1005,
+          "chasing": 1006
+        },
+        {
+          "near": 1003,
+          "chasing": 1007
+        },
+        {
+          "near": 1007,
+          "chasing": 1008
+        },
+        {
+          "near": 1005,
+          "chasing": 1008
+        }
+      ]
+    }
+  ],
+  "referee_4000_release_two_cpus_per_side": {
+    "layout": "boarded-4000",
+    "players": 4000,
+    "secs": 300,
+    "hotspot_seed": 2701103229,
+    "bot_seed": 2492942619,
+    "server_cpu_s_including_warmup": 132.268,
+    "server_peak_rss_kib": 19344,
+    "referee_exit": 0,
+    "referee_valid": true,
+    "verdict": "pass",
+    "score": 4000,
+    "failures": [],
+    "p95": 10,
+    "p99": 21,
+    "visibility": 1,
+    "hz": 20.010885833333333,
+    "misses": 0,
+    "drops": 0,
+    "arrivals": [
+      7801,
+      7817
+    ],
+    "datagrams": 32810103,
+    "payload_bytes": 19542633397,
+    "ipv4_bytes_per_player_s": 17051.096900833334,
+    "periods_near_300": [
+      {
+        "near": 1558,
+        "chasing": 1560
+      },
+      {
+        "near": 1560,
+        "chasing": 1563
+      },
+      {
+        "near": 1564,
+        "chasing": 1569
+      },
+      {
+        "near": 1563,
+        "chasing": 1564
+      },
+      {
+        "near": 1556,
+        "chasing": 1561
+      }
+    ]
+  },
+  "timings_note": "The 2500-player nearby-boarding trial preceded the packing-only change that returned Player to 192 bytes. The 4000-player release hold, 22500-player replay and conformance checks use the final layout.",
+  "compiler_memory_bytes": {
+    "prior_player_record": 192,
+    "final_player_record": 192,
+    "platform_cells_bitset": 20000,
+    "reception_desk_indices": 1250,
+    "zero_initialized_prior": 86979408,
+    "zero_initialized_final": 87000720
+  },
+  "protocol_checks": {
+    "stock_200": "conformant",
+    "oracle_pair_checks": 98990420,
+    "oracle_errors": 0,
+    "forced_gso_fallbacks": 19,
+    "cross_layer_visibility": "both directions through stock bridge",
+    "browser_cart_route": "walk, step up and step down",
+    "normal_replay_digests": {
+      "tick_ends": 30720,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "state_records": 85452,
+      "use_results": 250,
+      "digests": [
+        "state_digest e4faa0518fdf582e 35548bcfc74820d8",
+        "reliable_digest f78f378bfaf13cf3 chunks 546",
+        "tip_digest 009d22ab8e5da24d 61c9a6306ae96969 legacy 0 inline 293 patches 47"
+      ]
+    }
+  },
+  "model_256_chasers_128_held_out_jumps": {
+    "open": {
+      "jumps": 128,
+      "seed_count": 32,
+      "chaser_legs": 32768,
+      "arrived_by_tick_1179": 32768,
+      "summed_weight": 105005240,
+      "mean_per_jump_peak_weight": 27718.96,
+      "p95_per_jump_peak_weight": 32948
+    },
+    "venues": {
+      "jumps": 128,
+      "seed_count": 32,
+      "chaser_legs": 32768,
+      "arrived_by_tick_1179": 32768,
+      "summed_weight": 92935424,
+      "mean_per_jump_peak_weight": 19015.85,
+      "p95_per_jump_peak_weight": 26346
+    },
+    "hotspot_seeds_decimal": [
+      "11419101384506520024",
+      "3701360010894992714",
+      "15189905254061683853",
+      "10168084263706921656",
+      "1888850360736586565",
+      "3574381265820965176",
+      "8665665491566019712",
+      "5487961009836213447",
+      "8589223930968215976",
+      "4284895306105226568",
+      "7084125079985125440",
+      "7399674002136858522",
+      "14299102086790724261",
+      "17736787830511987486",
+      "11156070152596913239",
+      "10238475028562406375",
+      "8083337262140481527",
+      "1889474892863278766",
+      "13461190310138218846",
+      "17746628727458629933",
+      "17533171739481040262",
+      "10816426422180690373",
+      "14644932671398982477",
+      "1142860424009496150",
+      "9687568787676980284",
+      "4802378454426107132",
+      "7639804831611036178",
+      "10967152597390312998",
+      "13785600964289193879",
+      "5358481843433061394",
+      "15142380410534050555",
+      "1917710414371372191"
+    ]
+  },
+  "reference_jump_audit": "seeds=10000 jumps=100000 min=2999.999999999999 max=3000.000000000001 jumps_different_from_3000=0 fallback_initial_placement=0 largest_successful_initial_draw=888",
+  "initial_snap_live_udp": {
+    "seed": 22771,
+    "draws": 1000,
+    "hotspot": [
+      4662.5,
+      1662.5,
+      200
+    ]
+  },
+  "in_process_22500_reference_navigation": {
+    "open": {
+      "transport": "memory",
+      "players": 22500,
+      "online": 22500,
+      "warm_ticks": 2400,
+      "sample_ticks": 6000,
+      "tick_ends": 135000000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "state_records": 45300787394,
+      "use_results": 1122716,
+      "bytes_per_player_s": 90713.2,
+      "work_p50_ms": 13.735,
+      "work_p95_ms": 20.769,
+      "work_p99_ms": 26.316,
+      "process_cpu_ms_per_tick": 37.452,
+      "over_50ms": 5,
+      "client_callback_ms_per_tick": 5.12,
+      "peak_payload_gbps": 43.795,
+      "peak_ipv4_gbps": 44.751,
+      "peak_datagrams_s": 4265113,
+      "mean_ipv4_gbps": 16.732,
+      "peak_ipv4_bytes_per_tick": 283174641,
+      "peak_port_ipv4_bytes_per_tick": 19411743,
+      "peak_baseline_backlog_bytes": 158718323198,
+      "wall_seconds": 87.991,
+      "peak_rss_kib": 70540,
+      "chaser_arrivals": [
+        [
+          3579,
+          8976,
+          8976
+        ],
+        [
+          4779,
+          8976,
+          8976
+        ],
+        [
+          5979,
+          8976,
+          8976
+        ],
+        [
+          7179,
+          8976,
+          8976
+        ],
+        [
+          8379,
+          8976,
+          8976
+        ]
+      ]
+    },
+    "boarded": {
+      "transport": "memory",
+      "players": 22500,
+      "online": 22500,
+      "warm_ticks": 2400,
+      "sample_ticks": 6000,
+      "tick_ends": 135000000,
+      "tick_gaps": 0,
+      "incomplete": 0,
+      "errors": 0,
+      "state_records": 42743101224,
+      "use_results": 1122722,
+      "bytes_per_player_s": 85448.4,
+      "work_p50_ms": 13.388,
+      "work_p95_ms": 18.318,
+      "work_p99_ms": 22.091,
+      "process_cpu_ms_per_tick": 36.145,
+      "over_50ms": 5,
+      "client_callback_ms_per_tick": 4.936,
+      "peak_payload_gbps": 24.633,
+      "peak_ipv4_gbps": 25.203,
+      "peak_datagrams_s": 2543645,
+      "mean_ipv4_gbps": 15.766,
+      "peak_ipv4_bytes_per_tick": 160419940,
+      "peak_port_ipv4_bytes_per_tick": 11197863,
+      "peak_baseline_backlog_bytes": 122461350026,
+      "wall_seconds": 84.616,
+      "peak_rss_kib": 79608,
+      "chaser_arrivals": [
+        [
+          3579,
+          8976,
+          8976
+        ],
+        [
+          4779,
+          8976,
+          8976
+        ],
+        [
+          5979,
+          8976,
+          8976
+        ],
+        [
+          7179,
+          8976,
+          8976
+        ],
+        [
+          8379,
+          8976,
+          8976
+        ]
+      ]
+    }
+  },
+  "in_process_28000_reference_navigation": {
+    "transport": "memory",
+    "players": 28000,
+    "online": 28000,
+    "warm_ticks": 2400,
+    "sample_ticks": 6000,
+    "tick_ends": 168000000,
+    "tick_gaps": 0,
+    "incomplete": 0,
+    "errors": 0,
+    "state_records": 66196362942,
+    "use_results": 1396943,
+    "bytes_per_player_s": 106115.0,
+    "work_p50_ms": 18.458,
+    "work_p95_ms": 25.458,
+    "work_p99_ms": 31.583,
+    "process_cpu_ms_per_tick": 50.807,
+    "over_50ms": 7,
+    "client_callback_ms_per_tick": 6.724,
+    "peak_payload_gbps": 38.016,
+    "peak_ipv4_gbps": 38.872,
+    "peak_datagrams_s": 3824090,
+    "mean_ipv4_gbps": 24.338,
+    "peak_ipv4_bytes_per_tick": 247191194,
+    "peak_port_ipv4_bytes_per_tick": 17057456,
+    "peak_baseline_backlog_bytes": 443941001717,
+    "wall_seconds": 116.903,
+    "peak_rss_kib": 90792,
+    "chaser_arrivals": [
+      [
+        3579,
+        11162,
+        11162
+      ],
+      [
+        4779,
+        11162,
+        11162
+      ],
+      [
+        5979,
+        11162,
+        11162
+      ],
+      [
+        7179,
+        11162,
+        11162
+      ],
+      [
+        8379,
+        11162,
+        11162
+      ]
+    ]
+  },
+  "real_kernel_fixed_datagrams": {
+    "before": {
+      "players": 22500,
+      "sample_ticks": 160,
+      "state_records": 900261073,
+      "wire_bytes": 12189687860,
+      "send_calls": 71859,
+      "ancillary_messages": 1448670,
+      "process_cpu_ms_per_tick": 143.844,
+      "loopback_payload_gbps": 4.27
+    },
+    "default": {
+      "players": 22500,
+      "sample_ticks": 160,
+      "state_records": 900261073,
+      "wire_bytes": 12189687860,
+      "send_calls": 71859,
+      "ancillary_messages": 121758,
+      "process_cpu_ms_per_tick": 144.463,
+      "loopback_payload_gbps": 4.286
+    },
+    "large": {
+      "players": 22500,
+      "sample_ticks": 160,
+      "state_records": 900261073,
+      "wire_bytes": 12189687860,
+      "send_calls": 35513,
+      "ancillary_messages": 1448670,
+      "process_cpu_ms_per_tick": 145.029,
+      "loopback_payload_gbps": 4.099
+    },
+    "after": {
+      "players": 22500,
+      "sample_ticks": 160,
+      "state_records": 900261073,
+      "wire_bytes": 12189687860,
+      "send_calls": 71859,
+      "ancillary_messages": 1448670,
+      "process_cpu_ms_per_tick": 144.165,
+      "loopback_payload_gbps": 4.28
+    }
+  },
+  "replay_settings": {
+    "hotspot_seed": 594494449,
+    "chase_percent": 40,
+    "warmup_ticks": 2400,
+    "sample_ticks": 6000,
+    "referee_revision": "6df619e9f5155a57cbf3c3f9f25cf39c335bbe8f",
+    "ipv4_overhead_per_datagram": 28,
+    "nominal_hz": 20,
+    "in_process": true
+  },
+  "original_exchange_commit": "5c5de389aeb024719e0396a899c9d31a62e60732",
+  "wide_boarding_trial": {
+    "baseline_commit": "5c5de389aeb024719e0396a899c9d31a62e60732",
+    "terrain_sha256": "18c4a0449b3bbb4d1950a1bab3826f8dc31213aca3639519de27a33e9f79d1ac",
+    "binary_sha256": {
+      "prior": "56ac0f5f53d908d860cabe03de7d88695a732105dd1635fe60a0753c49a40839",
+      "compact": "e13093926d1bb6aa4a39efc71f548638c0d587912887ea008f3812427dae0ed1"
+    },
+    "width_units": 175,
+    "venues": 9,
+    "floor_cells": 160000,
+    "platform_cells": 441,
+    "desk_spacing_units": 200,
+    "max_desk_distance": 4000,
+    "row_offsets_bytes": 800,
+    "distinct_row_masks_bytes": 100,
+    "desk_slots_bytes": 3362,
+    "held_out": {
+      "seed_stream": 8314097216627,
+      "seeds": 48,
+      "jumps_per_seed": 4,
+      "chasers": 256,
+      "sample_interval_ticks": 20,
+      "weight_near_far": [
+        4,
+        1
+      ],
+      "layouts": {
+        "prior_300": {
+          "jumps": 192,
+          "mean_weighted_pairs_per_jump": 743211.599,
+          "mean_peak": 19836.5,
+          "p95_peak": 26886,
+          "arrived": 49152,
+          "sampled": 49152
+        },
+        "250": {
+          "jumps": 192,
+          "mean_weighted_pairs_per_jump": 713786.901,
+          "mean_peak": 18727.047,
+          "p95_peak": 23624,
+          "arrived": 49152,
+          "sampled": 49152
+        },
+        "200": {
+          "jumps": 192,
+          "mean_weighted_pairs_per_jump": 698849.083,
+          "mean_peak": 18098.01,
+          "p95_peak": 21208,
+          "arrived": 49152,
+          "sampled": 49152
+        },
+        "175": {
+          "jumps": 192,
+          "mean_weighted_pairs_per_jump": 689678.078,
+          "mean_peak": 17785.266,
+          "p95_peak": 20584,
+          "arrived": 49152,
+          "sampled": 49152
+        },
+        "150": {
+          "jumps": 192,
+          "mean_weighted_pairs_per_jump": 689610.234,
+          "mean_peak": 17785.24,
+          "p95_peak": 20564,
+          "arrived": 49152,
+          "sampled": 49152
+        },
+        "cross": {
+          "jumps": 192,
+          "mean_weighted_pairs_per_jump": 729825.984,
+          "mean_peak": 19329.516,
+          "p95_peak": 26016,
+          "arrived": 49152,
+          "sampled": 49152
+        },
+        "diagonal": {
+          "jumps": 192,
+          "mean_weighted_pairs_per_jump": 614269.547,
+          "mean_peak": 23151.245,
+          "p95_peak": 27417,
+          "arrived": 49152,
+          "sampled": 49152
+        }
+      }
+    },
+    "jump_audit": {
+      "seed_stream": 810331670294,
+      "seeds": 10000,
+      "jumps_per_seed": 10,
+      "prior_initial_snaps": 1,
+      "compact_initial_snaps": 344,
+      "compact_non_3000_jumps": 0,
+      "compact_venues_visited": 9,
+      "mean_initial_draws": {
+        "prior": 100.806,
+        "compact": 287.283
+      },
+      "mean_subsequent_draws": {
+        "prior": 23.712,
+        "compact": 40.862
+      },
+      "mean_selection_cpu_ns_median_of_three": {
+        "prior": 914.66,
+        "compact": 1564.04
+      }
+    },
+    "same_map_digest_checks": [
+      "state_digest b8b4cc313a196435 ede158a355396ff7",
+      "reliable_digest 9673145710ebc877 chunks 361",
+      "tip_digest e30abe7494ec8878 1b6452c977c0728e legacy 0 inline 335 patches 11"
+    ],
+    "fallback_seed_stock_conformance": {
+      "source": "stock check-mode text output",
+      "seed": 22771,
+      "checks": [
+        "PASS     terrain map valid          /var/home/jack/Projects/hellcasino-perf/submissions/hell-casino-spaceghost/terrain.txt (2 layers, 0.0% blocked, connected)",
+        "PASS     players connected          200 of 200 (need 99%)",
+        "PASS     tick timing                jitter p95 4 ms, p99 7 ms (limits 50 / 100)",
+        "PASS     20 ticks a second          100% of expected tick slots",
+        "PASS     missed ticks + drops       0.00% + 0.00%",
+        "PASS     input latency              p95 48 ms, p99 52 ms (5968 samples)",
+        "PASS     visibility                 near 0/75221 missed, far 0/329437 missed",
+        "PASS     nobody beyond 155 units    0 of 84969 records too far",
+        "PASS     positions exact            0 wrong of 84969",
+        "PASS     movement exact             0 wrong of 480804",
+        "PASS     move acks                  0 wrong of 480804",
+        "PASS     hotspot position           0 wrong of 403",
+        "PASS     hotspot announced          0 wrong of 400",
+        "PASS     USE balances exact         0 wrong of 3645",
+        "PASS     USE answered in 2 ticks    0 wrong of 3645",
+        "PASS     USE answered within 2 s    0 wrong of 3645",
+        "PASS     too-early USE rejected     0 wrong of 338",
+        "PASS     layer switches exact       0 wrong of 480807",
+        "PASS     terrain respected          0 wrong of 480810",
+        "PASS     illegal LAYER rejected     0 wrong of 341",
+        "PASS     LAYER reject reasons       0 wrong of 341",
+        "PASS     legal actions accepted     0 wrongly rejected",
+        "PASS     valid frames and datagrams 0 violations",
+        "PASS     USE odds within 5 sigma    matches data/core.json"
+      ]
+    },
+    "live_initial_fallback": {
+      "seed": 22771,
+      "draws": 1000,
+      "hotspot": [
+        4712.5,
+        1712.5,
+        200
+      ]
+    },
+    "zero_initialized_bytes": {
+      "prior": 87000720,
+      "compact": 86983632
+    },
+    "same_300_unit_map_microbenchmark": {
+      "cpu": "Intel Core i7-9700K",
+      "cc": "GCC 16.2.1 -O3 -ffp-contract=off",
+      "clock": "CLOCK_THREAD_CPUTIME_ID",
+      "queries_per_repeat": 32768000,
+      "fallbacks_per_repeat": 2000,
+      "prior_lookup_ns": [
+        3.3966,
+        3.4199,
+        3.4166,
+        3.4102,
+        3.4078
+      ],
+      "compact_lookup_ns": [
+        3.034,
+        3.0326,
+        3.0297,
+        3.0317,
+        3.0338
+      ],
+      "prior_fallback_ns": [
+        115583.9,
+        116192.2,
+        116111.2,
+        115778.5,
+        116111.0
+      ],
+      "compact_fallback_ns": [
+        1959.9,
+        1960.6,
+        1957.8,
+        1959.0,
+        1964.7
+      ]
+    },
+    "stock_4000": {
+      "2701103229": {
+        "prior": {
+          "players": 4000,
+          "seconds": 300,
+          "hotspot_seed": 2701103229,
+          "bot_seed": 2492942619,
+          "verdict": "pass",
+          "failures": [],
+          "referee_valid": true,
+          "source_bytes_per_player_s": 15596,
+          "cpu_s_including_warmup": 132.268,
+          "peak_rss_kib": 19344,
+          "bytes_received": 19542633397,
+          "datagrams_received": 32810103,
+          "ticks": 24013063,
+          "hz": 20.010886,
+          "received_ipv4_bytes_per_target_s": 17051.097,
+          "p95_ms": 10,
+          "p99_ms": 21,
+          "input_p95_ms": 65,
+          "visibility": 1,
+          "missed_ticks": 0,
+          "disconnects": 0,
+          "protocol_violations": 0,
+          "periods": [
+            {
+              "near": 1558,
+              "chasers": 1560
+            },
+            {
+              "near": 1560,
+              "chasers": 1563
+            },
+            {
+              "near": 1564,
+              "chasers": 1569
+            },
+            {
+              "near": 1563,
+              "chasers": 1564
+            },
+            {
+              "near": 1556,
+              "chasers": 1561
+            }
+          ]
+        },
+        "compact": {
+          "players": 4000,
+          "seconds": 300,
+          "hotspot_seed": 2701103229,
+          "bot_seed": 2492942619,
+          "verdict": "pass",
+          "failures": [],
+          "referee_valid": true,
+          "source_bytes_per_player_s": 14766,
+          "cpu_s_including_warmup": 132.372,
+          "peak_rss_kib": 19168,
+          "bytes_received": 18626645377,
+          "datagrams_received": 32112196,
+          "ticks": 24017741,
+          "hz": 20.014784,
+          "received_ipv4_bytes_per_target_s": 16271.489,
+          "p95_ms": 18,
+          "p99_ms": 50,
+          "input_p95_ms": 66,
+          "visibility": 1,
+          "missed_ticks": 0,
+          "disconnects": 0,
+          "protocol_violations": 0,
+          "periods": [
+            {
+              "near": 1599,
+              "chasers": 1600
+            },
+            {
+              "near": 1598,
+              "chasers": 1599
+            },
+            {
+              "near": 1586,
+              "chasers": 1593
+            },
+            {
+              "near": 1594,
+              "chasers": 1598
+            },
+            {
+              "near": 1597,
+              "chasers": 1599
+            }
+          ]
+        }
+      },
+      "1839242640": {
+        "prior": {
+          "players": 4000,
+          "seconds": 300,
+          "hotspot_seed": 1839242640,
+          "bot_seed": 292739942,
+          "verdict": "pass",
+          "failures": [],
+          "referee_valid": true,
+          "source_bytes_per_player_s": 16531,
+          "cpu_s_including_warmup": 133.452,
+          "peak_rss_kib": 19116,
+          "bytes_received": 20811801794,
+          "datagrams_received": 33599188,
+          "ticks": 24017430,
+          "hz": 20.014525,
+          "received_ipv4_bytes_per_target_s": 18127.149,
+          "p95_ms": 10,
+          "p99_ms": 18,
+          "input_p95_ms": 64,
+          "visibility": 1,
+          "missed_ticks": 0,
+          "disconnects": 0,
+          "protocol_violations": 0,
+          "periods": [
+            {
+              "near": 1580,
+              "chasers": 1585
+            },
+            {
+              "near": 1583,
+              "chasers": 1586
+            },
+            {
+              "near": 1575,
+              "chasers": 1581
+            },
+            {
+              "near": 1573,
+              "chasers": 1574
+            },
+            {
+              "near": 1572,
+              "chasers": 1577
+            }
+          ]
+        },
+        "compact": {
+          "players": 4000,
+          "seconds": 300,
+          "hotspot_seed": 1839242640,
+          "bot_seed": 292739942,
+          "verdict": "pass",
+          "failures": [],
+          "referee_valid": true,
+          "source_bytes_per_player_s": 15128,
+          "cpu_s_including_warmup": 133.071,
+          "peak_rss_kib": 19128,
+          "bytes_received": 19052624079,
+          "datagrams_received": 32402924,
+          "ticks": 24024638,
+          "hz": 20.020532,
+          "received_ipv4_bytes_per_target_s": 16633.255,
+          "p95_ms": 26,
+          "p99_ms": 44,
+          "input_p95_ms": 67,
+          "visibility": 1,
+          "missed_ticks": 0,
+          "disconnects": 0,
+          "protocol_violations": 0,
+          "periods": [
+            {
+              "near": 1560,
+              "chasers": 1575
+            },
+            {
+              "near": 1572,
+              "chasers": 1577
+            },
+            {
+              "near": 1562,
+              "chasers": 1569
+            },
+            {
+              "near": 1566,
+              "chasers": 1567
+            },
+            {
+              "near": 1567,
+              "chasers": 1568
+            }
+          ]
+        }
+      }
+    },
+    "replay": {
+      "22500": {
+        "prior": {
+          "players": 22500,
+          "warm_ticks": 2400,
+          "sample_ticks": 6000,
+          "tick_ends": 135000000,
+          "state_records": 42743101224,
+          "use_results": 1122722,
+          "mean_ipv4_gbps": 15.766,
+          "peak_ipv4_gbps": 25.203,
+          "peak_datagrams_s": 2543645,
+          "process_cpu_ms_per_tick": 36.29,
+          "client_callback_ms_per_tick": 5.173,
+          "tick_gaps": 0,
+          "incomplete": 0,
+          "errors": 0,
+          "arrivals": [
+            [
+              3579,
+              8976,
+              8976
+            ],
+            [
+              4779,
+              8976,
+              8976
+            ],
+            [
+              5979,
+              8976,
+              8976
+            ],
+            [
+              7179,
+              8976,
+              8976
+            ],
+            [
+              8379,
+              8976,
+              8976
+            ]
+          ]
+        },
+        "compact": {
+          "players": 22500,
+          "warm_ticks": 2400,
+          "sample_ticks": 6000,
+          "tick_ends": 135000000,
+          "state_records": 41950159227,
+          "use_results": 1122727,
+          "mean_ipv4_gbps": 15.477,
+          "peak_ipv4_gbps": 24.95,
+          "peak_datagrams_s": 2516308,
+          "process_cpu_ms_per_tick": 36.072,
+          "client_callback_ms_per_tick": 5.332,
+          "tick_gaps": 0,
+          "incomplete": 0,
+          "errors": 0,
+          "arrivals": [
+            [
+              3579,
+              8976,
+              8976
+            ],
+            [
+              4779,
+              8976,
+              8976
+            ],
+            [
+              5979,
+              8976,
+              8976
+            ],
+            [
+              7179,
+              8976,
+              8976
+            ],
+            [
+              8379,
+              8976,
+              8976
+            ]
+          ]
+        }
+      },
+      "28000": {
+        "prior": {
+          "players": 28000,
+          "warm_ticks": 2400,
+          "sample_ticks": 6000,
+          "tick_ends": 168000000,
+          "state_records": 66196362942,
+          "use_results": 1396943,
+          "mean_ipv4_gbps": 24.338,
+          "peak_ipv4_gbps": 38.872,
+          "peak_datagrams_s": 3824090,
+          "process_cpu_ms_per_tick": 51.01,
+          "client_callback_ms_per_tick": 6.943,
+          "tick_gaps": 0,
+          "incomplete": 0,
+          "errors": 0,
+          "arrivals": [
+            [
+              3579,
+              11162,
+              11162
+            ],
+            [
+              4779,
+              11162,
+              11162
+            ],
+            [
+              5979,
+              11162,
+              11162
+            ],
+            [
+              7179,
+              11162,
+              11162
+            ],
+            [
+              8379,
+              11162,
+              11162
+            ]
+          ]
+        },
+        "compact": {
+          "players": 28000,
+          "warm_ticks": 2400,
+          "sample_ticks": 6000,
+          "tick_ends": 168000000,
+          "state_records": 64993950583,
+          "use_results": 1396945,
+          "mean_ipv4_gbps": 23.9,
+          "peak_ipv4_gbps": 38.708,
+          "peak_datagrams_s": 3802339,
+          "process_cpu_ms_per_tick": 50.317,
+          "client_callback_ms_per_tick": 7.047,
+          "tick_gaps": 0,
+          "incomplete": 0,
+          "errors": 0,
+          "arrivals": [
+            [
+              3579,
+              11162,
+              11162
+            ],
+            [
+              4779,
+              11162,
+              11162
+            ],
+            [
+              5979,
+              11162,
+              11162
+            ],
+            [
+              7179,
+              11162,
+              11162
+            ],
+            [
+              8379,
+              11162,
+              11162
+            ]
+          ]
+        }
+      }
+    },
+    "controls_same_seed": {
+      "compact_map_prior_desks": {
+        "players": 4000,
+        "seconds": 300,
+        "hotspot_seed": 1839242640,
+        "bot_seed": 292739942,
+        "verdict": "pass",
+        "failures": [],
+        "referee_valid": true,
+        "source_bytes_per_player_s": 15367,
+        "cpu_s_including_warmup": 134.274,
+        "peak_rss_kib": 18404,
+        "bytes_received": 19283258999,
+        "datagrams_received": 32434325,
+        "ticks": 24017116,
+        "hz": 20.014263,
+        "received_ipv4_bytes_per_target_s": 16826.183,
+        "p95_ms": 14,
+        "p99_ms": 23,
+        "input_p95_ms": 66,
+        "visibility": 1,
+        "missed_ticks": 0,
+        "disconnects": 0,
+        "protocol_violations": 0,
+        "periods": [
+          {
+            "near": 1552,
+            "chasers": 1556
+          },
+          {
+            "near": 1554,
+            "chasers": 1557
+          },
+          {
+            "near": 1553,
+            "chasers": 1560
+          },
+          {
+            "near": 1561,
+            "chasers": 1564
+          },
+          {
+            "near": 1565,
+            "chasers": 1566
+          }
+        ]
+      },
+      "prior_map_wide_desks": {
+        "players": 4000,
+        "seconds": 300,
+        "hotspot_seed": 1839242640,
+        "bot_seed": 292739942,
+        "verdict": "pass",
+        "failures": [],
+        "referee_valid": true,
+        "source_bytes_per_player_s": 15845,
+        "cpu_s_including_warmup": 132.256,
+        "peak_rss_kib": 19068,
+        "bytes_received": 20055794579,
+        "datagrams_received": 33237938,
+        "ticks": 24013391,
+        "hz": 20.011159,
+        "received_ipv4_bytes_per_target_s": 17488.714,
+        "p95_ms": 17,
+        "p99_ms": 27,
+        "input_p95_ms": 64,
+        "visibility": 1,
+        "missed_ticks": 0,
+        "disconnects": 0,
+        "protocol_violations": 0,
+        "periods": [
+          {
+            "near": 1558,
+            "chasers": 1570
+          },
+          {
+            "near": 1561,
+            "chasers": 1566
+          },
+          {
+            "near": 1552,
+            "chasers": 1562
+          },
+          {
+            "near": 1563,
+            "chasers": 1567
+          },
+          {
+            "near": 1570,
+            "chasers": 1571
+          }
+        ]
+      }
+    },
+    "boarding_first_minute": {
+      "300_prior_desks": {
+        "players": 22500,
+        "warm_ticks": 240,
+        "sample_ticks": 960,
+        "tick_ends": 21600000,
+        "state_records": 4063772841,
+        "mean_ipv4_gbps": 9.599,
+        "peak_ipv4_gbps": 13.34,
+        "arrivals": [
+          [
+            1179,
+            8976,
+            8976
+          ]
+        ]
+      },
+      "175_prior_desks": {
+        "players": 22500,
+        "warm_ticks": 240,
+        "sample_ticks": 960,
+        "tick_ends": 21600000,
+        "state_records": 4063772841,
+        "mean_ipv4_gbps": 9.599,
+        "peak_ipv4_gbps": 13.34,
+        "arrivals": [
+          [
+            1179,
+            8976,
+            8976
+          ]
+        ]
+      },
+      "300_rotating_desks": {
+        "players": 22500,
+        "warm_ticks": 240,
+        "sample_ticks": 960,
+        "tick_ends": 21600000,
+        "state_records": 3071305767,
+        "mean_ipv4_gbps": 7.353,
+        "peak_ipv4_gbps": 13.071,
+        "arrivals": [
+          [
+            1179,
+            8976,
+            8976
+          ]
+        ]
+      },
+      "175_rotating_desks": {
+        "players": 22500,
+        "warm_ticks": 240,
+        "sample_ticks": 960,
+        "tick_ends": 21600000,
+        "state_records": 3071305767,
+        "mean_ipv4_gbps": 7.353,
+        "peak_ipv4_gbps": 13.071,
+        "arrivals": [
+          [
+            1179,
+            8976,
+            8976
+          ]
+        ]
+      }
+    },
+    "configuration": "175-unit platforms with the experimental 4,000-unit reception radius and 200-unit spacing"
+  },
+  "selected_cashiers": {
+    "platform_width_units": 175,
+    "exchange_count": 9,
+    "zero_initialized_bytes": 86980912,
+    "terrain_sha256": "18c4a0449b3bbb4d1950a1bab3826f8dc31213aca3639519de27a33e9f79d1ac",
+    "platform_row_offsets_bytes": 800,
+    "platform_row_masks_bytes": 100,
+    "radius": 3500,
+    "spacing": 400,
+    "rotation": true,
+    "desk_indices_bytes": 648,
+    "live": {
+      "2701103229": {
+        "players": 4000,
+        "seconds": 300,
+        "hotspot_seed": 2701103229,
+        "bot_seed": 2492942619,
+        "verdict": "pass",
+        "failures": [],
+        "referee_valid": true,
+        "source_bytes_per_player_s": 15205,
+        "cpu_s_including_warmup": 132.68,
+        "peak_rss_kib": 18960,
+        "bytes_received": 19138277966,
+        "datagrams_received": 32402089,
+        "ticks": 24019594,
+        "hz": 20.016328,
+        "received_ipv4_bytes_per_target_s": 16704.614,
+        "p95_ms": 11,
+        "p99_ms": 20,
+        "input_p95_ms": 65,
+        "visibility": 1,
+        "missed_ticks": 0,
+        "disconnects": 0,
+        "protocol_violations": 0,
+        "periods": [
+          {
+            "near": 1613,
+            "chasers": 1617
+          },
+          {
+            "near": 1614,
+            "chasers": 1618
+          },
+          {
+            "near": 1608,
+            "chasers": 1613
+          },
+          {
+            "near": 1616,
+            "chasers": 1623
+          },
+          {
+            "near": 1618,
+            "chasers": 1625
+          }
+        ]
+      },
+      "1839242640": {
+        "players": 4000,
+        "seconds": 300,
+        "hotspot_seed": 1839242640,
+        "bot_seed": 292739942,
+        "verdict": "pass",
+        "failures": [],
+        "referee_valid": true,
+        "source_bytes_per_player_s": 15421,
+        "cpu_s_including_warmup": 132.903,
+        "peak_rss_kib": 18668,
+        "bytes_received": 19428803600,
+        "datagrams_received": 32594340,
+        "ticks": 24017367,
+        "hz": 20.014473,
+        "received_ipv4_bytes_per_target_s": 16951.204,
+        "p95_ms": 9,
+        "p99_ms": 18,
+        "input_p95_ms": 64,
+        "visibility": 1,
+        "missed_ticks": 0,
+        "disconnects": 0,
+        "protocol_violations": 0,
+        "periods": [
+          {
+            "near": 1575,
+            "chasers": 1580
+          },
+          {
+            "near": 1569,
+            "chasers": 1579
+          },
+          {
+            "near": 1572,
+            "chasers": 1585
+          },
+          {
+            "near": 1583,
+            "chasers": 1584
+          },
+          {
+            "near": 1574,
+            "chasers": 1581
+          }
+        ]
+      }
+    },
+    "replay": {
+      "22500": {
+        "transport": "memory",
+        "players": 22500,
+        "online": 22500,
+        "warm_ticks": 2400,
+        "sample_ticks": 6000,
+        "tick_ends": 135000000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "state_records": 41949208389,
+        "use_results": 1122727,
+        "bytes_per_player_s": 83875.0,
+        "work_p50_ms": 13.172,
+        "work_p95_ms": 19.656,
+        "work_p99_ms": 23.961,
+        "process_cpu_ms_per_tick": 35.817,
+        "over_50ms": 5,
+        "client_callback_ms_per_tick": 5.14,
+        "peak_payload_gbps": 24.452,
+        "peak_ipv4_gbps": 25.017,
+        "peak_datagrams_s": 2523386,
+        "mean_ipv4_gbps": 15.477,
+        "peak_ipv4_bytes_per_tick": 158569729,
+        "peak_port_ipv4_bytes_per_tick": 10773139,
+        "peak_baseline_backlog_bytes": 111628711113,
+        "wall_seconds": 85.331,
+        "peak_rss_kib": 78452,
+        "arrivals": [
+          [
+            3579,
+            8976,
+            8976
+          ],
+          [
+            4779,
+            8976,
+            8976
+          ],
+          [
+            5979,
+            8976,
+            8976
+          ],
+          [
+            7179,
+            8976,
+            8976
+          ],
+          [
+            8379,
+            8976,
+            8976
+          ]
+        ]
+      },
+      "28000": {
+        "transport": "memory",
+        "players": 28000,
+        "online": 28000,
+        "warm_ticks": 2400,
+        "sample_ticks": 6000,
+        "tick_ends": 168000000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "state_records": 65001800434,
+        "use_results": 1396946,
+        "bytes_per_player_s": 104214.2,
+        "work_p50_ms": 18.386,
+        "work_p95_ms": 25.526,
+        "work_p99_ms": 30.603,
+        "process_cpu_ms_per_tick": 50.397,
+        "over_50ms": 5,
+        "client_callback_ms_per_tick": 6.952,
+        "peak_payload_gbps": 37.942,
+        "peak_ipv4_gbps": 38.795,
+        "peak_datagrams_s": 3810012,
+        "mean_ipv4_gbps": 23.904,
+        "peak_ipv4_bytes_per_tick": 245827242,
+        "peak_port_ipv4_bytes_per_tick": 16634613,
+        "peak_baseline_backlog_bytes": 427650552693,
+        "wall_seconds": 116.681,
+        "peak_rss_kib": 88404,
+        "arrivals": [
+          [
+            3579,
+            11162,
+            11162
+          ],
+          [
+            4779,
+            11162,
+            11162
+          ],
+          [
+            5979,
+            11162,
+            11162
+          ],
+          [
+            7179,
+            11162,
+            11162
+          ],
+          [
+            8379,
+            11162,
+            11162
+          ]
+        ]
+      },
+      "boarding": {
+        "transport": "memory",
+        "players": 22500,
+        "online": 22500,
+        "warm_ticks": 240,
+        "sample_ticks": 960,
+        "tick_ends": 21600000,
+        "tick_gaps": 0,
+        "incomplete": 0,
+        "errors": 0,
+        "state_records": 3530184626,
+        "use_results": 179334,
+        "bytes_per_player_s": 45273.4,
+        "work_p50_ms": 12.398,
+        "work_p95_ms": 18.56,
+        "work_p99_ms": 21.728,
+        "process_cpu_ms_per_tick": 32.733,
+        "over_50ms": 0,
+        "client_callback_ms_per_tick": 4.454,
+        "peak_payload_gbps": 12.763,
+        "peak_ipv4_gbps": 13.094,
+        "peak_datagrams_s": 1479660,
+        "mean_ipv4_gbps": 8.389,
+        "peak_ipv4_bytes_per_tick": 83427643,
+        "peak_port_ipv4_bytes_per_tick": 5725158,
+        "peak_baseline_backlog_bytes": 568804077,
+        "wall_seconds": 12.471,
+        "peak_rss_kib": 75848,
+        "arrivals": [
+          [
+            1179,
+            8976,
+            8976
+          ]
+        ]
+      }
+    },
+    "binary_sha256": "0f14f15f7d43436d2ed565718ff23d5192ff1b16239fb346fa43e62489450665"
+  }
+}

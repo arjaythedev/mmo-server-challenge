@@ -1,0 +1,889 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Hell Casino · Through the glass</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        --ink: #f6eee0;
+        --dim: #c1b6a8;
+        --gold: #edc17a;
+        --line: #4d4031;
+        --stage: clamp(740px, calc((100svh - 270px) * 1.6), 1600px);
+      }
+      body {
+        margin: 0;
+        min-height: 100svh;
+        background: radial-gradient(ellipse at top, #211812, #0c0b0b 67%);
+        color: var(--ink);
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+      }
+      header,
+      main {
+        width: min(calc(100% - 48px), var(--stage));
+        margin: auto;
+      }
+      header,
+      .row,
+      .group,
+      .badge,
+      button {
+        display: flex;
+        align-items: center;
+      }
+      header,
+      .row {
+        justify-content: space-between;
+      }
+      header {
+        gap: 16px;
+        padding: 17px 0 14px;
+      }
+      header strong {
+        font:
+          small-caps bold 24px Georgia,
+          serif;
+        letter-spacing: 1px;
+        white-space: nowrap;
+      }
+      .badge {
+        gap: 12px;
+        color: var(--gold);
+      }
+      #crest {
+        height: 30px;
+        width: 30px;
+        flex-shrink: 0;
+      }
+      #brand {
+        font-size: 11px;
+        letter-spacing: 0.19em;
+        color: var(--dim);
+        text-transform: uppercase;
+        margin: 4px 0 0 4px;
+        padding-left: 16px;
+        border-left: 1px solid var(--line);
+      }
+      button,
+      input {
+        font: inherit;
+      }
+      button {
+        color: inherit;
+        padding: 8px 13px;
+        background: transparent;
+        gap: 7px;
+        cursor: pointer;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        font-size: 13px;
+        justify-content: center;
+      }
+      button:hover,
+      button[aria-pressed="true"] {
+        color: var(--gold);
+        background: #292018;
+        border-color: #957448;
+      }
+      button:focus-visible,
+      #slide:focus-visible {
+        outline: 2px solid var(--gold);
+        outline-offset: 3px;
+      }
+      button svg {
+        height: 17px;
+        width: 17px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .group {
+        gap: 8px;
+      }
+      #zoom {
+        font-variant-numeric: tabular-nums;
+        width: 74px;
+      }
+      #stage {
+        position: relative;
+        isolation: isolate;
+        aspect-ratio: 8/5;
+        --frac: 50%;
+        --zoom: 1;
+        --x: 50%;
+        --y: 50%;
+        box-shadow:
+          0 12px 46px #0009,
+          0 0 0 1px #685134;
+        background: #100e09;
+        touch-action: none;
+        border-radius: 3px;
+        cursor: ew-resize;
+        overflow: hidden;
+        user-select: none;
+      }
+      #stage:focus-within {
+        outline: 1px solid var(--gold);
+        outline-offset: 2px;
+      }
+      #stage.zoomed {
+        cursor: grab;
+      }
+      #stage.zoomed.drag {
+        cursor: grabbing;
+      }
+      .pane,
+      .pane img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      .pane img {
+        transform-origin: var(--x) var(--y);
+        transform: scale(var(--zoom));
+      }
+      #now {
+        clip-path: inset(0 0 0 var(--frac));
+      }
+      #rail {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: var(--frac);
+        width: 2px;
+        margin-left: -1px;
+        background: #ffedad;
+        box-shadow: 0 0 4px #110700a8;
+        pointer-events: none;
+      }
+      #grip {
+        display: grid;
+        place-items: center;
+        position: absolute;
+        top: 50%;
+        left: 1px;
+        transform: translate(-50%, -50%);
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        background: #23180c;
+        border: 2px solid #ffedad;
+        box-shadow: 0 2px 9px #0009;
+        color: #fff1cb;
+      }
+      #grip svg {
+        width: 24px;
+        height: 24px;
+        fill: currentColor;
+      }
+      #slide {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #stage button {
+        position: absolute;
+        top: 13px;
+        padding: 7px 11px;
+        letter-spacing: 0.1em;
+        font-size: 11px;
+        font-weight: 650;
+        background: #100d0ce0;
+        box-shadow: 0 1px 12px #0004;
+        border: 1px solid #fce0ac55;
+        backdrop-filter: blur(5px);
+        text-transform: uppercase;
+      }
+      #stage button:hover,
+      #stage button[aria-pressed="true"] {
+        background: #f4d39a;
+        color: #130e07;
+      }
+      #before {
+        left: 13px;
+      }
+      #after {
+        right: 13px;
+        color: #ffe0a2;
+      }
+      #stage button span {
+        font-size: 10px;
+        opacity: 0.82;
+        text-transform: none;
+      }
+      #text {
+        gap: 14px;
+        padding: 14px 0 9px;
+      }
+      #text .group {
+        flex-shrink: 0;
+      }
+      h1 {
+        margin: 0;
+        font:
+          normal clamp(21px, 2vw, 31px) / 1.22 Georgia,
+          serif;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 9px;
+        align-items: center;
+      }
+      h1 small {
+        font:
+          600 10px/1 system-ui,
+          sans-serif;
+        color: var(--gold);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        border: 1px solid #8266408f;
+        border-radius: 3px;
+        padding: 5px 6px;
+      }
+      p {
+        margin: 4px 0 0;
+        color: var(--dim);
+        font-size: 13px;
+      }
+      #counter {
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.08em;
+        padding-right: 5px;
+        color: var(--gold);
+      }
+      #text button {
+        padding: 10px;
+      }
+      nav {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(64px, 1fr);
+        gap: 7px;
+        overflow: auto;
+        padding: 5px 2px;
+        scrollbar-width: thin;
+        scrollbar-color: #805d34 #201b17;
+      }
+      nav button {
+        display: block;
+        position: relative;
+        padding: 0;
+        aspect-ratio: 8/5;
+        overflow: hidden;
+        border: 1px solid #57483b;
+        border-radius: 4px;
+        opacity: 0.8;
+        line-height: 1;
+      }
+      nav button img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      nav button:is(:hover, [aria-current="true"]) {
+        opacity: 1;
+      }
+      nav button[aria-current="true"] {
+        outline: 2px solid var(--gold);
+        outline-offset: 0;
+        border-color: #0e0a06;
+      }
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px 14px;
+        justify-content: space-between;
+        color: #afa496;
+        font-size: 12px;
+        padding: 6px 0 16px;
+      }
+      a {
+        color: var(--gold);
+        text-underline-offset: 3px;
+      }
+      #stage:fullscreen {
+        display: grid;
+        place-items: center;
+        border: 0;
+      }
+      body.focus #mast,
+      body.focus main > :not(#stage) {
+        display: none;
+      }
+      body.focus {
+        display: grid;
+        place-items: center;
+        background: #050403;
+      }
+      body.focus main {
+        width: min(100vw, 160svh);
+      }
+      body.focus #stage {
+        border: 0;
+      }
+      body.focus #return {
+        display: flex;
+        top: auto;
+        bottom: 14px;
+        right: 14px;
+      }
+      #return {
+        display: none;
+      }
+      @media (max-width: 760px) {
+        header,
+        main {
+          width: calc(100% - 28px);
+        }
+        #brand,
+        #stage button span {
+          display: none;
+        }
+        #text {
+          align-items: flex-start;
+        }
+        #text h1 {
+          gap: 5px;
+        }
+        #counter {
+          display: none;
+        }
+        #stage button {
+          top: 7px;
+          font-size: 9px;
+          padding: 6px 7px;
+        }
+        #before {
+          left: 7px;
+        }
+        #after {
+          right: 7px;
+        }
+        #grip {
+          width: 32px;
+          height: 32px;
+        }
+        #text button {
+          padding: 8px;
+        }
+        #crest {
+          width: 24px;
+        }
+        .badge {
+          gap: 6px;
+        }
+        header strong {
+          font-size: 19px;
+        }
+        header {
+          gap: 6px;
+        }
+        button {
+          padding: 7px 10px;
+        }
+        #zoom {
+          width: 58px;
+        }
+      }
+      @media (max-width: 600px) {
+        nav {
+          grid-auto-flow: row;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 8px;
+        }
+        nav button {
+          min-height: 44px;
+        }
+        main #text button,
+        #mast button {
+          min-height: 42px;
+          min-width: 42px;
+        }
+        #text {
+          display: grid;
+          grid-template-columns: auto 86px;
+          align-items: center;
+        }
+        #text .group {
+          gap: 2px;
+          grid-column: 2;
+          grid-row: 1;
+        }
+        #text [role="status"] {
+          display: contents;
+        }
+        #note {
+          grid-column: 1/3;
+          margin-top: -7px;
+        }
+      }
+      @media (max-width: 375px) {
+        #crest {
+          display: none;
+        }
+      }
+      @media (min-width: 761px) and (max-height: 730px) {
+        #mast {
+          padding: 8px 0;
+        }
+        #text {
+          padding: 8px 0 4px;
+        }
+      }
+      #stage[aria-busy="true"] {
+        cursor: progress;
+      }
+    </style>
+  </head>
+  <body>
+    <header id="mast">
+      <div class="badge">
+        <svg id="crest" viewBox="0 0 40 40" fill="none" stroke="currentColor" aria-hidden="true">
+          <circle cx="20" cy="20" r="18" />
+          <circle cx="20" cy="20" r="14" stroke-width="3" stroke-dasharray="5 6" />
+          <path
+            fill="currentColor"
+            stroke="none"
+            d="M20 10C17 15 12 17 13 21C14 25 18 25 20 22L17 28H23L20 22C23 25 26 25 27 21C28 17 23 15 20 10"
+          />
+        </svg>
+        <strong>Hell Casino</strong><span id="brand">Through the glass</span>
+      </div>
+      <div class="group">
+        <button id="zoom" title="Zoom, then drag to pan (Z)">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="8" cy="8" r="6" />
+            <path d="M13 13L18 18M8 5V11M5 8H11" /></svg
+          ><span>1×</span>
+        </button>
+        <button id="expand" title="Fill the window (F)" aria-label="Fill the window">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M3 8V3H8M12 3H17V8M17 12V17H12M8 17H3V12" />
+          </svg>
+        </button>
+      </div>
+    </header>
+    <main>
+      <div id="stage">
+        <div class="pane"><img id="old" alt="" /></div>
+        <div class="pane" id="now"><img id="fresh" alt="" /></div>
+        <div id="rail" aria-hidden="true">
+          <div id="grip">
+            <svg viewBox="0 0 24 24"><path d="M8 7L3 12L8 17ZM16 7L21 12L16 17Z" /></svg>
+          </div>
+        </div>
+        <input
+          type="range"
+          id="slide"
+          min="0"
+          max="100"
+          value="50"
+          aria-label="Percentage of the original frame"
+          aria-describedby="hint"
+        />
+        <button id="before">PR #3 <span>· f71818a</span></button>
+        <button id="after">New build</button>
+        <button id="return">Return</button>
+      </div>
+      <div id="text" class="row">
+        <div role="status">
+          <h1><span id="title"></span> <small id="engine"></small></h1>
+          <p id="note"></p>
+        </div>
+        <div class="group">
+          <span id="counter"></span>
+          <button id="prev" aria-label="Previous view" title="Previous view (↑)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4L6 10L12 16" /></svg>
+          </button>
+          <button id="next" aria-label="Next view" title="Next view (↓)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4L14 10L8 16" /></svg>
+          </button>
+        </div>
+      </div>
+      <nav aria-label="Compare scenes"></nav>
+      <footer>
+        <span id="hint">Drag the divider or use ← →. Use ↑ ↓ to visit other rooms.</span
+        ><span
+          >Matched cameras · 3840 × 2400 ·
+          <a href="https://github.com/arjaythedev/mmo-server-challenge/pull/3">Original PR</a></span
+        >
+      </footer>
+    </main>
+    <script>
+      const collection = [
+        {
+          title: "Grand Saloon",
+          note: "Follow the chandelier down to its reflection in the red runner, then look at the herons in the glass.",
+          engine: "Doom",
+          a: "comparison/grand-saloon-first.webp",
+          b: "comparison/grand-saloon-now.webp",
+          preview: "comparison/grand-saloon-preview.webp",
+        },
+        {
+          title: "The Gratuity",
+          note: "Find the chip as it leaves the gloved hand. The host raises his hat beneath the silk canopy.",
+          engine: "Doom",
+          a: "comparison/the-gratuity-first.webp",
+          b: "comparison/the-gratuity-now.webp",
+          preview: "comparison/the-gratuity-preview.webp",
+        },
+        {
+          title: "The Pilot Glass",
+          note: "Zoom in on the painted paddles, the lead between the panes and the feathers on the white heron.",
+          engine: "Doom",
+          a: "comparison/the-pilot-glass-first.webp",
+          b: "comparison/the-pilot-glass-now.webp",
+          preview: "comparison/the-pilot-glass-preview.webp",
+        },
+        {
+          title: "Gilt Stair",
+          note: "The arch under the clock frames a second flight of steps. The runner changes from red to jade.",
+          engine: "Doom",
+          a: "comparison/gilt-stair-first.webp",
+          b: "comparison/gilt-stair-now.webp",
+          preview: "comparison/gilt-stair-preview.webp",
+        },
+        {
+          title: "Moon Deck",
+          note: "Follow the light from the Belle’s cabin windows down to the broken reflections in the river.",
+          engine: "Doom",
+          a: "comparison/moon-deck-first.webp",
+          b: "comparison/moon-deck-now.webp",
+          preview: "comparison/moon-deck-preview.webp",
+        },
+        {
+          title: "Portrait Gallery",
+          note: "Look for brushwork in the faces, fine gold braid on the coats and highlights on each oval frame.",
+          engine: "JFBuild",
+          a: "comparison/portrait-gallery-first.webp",
+          b: "comparison/portrait-gallery-now.webp",
+          preview: "comparison/portrait-gallery-preview.webp",
+        },
+        {
+          title: "Magnolia Court",
+          note: "Pink blossoms hang over a bed of ferns. The skylight casts a blue sheen over the tile.",
+          engine: "Doom",
+          a: "comparison/magnolia-court-first.webp",
+          b: "comparison/magnolia-court-now.webp",
+          preview: "comparison/magnolia-court-preview.webp",
+        },
+        {
+          title: "Silk Arcade",
+          note: "Look at the light on the brass ribs of the canopy between the folds of red velvet.",
+          engine: "Doom",
+          a: "comparison/silk-arcade-first.webp",
+          b: "comparison/silk-arcade-now.webp",
+          preview: "comparison/silk-arcade-preview.webp",
+        },
+        {
+          title: "The Veranda",
+          note: "Compare the blue gaslight with the warm lamps under the gallery roof.",
+          engine: "JFBuild",
+          a: "comparison/the-veranda-first.webp",
+          b: "comparison/the-veranda-now.webp",
+          preview: "comparison/the-veranda-preview.webp",
+        },
+        {
+          title: "Moonrise",
+          note: "Follow the trail of light from the clouds over the cypress trees to the ripples beyond the rail.",
+          engine: "Doom",
+          a: "comparison/moonrise-first.webp",
+          b: "comparison/moonrise-now.webp",
+          preview: "comparison/moonrise-preview.webp",
+        },
+        {
+          title: "Paddlewheel Gallery",
+          note: "Look at the gauge faces, iron braces and brass rims above the machinery.",
+          engine: "JFBuild",
+          a: "comparison/paddlewheel-gallery-first.webp",
+          b: "comparison/paddlewheel-gallery-now.webp",
+          preview: "comparison/paddlewheel-gallery-preview.webp",
+        },
+        {
+          title: "Crown Keep",
+          note: "Look beyond the felt at the crenellated towers on the river bluff.",
+          engine: "Doom",
+          a: "comparison/crown-keep-first.webp",
+          b: "comparison/crown-keep-now.webp",
+          preview: "comparison/crown-keep-preview.webp",
+        },
+        {
+          title: "Signal Yard",
+          note: "Compare the lattice above the dealer and the light around the rim of the table.",
+          engine: "Doom",
+          a: "comparison/signal-yard-first.webp",
+          b: "comparison/signal-yard-now.webp",
+          preview: "comparison/signal-yard-preview.webp",
+        },
+        {
+          title: "Winter Garden",
+          note: "Look through the branches at the lanterns and the glasshouse beyond the table.",
+          engine: "Doom",
+          a: "comparison/winter-garden-first.webp",
+          b: "comparison/winter-garden-now.webp",
+          preview: "comparison/winter-garden-preview.webp",
+        },
+        {
+          title: "Boiler Ring",
+          note: "Compare the firebox grates and the gleam on the Packet Marshal’s uniform.",
+          engine: "Doom",
+          a: "comparison/boiler-ring-first.webp",
+          b: "comparison/boiler-ring-now.webp",
+          preview: "comparison/boiler-ring-preview.webp",
+        },
+        {
+          title: "Moonwake Ring",
+          note: "Look past the brass diving suit to the lights through the arch.",
+          engine: "JFBuild",
+          a: "comparison/moonwake-ring-first.webp",
+          b: "comparison/moonwake-ring-now.webp",
+          preview: "comparison/moonwake-ring-preview.webp",
+        },
+        {
+          title: "Bonded Freight",
+          note: "Look for the brass numbers on the cargo and the glow of the pendant over the landing.",
+          engine: "JFBuild",
+          a: "comparison/bonded-freight-first.webp",
+          b: "comparison/bonded-freight-now.webp",
+          preview: "comparison/bonded-freight-preview.webp",
+        },
+        {
+          title: "Dead Letter Quay",
+          note: "Compare the blue highlights on the packing cases with the reflections on the loading bay.",
+          engine: "JFBuild",
+          a: "comparison/dead-letter-quay-first.webp",
+          b: "comparison/dead-letter-quay-now.webp",
+          preview: "comparison/dead-letter-quay-preview.webp",
+        },
+        {
+          title: "River Bells",
+          note: "Watch the two pointers frame the star, bell and seven. Zoom in to see the brass around the five keys.",
+          engine: "Doom",
+          a: "comparison/river-bells-first.webp",
+          b: "comparison/river-bells-now.webp",
+          preview: "comparison/river-bells-preview.webp",
+        },
+        {
+          title: "Single Zero",
+          note: "Follow the numbers around the wheel to the green zero. The brass cradle presents the pockets to a seated player.",
+          engine: "Doom",
+          a: "comparison/single-zero-first.webp",
+          b: "comparison/single-zero-now.webp",
+          preview: "comparison/single-zero-preview.webp",
+        },
+        {
+          title: "The Lever",
+          note: "Look along the carved end panel to the narrow brass flutes. The steel lever leans out from the case beside the seven.",
+          engine: "JFBuild",
+          a: "comparison/the-lever-first.webp",
+          b: "comparison/the-lever-now.webp",
+          preview: "comparison/the-lever-preview.webp",
+        },
+        {
+          title: "Under Glass",
+          note: "The conservatory roof casts a cool light across the cabinet. Look beyond the red handle to the flowers and leaves.",
+          engine: "JFBuild",
+          a: "comparison/under-glass-first.webp",
+          b: "comparison/under-glass-now.webp",
+          preview: "comparison/under-glass-preview.webp",
+        },
+        {
+          title: "Over and Under",
+          note: "Compare the red and ivory dice, then follow the chip stacks to the machines along the far wall.",
+          engine: "JFBuild",
+          a: "comparison/over-under-first.webp",
+          b: "comparison/over-under-now.webp",
+          preview: "comparison/over-under-preview.webp",
+        },
+        {
+          title: "High Card",
+          note: "Two aces mark the table. Look for the gold line along the felt and the light caught in the tiles overhead.",
+          engine: "Doom",
+          a: "comparison/high-card-first.webp",
+          b: "comparison/high-card-now.webp",
+          preview: "comparison/high-card-preview.webp",
+        },
+      ];
+      const el = (id) => document.getElementById(id),
+        stage = el("stage"),
+        range = el("slide"),
+        nav = document.querySelector("nav");
+      let requested = -1,
+        anchor = 38,
+        comp = 38,
+        zoom = 1,
+        pan = [50, 50],
+        grab;
+      const bound = (v) => Math.max(0, Math.min(100, v));
+      const pad = (v) => String(v).padStart(2, "0");
+      const split = (v) => {
+        comp = bound(v);
+        range.value = Math.round(comp);
+        range.setAttribute("aria-valuetext", Math.round(comp) + "% original");
+        stage.style.setProperty("--frac", comp + "%");
+        el("before").setAttribute("aria-pressed", String(comp === 100));
+        el("after").setAttribute("aria-pressed", String(comp === 0));
+        el("rail").style.visibility = comp === 100 || comp === 0 ? "hidden" : "";
+      };
+      const setZoom = (v) => {
+        zoom = v;
+        stage.classList.toggle("zoomed", v !== 1);
+        if (v === 1) pan = [50, 50];
+        stage.style.setProperty("--zoom", v);
+        stage.style.setProperty("--x", pan[0] + "%");
+        stage.style.setProperty("--y", pan[1] + "%");
+        el("zoom").querySelector("span").textContent = v + "×";
+        const touch = matchMedia("(max-width:600px),(pointer:coarse)").matches;
+        el("hint").textContent = touch
+          ? v === 1
+            ? "Drag to compare. Tap the zoom button to inspect details."
+            : "Drag the picture to pan or drag the divider to compare."
+          : v === 1
+            ? "Drag the divider or use ← →. Use ↑ ↓ to visit other rooms."
+            : "Drag to pan. Use the divider or ← → to compare.";
+      };
+      const slug = row => row.title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      function openRoom() {
+        const index = collection.findIndex(row => "#" + slug(row) === location.hash);
+        show(Math.max(index, 0));
+      }
+      const show = async (n) => {
+        requested = (n + collection.length) % collection.length;
+        const index = requested,
+          row = collection[index];
+        stage.setAttribute("aria-busy", "true");
+        let pair;
+        try {
+          pair = await Promise.all(
+            [row.a, row.b].map(async (src) => {
+              let img = new Image();
+              img.src = src;
+              await img.decode();
+              return img;
+            }),
+          );
+        } catch {
+          if (requested === index)
+            el("note").textContent =
+              "Could not load " + row.title + ". Choose that room again to retry.";
+          return;
+        } finally {
+          if (requested === index) stage.removeAttribute("aria-busy");
+        }
+        if (requested !== index) return;
+
+        for (const [j, id] of ["old", "fresh"].entries()) {
+          const prev = el(id);
+          pair[j].id = id;
+          pair[j].alt = row.title + " · " + (j ? "new build" : "PR #3");
+          prev.replaceWith(pair[j]);
+        }
+        // Each comparison can be bookmarked, including the single-file
+        // edition. Keep navigating in place on a restricted local viewer.
+        try {
+          history.replaceState(null, "", "#" + slug(row));
+        } catch {}
+        el("title").textContent = row.title;
+        el("engine").textContent = row.engine;
+        el("note").textContent = row.note;
+        el("counter").textContent = pad(index + 1) + " / " + pad(collection.length);
+        const btns = nav.querySelectorAll("button");
+        btns.forEach((b, i) => b.setAttribute("aria-current", String(i === index)));
+        const btn = btns[index];
+        if (
+          btn.offsetLeft < nav.scrollLeft + nav.offsetLeft ||
+          btn.offsetLeft + btn.offsetWidth > nav.scrollLeft + nav.offsetLeft + nav.clientWidth
+        )
+          nav.scrollLeft =
+            btn.offsetLeft - nav.offsetLeft - (nav.clientWidth - btn.offsetWidth) / 2;
+        setZoom(1);
+      };
+      for (const [i, row] of collection.entries()) {
+        const b = document.createElement("button");
+        b.setAttribute("aria-label", row.title);
+        b.title = row.title;
+        const img = new Image();
+        img.src = row.preview;
+        img.alt = "";
+        b.append(img);
+        b.onclick = () => show(i);
+        nav.append(b);
+      }
+      function expand() {
+        document.body.classList.toggle("focus");
+      }
+      el("expand").onclick = el("return").onclick = expand;
+      el("zoom").onclick = () => setZoom(zoom === 1 ? 2 : zoom === 2 ? 4 : 1);
+      el("prev").onclick = () => show(requested - 1);
+      el("next").onclick = () => show(requested + 1);
+      for (const [id, point] of [
+        ["before", 100],
+        ["after", 0],
+      ])
+        el(id).onclick = () => {
+          if (comp > 0 && comp < 100) anchor = comp;
+          split(comp === point ? anchor : point);
+        };
+      range.oninput = () => split(Number(range.value));
+      stage.onpointerdown = (e) => {
+        if (e.target.closest("button") || grab || e.button !== 0) return;
+        const { x, y, width: w, height: h } = stage.getBoundingClientRect();
+        const slide = zoom === 1 || Math.abs(e.clientX - x - (w * comp) / 100) < 25;
+        grab = { slide, w, h, x, y, ox: e.clientX, oy: e.clientY, pan, id: e.pointerId };
+        stage.setPointerCapture(e.pointerId);
+        if (slide) split(((e.clientX - x) * 100) / w);
+        else stage.classList.add("drag");
+      };
+      stage.onpointermove = (e) => {
+        if (grab?.id !== e.pointerId) return;
+        if (grab.slide) split(((e.clientX - grab.x) * 100) / grab.w);
+        else {
+          pan = [
+            bound(grab.pan[0] - ((e.clientX - grab.ox) * 100) / (grab.w * (zoom - 1))),
+            bound(grab.pan[1] - ((e.clientY - grab.oy) * 100) / (grab.h * (zoom - 1))),
+          ];
+          setZoom(zoom);
+        }
+      };
+      stage.onlostpointercapture = (e) => {
+        if (e.pointerId === grab?.id) {
+          grab = null;
+          stage.classList.remove("drag");
+        }
+      };
+      window.addEventListener("keydown", (e) => {
+        if (e.altKey || e.metaKey || e.ctrlKey) return;
+        const key = e.key.toLowerCase();
+        if (key === "arrowleft" || key === "arrowright")
+          split(comp + (key === "arrowleft" ? -1 : 1) * (e.shiftKey ? 10 : 3));
+        else if (key === "arrowdown" || key === "arrowup")
+          show(requested + (key === "arrowdown" ? 1 : -1));
+        else if (key === "z") el("zoom").click();
+        else if (key === "f") expand();
+        else if (key === "escape") {
+          if (document.body.classList.contains("focus")) expand();
+          else setZoom(1);
+        } else return;
+        e.preventDefault();
+      });
+      split(38);
+      window.addEventListener("hashchange", openRoom);
+      openRoom();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,30 @@
+-- One play chip buys a round. The server supplies every reel, ball, die and card.
+local parlor = @record{}
+global parlor.Result = @record{a:uint8, b:uint8, c:uint8, returned:uint8}
+local red: [37]uint8 = {0,1,0,1,0,1,0,1,0,1,0,0,1,0,1,0,1,0,1,1,0,1,0,1,0,1,0,1,0,0,1,0,1,0,1,0,1}
+function parlor.allowed(kind:uint8, pick:uint8): boolean
+  return (kind==0 or kind==3) and pick==0 or kind==1 and pick<2 or kind==2 and pick<3
+end
+function parlor.resolve(kind:uint8, pick:uint8, roll:uint32): parlor.Result
+  local r: parlor.Result
+  if kind==0 then
+    r.a, r.b, r.c = uint8(roll%5), uint8((roll//5)%5), uint8((roll//25)%5)
+    if r.a==r.b and r.b==r.c then r.returned=12
+    elseif r.a==r.b or r.b==r.c or r.a==r.c then r.returned=1 end
+  elseif kind==1 then
+    r.a=uint8(roll%37)
+    if r.a~=0 and red[r.a]==pick then r.returned=2 end
+  elseif kind==2 then
+    r.a, r.b = uint8(roll%6+1), uint8((roll//6)%6+1)
+    local total=r.a+r.b
+    if pick==2 and total==7 then r.returned=5
+    elseif (pick==0 and total<7) or (pick==1 and total>7) then r.returned=2 end
+  else
+    r.a, r.b = uint8(roll%52), uint8((roll//52)%51)
+    if r.b>=r.a then r.b=r.b+1 end
+    if r.a%13==r.b%13 then r.returned=1
+    elseif r.a%13>r.b%13 then r.returned=2 end
+  end
+  return r
+end
+return parlor

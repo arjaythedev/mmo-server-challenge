@@ -1,0 +1,216 @@
+#revueCard b {
+  color: #f3ca81;
+  font-variant-numeric: tabular-nums;
+}
+.pin.revue-pin {
+  color: #f8deb0;
+  background: #44232af2;
+  border: 1px solid #cba166;
+  border-radius: 50% 50% 3px 3px / 7px 7px 3px 3px;
+  padding: 5px 9px 3px;
+  font:
+    bold 13px Georgia,
+    serif;
+}
+.revue-pin span {
+  display: inline-block;
+  color: #ffdd82;
+  margin-right: 3px;
+}
+.revue-pin.stamped span {
+  color: #aae2b8;
+}
+#revueStage {
+  position: absolute;
+  z-index: 5;
+}
+#revuePlay {
+  padding: 9px 14px;
+  color: #fff2cd;
+  background: #482530eb;
+  border: 3px double #d9b675;
+  border-radius: 5px;
+  font:
+    bold 15px Georgia,
+    serif;
+}
+/* Leave the sightline to another passenger clear during a duet. The
+   receipt and the next cue share a rail with the chat control. */
+#passengerEvents {
+  width: max-content;
+  max-width: min(18rem, 33vw);
+  box-sizing: border-box;
+  padding: 8px 12px 9px;
+  margin-bottom: .55rem;
+  background: linear-gradient(102deg, #221617f7, #301d1cee);
+  border: 1px solid #ddb17487;
+  border-left: 3px double #efc781;
+  border-radius: 2px 6px 6px 2px;
+  color: #fff1cb;
+  box-shadow: 0 3px 12px #10060b52;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+#passengerEvents:has(#popStatus:empty):has(#revueToast[hidden]),
+#popStatus:empty {
+  display: none;
+}
+#popStatus,
+#revueToast {
+  margin: 0;
+  pointer-events: none;
+}
+#popStatus {
+  font: 600 13px/1.35 system-ui, sans-serif;
+  color: #ffdd92;
+}
+#revueToast {
+  font: 15px/1.25 Georgia, serif;
+}
+#popStatus:not(:empty) + #revueToast {
+  margin-top: .24rem;
+}
+@media (max-width: 540px) {
+  #passengerEvents {
+    max-width: min(17rem, 67vw);
+  }
+}
+@media (max-height: 440px) {
+  #passengerEvents {
+    padding: 5px 8px;
+    margin-bottom: 4px;
+  }
+  #revueToast { font-size: 13px; }
+  #popStatus { font-size: 12px; }
+}
+#revueStage {
+  left: 50%;
+  bottom: max(70px, 11%);
+  transform: translateX(-50%);
+  width: min(596px, 88vw, 78vh);
+  box-sizing: border-box;
+  padding: 7px 10px 9px;
+  color: #ffefd0;
+  background: linear-gradient(115deg, #322026, #47252d 55%, #211a20);
+  border: 4px double #cba36c;
+  border-radius: 15px 15px 5px 5px;
+  box-shadow: 0 5px 22px #08060bbb;
+  text-shadow: 0 1px 1px #110c11;
+}
+#revueStage header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#revueName {
+  margin: 0;
+  color: #f5d399;
+  font:
+    italic bold 21px/1.12 Georgia,
+    serif;
+}
+#revueLeave {
+  border: 0;
+  background: transparent;
+  color: #f0d9ac;
+  font: 22px/1 Georgia;
+  padding: 1px 4px;
+}
+#revuePartner {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid #aa875a;
+  color: #e5c697;
+  border-radius: 3px;
+  padding: 3px 6px;
+  font:
+    12px Georgia,
+    serif;
+  white-space: nowrap;
+}
+#revueWindow {
+  position: relative;
+  margin: 6px 0;
+  border: 1px solid #9a794b;
+  overflow: hidden;
+  background: #1a1923;
+}
+#revueWindow .instrument {
+  pointer-events: none;
+}
+#revueScene {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: manipulation;
+}
+#revueScene:only-child {
+  image-rendering: pixelated;
+}
+#revueWindow:has(.instrument) #revueScene {
+  image-rendering: auto;
+}
+#revueLine {
+  margin: 3px 0 6px;
+  min-height: 2.2em;
+  font:
+    14px/1.15 Georgia,
+    serif;
+}
+#revueKeys {
+  display: flex;
+  gap: 4px;
+}
+#revueKeys button {
+  flex: 1;
+  border: 1px solid #bda076;
+  border-radius: 3px;
+  background: #ecd7ae;
+  color: #38272a;
+  padding: 5px 4px;
+  font:
+    bold 13px/1.2 Georgia,
+    serif;
+}
+#revueKeys button[aria-pressed="true"] {
+  background: #69464a;
+  color: #fff1c3;
+}
+#revueKeys button:disabled {
+  opacity: 0.6;
+}
+#revueKeys button[data-ready="true"] {
+  background: #c1e0b5;
+}
+#revueRoutes button.stamped {
+  border-color: #82b39c;
+}
+#revueHeading {
+  scroll-margin: 10px;
+}
+@media (max-height: 490px) {
+  #revueStage {
+    bottom: 39px;
+    width: min(290px, 64vw);
+    padding-block: 3px;
+  }
+  #revueName {
+    font-size: 17px;
+  }
+  #revueLine {
+    font-size: 12px;
+  }
+}
+@media (max-width: 570px) {
+  #revuePlay {
+    font-size: 12px;
+  }
+  #revueCard {
+    font-size: 11px;
+  }
+  #revueStage {
+    bottom: max(59px, 12%);
+  }
+}

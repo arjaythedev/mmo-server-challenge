@@ -1,0 +1,19 @@
+{
+  "players": 28000,
+  "warm_ticks": 32720,
+  "sample_ticks": 6000,
+  "state_records": 67244222079,
+  "tick_ends": 168000000,
+  "incomplete": 0,
+  "errors": 0,
+  "tick_gaps": 0,
+  "observers": 32,
+  "observing_chasers": 14,
+  "pair_checks": 15108971648,
+  "near_checks": 91647166,
+  "far_checks": 509473361,
+  "audit_errors": 0,
+  "first": 36490,
+  "frames": 136,
+  "sha256": "d349565dce50cac51cd7dbc6b718e5b2b9ca0247eaa92f9007806c060aea6f53"
+}
